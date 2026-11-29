@@ -1,0 +1,18 @@
+# The egress gateway terminates the agent's TLS with the angband-mitm certificate (signed by the spike CA).
+# Only these hosts get a listener. Any other SNI gets no match, so the connection is reset (fails closed).
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata: {name: angband-egress, namespace: angband-spike-egress}
+spec:
+  selector:
+    istio: angband-egress
+  servers:
+  - port: {number: 443, name: https, protocol: HTTPS}
+    hosts:
+    - github.com
+    - api.github.com
+    - httpbin.org
+    - expired.badssl.com
+    tls:
+      mode: SIMPLE
+      credentialName: angband-mitm

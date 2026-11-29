@@ -1,0 +1,57 @@
+# Agent test pod. Rendered by scripts/render-agent-pod.sh, which fills in __GATEWAY_IP__, __NAME__ and __RUN__.
+# Not in the mesh. Meets the PSA "restricted" level. Trusts ONLY the angband CA.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: __NAME__
+  namespace: angband-spike
+  labels:
+    app: angband-agent
+    angband.io/run: "__RUN__"   # empty = no run (agent-nolabel)
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  hostAliases:
+  - ip: "__GATEWAY_IP__"
+    hostnames: [github.com, api.github.com, httpbin.org, expired.badssl.com]
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+  - name: agent
+    image: angband-spike/agent:dev
+    imagePullPolicy: Never
+    env:
+    - {name: HOME, value: /home/agent}
+    - {name: SSL_CERT_FILE, value: /etc/angband/ca.crt}     # gh (Go), OpenSSL default
+    - {name: CURL_CA_BUNDLE, value: /etc/angband/ca.crt}    # curl
+    - {name: GIT_SSL_CAINFO, value: /etc/angband/ca.crt}    # git
+    # Placeholders only. The real token is never in this pod; the egress gateway swaps it in.
+    - {name: GITHUB_TOKEN, value: ANGBAND_PH_GITHUB_TOKEN}
+    - {name: GH_TOKEN, value: ANGBAND_PH_GITHUB_TOKEN}
+    - {name: GH_NO_UPDATE_NOTIFIER, value: "1"}
+    - {name: GH_PROMPT_DISABLED, value: "1"}
+    # git credential helper supplied through env (no config files): password = the placeholder.
+    - {name: GIT_CONFIG_COUNT, value: "1"}
+    - {name: GIT_CONFIG_KEY_0, value: credential.helper}
+    - {name: GIT_CONFIG_VALUE_0, value: '!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f'}
+    - {name: GIT_AUTHOR_NAME, value: angband-spike}
+    - {name: GIT_AUTHOR_EMAIL, value: angband-spike@users.noreply.github.com}
+    - {name: GIT_COMMITTER_NAME, value: angband-spike}
+    - {name: GIT_COMMITTER_EMAIL, value: angband-spike@users.noreply.github.com}
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities: {drop: ["ALL"]}
+    volumeMounts:
+    - {name: ca, mountPath: /etc/angband, readOnly: true}
+    - {name: home, mountPath: /home/agent}
+    - {name: tmp, mountPath: /tmp}
+  volumes:
+  - name: ca
+    configMap: {name: angband-ca}
+  - {name: home, emptyDir: {}}
+  - {name: tmp, emptyDir: {}}

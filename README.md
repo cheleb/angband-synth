@@ -18,6 +18,6 @@ Secret injection is the hardest part of the swap from Sandcat to Istio. It needs
 
 1. Runtime per run: one `Job` per Orca run, or a long-lived worker pool?
 2. Istio data plane: sidecar or ambient?
-3. Secret injection → decided: Sandcat's placeholder model built natively in Istio (gateway decrypts HTTPS using an internal CA + `ext_authz` header substitution, stable features only). Spike: [specs/secret-injection.md](specs/secret-injection.md)
+3. Secret injection → **validated by the spike (45/45, 2026-11-29)**: Sandcat's placeholder model built natively in Istio (gateway decrypts HTTPS using an internal CA + `ext_authz` header substitution, stable features only). Spike: [specs/secret-injection.md](specs/secret-injection.md)
 4. Where flows live: a git repo of `.sc` flows, synced by ArgoCD as ConfigMaps or baked into images?
 5. Forge integration (GitHub/GitLab) and how runs are triggered (API, issue label, webhook).

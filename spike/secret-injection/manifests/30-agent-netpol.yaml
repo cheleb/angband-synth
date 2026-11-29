@@ -1,0 +1,30 @@
+# Agent namespace lockdown. Egress is denied by default; only these are allowed:
+#  - the egress gateway pods on 8443. Policies are checked after the ClusterIP is translated to the
+#    pod, so this is the pod port, not the Service port 443. The gateway's port 8080 (plain HTTP) is NOT allowed.
+#  - kube-dns on 53/UDP and 53/TCP.
+# Ingress is denied entirely: nothing needs to connect to agent pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-all, namespace: angband-spike}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: agent-egress-gateway-and-dns, namespace: angband-spike}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: angband-spike-egress}}
+      podSelector: {matchLabels: {istio: angband-egress}}
+    ports:
+    - {protocol: TCP, port: 8443}
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      podSelector: {matchLabels: {k8s-app: kube-dns}}
+    ports:
+    - {protocol: UDP, port: 53}
+    - {protocol: TCP, port: 53}

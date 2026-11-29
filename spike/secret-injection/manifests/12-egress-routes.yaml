@@ -1,0 +1,90 @@
+# For each host: a VirtualService (gateway → <host>:80) and a DestinationRule that opens TLS to the real
+# host (port 80 → targetPort 443, SNI = host). The upstream certificate is checked against system roots
+# (test T2 checks this).
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: github-com, namespace: angband-spike-egress}
+spec:
+  hosts: [github.com]
+  gateways: [angband-egress]
+  exportTo: ["."]
+  http:
+  - route:
+    - destination: {host: github.com, port: {number: 80}}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: github-com, namespace: angband-spike-egress}
+spec:
+  host: github.com
+  exportTo: ["."]
+  trafficPolicy:
+    portLevelSettings:
+    - port: {number: 80}
+      tls: {mode: SIMPLE, sni: github.com}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: api-github-com, namespace: angband-spike-egress}
+spec:
+  hosts: [api.github.com]
+  gateways: [angband-egress]
+  exportTo: ["."]
+  http:
+  - route:
+    - destination: {host: api.github.com, port: {number: 80}}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: api-github-com, namespace: angband-spike-egress}
+spec:
+  host: api.github.com
+  exportTo: ["."]
+  trafficPolicy:
+    portLevelSettings:
+    - port: {number: 80}
+      tls: {mode: SIMPLE, sni: api.github.com}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: httpbin-org, namespace: angband-spike-egress}
+spec:
+  hosts: [httpbin.org]
+  gateways: [angband-egress]
+  exportTo: ["."]
+  http:
+  - route:
+    - destination: {host: httpbin.org, port: {number: 80}}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: httpbin-org, namespace: angband-spike-egress}
+spec:
+  host: httpbin.org
+  exportTo: ["."]
+  trafficPolicy:
+    portLevelSettings:
+    - port: {number: 80}
+      tls: {mode: SIMPLE, sni: httpbin.org}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: expired-badssl-com, namespace: angband-spike-egress}
+spec:
+  hosts: [expired.badssl.com]
+  gateways: [angband-egress]
+  exportTo: ["."]
+  http:
+  - route:
+    - destination: {host: expired.badssl.com, port: {number: 80}}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: expired-badssl-com, namespace: angband-spike-egress}
+spec:
+  host: expired.badssl.com
+  exportTo: ["."]
+  trafficPolicy:
+    portLevelSettings:
+    - port: {number: 80}
+      tls: {mode: SIMPLE, sni: expired.badssl.com}

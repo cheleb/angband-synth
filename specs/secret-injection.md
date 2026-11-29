@@ -1,6 +1,6 @@
 # Secret injection: design and validation spike
 
-Status: **draft**, 2026-11-29. Scope: **secret injection only**. The spike is built around **`GITHUB_TOKEN`**.
+Status: **spike passed: validated end to end (45/45 tests), 2026-11-29.** Results are in section 8. Scope: **secret injection only**. The spike is built around **`GITHUB_TOKEN`**.
 
 ## 1. Goal
 
@@ -96,8 +96,8 @@ secrets:
     placeholder: ANGBAND_PH_GITHUB_TOKEN      # or ghp_ANGBAND_PH_… if gh checks the format
     hosts: [github.com, api.github.com]
     surfaces: [authorization]                 # header only (R4)
-runs:
-  spike-1: [GITHUB_TOKEN]
+runs:                                       # option B: a run reaches ONLY its hosts
+  spike-1: {secrets: [GITHUB_TOKEN], hosts: [github.com, api.github.com]}
 # the real value is in a Secret 'angband-real-secrets', readable only by angband-authz's SA
 ```
 
@@ -203,3 +203,50 @@ spike/secret-injection/
 | WasmPlugin | Alpha; still needs a separate service for grants and pod identity; caches secrets in the gateway. |
 | Secrets in the pod (env vars, Vault Agent, mounted into the sidecar + Lua) | Breaks R1: the secret holder sits inside the agent's trust boundary (shared network namespace, Envoy admin API). |
 | A substituting sidecar in each pod | Same as above, and no native outbound TLS termination in sidecars. |
+
+## 8. Spike results (2026-11-29)
+
+**Verdict: the design works using only standard Istio features.** Run `./tests.sh phase1 … phase5` on OrbStack: **45/45 pass**. `kubectl get envoyfilter,wasmplugin -A` returns nothing. The code is on the branch `spike/secret-injection`, and the details of each phase are in [`spike/secret-injection/PLAN.md`](../spike/secret-injection/PLAN.md).
+
+### What was proven
+
+| Requirement | Evidence |
+|-------------|----------|
+| R1: no secret in the pod | T15a–d: no token in the pod's environment, `/proc/1/environ`, filesystem or spec, and no Secret object in the agent namespace. The leak detector is first checked against the deployed Secret (T15-), so these passes are meaningful. |
+| R2: per-run grants, revocable | T8a–d: an unknown caller, a run with no grant, and a host not on the run's list each get a 403. Revoking a grant takes effect in **0.1 s** (T9). |
+| R3: leak detection | T11: the placeholder sent to `httpbin.org` gets a 403, and Envoy's `UAEX` flag shows the upstream was never contacted. T12: the placeholder in `X-Foo` gets a 403. |
+| R4: headers only, no reflection | T13: a GitHub issue created with the placeholder as its body stores the **literal placeholder**. |
+| R5: fails closed | T3/T4: an unknown host, a direct IP, ssh, outside DNS and other gateway ports are all blocked. T14: with authz down, requests get a 403 and nothing is forwarded. |
+| R6: clients work unchanged | T5–T7: `curl`, `git clone`/`push` (Basic auth) and `gh repo view`/`issue create`/`pr create`, using ordinary `https://` URLs. |
+| R7: attributed logs, no values | T16: every substitution is logged as `run`, `host`, `secrets`. Neither the token nor its Basic encoding appears in any gateway or authz log. |
+
+### Answers to the open questions
+
+- **gRPC ext_authz header override:** works. `OkHttpResponse.headers` with `OVERWRITE_IF_EXISTS_OR_ADD` replaces `authorization` upstream. We keep the `envoyExtAuthzGrpc` provider.
+- **Upstream certificate checks:** on by default in Istio 1.32 (system roots). `istioctl analyze` still warns `IST0129`, which can be ignored.
+- **Identity by pod IP:** works. The gateway sees the real pod IP (no source NAT on OrbStack). Revalidate on the production CNI.
+- **`gh`:** accepts the plain placeholder (no `ghp_` prefix needed) and only uses `github.com` and `api.github.com`.
+- **T8c:** option B. No grant means no network either.
+- **Timing problem at pod start:** not observed. The first request returned 200 right after Ready, because the informer sees the pod `Running` before kubelet reports it Ready.
+- **IP reuse:** covered by unit tests (removals keyed by UID; a stale event never evicts a newer pod). A deleted pod is unmapped in 0.1 s.
+
+### Things learned along the way
+
+- The gateway pod listens on **8443**. NetworkPolicies must allow the pod port, not the Service port.
+- A Secret volume read by a non-root container needs `fsGroup` and a group-readable mode.
+- Negative tests must be checked against a run where the control is off. Three phase 2 tests first passed for unrelated reasons: certificate trust, an ssh auth failure, and a port with no listener.
+- Scaling authz to zero deletes its logs, so log assertions must run before failure tests.
+
+### Limitations, not yet addressed
+
+- Measured on a single-node, quiet cluster. Latency, the timing at pod start, and source-IP preservation must be rechecked on the target cluster and CNI.
+- Hosts that pass through without being decrypted (planned for package registries) bypass `angband-authz`, so per-run host lists can't cover them.
+- Data can still be sent *to* an allowed host through request bodies (for example a gist, or a prompt). Scoped tokens and per-run host lists reduce this but don't remove it.
+
+### Next steps
+
+1. **GitHub App** tokens created per run and scoped to one repo, replacing the PAT.
+2. **cert-manager + trust-manager** for the CA and the certificates.
+3. A **`RunGrant` CRD**, owned by the run's Job, instead of the ConfigMap; the factory control plane creates and revokes grants.
+4. **LLM API keys** (`x-api-key` / `Authorization`) and the other harnesses (`claude`, `codex`, …), reusing the same mechanism.
+5. Optional: a **body scan for leaks**, deny-only, over a prefix (`includeRequestBodyInCheck`).

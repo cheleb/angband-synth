@@ -1,0 +1,56 @@
+# angband-authz: the ext_authz gRPC service, the only workload that holds real secrets.
+# Phase 4: it identifies callers by pod IP (pod informer) and applies per-run grants (ConfigMap angband-grants).
+# It runs outside the mesh (the namespace isn't injected), so the gateway calls it over plaintext gRPC
+# inside the cluster.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: angband-authz, namespace: angband-spike-egress}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: angband-authz, namespace: angband-spike-egress}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: angband-authz}}
+  template:
+    metadata:
+      labels: {app: angband-authz}
+    spec:
+      serviceAccountName: angband-authz
+      automountServiceAccountToken: true   # needed to watch pods and the grants ConfigMap (see 42-authz-rbac.yaml)
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: authz
+        image: angband-spike/authz:dev
+        imagePullPolicy: Never
+        ports: [{name: grpc, containerPort: 9000}]
+        env:
+        - {name: ANGBAND_AGENT_NAMESPACE, value: angband-spike}
+        - {name: ANGBAND_GRANTS_CONFIGMAP, value: angband-grants}
+        - name: ANGBAND_GRANTS_NAMESPACE
+          valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+        readinessProbe:
+          grpc: {port: 9000}
+          periodSeconds: 5
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        volumeMounts:
+        - {name: secrets, mountPath: /var/run/angband/secrets, readOnly: true}
+      volumes:
+      - name: secrets
+        secret: {secretName: angband-real-secrets, defaultMode: 0440}   # group-readable; the group is fsGroup
+---
+apiVersion: v1
+kind: Service
+metadata: {name: angband-authz, namespace: angband-spike-egress}
+spec:
+  selector: {app: angband-authz}
+  ports:
+  - {name: grpc, port: 9000, targetPort: grpc, appProtocol: grpc}

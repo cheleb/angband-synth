@@ -1,0 +1,26 @@
+# angband-authz reads pods in the agent namespace (pod IP → run) and the grants ConfigMap. Read-only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: angband-authz-pods, namespace: angband-spike}
+rules:
+- {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: angband-authz-pods, namespace: angband-spike}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-pods}
+subjects:
+- {kind: ServiceAccount, name: angband-authz, namespace: angband-spike-egress}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: angband-authz-grants, namespace: angband-spike-egress}
+rules:
+- {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: angband-authz-grants, namespace: angband-spike-egress}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-grants}
+subjects:
+- {kind: ServiceAccount, name: angband-authz, namespace: angband-spike-egress}

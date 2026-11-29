@@ -1,0 +1,141 @@
+// Package main implements angband-authz, an Envoy ext_authz (gRPC) service that swaps
+// Sandcat-style placeholders (ANGBAND_PH_<NAME>) for real secrets in request headers.
+//
+// subst.go is pure logic (no I/O): headers + host + grant → allow (with header changes) or deny.
+package main
+
+import (
+	"encoding/base64"
+	"fmt"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Secret is one credential the gateway can inject.
+type Secret struct {
+	Name        string   // e.g. GITHUB_TOKEN
+	Placeholder string   // e.g. ANGBAND_PH_GITHUB_TOKEN (may carry a prefix such as ghp_)
+	Value       string   // real value; never logged
+	Hosts       []string // allowed destination hosts (path.Match patterns, e.g. "*.github.com")
+	Surfaces    []string // allowed request headers (lowercase), e.g. ["authorization"]
+}
+
+// Decision is the outcome for one request.
+type Decision struct {
+	Allow  bool
+	Set    map[string]string // headers to overwrite (lowercase name → value)
+	Used   []string          // names of secrets substituted, for the log
+	Reason string            // why it was denied (or "" when allowed)
+	Leak   bool              // the deny is a placeholder leak (as opposed to e.g. an unknown caller)
+}
+
+// anyPlaceholder matches the core of every placeholder, known or not.
+var anyPlaceholder = regexp.MustCompile(`ANGBAND_PH_[A-Z0-9_]+`)
+
+func deny(leak bool, format string, a ...any) Decision {
+	return Decision{Allow: false, Leak: leak, Reason: fmt.Sprintf(format, a...)}
+}
+
+// NormalizeValue strips whitespace and a UTF-8 BOM (common cause of 401s, as in Sandcat).
+func NormalizeValue(v string) string {
+	return strings.TrimPrefix(strings.TrimSpace(v), "\uFEFF")
+}
+
+func hostAllowed(host string, patterns []string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, p := range patterns {
+		if ok, _ := path.Match(strings.ToLower(p), host); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// StripPort removes a ":port" suffix from an authority.
+func StripPort(authority string) string {
+	if i := strings.LastIndexByte(authority, ':'); i > 0 && !strings.Contains(authority[i:], "]") {
+		return authority[:i]
+	}
+	return authority
+}
+
+// Decide applies the placeholder rules to one request.
+//
+//	headers: request headers, lowercase names (pseudo-headers such as :path included)
+//	host:    destination host (no port)
+//	known:   every configured secret (to recognise placeholders, even ones not granted)
+//	granted: names of the secrets this caller may use
+//
+// Rules: a placeholder may appear only in an allowed surface (header) of a granted secret going to one
+// of its hosts; in "authorization" it is substituted (Basic credentials are decoded first). Anything
+// else carrying a placeholder → deny (leak). Requests without placeholders are allowed unchanged.
+func Decide(headers map[string]string, host string, known []*Secret, granted map[string]bool) Decision {
+	// Longest placeholders first, so "ghp_ANGBAND_PH_X" is matched before "ANGBAND_PH_X".
+	secrets := append([]*Secret(nil), known...)
+	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i].Placeholder) > len(secrets[j].Placeholder) })
+
+	set := map[string]string{}
+	used := map[string]bool{}
+
+	names := make([]string, 0, len(headers))
+	for k := range headers {
+		names = append(names, k)
+	}
+	sort.Strings(names) // deterministic decisions and reasons
+
+	for _, name := range names {
+		value := headers[name]
+		basic := false
+		scan := value
+		if name == "authorization" && len(value) > 6 && strings.EqualFold(value[:6], "basic ") {
+			if raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(value[6:])); err == nil {
+				scan, basic = string(raw), true
+			}
+		}
+		if !anyPlaceholder.MatchString(scan) {
+			continue
+		}
+
+		replaced := scan
+		for _, s := range secrets {
+			if !strings.Contains(replaced, s.Placeholder) {
+				continue
+			}
+			switch {
+			case !granted[s.Name]:
+				return deny(true, "secret %s not granted to this caller", s.Name)
+			case !hostAllowed(host, s.Hosts):
+				return deny(true, "secret %s not allowed for host %s", s.Name, host)
+			case !contains(s.Surfaces, name):
+				return deny(true, "secret %s not allowed in header %s", s.Name, name)
+			}
+			replaced = strings.ReplaceAll(replaced, s.Placeholder, NormalizeValue(s.Value))
+			used[s.Name] = true
+		}
+		if anyPlaceholder.MatchString(replaced) {
+			return deny(true, "unknown placeholder %s in header %s", anyPlaceholder.FindString(replaced), name)
+		}
+		if basic {
+			replaced = value[:6] + base64.StdEncoding.EncodeToString([]byte(replaced))
+		}
+		set[name] = replaced
+	}
+
+	d := Decision{Allow: true, Set: set}
+	for n := range used {
+		d.Used = append(d.Used, n)
+	}
+	sort.Strings(d.Used)
+	return d
+}
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,49 @@
+# External hosts reachable through the egress gateway.
+# This follows the Istio docs' TLS-origination pattern: the gateway routes to port 80 (HTTP), and the
+# DestinationRule (12-egress-routes.yaml) opens TLS to the real host on targetPort 443.
+# exportTo "." keeps these entries visible only to the egress gateway's namespace.
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata: {name: github-com, namespace: angband-spike-egress}
+spec:
+  hosts: [github.com]
+  exportTo: ["."]
+  location: MESH_EXTERNAL
+  resolution: DNS
+  ports:
+  - {number: 80, name: http, protocol: HTTP, targetPort: 443}
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata: {name: api-github-com, namespace: angband-spike-egress}
+spec:
+  hosts: [api.github.com]
+  exportTo: ["."]
+  location: MESH_EXTERNAL
+  resolution: DNS
+  ports:
+  - {number: 80, name: http, protocol: HTTP, targetPort: 443}
+---
+# Test host for T11 (leak detection): it echoes request headers back.
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata: {name: httpbin-org, namespace: angband-spike-egress}
+spec:
+  hosts: [httpbin.org]
+  exportTo: ["."]
+  location: MESH_EXTERNAL
+  resolution: DNS
+  ports:
+  - {number: 80, name: http, protocol: HTTP, targetPort: 443}
+---
+# Test host for T2: its certificate is expired, so the gateway must refuse it.
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata: {name: expired-badssl-com, namespace: angband-spike-egress}
+spec:
+  hosts: [expired.badssl.com]
+  exportTo: ["."]
+  location: MESH_EXTERNAL
+  resolution: DNS
+  ports:
+  - {number: 80, name: http, protocol: HTTP, targetPort: 443}

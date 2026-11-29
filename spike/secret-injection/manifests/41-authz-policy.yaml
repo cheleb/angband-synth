@@ -1,0 +1,12 @@
+# Every request through the egress gateway is checked by angband-authz (provider declared in meshConfig).
+# If angband-authz is unreachable, the request is denied (ext_authz fails closed by default).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: angband-authz, namespace: angband-spike-egress}
+spec:
+  selector:
+    matchLabels: {istio: angband-egress}
+  action: CUSTOM
+  provider: {name: angband-authz}
+  rules:
+  - {}
