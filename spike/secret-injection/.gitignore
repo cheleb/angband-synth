@@ -1,0 +1,7 @@
+# CA private keys and generated certificates (phase 1)
+ca/*.key
+ca/*.pem
+ca/*.crt
+ca/*.srl
+# never store tokens here
+*token*

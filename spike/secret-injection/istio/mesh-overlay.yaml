@@ -1,0 +1,26 @@
+# Apply with:
+#   kubectl create namespace angband-spike-egress
+#   istioctl install -f mesh-overlay.yaml
+# Keeps the default profile and adds what the secret-injection spike needs.
+# The egress gateway is installed by istioctl (not the Helm chart), so it stays on the same version as istiod.
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+spec:
+  profile: default
+  meshConfig:
+    accessLogFile: /dev/stdout
+    extensionProviders:
+    - name: angband-authz
+      envoyExtAuthzGrpc:
+        service: angband-authz.angband-spike-egress.svc.cluster.local
+        port: 9000
+  components:
+    egressGateways:
+    - name: angband-egress
+      enabled: true
+      namespace: angband-spike-egress
+      label:
+        istio: angband-egress
+      k8s:
+        service:
+          type: ClusterIP

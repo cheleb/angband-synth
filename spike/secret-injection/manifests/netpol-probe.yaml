@@ -1,0 +1,30 @@
+# Probe: does the cluster enforce NetworkPolicy? Apply the pod, test egress, then apply the deny policy and test again.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: netpol-probe
+  namespace: angband-spike
+  labels: {app: netpol-probe}
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+  - name: curl
+    image: curlimages/curl:8.11.1
+    command: ["sleep", "3600"]
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities: {drop: ["ALL"]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: probe-deny-all-egress
+  namespace: angband-spike
+spec:
+  podSelector: {matchLabels: {app: netpol-probe}}
+  policyTypes: [Egress]
+  egress: []
