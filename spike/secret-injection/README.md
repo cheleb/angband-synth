@@ -2,7 +2,7 @@
 
 This prepares a local cluster for the spike described in [`specs/secret-injection.md`](../../specs/secret-injection.md). The steps are done **once**. When you're finished, `scripts/check-prereqs.sh` must report `All prerequisites OK.`
 
-All commands are run from this directory (`spike/secret-injection/`).
+All commands are run from this directory (`spike/secret-injection/`). The phase-by-phase execution plan is in [`PLAN.md`](PLAN.md).
 
 ## What you get
 

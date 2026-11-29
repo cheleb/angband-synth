@@ -103,6 +103,8 @@ runs:
 
 ## 5. Validation plan (OrbStack, namespaces `angband-spike` + `angband-spike-egress`)
 
+Detailed execution plan (files, steps, tests and gate for each phase): [`spike/secret-injection/PLAN.md`](../spike/secret-injection/PLAN.md). Setup: [`spike/secret-injection/README.md`](../spike/secret-injection/README.md).
+
 ### Phase 0: preparation
 - **Re-check the maturity column** in section 3 on the feature-stages page of the Istio version we pin.
 - **Confirm that the `envoyExtAuthzGrpc` provider forwards the header changes from `OkHttpResponse.headers` to the upstream request.** Envoy supports this; Istio's documentation doesn't say. Fallback: the `envoyExtAuthzHttp` provider with `headersToUpstreamOnAllow: [authorization]`, taking the source IP from the last `X-Forwarded-For` entry.
