@@ -423,6 +423,131 @@ To read first in 6b: the WIF reference (the exchange request, the audience claim
   - T31 needs a cold cache.
   - T36 switched from an invented rule ID to a wrong organization ID.
 
+## Phase 7: GitHub App installation tokens (no stored PAT)
+
+**Goal:** a second credential source for GitHub, as 6b was for Anthropic. `angband-authz` signs a short JWT with a GitHub App's private key and exchanges it for an **installation token**:
+- the token lives 1 h;
+- it is limited to **chosen repositories and permissions**.
+
+The agent side doesn't change: it still sends a placeholder through `git` and `gh`. The PAT source (`file`) keeps working next to it. **Long term, both sources stay available**, as for Anthropic.
+
+What it adds over the PAT:
+- nothing long-lived that can push to repos is stored;
+- each grant can narrow the token (repo X only, contents read-only);
+- revoking the App installation cuts everything at once.
+
+The App's private key is still a stored secret, but it lives only in `angband-spike-egress` and is never granted to a run.
+
+**Prerequisites (user, owner of the `AngbandSpike` account)**
+1. Create a second **private** repo, `AngbandSpike/angband-spike-other`, with one commit. It's used to prove the repo narrowing.
+2. Create a GitHub App: **Settings → Developer settings → GitHub Apps → New GitHub App**.
+   - Name: e.g. `angband-spike-app`. **Homepage URL is required** but unused: `https://github.com/AngbandSpike`. Callback and Setup URLs: empty.
+   - **Webhook: untick "Active"** (otherwise the form also requires a webhook URL).
+   - Repository permissions: **Contents: Read and write**, Metadata: Read (mandatory). Nothing else: Issues stays "No access" (used by T44).
+   - "Where can this app be installed": only on this account.
+3. **Generate a private key** and save it as `~/.config/angband-spike/github-app.pem` (`chmod 600`). Load it with `--from-file` (README step 5), like the other secrets.
+4. **Install** the App on `AngbandSpike`, with "Only select repositories": `angband-spike` and `angband-spike-other`.
+5. Write `spike/secret-injection/github-app.env` (ignored by git; IDs only, not secrets):
+   ```
+   GH_APP_CLIENT_ID=Iv23...          # App settings page, "Client ID"
+   GH_APP_INSTALLATION_ID=12345678   # the number at the end of the installation's settings URL
+   ```
+
+**Exchange (to re-check against the GitHub docs when coding; the docs win)**
+- App JWT, `RS256`:
+  - `iss` = client ID (the App ID also works);
+  - `iat` = now − 60 s (clock skew);
+  - `exp` ≤ now + 10 min.
+  - A new JWT for each exchange.
+- `POST https://api.github.com/app/installations/{installation_id}/access_tokens`
+  - Headers: `Authorization: Bearer <JWT>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`.
+  - Body `{"repositories": [...], "permissions": {...}}` narrows the token; it can't widen beyond what the App was given.
+- `201` with `token` (`ghs_…`), `expires_at` (1 h), and the effective `permissions` and `repositories`.
+- Use: `Authorization: token|Bearer ghs_…` for the API; for git, Basic auth with username `x-access-token`, as the agent pod already does.
+
+**Design**
+
+```yaml
+secrets:
+  GITHUB_TOKEN: {..., source: {type: file}}          # unchanged: the PAT
+  GITHUB_APP_RO:
+    placeholder: ANGBAND_PH_GITHUB_APP_RO
+    hosts: [github.com, api.github.com]
+    surfaces: [authorization]
+    source:
+      type: github-app
+      clientId: __GH_APP_CLIENT_ID__
+      installationId: __GH_APP_INSTALLATION_ID__
+      privateKey: GITHUB_APP_PRIVATE_KEY             # a key of angband-real-secrets, never a run's secret
+      repositories: [angband-spike]
+      permissions: {contents: read}
+  GITHUB_APP_RW: {... same, placeholder ANGBAND_PH_GITHUB_APP_RW, permissions: {contents: write}}
+runs:
+  spike-5: {secrets: [GITHUB_APP_RO], hosts: [github.com, api.github.com]}
+  spike-6: {secrets: [GITHUB_APP_RW], hosts: [github.com, api.github.com]}
+```
+
+- **Scope belongs to the secret, not to the run.** The source of each secret caches its own token, so two scopes mean two secrets, and a run is granted the one it needs. Per-run scopes (e.g. "this run's repo") come with the `RunGrant` CRD later. They'd need a cache per (secret, scope).
+- **Shared caching:** `WIFSource`'s cache logic (one exchange at a time, renewal at 80% of the lifetime with at least 30 s margin, `maxCache`) moves into a common helper used by both `anthropic-wif` and `github-app`. `ANGBAND_WIF_MAX_CACHE` becomes `ANGBAND_MAX_TOKEN_CACHE`, and the old name keeps working.
+- **Missing or invalid private key, or IDs left as placeholders:** that secret is unavailable. Only its requests are denied, the same rule as 6b.
+
+**Changes**
+
+| File | Change |
+|------|--------|
+| `angband-authz/source.go` + tests | Shared cache helper; `GitHubAppSource` (JWT signing with the standard library: `crypto/rsa`, no new dependency; the exchange) |
+| `angband-authz/policy.go` | `github-app` source type, reading the private key through the same file reader as `file` secrets |
+| `manifests/43-grants.yaml` | `GITHUB_APP_RO`, `GITHUB_APP_RW`, runs `spike-5`, `spike-6` |
+| `scripts/render-grants.sh` | Fills `__GH_APP_*__` from `github-app.env`; `OVERRIDE_GH_APP_INSTALLATION_ID` for T47 |
+| `scripts/render-agent-pod.sh` | 4th argument `pat` (default), `app-ro` or `app-rw`: which placeholder `GITHUB_TOKEN`/`GH_TOKEN` hold |
+| `scripts/check-prereqs.sh`, `README.md` | The App setup, and loading the private key into `angband-real-secrets` |
+| `tests.sh` | `phase7`; the private key joins `LEAK_FILES` (compared line by line, since a PEM spans lines) |
+| `.gitignore` | `github-app.env` |
+
+**Tests**
+
+| ID | Check | Expected |
+|----|-------|----------|
+| T39 | Unit tests for `GitHubAppSource` and the shared cache: JWT claims and a valid `RS256` signature, request path, headers and body; caching and renewal; one exchange at a time; fails closed; key missing or invalid → unavailable | Pass (`-race`) |
+| T40 | `angband-authz` mints an installation token | Authz log `github app token minted` with its lifetime, repos and permissions, never the token |
+| T41 | `spike-5` (RO): `gh api repos/AngbandSpike/angband-spike`, `git ls-remote`, `git clone` | `200`, works. Also record what `gh auth status` does (`/user` is not available to installation tokens) |
+| T42 | Repo narrowing: `spike-5` reads `AngbandSpike/angband-spike-other` (the App *is* installed there) | `404` |
+| T43 | Permission narrowing: `spike-5` `git push` of a scratch branch; then `spike-6` (RW) pushes it and deletes it | `spike-5` refused (`403`); `spike-6` works |
+| T44 | App ceiling: `spike-6` creates an issue (`gh api -X POST …/issues`) | `403` (Issues isn't granted to the App at all) |
+| T45 | Renewal: `ANGBAND_MAX_TOKEN_CACHE=60s`, `git ls-remote` + `gh api` in a loop for 2+ min | Several mints, each with a new JWT; no failed request |
+| T46 | **Both GitHub sources at once:** `spike-1` (PAT) and `spike-5` (App) | Both work; `spike-5` sending `ANGBAND_PH_GITHUB_TOKEN` gets a `403`, and `spike-1` sending `ANGBAND_PH_GITHUB_APP_RO` does too |
+| T47 | Fails closed: wrong installation ID, then T41 | Denied, never forwarded (`UAEX`); authz log `credential unavailable`; recovers once restored |
+| T48 | No stored PAT (opt-in, `T48_FULL=1`): remove `GITHUB_TOKEN` from `angband-real-secrets` | `spike-5` still works; `spike-1`'s GitHub request gets `403 credential unavailable`; the Secret is then restored |
+| T49 | Logs | No `ghs_` token, App JWT or private-key material in the gateway or authz logs |
+
+**Limitations to record**
+- The App private key is a long-lived stored secret. It's narrower than a PAT (it can only mint tokens within the installation's repos and permissions) and lives only in `angband-spike-egress`. In production: a KMS/HSM signer, or a secret manager with rotation (GitHub allows two active keys, for rotation without downtime).
+- A minted token stays valid at GitHub until it expires (≤ 1 h), even after a run's grant is revoked. The agent never holds it, so revoking the grant still cuts the run off at once (T9). Revoking tokens on refresh (`DELETE /installation/token`) is possible, but left out: it could break a long `git clone` in flight.
+- GitHub sees every action as the App (`angband-spike-app[bot]`). Per-run attribution stays in our logs and in the commit author (`GIT_AUTHOR_*`).
+
+**Gate 7:** T39–T49 pass, and phases 1–6b still pass.
+
+**✅ Result 7 (2026-11-30): gate passed.** `./tests.sh phase1 phase2 phase3 phase4 phase6a phase5 phase6b phase7` gives **82/82**; T48 (opt-in) passed separately.
+- **T39:** unit tests pass with `-race`. Mutations are caught: no `iat` backdating, `exp` over 10 min, the renewal margin, a bad signature.
+- **T40:** a token minted on a cold cache: `expires_in` 3599 s, `repositories: [angband-spike]`, `permissions: [contents:read, metadata:read]`. GitHub **adds `metadata:read`** to any narrowed token.
+- **T41:** with the App token, `gh api`, `git ls-remote` and `git clone` work through the gateway. `gh auth status` **also works**: it reports `angband-spikeapp[bot]` (GH_TOKEN). The plan expected `/user` to fail for an installation token.
+- **T42:** narrowing by repo. The token limited to `angband-spike` gets `404` on `angband-spike-other`. The control, the same secret widened to both repos, gets `200`, so the App is installed there.
+- **T43:** narrowing by permission. `git push` with `contents:read` is refused (`403`); with `contents:write` it pushes a scratch branch, deleted again.
+- **T44:** the App's ceiling. Creating an issue with the write token gets `403 Resource not accessible by integration`, because the App has no Issues permission.
+- **T45:** with the cache capped at 60 s, 3 mints in ~140 s (each with a new App JWT), and **0 failed requests** across `gh api` and `git ls-remote`.
+- **T46:** the PAT (`spike-1`) and the App (`spike-5`) at once: both `200`, and each run is refused the other's placeholder (leak `403`).
+- **T47:** fails closed. An installation the App doesn't have gets GitHub's `404`, then `403 credential unavailable`, never forwarded (`UAEX`), and it recovers once restored.
+- **T48** (opt-in, `T48_FULL=1`, run 2026-11-30): with `GITHUB_TOKEN` removed from `angband-real-secrets`, the App run gets 200 and the PAT run gets 403 (`credential unavailable`). The Secret is then restored by `scripts/load-secrets.sh`. GitHub access needs no stored PAT.
+- **T49:** no `ghs_` token, App JWT or private-key material in any log. The leak detector also checks the deployed private key (T15-), line by line.
+
+**Findings**
+- The App JWT needs nothing beyond the standard library (`crypto/rsa`, RS256). GitHub's key download is PKCS#1 (`RSA PRIVATE KEY`); PKCS#8 is accepted too.
+- Narrowing is per request (the `repositories` and `permissions` body), so **one App and one key serve every scope**. Each scope is a secret with its own cache.
+- `git` over HTTPS takes the installation token as the password with username `x-access-token`, the same as the pod's existing credential helper. The agent side needed no change beyond the placeholder name.
+- Test bugs fixed along the way:
+  - phase 7 first declared `REPO=angband-spike` at file level, overwriting phases 3–5's `REPO=owner/name` (8 failures, `gh` reported "expected OWNER/REPO");
+  - the read-only push printed kubectl's `exit code 128` on stderr.
+
 ## Final layout
 
 ```

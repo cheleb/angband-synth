@@ -188,7 +188,7 @@ spike/secret-injection/
 
 ## 6. Out of scope for the spike, next steps afterwards
 
-- A GitHub App creating tokens per run (replacing the PAT).
+- A GitHub App creating tokens per run (done in phase 7, scoped per secret; per-run scope comes with the `RunGrant` CRD).
 - cert-manager plus trust-manager for the CA and certificates.
 - A `RunGrant` CRD instead of the ConfigMap; the control plane creating and revoking grants.
 - Other secrets (LLM API keys) and the other harnesses.
@@ -245,6 +245,16 @@ spike/secret-injection/
 
 `angband-authz` gets Anthropic credentials **without any stored key** (`source: anthropic-wif`). For each exchange it requests a fresh ServiceAccount token (OrbStack's tokens carry `jti`, and Anthropic accepts a JWT carrying a `jti` only once), exchanges it at `/v1/oauth/token` for a 600 s access token, renews it at 80% of its lifetime, and fails closed. `claude` runs on federation alone; renewal causes no failed request; the static key (6a) and federation run **side by side**, each limited to its own run. Requirements found: a **Team** organization (individual accounts get `404` on federation resources), and the **Admin API** for a private cluster's inline keys (the Console wizard only accepts publicly reachable issuers). Details: `PLAN.md` → Phase 6b.
 
+### Phase 7 (2026-11-30): GitHub App installation tokens, 82/82 (whole suite)
+
+`angband-authz` gets GitHub credentials **without a stored PAT** (`source: github-app`):
+- It signs a short JWT with the App's private key and exchanges it for an installation token.
+- The token is **narrowed per secret** to chosen repositories and permissions (repo narrowing gives `404`, permission narrowing gives `403` on push, and the App's ceiling holds).
+- It is cached and renewed at 80% of its 1 h life, with the same code as federation. Renewal causes no failed request, and errors fail closed.
+- `git`, `gh api` and `gh auth status` work unchanged with a placeholder.
+
+The PAT (`file`) and the App run **side by side**, each limited to its own run. The App's private key is still stored, but it lives only in the egress namespace and is never granted to a run. Details: `PLAN.md` → Phase 7.
+
 ### Limitations, not yet addressed
 
 - `angband-spike-egress` (gateway + `angband-authz`) has no NetworkPolicy, so its outbound traffic isn't restricted. In production, limit `angband-authz` to the Kubernetes API and the credential endpoints, and the gateway to its allowed hosts.
@@ -254,7 +264,7 @@ spike/secret-injection/
 
 ### Next steps
 
-1. **GitHub App** tokens created per run and scoped to one repo, replacing the PAT.
+1. ~~**GitHub App** tokens~~: done in phase 7, as a second source next to the PAT. Still open: a scope **per run** (the run's own repo), which needs a token cache per (secret, scope) and comes with the `RunGrant` CRD.
 2. **cert-manager + trust-manager** for the CA and the certificates.
 3. A **`RunGrant` CRD**, owned by the run's Job, instead of the ConfigMap; the factory control plane creates and revokes grants.
 4. **LLM credentials** and the other harnesses (`claude`, `codex`, …), reusing the same mechanism. **Two credential sources are kept side by side** (decided 2026-11-29): a **static key** (`source: file`, phase 6a) and **workload identity federation** (`source: anthropic-wif`, phase 6b). With federation, `angband-authz` exchanges its own ServiceAccount token for short-lived Anthropic access tokens, so no Anthropic key is stored in the cluster. Each secret declares its source, and each run is granted one or the other. Plan: `spike/secret-injection/PLAN.md` → Phase 6.

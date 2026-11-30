@@ -181,14 +181,19 @@ phase4() {
 SECRETS_DIR=${SECRETS_DIR:-$HOME/.config/angband-spike}
 TOKEN_FILE=${TOKEN_FILE:-$SECRETS_DIR/github-token}
 # Local token files → cluster Secret keys. Checked for leaks only if the file exists.
-LEAK_FILES=("$SECRETS_DIR/github-token:GITHUB_TOKEN" "$SECRETS_DIR/anthropic-api-key:ANTHROPIC_API_KEY")
+LEAK_FILES=("$SECRETS_DIR/github-token:GITHUB_TOKEN" "$SECRETS_DIR/anthropic-api-key:ANTHROPIC_API_KEY" "$SECRETS_DIR/github-app.pem:GITHUB_APP_PRIVATE_KEY")
 # leaks: reads stdin and counts lines containing any real secret (raw, or GitHub's Basic-auth encoding).
 # Compared locally: secrets never go on a command line or into a pod.
 leaks() {
   local pats f; pats=$(mktemp); chmod 600 "$pats"
   for entry in "${LEAK_FILES[@]}"; do
     f=${entry%%:*}; [[ -s "$f" ]] || continue
-    { tr -d '\r\n' < "$f"; echo; } >> "$pats"
+    if [[ $f == *.pem ]]; then
+      # A PEM key spans lines: match any of its base64 lines (not the BEGIN/END markers, nor short last lines).
+      tr -d '\r' < "$f" | grep -v -e '^-----' | awk 'length($0) >= 40' >> "$pats"
+    else
+      { tr -d '\r\n' < "$f"; echo; } >> "$pats"
+    fi
   done
   [[ -s "$TOKEN_FILE" ]] && printf 'x-access-token:%s' "$(tr -d '\r\n' < "$TOKEN_FILE")" | base64 >> "$pats"
   # An empty pattern would match every line: refuse to run with one.
@@ -395,12 +400,9 @@ phase6b() {
   local g; g=$("$here/scripts/render-grants.sh" | grep 'spike-4:')
   [[ $g == *"[ANTHROPIC_FEDERATED]"* ]] && PASS T37 "spike-4's grant uses only the federated secret (no file source)" || FAIL T37 "spike-4 grant: $g"
   if [[ "${T37_FULL:-0}" == 1 ]]; then
-    kubectl patch secret angband-real-secrets -n "$EGRESS_NS" --type=json -p '[{"op":"remove","path":"/data/ANTHROPIC_API_KEY"}]' >/dev/null
-    kubectl rollout restart deploy/angband-authz -n "$EGRESS_NS" >/dev/null; kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null; sleep 3
+    "$here/scripts/load-secrets.sh" --without ANTHROPIC_API_KEY >/dev/null; sleep 3
     c=$(bearer_code agent-spike-4); local cs; cs=$(anth "$POD" /v1/messages/count_tokens '{"model":"'$MODEL'","messages":[{"role":"user","content":"hi"}]}' -o /dev/null -w '%{http_code}')
-    kubectl create secret generic angband-real-secrets -n "$EGRESS_NS" --from-file=GITHUB_TOKEN="$SECRETS_DIR/github-token" \
-      --from-file=ANTHROPIC_API_KEY="$SECRETS_DIR/anthropic-api-key" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-    kubectl rollout restart deploy/angband-authz -n "$EGRESS_NS" >/dev/null; kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null
+    "$here/scripts/load-secrets.sh" >/dev/null   # restore every key from the local files
     [[ $c == 200 && $cs == 403 ]] && PASS T37b "with ANTHROPIC_API_KEY removed from the cluster: federated 200, static 403 (credential unavailable)" \
                                   || FAIL T37b "federated=$c static=$cs (want 200 403)"
   fi
@@ -410,6 +412,121 @@ phase6b() {
   n=$(grep -c -E 'sk-ant-oat|Bearer [A-Za-z0-9._-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.' <<<"$logs")
   local s; s=$(leaks <<<"$logs")
   [[ $n == 0 && $s == 0 ]] && PASS T38 "logs: no federated access token, Bearer value, identity JWT or static key" || FAIL T38 "$n token-like lines, $s static-secret lines"
+}
+
+# ---- Phase 7: GitHub App installation tokens ----
+OTHER_REPO=AngbandSpike/angband-spike-other   # REPO (above) is the main one
+# gh_code POD PATH [curl args]: status of a GitHub API call with the pod's GH_TOKEN placeholder.
+gh_code() {
+  local p=$1 path=$2; shift 2
+  in_pod_as "$p" sh -c 'curl -s -o /dev/null -w "%{http_code}" -m 20 -H "Authorization: token $GH_TOKEN" -H "Accept: application/vnd.github+json" "$@"' _ "$@" "https://api.github.com$path"
+}
+app_minted() { authz_logs | grep '"msg":"github app token minted"' | grep -c "\"secret\":\"$1\""; }
+apply_grants() { "$(dirname "$0")/scripts/render-grants.sh" | "${@:-cat}" | kubectl apply -f - >/dev/null; }
+
+phase7() {
+  echo "Phase 7: GitHub App installation tokens (no stored PAT)"
+  local here; here="$(cd "$(dirname "$0")" && pwd)"
+  (cd "$here/angband-authz" && go test -race -count=1 -run 'GitHub|SourceType|ShippedGrants|WIF' ./... >/dev/null 2>&1) \
+    && PASS T39 "unit tests: App JWT (signature, claims), request, narrowing, cache and renewal, one exchange at a time, fails closed, key parsing, both sources" \
+    || FAIL T39 "GitHub App unit tests failed"
+  [[ -f "$here/github-app.env" ]] || { FAIL T40 "github-app.env missing (see PLAN.md phase 7 prerequisites)"; return; }
+  [[ $(kubectl get secret angband-real-secrets -n "$EGRESS_NS" -o go-template='{{if index .data "GITHUB_APP_PRIVATE_KEY"}}y{{end}}') == y ]] \
+    || { FAIL T40 "angband-real-secrets has no GITHUB_APP_PRIVATE_KEY: run scripts/load-secrets.sh"; return; }
+
+  apply_grants
+  kubectl rollout restart deploy/angband-authz -n "$EGRESS_NS" >/dev/null   # cold cache: T40 sees a real mint
+  kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null; sleep 3
+  "$here/scripts/render-agent-pod.sh" agent-spike-5 spike-5 key app-ro >/dev/null
+  "$here/scripts/render-agent-pod.sh" agent-spike-6 spike-6 key app-rw >/dev/null
+  ensure_pod "$POD" spike-1
+  sleep 2
+
+  # T40/T41: the App token works for the API and for git.
+  local before c; before=$(app_minted GITHUB_APP_RO)
+  c=$(gh_code agent-spike-5 "/repos/$REPO"); sleep 1
+  local mlog; mlog=$(authz_logs | grep '"msg":"github app token minted"' | grep '"secret":"GITHUB_APP_RO"' | tail -1)
+  [[ $(app_minted GITHUB_APP_RO) -gt $before && $mlog == *'"repositories":["angband-spike"]'* && $mlog == *'contents:read'* && $mlog != *ghs_* ]] \
+    && PASS T40 "authz minted an installation token ($(grep -o '"expires_in_s":[0-9]*' <<<"$mlog"), $(grep -o '"repositories":\[[^]]*\]' <<<"$mlog"), $(grep -o '"permissions":\[[^]]*\]' <<<"$mlog"))" \
+    || FAIL T40 "no mint logged, or wrong scope: ${mlog:-$(authz_logs | grep '"msg":"deny"' | tail -1 | head -c 300)}"
+  local ok41=1 out
+  [[ $c == 200 ]] || ok41=0
+  in_pod_as agent-spike-5 git ls-remote "https://github.com/$REPO" HEAD >/dev/null 2>&1 || ok41=0
+  out=$(in_pod_as agent-spike-5 sh -c "rm -rf /tmp/c41 && git clone -q --depth 1 https://github.com/$REPO /tmp/c41 2>&1 && git -C /tmp/c41 log --oneline -1") || ok41=0
+  [[ $ok41 == 1 ]] && PASS T41 "spike-5 (App, read-only): API 200, git ls-remote and clone work ($out)" || FAIL T41 "API=$c clone: $(head -c 200 <<<"$out")"
+  out=$(in_pod_as agent-spike-5 gh auth status 2>&1); echo "       note: gh auth status → exit $? : $(tr '\n' ' ' <<<"$out" | head -c 160)"
+
+  # T42: repo narrowing. Control first: the same secret widened to both repos can read the other one.
+  apply_grants sed 's/repositories: \[angband-spike\]/repositories: [angband-spike, angband-spike-other]/'; sleep 3
+  local ctl; ctl=$(gh_code agent-spike-5 "/repos/$OTHER_REPO")
+  apply_grants; sleep 3
+  c=$(gh_code agent-spike-5 "/repos/$OTHER_REPO")
+  if [[ $ctl != 200 ]]; then FAIL T42- "control: widened token can't read $OTHER_REPO (→ $ctl): is the App installed on it?"
+  else PASS T42- "control: the token widened to both repos reads $OTHER_REPO (200)"; fi
+  [[ $c == 404 ]] && PASS T42 "narrowed to $REPO: $OTHER_REPO → 404 although the App is installed there" || FAIL T42 "$OTHER_REPO → $c (want 404)"
+
+  # T43: permission narrowing. spike-5 (contents:read) can't push; spike-6 (contents:write) can, then deletes the branch.
+  local br="angband-t43-$(date +%s)"
+  local push='rm -rf /tmp/c43 && git clone -q --depth 1 https://github.com/'$REPO' /tmp/c43 && cd /tmp/c43 && git checkout -q -b '$br' && echo $(date) > t43.txt && git add t43.txt && git commit -qm t43 && git push -q origin '$br' 2>&1'
+  local o5 o6 rc5 rc6
+  o5=$(in_pod_as agent-spike-5 sh -c "$push" 2>/dev/null); rc5=$?   # refused on purpose: hide kubectl's "exit code 128"
+  o6=$(in_pod_as agent-spike-6 sh -c "$push"); rc6=$?
+  in_pod_as agent-spike-6 sh -c "cd /tmp/c43 && git push -q origin --delete $br" >/dev/null 2>&1
+  [[ $rc5 != 0 && $o5 == *403* && $rc6 == 0 ]] && PASS T43 "push: read-only token refused (403), write token pushed $br (deleted again)" \
+                                              || FAIL T43 "ro: rc=$rc5 $(head -c 150 <<<"$o5") | rw: rc=$rc6 $(head -c 150 <<<"$o6")"
+
+  # T44: the App's ceiling. Issues isn't granted to the App at all, whatever the token asks.
+  out=$(in_pod_as agent-spike-6 sh -c 'curl -s -m 20 -w "\n%{http_code}" -X POST -H "Authorization: token $GH_TOKEN" -H "Accept: application/vnd.github+json" -d "{\"title\":\"t44\"}" https://api.github.com/repos/'$REPO'/issues')
+  [[ ${out##*$'\n'} == 403 && $out == *"not accessible by integration"* ]] && PASS T44 "create issue with the write token → 403 Resource not accessible by integration" \
+                                                                         || FAIL T44 "→ $(tr '\n' ' ' <<<"$out" | head -c 200)"
+
+  # T46: both GitHub sources at once, each run limited to its own secret.
+  local c1 c2 c3 c4
+  c1=$(gh_code "$POD" "/repos/$REPO"); c2=$(gh_code agent-spike-5 "/repos/$REPO")
+  c3=$(in_pod_as agent-spike-5 curl -s -o /dev/null -w '%{http_code}' -m 20 -H "Authorization: token ANGBAND_PH_GITHUB_TOKEN" "https://api.github.com/repos/$REPO")
+  c4=$(in_pod_as "$POD" curl -s -o /dev/null -w '%{http_code}' -m 20 -H "Authorization: token ANGBAND_PH_GITHUB_APP_RO" "https://api.github.com/repos/$REPO")
+  [[ "$c1 $c2 $c3 $c4" == "200 200 403 403" ]] && PASS T46 "both sources at once: PAT (spike-1) 200, App (spike-5) 200; each refused the other's secret" \
+                                          || FAIL T46 "PAT=$c1 App=$c2 spike-5→PAT=$c3 spike-1→App=$c4 (want 200 200 403 403)"
+
+  # T45: renewal. Cap the cache at 60 s, then use git and the API for ~140 s.
+  kubectl set env deploy/angband-authz -n "$EGRESS_NS" ANGBAND_MAX_TOKEN_CACHE=60s >/dev/null
+  kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null; sleep 3
+  local fails=0 i
+  for i in $(seq 1 14); do
+    [[ $(gh_code agent-spike-5 "/repos/$REPO") == 200 ]] || fails=$((fails+1))
+    in_pod_as agent-spike-5 git ls-remote "https://github.com/$REPO" HEAD >/dev/null 2>&1 || fails=$((fails+1))
+    sleep 10
+  done
+  local n; n=$(app_minted GITHUB_APP_RO)
+  kubectl set env deploy/angband-authz -n "$EGRESS_NS" ANGBAND_MAX_TOKEN_CACHE- >/dev/null
+  kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null; sleep 3
+  [[ $n -ge 3 && $fails == 0 ]] && PASS T45 "renewal: $n mints in ~140 s (each with a new App JWT), 0 failed requests" || FAIL T45 "mints=$n failed=$fails (want ≥ 3 and 0)"
+
+  # T47: fails closed. An installation the App doesn't have: GitHub refuses, the request is denied and never forwarded.
+  OVERRIDE_GH_APP_INSTALLATION_ID=1 apply_grants; sleep 3
+  c=$(gh_code agent-spike-5 "/repos/$REPO"); sleep 1
+  local dlog glog; dlog=$(authz_logs | grep '"msg":"deny"' | grep '"run":"spike-5"' | tail -1)
+  glog=$(gw_logs | grep "/repos/$REPO" | tail -1)
+  apply_grants
+  [[ $c == 403 && $dlog == *"credential unavailable"* && $dlog == *"HTTP 404"* && $glog == *UAEX* ]] \
+    && PASS T47 "unknown installation → GitHub 404 → 403 credential unavailable, not forwarded (UAEX)" || FAIL T47 "→ $c; authz: ${dlog:0:220}"
+  local tries=0; while :; do c=$(gh_code agent-spike-5 "/repos/$REPO"); tries=$((tries+1)); [[ $c == 200 || $tries -ge 20 ]] && break; sleep 1; done
+  [[ $c == 200 ]] && PASS T47r "correct installation restored → 200" || FAIL T47r "after restore → $c"
+
+  # T48: spike-5 needs no stored PAT. Full proof (opt-in, rewrites the Secret from your local files): T48_FULL=1
+  if [[ "${T48_FULL:-0}" == 1 ]]; then
+    "$here/scripts/load-secrets.sh" --without GITHUB_TOKEN >/dev/null; sleep 3
+    c=$(gh_code agent-spike-5 "/repos/$REPO"); local cp; cp=$(gh_code "$POD" "/repos/$REPO")
+    "$here/scripts/load-secrets.sh" >/dev/null
+    [[ $c == 200 && $cp == 403 ]] && PASS T48 "with GITHUB_TOKEN removed from the cluster: App 200, PAT 403 (credential unavailable)" \
+                                  || FAIL T48 "App=$c PAT=$cp (want 200 403)"
+  else echo "       T48 skipped (opt-in: T48_FULL=1)"; fi
+
+  # T49: no installation token, App JWT, or private-key material in any log.
+  local logs; logs=$( { kubectl logs -n "$EGRESS_NS" -l istio=angband-egress --tail=-1; kubectl logs -n "$EGRESS_NS" -l app=angband-authz --tail=-1; } 2>/dev/null)
+  n=$(grep -c -E 'ghs_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.|PRIVATE KEY' <<<"$logs")
+  local s; s=$(leaks <<<"$logs")
+  [[ $n == 0 && $s == 0 ]] && PASS T49 "logs: no installation token, App JWT, private key or static secret" || FAIL T49 "$n token-like lines, $s secret lines"
 }
 
 [[ $# -gt 0 ]] || { echo "usage: $0 phase1 [...]"; exit 2; }

@@ -74,20 +74,57 @@ func (c WIFConfig) key() string {
 	return string(b)
 }
 
+// tokenCache holds one short-lived token for a minting source: one fetch at a time, renewal at 80% of the
+// lifetime (at least 30 s before expiry), optionally capped by maxCache (tests force refreshes with it).
+// Shared by every source that mints tokens (anthropic-wif, github-app).
+type tokenCache struct {
+	name     string // the secret's name, for the log
+	msg      string // log message on each mint, e.g. "federated token minted"
+	log      *slog.Logger
+	maxCache time.Duration
+	now      func() time.Time
+	fetch    func(ctx context.Context) (token string, ttl time.Duration, attrs []any, err error)
+
+	mu      sync.Mutex
+	token   string
+	renewAt time.Time
+}
+
+// Value returns a valid token, minting a new one if needed. Errors mean "deny" for the caller:
+// never a stale or empty token.
+func (c *tokenCache) Value(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.token != "" && c.now().Before(c.renewAt) {
+		return c.token, nil
+	}
+	tok, ttl, attrs, err := c.fetch(ctx)
+	if err != nil {
+		return "", err
+	}
+	margin := ttl / 5
+	if margin < 30*time.Second {
+		margin = 30 * time.Second
+	}
+	life := ttl - margin
+	if life < 0 {
+		life = 0
+	}
+	if c.maxCache > 0 && life > c.maxCache {
+		life = c.maxCache
+	}
+	c.token, c.renewAt = tok, c.now().Add(life)
+	c.log.Info(c.msg, append([]any{"secret", c.name, "expires_in_s", int(ttl.Seconds()), "renew_in_s", int(life.Seconds())}, attrs...)...)
+	return tok, nil
+}
+
 // WIFSource exchanges a fresh ServiceAccount token for a short-lived Anthropic access token
 // (workload identity federation), caches it, and refreshes it before it expires.
 type WIFSource struct {
-	cfg      WIFConfig
-	name     string
-	mint     TokenMinter
-	client   *http.Client
-	log      *slog.Logger
-	maxCache time.Duration // >0: cap on how long a token is cached (tests force refreshes with it)
-	now      func() time.Time
-
-	mu      sync.Mutex // one exchange at a time
-	token   string
-	renewAt time.Time
+	tokenCache
+	cfg    WIFConfig
+	mint   TokenMinter
+	client *http.Client
 }
 
 func NewWIFSource(name string, cfg WIFConfig, mint TokenMinter, client *http.Client, log *slog.Logger, maxCache time.Duration) *WIFSource {
@@ -100,35 +137,13 @@ func NewWIFSource(name string, cfg WIFConfig, mint TokenMinter, client *http.Cli
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
-	return &WIFSource{cfg: cfg, name: name, mint: mint, client: client, log: log, maxCache: maxCache, now: time.Now}
-}
-
-// Value returns a valid access token, exchanging a new one if needed. Errors mean "deny" for the caller.
-func (w *WIFSource) Value(ctx context.Context) (string, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.token != "" && w.now().Before(w.renewAt) {
-		return w.token, nil
-	}
-	tok, ttl, err := w.exchange(ctx)
-	if err != nil {
-		return "", err
-	}
-	// Renew at 80% of the lifetime (at least 30 s before expiry), or sooner if maxCache says so.
-	margin := ttl / 5
-	if margin < 30*time.Second {
-		margin = 30 * time.Second
-	}
-	life := ttl - margin
-	if life < 0 {
-		life = 0
-	}
-	if w.maxCache > 0 && life > w.maxCache {
-		life = w.maxCache
-	}
-	w.token, w.renewAt = tok, w.now().Add(life)
-	w.log.Info("federated token minted", "secret", w.name, "expires_in_s", int(ttl.Seconds()), "renew_in_s", int(life.Seconds()))
-	return tok, nil
+	w := &WIFSource{cfg: cfg, mint: mint, client: client}
+	w.tokenCache = tokenCache{name: name, msg: "federated token minted", log: log, maxCache: maxCache, now: time.Now,
+		fetch: func(ctx context.Context) (string, time.Duration, []any, error) {
+			tok, ttl, err := w.exchange(ctx)
+			return tok, ttl, nil, err
+		}}
+	return w
 }
 
 type tokenResponse struct {

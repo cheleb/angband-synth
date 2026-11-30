@@ -214,8 +214,24 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Anthropic's IDs are validated more strictly than their prefix.** An invented `fdrl_…`, even of the right length, is refused as **malformed (`400`)** before authentication. To test a real refusal, use a **wrong organization ID**, which is well-formed and gets an opaque `401` (T36).
 - The `400` errors are explicit (for example "federation_rule_id is not a well-formed fdrl_ tagged ID"). Use them to catch configuration mistakes.
 
-### GitHub (not federated yet)
-- As far as we know, GitHub's API doesn't accept tokens from another identity provider. The path to short-lived GitHub credentials is a **GitHub App** creating installation tokens per run (1 h, one repo). The App's private key stays in `angband-authz`, or in a KMS later.
+### GitHub App installation tokens (`github-app`), phase 7
+- As far as we know, GitHub's API doesn't accept tokens from another identity provider. A **GitHub App** is the path to short-lived GitHub credentials. Its private key is the one stored secret (egress namespace only, never granted to a run); later, a KMS signer.
+- **Exchange:**
+  - an App JWT (RS256, `iss` = client ID, `iat` backdated 60 s, `exp` ≤ 10 min, standard library only);
+  - then `POST /app/installations/{id}/access_tokens`;
+  - the response is `201` with a `ghs_…` token valid 1 h (`expires_in` 3599 s).
+- **Narrowing per request:** the body's `repositories` and `permissions` limit each token, so one App and one key serve every scope. GitHub **adds `metadata:read`** on its own. What a token may hold is capped by the App's permissions (T44: `Resource not accessible by integration`).
+- **Refusal codes:**
+  - a repo outside the token → `404`, not `403` (T42);
+  - a push with `contents:read` → `403` (T43);
+  - an unknown installation → `404` at minting time (T47).
+- **Clients:** `git` takes the token as the password with username `x-access-token`; `gh api` works. **`gh auth status` works too**, showing `<app>[bot]`; we had expected it to fail on `/user`.
+- **Setting up the App:**
+  - the form requires a Homepage URL (unused);
+  - turn the webhook off ("Active" unticked), or the form also asks for a webhook URL;
+  - the installation ID is the number at the end of the installation's settings URL;
+  - the client ID is on the App's page.
+- **Scope belongs to the secret** (`GITHUB_APP_RO`, `GITHUB_APP_RW`), each with its own cache. A scope per run (the run's own repo) needs a cache per (secret, scope); that comes with the `RunGrant` CRD.
 - A classic `ghp_` token is 40 characters; fine-grained ones are longer. A classic token reaches every repo of its account, which is acceptable only because `AngbandSpike` is dedicated to the spike.
 
 ---
@@ -243,6 +259,13 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   - zsh doesn't word-split `$CMD`, so use functions;
   - `sed -E` on macOS differs from GNU;
   - `kubectl exec -- sh -c '…'` quoting: expand inside the pod (`\$VAR`) to keep placeholders, never on the laptop.
+- **Mutation checks (break the code, the test must fail) must prove the mutation applied.** In phase 7, a `sed -E` mutation "survived" only because `(` is a group in ERE, so nothing was replaced. Use a literal replacement that asserts the old text is there.
+- **Validate shipped config with the real parser.** `TestShippedGrantsParse` renders `43-grants.yaml` and parses it with `ParseGrants`. YAML anchors and merge keys (`<<`) were avoided: the strict parser's handling of an overridden merged key is not worth relying on.
+- **One script owns the real-secrets Secret** (`scripts/load-secrets.sh`, from whichever local files exist; `--without KEY` for the "no stored value" tests). The T37 restore rebuilt the Secret from a hard-coded key list, so adding the App key in phase 7 would have silently deleted it on the next `T37_FULL` run.
+- **`go build ./...` in a directory holding a single `main` package writes the binary** (it only discards output for several packages). `git add -A` then committed 81 MB in phase 7. Ignore the binary, add files by name, and read `git status` before committing.
+- **Test scripts share one namespace of globals.** Phase 7's file-level `REPO=angband-spike` overwrote phases 3–5's `REPO=owner/name`, giving 8 failures in earlier phases. Run **the whole suite** after adding a phase, and keep a phase's variables `local` or uniquely named.
+- **Don't edit a shell script while it runs:** bash reads the file as it executes, so the running copy can pick up shifted bytes (here only its final summary line was lost).
+- **Writing `"\uFEFF"` into Go source through an editing tool can produce a literal BOM** (twice: phase 3 and phase 7). `go vet` reports `illegal byte order mark`; write the escape so it stays an escape.
 
 ---
 
@@ -256,7 +279,6 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Not yet tested:**
   - the JVM truststore (Orca);
   - the other harnesses (`codex`, `opencode`, `pi`, `gemini`);
-  - GitHub App tokens;
   - cert-manager and trust-manager;
   - a `RunGrant` CRD.
 - **Federation needs no stored Anthropic key at all** (T37b, 2026-11-30). With `ANTHROPIC_API_KEY` removed from the cluster, `spike-4` still gets 200, and a run that asks for the static key gets 403 `credential unavailable`, not a crash or a policy-wide failure.

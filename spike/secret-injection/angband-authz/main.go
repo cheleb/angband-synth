@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rsa"
 	"log/slog"
 	"net"
 	"os"
@@ -128,10 +129,14 @@ func main() {
 	// Workload identity federation: a fresh token for our own ServiceAccount per exchange (TokenRequest API),
 	// one source per (secret, settings), kept across grants reloads so cached access tokens survive.
 	selfNS, selfSA := grantsNS, env("ANGBAND_SELF_SERVICE_ACCOUNT", "angband-authz")
+	// Cap on how long minted tokens are cached (tests force refreshes with it). ANGBAND_WIF_MAX_CACHE is the 6b name.
 	var maxCache time.Duration
-	if v := os.Getenv("ANGBAND_WIF_MAX_CACHE"); v != "" {
-		if maxCache, err = time.ParseDuration(v); err != nil {
-			fatal("ANGBAND_WIF_MAX_CACHE", err)
+	for _, name := range []string{"ANGBAND_MAX_TOKEN_CACHE", "ANGBAND_WIF_MAX_CACHE"} {
+		if v := os.Getenv(name); v != "" {
+			if maxCache, err = time.ParseDuration(v); err != nil {
+				fatal(name, err)
+			}
+			break
 		}
 	}
 	mint := func(ctx context.Context, audience string) (string, error) {
@@ -157,6 +162,20 @@ func main() {
 		wifSources[k] = s
 		return s
 	}
+	// GitHub App: one source per (secret, settings, key), so a rotated key or new scope starts a new cache.
+	appSources := map[string]*GitHubAppSource{}
+	newGitHubApp := func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource {
+		wifMu.Lock()
+		defer wifMu.Unlock()
+		k := name + "|" + cfg.key() + "|" + keyID(key)
+		if s, ok := appSources[k]; ok {
+			return s
+		}
+		s := NewGitHubAppSource(name, cfg, key, nil, log, maxCache)
+		appSources[k] = s
+		return s
+	}
+	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp}
 
 	// Pods in the agent namespace → identity.
 	podFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(agentNS))
@@ -177,7 +196,7 @@ func main() {
 	// The grants ConfigMap → policy (swapped in one step; a bad file keeps the previous policy).
 	load := func(o any) {
 		cm := o.(*corev1.ConfigMap)
-		p, err := ParseGrants([]byte(cm.Data["grants.yaml"]), readValue, newWIF)
+		p, err := ParseGrants([]byte(cm.Data["grants.yaml"]), readValue, sources)
 		if err != nil {
 			log.Error("grants rejected, keeping previous policy", "err", err, "resourceVersion", cm.ResourceVersion)
 			return

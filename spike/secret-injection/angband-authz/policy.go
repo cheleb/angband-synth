@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rsa"
 	"fmt"
 	"sort"
 
@@ -22,14 +23,19 @@ type SecretSpec struct {
 }
 
 // SourceSpec says where a secret's value comes from. "file" (the default) reads the file named after
-// the secret. Phase 6b adds "anthropic-wif" (workload identity federation, no stored value).
+// the secret. "anthropic-wif" (6b): workload identity federation, no stored value. "github-app" (7):
+// installation tokens minted with the App's private key.
 type SourceSpec struct {
-	Type      string `json:"type"`
-	WIFConfig        // anthropic-wif settings (flattened: federationRuleId, organizationId, ...)
+	Type            string `json:"type"`
+	WIFConfig              // anthropic-wif settings (flattened: federationRuleId, organizationId, ...)
+	GitHubAppConfig        // github-app settings (flattened: clientId, installationId, privateKey, ...)
 }
 
-// NewWIF builds (or reuses) the source for an anthropic-wif secret.
-type NewWIF func(name string, cfg WIFConfig) CredentialSource
+// Sources builds (or reuses) the sources of minted secrets. A nil field makes that type unavailable.
+type Sources struct {
+	WIF       func(name string, cfg WIFConfig) CredentialSource
+	GitHubApp func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource
+}
 
 // RunGrant is what one run may do: which secrets it may use, and which hosts it may reach at all.
 type RunGrant struct {
@@ -45,7 +51,7 @@ type Policy struct {
 
 // ParseGrants builds a Policy. readValue returns the real value of a secret by name.
 // Errors are returned rather than partially applied: the caller keeps the previous policy.
-func ParseGrants(data []byte, readValue func(name string) (string, error), newWIF NewWIF) (*Policy, error) {
+func ParseGrants(data []byte, readValue func(name string) (string, error), src Sources) (*Policy, error) {
 	var f GrantsFile
 	if err := yaml.UnmarshalStrict(data, &f); err != nil {
 		return nil, fmt.Errorf("parse grants: %w", err)
@@ -74,11 +80,13 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), newWI
 		if spec.Source != nil && spec.Source.Type != "" {
 			typ = spec.Source.Type
 		}
+		hasWIF := spec.Source != nil && spec.Source.WIFConfig != (WIFConfig{})
+		hasApp := spec.Source != nil && !spec.Source.GitHubAppConfig.isZero()
+		if (hasWIF && typ != "anthropic-wif") || (hasApp && typ != "github-app") {
+			return nil, fmt.Errorf("secret %s: settings of another source type on a %s source", n, typ)
+		}
 		switch typ {
 		case "file":
-			if spec.Source != nil && spec.Source.WIFConfig != (WIFConfig{}) {
-				return nil, fmt.Errorf("secret %s: federation settings on a file source", n)
-			}
 			if v, err := readValue(n); err != nil {
 				sec.Unavailable = err.Error()
 			} else {
@@ -88,10 +96,23 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), newWI
 			switch err := spec.Source.WIFConfig.validate(); {
 			case err != nil:
 				sec.Unavailable = "anthropic-wif: " + err.Error()
-			case newWIF == nil:
+			case src.WIF == nil:
 				sec.Unavailable = "anthropic-wif: not available in this process"
 			default:
-				sec.Source = newWIF(n, spec.Source.WIFConfig)
+				sec.Source = src.WIF(n, spec.Source.WIFConfig)
+			}
+		case "github-app":
+			cfg := spec.Source.GitHubAppConfig
+			if err := cfg.validate(); err != nil {
+				sec.Unavailable = "github-app: " + err.Error()
+			} else if src.GitHubApp == nil {
+				sec.Unavailable = "github-app: not available in this process"
+			} else if pemData, err := readValue(cfg.PrivateKey); err != nil {
+				sec.Unavailable = "github-app: private key " + cfg.PrivateKey + ": " + err.Error()
+			} else if key, err := ParseGitHubAppKey(pemData); err != nil {
+				sec.Unavailable = "github-app: private key " + cfg.PrivateKey + ": " + err.Error()
+			} else {
+				sec.Source = src.GitHubApp(n, cfg, key)
 			}
 		default:
 			return nil, fmt.Errorf("secret %s: unsupported source type %q", n, typ)

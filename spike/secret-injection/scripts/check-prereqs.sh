@@ -42,7 +42,7 @@ check "PSA enforce=restricted" "[ \"\$(kubectl get ns $AGENT_NS -o jsonpath='{.m
 check "sidecar injection disabled" "[ \"\$(kubectl get ns $AGENT_NS -o jsonpath='{.metadata.labels.istio-injection}')\" = disabled ]"
 
 echo "Real secrets (values never shown)"
-for key in GITHUB_TOKEN:3 ANTHROPIC_API_KEY:6a; do
+for key in GITHUB_TOKEN:3 ANTHROPIC_API_KEY:6a GITHUB_APP_PRIVATE_KEY:7; do
   name=${key%%:*}; phase=${key##*:}
   if [ "$(kubectl get secret angband-real-secrets -n "$EGRESS_NS" -o go-template="{{if index .data \"$name\"}}present{{end}}" 2>/dev/null)" = present ]; then
     ok "angband-real-secrets has key $name"

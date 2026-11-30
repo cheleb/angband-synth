@@ -89,14 +89,22 @@ If it reports `NOT enforced`, the bypass tests (T3, T4) can't be trusted on that
 All real values go into **one** Secret, `angband-real-secrets`, with one key per secret. Recreate it whenever a key is added or rotated (the command is idempotent):
 
 ```sh
-kubectl create secret generic angband-real-secrets -n angband-spike-egress \
-  --from-file=GITHUB_TOKEN="$HOME/.config/angband-spike/github-token" \
-  --from-file=ANTHROPIC_API_KEY="$HOME/.config/angband-spike/anthropic-api-key" \
-  --dry-run=client -o yaml | kubectl apply -f -
-kubectl rollout restart deploy/angband-authz -n angband-spike-egress   # values are read when the grants load
+scripts/load-secrets.sh
 ```
 
-`ANTHROPIC_API_KEY` is needed from phase 6a: a **dedicated** key, ideally in a workspace with a low spending limit, saved like the GitHub token (`chmod 600`, no trailing newline). Leave that `--from-file` line out before phase 6a. In phase 6b, runs using workload identity federation need no stored Anthropic key at all.
+It loads every file of this table that exists in `~/.config/angband-spike/`, then restarts `angband-authz` (values are read when the grants load). It prints key names only.
+
+| File | Secret key | Needed from |
+|------|------------|-------------|
+| `github-token` | `GITHUB_TOKEN` | phase 3 |
+| `anthropic-api-key` | `ANTHROPIC_API_KEY` | phase 6a |
+| `github-app.pem` | `GITHUB_APP_PRIVATE_KEY` | phase 7 |
+
+Equivalent by hand: `kubectl create secret generic angband-real-secrets -n angband-spike-egress --from-file=GITHUB_TOKEN=… [--from-file=…] --dry-run=client -o yaml | kubectl apply -f -`, then `kubectl rollout restart deploy/angband-authz -n angband-spike-egress`.
+
+`ANTHROPIC_API_KEY` is needed from phase 6a: a **dedicated** key, ideally in a workspace with a low spending limit, saved like the GitHub token (`chmod 600`, no trailing newline). In phase 6b, runs using workload identity federation need no stored Anthropic key at all.
+
+`github-app.pem` (phase 7) is the private key of the spike's GitHub App, as downloaded from the App's settings (`chmod 600`). The App's IDs go in `github-app.env` (see `PLAN.md`, phase 7).
 
 Rules for the tokens:
 - **Never** pass them with `--from-literal` or `echo` them (they would end up in shell history).

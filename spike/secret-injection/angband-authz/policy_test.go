@@ -23,7 +23,7 @@ func values(name string) (string, error) {
 }
 
 func TestParseGrants(t *testing.T) {
-	p, err := ParseGrants([]byte(grantsYAML), values, nil)
+	p, err := ParseGrants([]byte(grantsYAML), values, Sources{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestParseGrants(t *testing.T) {
 		"unknown source type":     "secrets: {GITHUB_TOKEN: {placeholder: ANGBAND_PH_GITHUB_TOKEN, hosts: [x], surfaces: [authorization], source: {type: vault}}}\n",
 	}
 	for name, y := range bad {
-		if _, err := ParseGrants([]byte(y), values, nil); err == nil {
+		if _, err := ParseGrants([]byte(y), values, Sources{}); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
 	}
@@ -49,7 +49,7 @@ func TestUnavailableSecret(t *testing.T) {
 	y := grantsYAML + "" // reuse runs; add a second secret without a value
 	y = strings.Replace(y, "runs:", "  OTHER: {placeholder: ANGBAND_PH_OTHER, hosts: [api.github.com], surfaces: [authorization]}\nruns:", 1)
 	y = strings.Replace(y, "spike-1: {secrets: [GITHUB_TOKEN]", "spike-1: {secrets: [GITHUB_TOKEN, OTHER]", 1)
-	p, err := ParseGrants([]byte(y), values, nil)
+	p, err := ParseGrants([]byte(y), values, Sources{})
 	if err != nil {
 		t.Fatalf("a missing value must not reject the policy: %v", err)
 	}
@@ -64,13 +64,13 @@ func TestUnavailableSecret(t *testing.T) {
 
 func TestParseGrantsExplicitFileSource(t *testing.T) {
 	y := "secrets: {GITHUB_TOKEN: {placeholder: ANGBAND_PH_GITHUB_TOKEN, hosts: [x], surfaces: [authorization], source: {type: file}}}\n"
-	if _, err := ParseGrants([]byte(y), values, nil); err != nil {
+	if _, err := ParseGrants([]byte(y), values, Sources{}); err != nil {
 		t.Fatalf("source type file must be accepted: %v", err)
 	}
 }
 
 func TestAuthorize(t *testing.T) {
-	p, err := ParseGrants([]byte(grantsYAML), values, nil)
+	p, err := ParseGrants([]byte(grantsYAML), values, Sources{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ runs:
 		sources[name] = s
 		return s
 	}
-	p, err := ParseGrants([]byte(y), file, newWIF)
+	p, err := ParseGrants([]byte(y), file, Sources{WIF: newWIF})
 	if err != nil {
 		t.Fatal(err)
 	}

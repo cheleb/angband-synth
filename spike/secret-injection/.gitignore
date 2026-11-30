@@ -7,3 +7,7 @@ ca/*.srl
 *token*
 # workload identity federation IDs (not secrets, but organization-specific)
 wif.env
+# GitHub App IDs (not secrets, but account-specific)
+github-app.env
+# go build output
+angband-authz/angband-authz
