@@ -175,7 +175,7 @@ func main() {
 		appSources[k] = s
 		return s
 	}
-	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp}
+	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp, ExtraTokenHosts: strings.Fields(strings.ReplaceAll(os.Getenv("ANGBAND_EXTRA_TOKEN_HOSTS"), ",", " "))}
 
 	// Pods in the agent namespace → identity.
 	podFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(agentNS))

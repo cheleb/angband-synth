@@ -1,0 +1,66 @@
+# Egress namespace lockdown (phase 8). Default deny, then one allow policy per pod.
+# Rendered by scripts/render-egress-netpol.sh (fills the API server endpoint).
+# "Public" = 0.0.0.0/0 minus private, shared and link-local ranges: no other cluster service, node or metadata endpoint.
+# (YAML anchors don't cross '---' documents, so the range is written out twice.)
+# Policies are checked after a Service address is translated to the pod (or, for the API server, to its
+# endpoint), so rules name pod labels and endpoint IP/ports, not Service ports.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-all, namespace: angband-spike-egress}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Gateway: agents in, upstream hosts out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gateway, namespace: angband-spike-egress}
+spec:
+  podSelector: {matchLabels: {istio: angband-egress}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:                                   # agent pods, HTTPS listener only (not 8080)
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: angband-spike}}
+    ports: [{protocol: TCP, port: 8443}]
+  egress:
+  - to:                                     # DNS (ServiceEntry hosts resolve through it)
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      podSelector: {matchLabels: {k8s-app: kube-dns}}
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to:                                     # configuration and certificates (xDS, SDS)
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: istio-system}}
+      podSelector: {matchLabels: {app: istiod}}
+    ports: [{protocol: TCP, port: 15012}]
+  - to:                                     # ext_authz
+    - podSelector: {matchLabels: {app: angband-authz}}
+    ports: [{protocol: TCP, port: 9000}]
+  - to:                                     # upstream hosts: public addresses, HTTPS only
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+    ports: [{protocol: TCP, port: 443}]
+---
+# angband-authz: the gateway in; the API server and the token endpoints out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: angband-authz, namespace: angband-spike-egress}
+spec:
+  podSelector: {matchLabels: {app: angband-authz}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {istio: angband-egress}}
+    ports: [{protocol: TCP, port: 9000}]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      podSelector: {matchLabels: {k8s-app: kube-dns}}
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to:                                     # pods, grants, TokenRequest
+    - ipBlock: {cidr: __API_SERVER_IP__/32}
+    ports: [{protocol: TCP, port: __API_SERVER_PORT__}]
+  - to:                                     # token endpoints (hosts limited in code: api.anthropic.com, api.github.com)
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+    ports: [{protocol: TCP, port: 443}]

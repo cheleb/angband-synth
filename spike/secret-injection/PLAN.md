@@ -548,6 +548,85 @@ runs:
   - phase 7 first declared `REPO=angband-spike` at file level, overwriting phases 3–5's `REPO=owner/name` (8 failures, `gh` reported "expected OWNER/REPO");
   - the read-only push printed kubectl's `exit code 128` on stderr.
 
+## Phase 8: lock down the egress namespace
+
+**Goal:** `angband-spike-egress` holds every real secret (the static values, the App's private key, the authz ServiceAccount that mints federated tokens), yet today it has **no NetworkPolicy**:
+- any pod in the cluster can call `angband-authz` on 9000 and the gateway on 8080/8443;
+- `angband-authz` and the gateway can connect anywhere.
+
+Phase 8 closes that with **standard Kubernetes NetworkPolicy only** (no new Istio feature), and adds one code-level guard where NetworkPolicy can't help.
+
+**Facts on OrbStack (checked 2026-11-30)**
+- Pods and Services share `192.168.194.0/24`. The node is `192.168.139.2`.
+- The API server's endpoint is `192.168.139.2:26443`. Policies see it **after** the Service address is translated (learned in phase 2), so the rule targets that IP and port, not `kubernetes.default:443`.
+- `istiod` is a pod in `istio-system`, reached for config on 15012.
+- IPv4 only.
+
+**What each pod needs**
+
+| Pod | Ingress | Egress |
+|-----|---------|--------|
+| Gateway (`istio: angband-egress`) | From `angband-spike` pods on **8443** only (not 8080). Kubelet probe on 15021. | kube-dns 53; `istiod` 15012; `angband-authz` 9000; **443 to public addresses** (the upstream hosts) |
+| `angband-authz` (`app: angband-authz`) | From the gateway pods on **9000** only. Kubelet gRPC probe on 9000. | kube-dns 53; **the API server** (pods, grants, TokenRequest); **443 to public addresses** (token endpoints: `api.anthropic.com`, `api.github.com`) |
+| Anything else in the namespace | Nothing | Nothing (default deny) |
+
+"Public addresses" means `0.0.0.0/0` except the private, link-local and shared ranges (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `169.254/16`). So neither pod can reach other cluster services, the node, or a cloud metadata endpoint through the 443 rule.
+
+**Limit: NetworkPolicy has no hostnames.** It can say "443 to the internet", not "only `api.github.com`". Options to narrow further:
+
+| Option | Stability | Effort | Notes |
+|--------|-----------|--------|-------|
+| **A. NetworkPolicy + allowlist in `angband-authz` (recommended)** | Stable (core Kubernetes) | Small | The gateway already connects only to hosts that have a ServiceEntry and route; its Envoy has no other upstreams. The gap is `angband-authz`: its token URLs come from the grants (`tokenUrl`, `apiUrl`), so whoever can edit the ConfigMap could send the ServiceAccount JWT or the App JWT to their own server. **Fix in code:** these URLs must be `https` and their host must be on a fixed list (`api.anthropic.com`, `api.github.com`); otherwise the secret is unavailable. Extra hosts can only come from an env var on the Deployment. |
+| B. `angband-authz` in the mesh, with `outboundTrafficPolicy: REGISTRY_ONLY` (Sidecar resource) | Stable | Medium | A sidecar on authz, and mTLS between the gateway and authz. More moving parts on the path that decides every request. |
+| C. A network plugin with name-based rules (Cilium `toFQDNs`, Calico Enterprise) | Not core Kubernetes | Depends on the cluster | Not available on OrbStack. Worth it in production if the target cluster has it. |
+
+**Recommendation: A** for the spike. B and C are recorded as production options.
+
+**Unknown to settle first: the kubelet probes.** Some network plugins always let the node reach its pods, others apply ingress policies to probes too. If OrbStack blocks them, the pods go unready. Fallback: allow the node IP (`ipBlock 192.168.139.2/32`) on the probe ports only.
+
+**Changes**
+
+| File | Change |
+|------|--------|
+| `manifests/31-egress-netpol.tmpl.yaml` | Default deny in `angband-spike-egress`, then one allow policy each for the gateway and `angband-authz`, as in the table. `__API_SERVER_IP__`/`__API_SERVER_PORT__`, filled from the `kubernetes` EndpointSlice. |
+| `scripts/render-egress-netpol.sh` | Renders and applies it (`--delete` removes it, for the before/after checks) |
+| `angband-authz/source.go`, `github.go` + tests | Token endpoint allowlist: `https` only, host in `api.anthropic.com`, `api.github.com`, plus `ANGBAND_EXTRA_TOKEN_HOSTS`. The fake servers in unit tests use that env var. |
+| `tests.sh` | `phase8` |
+
+**Tests.** Each "blocked" test first runs **without** the policies and must succeed there. That is its control, as in phase 2.
+
+The probes run from inside the real pods' network namespace through an **ephemeral debug container** (`kubectl debug --target`, agent image, it has `curl`, `nc` and `dig`). `angband-authz` is distroless, and a look-alike pod would get a different IP and labels. An ephemeral container stays in the pod's spec until the pod restarts; T56 restarts both pods anyway.
+
+| ID | Check | Expected |
+|----|-------|----------|
+| T50 | Probe pod in `angband-spike-egress` (no special labels) → `angband-authz:9000`, gateway `8443`/`8080`, public `443`, API server | Before: all reachable. After: **all blocked** (exit 7/28) |
+| T51 | From the gateway's network: `angband-authz:9000`, `istiod:15012`, `api.github.com:443` | Allowed |
+| T52 | From the gateway's network: another cluster service (`argocd-server`), the node's kubelet `10250`, the API server, public port `80` | Before: reachable. After: blocked |
+| T53 | From `angband-authz`'s network: the API server, `api.anthropic.com:443`, `api.github.com:443`, kube-dns | Allowed |
+| T54 | From `angband-authz`'s network: `argocd-server`, kubelet `10250`, `istiod:15012`, the gateway, public port `80`, `169.254.169.254` | Before: reachable (except the metadata address, which doesn't exist on OrbStack). After: blocked |
+| T55 | Token URL allowlist: grants with `tokenUrl: https://example.com/...` or `apiUrl: http://api.github.com` | Unit tests: the secret is unavailable and nothing is sent. Live: a deny with `credential unavailable` |
+| T56 | Restart both pods under the policies | Ready again: probes pass, informers sync through the API server, the gateway gets its config and certificate from `istiod` |
+| T57 | Whole suite, phases 1–7, under the policies | All pass |
+
+**Gate 8:** T50–T57 pass. A test that couldn't be checked against a "before" run counts as not passed.
+
+**✅ Result 8 (2026-11-30): gate passed.** `./tests.sh phase8` gives **10/10**. **T57:** the whole suite, phases 1–7, gives **82/82** with the policies applied.
+- **Probes:** OrbStack lets the kubelet's health checks through a default-deny ingress policy (from the node, `192.168.139.2`). Both pods are Ready within seconds, and **no node `ipBlock` is needed.** Other network plugins differ, so recheck on the target cluster.
+- **T50:** a plain pod in the egress namespace reaches authz, the gateway (443 and the health port 15021), the internet and the API server **before** the policies, and **nothing after.** Agents still can't reach authz directly (T50b).
+- **T51/T53:** what each pod needs keeps working:
+  - the gateway reaches authz, `istiod:15012` and `api.github.com:443`;
+  - authz reaches the API server endpoint (`192.168.139.2:26443`), both token hosts and kube-dns.
+- **T52/T54:** what they don't need is cut. Each target is reachable before and blocked after: the gateway can no longer reach istiod's other ports, the kubelet, the API server or public port 80; authz can no longer reach istiod, the kubelet, the gateway or public port 80.
+- **T55:** a grants edit that points the federated source's `tokenUrl` at `example.com` makes that secret unavailable (`403 credential unavailable`, "host example.com is not allowed"). Nothing is sent, and it recovers once restored. The unit test also covers `http://`, look-alike hosts (`api.github.com.example.com`), userinfo and other ports; mutations are caught.
+- **T56:** after a cold restart of both pods under the policies: informers sync, the gateway gets its config and certificate from `istiod`, and fresh tokens are minted. PAT, App and federation all return `200`.
+
+**Findings**
+- The probes run from **ephemeral debug containers** (`kubectl debug -c netprobe --profile=general`, agent image) inside the real pods' network namespace: the only way to test a distroless pod's network. They stay in the pod's spec until a restart; T56 restarts both.
+- Test fixes:
+  - T50 first used the gateway's port 80. Nothing listens on 8080, so it was unreachable even without the policies. The before-run caught it (the phase 2 T4d lesson again); the test now uses Envoy's health port.
+  - macOS `sed` doesn't expand `\n` in a replacement; the T55 grants edit uses `perl`.
+  - YAML anchors don't cross `---` documents, so the public range is written out twice.
+
 ## Final layout
 
 ```

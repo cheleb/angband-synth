@@ -86,7 +86,11 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 ## 3. Kubernetes and OrbStack
 
 - **OrbStack enforces NetworkPolicy,** even though no network-plugin pods are visible. Proven by `scripts/netpol-probe.sh`: without a policy, 200/301; with deny-all, DNS fails (exit 6) and connections fail (exit 7).
-- **NetworkPolicy is checked after the ClusterIP is translated to the pod,** so allow the gateway **pod port 8443**, not the Service port 443.
+- **NetworkPolicy is checked after the ClusterIP is translated to the pod,** so allow the gateway **pod port 8443**, not the Service port 443. The same holds for the API server: allow its **endpoint** (`192.168.139.2:26443` on OrbStack, from the `kubernetes` EndpointSlice), not `kubernetes.default:443` (phase 8, T53).
+- **OrbStack lets kubelet health checks through a default-deny ingress policy** (they come from the node). No node `ipBlock` was needed (phase 8). This differs between network plugins: recheck on the target cluster.
+- **NetworkPolicy has no hostnames.** "HTTPS to the internet" is expressed as `0.0.0.0/0` minus the private, shared and link-local ranges (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `169.254/16`). That also keeps pods away from other cluster services, the node and cloud metadata. Narrowing to hosts needs the mesh (`REGISTRY_ONLY`) or a network plugin with FQDN rules.
+- **Lock down the namespace that holds the secrets, not just the agents.** Before phase 8, any pod in the cluster could call `angband-authz` and get decisions, and authz and the gateway could connect anywhere. A plain pod planted in `angband-spike-egress` now reaches nothing (T50).
+- **To test a distroless pod's network, attach an ephemeral container** (`kubectl debug <pod> -c netprobe --image=<tools image> --profile=general -- sleep …`). It shares the pod's network namespace, so the pod's policies apply. It stays in the spec until the pod restarts.
 - **OrbStack's cluster shares Docker's images:** build locally and use `imagePullPolicy: Never`, with no registry.
 - **`hostAliases` are a simple, standard way to send chosen hosts to the gateway** (its ClusterIP), without DNS tricks or a mesh.
 - **Agent pods sit outside the mesh** (no sidecar, `istio-injection: disabled`). Jobs then never hang on a sidecar, and the gateway is the single enforcement point.
@@ -160,6 +164,7 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - Real values sit only in the Secret `angband-real-secrets`, in `angband-spike-egress`, readable only by `angband-authz`.
 - The agent namespace has **no Secret objects at all** (T15d).
 - **Tokens are loaded with `--from-file`, never `--from-literal`, and never printed.** `scripts/check-prereqs.sh` only reports whether each key is present.
+- **Configuration that says where to send credentials is itself sensitive.** The grants could set `tokenUrl` and `apiUrl`; whoever could edit the ConfigMap could have sent the ServiceAccount JWT or the App JWT to their own server. Token endpoints are now limited in code to `https` on `api.anthropic.com` and `api.github.com`; more only through the Deployment's `ANGBAND_EXTRA_TOKEN_HOSTS` (phase 8, T55).
 
 ---
 
@@ -260,6 +265,8 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   - `sed -E` on macOS differs from GNU;
   - `kubectl exec -- sh -c '…'` quoting: expand inside the pod (`\$VAR`) to keep placeholders, never on the laptop.
 - **Mutation checks (break the code, the test must fail) must prove the mutation applied.** In phase 7, a `sed -E` mutation "survived" only because `(` is a group in ERE, so nothing was replaced. Use a literal replacement that asserts the old text is there.
+- **A "before" run is not optional, even for a familiar kind of test.** Phase 8's first T50 targeted the gateway's port 80. Nothing listens there, so it was "blocked" with no policy at all, the same trap as phase 2's T4d. Only the before/after comparison showed it.
+- **Choose a mutation's separator carefully:** a `|`-separated old/new pair broke on code that itself contains `||`. Assert the mutation applied (phase 8).
 - **Validate shipped config with the real parser.** `TestShippedGrantsParse` renders `43-grants.yaml` and parses it with `ParseGrants`. YAML anchors and merge keys (`<<`) were avoided: the strict parser's handling of an overridden merged key is not worth relying on.
 - **One script owns the real-secrets Secret** (`scripts/load-secrets.sh`, from whichever local files exist; `--without KEY` for the "no stored value" tests). The T37 restore rebuilt the Secret from a hard-coded key list, so adding the App key in phase 7 would have silently deleted it on the next `T37_FULL` run.
 - **`go build ./...` in a directory holding a single `main` package writes the binary** (it only discards output for several packages). `git add -A` then committed 81 MB in phase 7. Ignore the binary, add files by name, and read `git status` before committing.
@@ -271,7 +278,7 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 
 ## 8. Limitations and open items
 
-- **The egress namespace has no NetworkPolicy:** `angband-authz` and the gateway can reach anywhere outbound. In production, limit authz to the Kubernetes API and credential endpoints, and the gateway to its allowed hosts.
+- **The egress namespace's outbound HTTPS is limited to public addresses, not to hosts** (phase 8). The gateway only uses its configured hosts, and authz only sends identity material to its allowlist. A compromised authz process could still reach any public HTTPS host. Production: mesh `REGISTRY_ONLY` or FQDN rules.
 - **Hosts that pass through without decryption** (planned for registries) bypass per-run checks.
 - **Data can still leave *to* allowed hosts** in request bodies (a gist, a prompt). Scoped tokens and per-run host lists reduce this but don't remove it.
 - **Everything was measured on one quiet node.** Recheck latency, timing at pod start, and source-IP preservation on the target cluster and network plugin.

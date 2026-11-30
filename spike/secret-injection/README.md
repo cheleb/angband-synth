@@ -68,6 +68,12 @@ Deny-all egress (both must fail):
 
 If it reports `NOT enforced`, the bypass tests (T3, T4) can't be trusted on that cluster.
 
+Then lock down the egress namespace (phase 8). It fills in the API server's endpoint, and `--delete` removes it:
+
+```sh
+./scripts/render-egress-netpol.sh
+```
+
 ## 4. GitHub: account, repo and token
 
 1. Use the dedicated account **`AngbandSpike`**. Never use a personal account.

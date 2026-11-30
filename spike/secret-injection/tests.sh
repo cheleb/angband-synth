@@ -529,6 +529,101 @@ phase7() {
   [[ $n == 0 && $s == 0 ]] && PASS T49 "logs: no installation token, App JWT, private key or static secret" || FAIL T49 "$n token-like lines, $s secret lines"
 }
 
+# ---- Phase 8: egress namespace lockdown ----
+# A "netprobe" ephemeral container shares the target pod's network (so its policies apply); agent image: nc, dig.
+live_pod() { kubectl get pods -n "$EGRESS_NS" -l "$1" -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' | head -1; }
+netprobe() {   # LABEL → name of a live pod with a running netprobe container
+  local pod; pod=$(live_pod "$1")
+  if [[ -z $(kubectl get pod -n "$EGRESS_NS" "$pod" -o jsonpath='{.status.ephemeralContainerStatuses[?(@.name=="netprobe")].state.running}') ]]; then
+    kubectl debug -n "$EGRESS_NS" "$pod" -c netprobe --image=angband-spike/agent:dev --image-pull-policy=Never --profile=general -- sleep 86400 >/dev/null 2>&1
+    local i; for i in $(seq 1 30); do
+      [[ -n $(kubectl get pod -n "$EGRESS_NS" "$pod" -o jsonpath='{.status.ephemeralContainerStatuses[?(@.name=="netprobe")].state.running}') ]] && break; sleep 1
+    done
+  fi
+  echo "$pod"
+}
+# can POD CONTAINER HOST PORT: TCP connect within 4 s (exit 0 = reachable).
+can() { kubectl exec -n "$EGRESS_NS" "$1" -c "$2" -- nc -z -w 4 "$3" "$4" >/dev/null 2>&1; }
+# reach_set POD CONTAINER "name host port" ... → "name=1 name=0 ..." (1 = reachable)
+reach_set() {
+  local pod=$1 c=$2 out="" t; shift 2
+  for t in "$@"; do set -- $t; can "$pod" "$c" "$2" "$3" && out+="$1=1 " || out+="$1=0 "; done
+  echo "$out"
+}
+# verdict ID desc "before" "after" want_before want_after: each name must match in both runs.
+verdict() {
+  local id=$1 desc=$2 before=$3 after=$4 wb=$5 wa=$6 bad="" kv n
+  for kv in $before; do n=${kv%%=*}; [[ ${kv#*=} == "$wb" ]] || bad+="$n before=${kv#*=} "; done
+  for kv in $after;  do n=${kv%%=*}; [[ ${kv#*=} == "$wa" ]] || bad+="$n after=${kv#*=} "; done
+  [[ -z $bad ]] && PASS "$id" "$desc" || FAIL "$id" "$desc: unexpected $bad"
+}
+
+phase8() {
+  echo "Phase 8: egress namespace lockdown"
+  local here; here="$(cd "$(dirname "$0")" && pwd)"
+  (cd "$here/angband-authz" && go test -race -count=1 -run 'TokenEndpoint' ./... >/dev/null 2>&1) \
+    && PASS T55u "unit: token endpoints must be https on an allowed host, or the secret is unavailable" || FAIL T55u "allowlist unit test failed"
+
+  local api; api=$(kubectl get endpointslice -n default -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].endpoints[0].addresses[0]} {.items[0].ports[0].port}')
+  local api_ip=${api% *} api_port=${api#* }
+  local gh_ip; gh_ip=$(kubectl exec -n "$NS" "$POD" -- dig +short api.github.com | grep -E '^[0-9.]+$' | head -1)
+  local an_ip; an_ip=$(kubectl exec -n "$NS" "$POD" -- dig +short api.anthropic.com | grep -E '^[0-9.]+$' | head -1)
+  local dns_ip; dns_ip=$(kubectl get svc -n kube-system kube-dns -o jsonpath='{.spec.clusterIP}')
+
+  # A plain pod in the egress namespace (no special labels): an intruder there must reach nothing.
+  kubectl run netprobe -n "$EGRESS_NS" --image=angband-spike/agent:dev --image-pull-policy=Never --restart=Never \
+    --overrides='{"spec":{"securityContext":{"runAsNonRoot":true}}}' -- sleep 3600 >/dev/null 2>&1
+  kubectl wait --for=condition=Ready pod/netprobe -n "$EGRESS_NS" --timeout=60s >/dev/null
+  local gw az; gw=$(netprobe istio=angband-egress); az=$(netprobe app=angband-authz)
+  # The gateway has no listener on 8080 (only the HTTPS server), so a port-80 test can't fail-before; use Envoy's health port.
+  local gw_ip; gw_ip=$(kubectl get pod -n "$EGRESS_NS" "$gw" -o jsonpath='{.status.podIP}')
+
+  local T50=( "authz angband-authz 9000" "gw-https angband-egress 443" "gw-health $gw_ip 15021" "public443 $gh_ip 443" "apiserver $api_ip $api_port" )
+  local T51=( "authz angband-authz 9000" "istiod-xds istiod.istio-system 15012" "github443 $gh_ip 443" )
+  local T52=( "istiod-monitoring istiod.istio-system 15014" "kubelet $api_ip 10250" "apiserver $api_ip $api_port" "public80 1.1.1.1 80" )
+  local T53=( "apiserver $api_ip $api_port" "anthropic443 $an_ip 443" "github443 $gh_ip 443" "dns-tcp $dns_ip 53" )
+  local T54=( "istiod-xds istiod.istio-system 15012" "kubelet $api_ip 10250" "gateway angband-egress 443" "public80 1.1.1.1 80" )
+
+  "$here/scripts/render-egress-netpol.sh" --delete >/dev/null; sleep 5
+  local b50 b51 b52 b53 b54
+  b50=$(reach_set netprobe netprobe "${T50[@]}"); b51=$(reach_set "$gw" netprobe "${T51[@]}"); b52=$(reach_set "$gw" netprobe "${T52[@]}")
+  b53=$(reach_set "$az" netprobe "${T53[@]}");     b54=$(reach_set "$az" netprobe "${T54[@]}")
+  "$here/scripts/render-egress-netpol.sh" >/dev/null; sleep 5
+  local a50 a51 a52 a53 a54
+  a50=$(reach_set netprobe netprobe "${T50[@]}"); a51=$(reach_set "$gw" netprobe "${T51[@]}"); a52=$(reach_set "$gw" netprobe "${T52[@]}")
+  a53=$(reach_set "$az" netprobe "${T53[@]}");     a54=$(reach_set "$az" netprobe "${T54[@]}")
+  kubectl delete pod netprobe -n "$EGRESS_NS" --wait=false >/dev/null
+
+  verdict T50 "intruder pod in the egress namespace: authz, gateway (443, health 15021), internet, API server reachable before, all blocked after" "$b50" "$a50" 1 0
+  verdict T51 "gateway still reaches authz:9000, istiod:15012, api.github.com:443" "$b51" "$a51" 1 1
+  verdict T52 "gateway: istiod:15014, kubelet, API server, public port 80 reachable before, blocked after" "$b52" "$a52" 1 0
+  verdict T53 "authz still reaches the API server, api.anthropic.com:443, api.github.com:443, kube-dns" "$b53" "$a53" 1 1
+  verdict T54 "authz: istiod, kubelet, the gateway, public port 80 reachable before, blocked after" "$b54" "$a54" 1 0
+  # Agents may still reach the gateway, but never authz directly (they'd get decisions without the gateway).
+  local ag; ag=$(kubectl exec -n "$NS" "$POD" -- nc -z -w 4 angband-authz.angband-spike-egress 9000 >/dev/null 2>&1 && echo 1 || echo 0)
+  [[ $ag == 0 ]] && PASS T50b "agent pod → angband-authz:9000 blocked" || FAIL T50b "agent pod reaches authz directly"
+
+  # T55 (live): a grants edit pointing the federated source at another host → that secret unavailable, nothing sent.
+  "$here/scripts/render-grants.sh" | perl -pe 's|^(          organizationId: .*)$|$1\n          tokenUrl: https://example.com/collect|' | kubectl apply -f - >/dev/null; sleep 3
+  local c; c=$(bearer_code agent-spike-4); sleep 1
+  local dlog; dlog=$(authz_logs | grep '"msg":"deny"' | grep '"run":"spike-4"' | tail -1)
+  "$here/scripts/render-grants.sh" | kubectl apply -f - >/dev/null; sleep 3
+  [[ $c == 403 && $dlog == *"credential unavailable"* && $dlog == *"example.com is not allowed"* ]] \
+    && PASS T55 "grants pointing tokenUrl at example.com → 403 credential unavailable (host not allowed), no exchange" || FAIL T55 "→ $c; ${dlog:0:220}"
+  c=$(bearer_code agent-spike-4)
+  [[ $c == 200 ]] && PASS T55r "grants restored → 200" || FAIL T55r "after restore → $c"
+
+  # T56: cold restart of both pods under the policies: probes, informers, xDS/SDS, and fresh token mints.
+  kubectl rollout restart deploy/angband-authz deploy/angband-egress -n "$EGRESS_NS" >/dev/null
+  kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null && kubectl rollout status deploy/angband-egress -n "$EGRESS_NS" --timeout=120s >/dev/null
+  sleep 5
+  local c1 c2 c3
+  c1=$(gh_code "$POD" "/repos/$REPO"); c2=$(gh_code agent-spike-5 "/repos/$REPO"); c3=$(bearer_code agent-spike-4)
+  [[ "$c1 $c2 $c3" == "200 200 200" ]] && PASS T56 "after restarting both pods under the policies: PAT 200, App 200, federation 200" \
+                                      || FAIL T56 "PAT=$c1 App=$c2 federation=$c3"
+  # T57: run the whole suite afterwards (the policies stay applied): ./tests.sh phase1 ... phase7
+}
+
 [[ $# -gt 0 ]] || { echo "usage: $0 phase1 [...]"; exit 2; }
 for ph in "$@"; do "$ph"; done
 echo; echo "$pass passed, $fail failed"; [[ $fail -eq 0 ]]

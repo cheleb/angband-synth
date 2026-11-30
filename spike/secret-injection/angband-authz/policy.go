@@ -3,7 +3,9 @@ package main
 import (
 	"crypto/rsa"
 	"fmt"
+	"net/url"
 	"sort"
+	"strings"
 
 	"sigs.k8s.io/yaml"
 )
@@ -35,6 +37,34 @@ type SourceSpec struct {
 type Sources struct {
 	WIF       func(name string, cfg WIFConfig) CredentialSource
 	GitHubApp func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource
+	// ExtraTokenHosts adds hosts that token endpoints may use (from the Deployment, never from the grants).
+	ExtraTokenHosts []string
+}
+
+// defaultTokenHosts are the only hosts angband-authz sends identity material (a ServiceAccount JWT, an App JWT) to.
+// The grants can set tokenUrl/apiUrl; without this check, whoever edits them could collect those JWTs.
+var defaultTokenHosts = []string{"api.anthropic.com", "api.github.com"}
+
+// checkTokenEndpoint accepts "" (the source's default) or an https URL whose host is allowed.
+func checkTokenEndpoint(raw string, extra []string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" {
+		return fmt.Errorf("token endpoint %q must be an https URL", raw)
+	}
+	if u.Port() != "" && u.Port() != "443" {
+		return fmt.Errorf("token endpoint %q: only port 443", raw)
+	}
+	h := strings.ToLower(u.Hostname())
+	for _, ok := range append(append([]string{}, defaultTokenHosts...), extra...) {
+		if h == strings.ToLower(ok) {
+			return nil
+		}
+	}
+	return fmt.Errorf("token endpoint host %s is not allowed (allowed: %s; more only through ANGBAND_EXTRA_TOKEN_HOSTS)", h,
+		strings.Join(append(append([]string{}, defaultTokenHosts...), extra...), ", "))
 }
 
 // RunGrant is what one run may do: which secrets it may use, and which hosts it may reach at all.
@@ -96,6 +126,8 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 			switch err := spec.Source.WIFConfig.validate(); {
 			case err != nil:
 				sec.Unavailable = "anthropic-wif: " + err.Error()
+			case checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts) != nil:
+				sec.Unavailable = "anthropic-wif: " + checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts).Error()
 			case src.WIF == nil:
 				sec.Unavailable = "anthropic-wif: not available in this process"
 			default:
@@ -104,6 +136,8 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 		case "github-app":
 			cfg := spec.Source.GitHubAppConfig
 			if err := cfg.validate(); err != nil {
+				sec.Unavailable = "github-app: " + err.Error()
+			} else if err := checkTokenEndpoint(cfg.APIURL, src.ExtraTokenHosts); err != nil {
 				sec.Unavailable = "github-app: " + err.Error()
 			} else if src.GitHubApp == nil {
 				sec.Unavailable = "github-app: not available in this process"

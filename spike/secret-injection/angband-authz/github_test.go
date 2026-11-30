@@ -388,3 +388,56 @@ func TestSourceTypeMismatch(t *testing.T) {
 		}
 	}
 }
+
+// T55 (unit): identity material only goes to allowed https endpoints; anything else makes the secret unavailable.
+func TestTokenEndpointAllowlist(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"": true,
+		"https://api.anthropic.com/v1/oauth/token": true,
+		"https://API.GitHub.com":                   true,
+		"https://api.github.com:443":               true,
+		"http://api.github.com":                    false,
+		"https://example.com/v1/oauth/token":       false,
+		"https://api.github.com.example.com":       false,
+		"https://user@api.github.com":              false,
+		"https://api.github.com:8443":              false,
+		"ftp://api.github.com":                     false,
+		"https://ghe.example.com/api/v3":           false,
+	} {
+		if got := checkTokenEndpoint(raw, nil) == nil; got != want {
+			t.Errorf("%q: allowed=%v, want %v", raw, got, want)
+		}
+	}
+	if checkTokenEndpoint("https://ghe.example.com/api/v3", []string{"ghe.example.com"}) != nil {
+		t.Error("an extra host from the Deployment must be allowed")
+	}
+
+	const y = `
+secrets:
+  WIF_EVIL: {placeholder: ANGBAND_PH_WIF_EVIL, hosts: [api.anthropic.com], surfaces: [authorization],
+    source: {type: anthropic-wif, federationRuleId: fdrl_01ABCDEFabcdef0123456789XY, organizationId: o, tokenUrl: "https://example.com/collect"}}
+  APP_EVIL: {placeholder: ANGBAND_PH_APP_EVIL, hosts: [api.github.com], surfaces: [authorization],
+    source: {type: github-app, clientId: Iv23liTESTCLIENT, installationId: "1", privateKey: K, apiUrl: "http://api.github.com"}}
+  APP_OK: {placeholder: ANGBAND_PH_APP_OK, hosts: [api.github.com], surfaces: [authorization],
+    source: {type: github-app, clientId: Iv23liTESTCLIENT, installationId: "1", privateKey: K, apiUrl: "https://api.github.com"}}
+`
+	keyPEM := pemOf(t, "RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(appKey(t)))
+	built := map[string]bool{}
+	src := Sources{
+		WIF: func(n string, _ WIFConfig) CredentialSource { built[n] = true; return &staticSource{v: "x"} },
+		GitHubApp: func(n string, _ GitHubAppConfig, _ *rsa.PrivateKey) CredentialSource {
+			built[n] = true
+			return &staticSource{v: "x"}
+		},
+	}
+	p, err := ParseGrants([]byte(y), func(string) (string, error) { return keyPEM, nil }, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range p.Secrets {
+		evil := strings.HasSuffix(s.Name, "_EVIL")
+		if evil && (s.Unavailable == "" || built[s.Name]) || !evil && (s.Unavailable != "" || !built[s.Name]) {
+			t.Errorf("%s: unavailable=%q built=%v", s.Name, s.Unavailable, built[s.Name])
+		}
+	}
+}

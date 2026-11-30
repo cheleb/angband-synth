@@ -255,9 +255,18 @@ spike/secret-injection/
 
 The PAT (`file`) and the App run **side by side**, each limited to its own run. The App's private key is still stored, but it lives only in the egress namespace and is never granted to a run. Details: `PLAN.md` → Phase 7.
 
+### Phase 8 (2026-11-30): egress namespace lockdown, 10/10, and phases 1–7 82/82 under it
+
+Standard NetworkPolicy only:
+- **default deny** in `angband-spike-egress`;
+- the **gateway** accepts agents on 8443 only, and connects to DNS, `istiod:15012`, authz and public `:443`;
+- **`angband-authz`** accepts the gateway on 9000 only, and connects to DNS, the API server endpoint and public `:443`.
+
+A pod planted in the namespace reaches nothing; every "blocked" check was proved reachable without the policies. Since NetworkPolicy can't name hosts, `angband-authz` also refuses token endpoints that aren't `https` on `api.anthropic.com` or `api.github.com` (more only through the Deployment), so a grants edit can't collect its JWTs. OrbStack lets the kubelet's health checks through. Details: `PLAN.md` → Phase 8.
+
 ### Limitations, not yet addressed
 
-- `angband-spike-egress` (gateway + `angband-authz`) has no NetworkPolicy, so its outbound traffic isn't restricted. In production, limit `angband-authz` to the Kubernetes API and the credential endpoints, and the gateway to its allowed hosts.
+- ~~`angband-spike-egress` has no NetworkPolicy~~: done in phase 8. Its outbound HTTPS is limited to **public addresses**, not to hostnames: NetworkPolicy has none. The gateway only connects to its configured hosts anyway, and `angband-authz` only sends identity material to an allowlist enforced in code. In production, a name-based egress (mesh `REGISTRY_ONLY` for authz, or a network plugin with FQDN rules) would close the rest.
 - Measured on a single-node, quiet cluster. Latency, the timing at pod start, and source-IP preservation must be rechecked on the target cluster and CNI.
 - Hosts that pass through without being decrypted (planned for package registries) bypass `angband-authz`, so per-run host lists can't cover them.
 - Data can still be sent *to* an allowed host through request bodies (for example a gist, or a prompt). Scoped tokens and per-run host lists reduce this but don't remove it.
