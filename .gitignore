@@ -1,0 +1,7 @@
+# Editor swap and backup files: they copy the content of files that are ignored (e.g. wif.env)
+*.swp
+*.swo
+*~
+.#*
+\#*\#
+.DS_Store

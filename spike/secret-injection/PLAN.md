@@ -408,7 +408,8 @@ To read first in 6b: the WIF reference (the exchange request, the audience claim
 - **T34:** with the cache capped at 60 s, there were 3 exchanges in ~140 s, each with a new SA token (Anthropic would refuse a reused `jti`), and **0 failed requests**.
 - **T35:** both sources at once. `spike-1` (static key) and `spike-4` (federation) both return 200, and each run is refused the other's secret (leak 403).
 - **T36:** fails closed. A wrong organization ID is refused by Anthropic (opaque `401`). The request is denied with `credential unavailable` and never forwarded (`UAEX`), and it recovers once restored.
-- **T37:** `spike-4`'s grant has no file-source secret. The opt-in full test, which removes `ANTHROPIC_API_KEY` from the cluster (`T37_FULL=1`), was not run.
+- **T37:** `spike-4`'s grant has no file-source secret.
+- **T37b** (opt-in, `T37_FULL=1`, run 2026-11-30): with `ANTHROPIC_API_KEY` removed from `angband-real-secrets`, federation returns 200 and the static placeholder gets 403 (`credential unavailable`). The Secret is then restored from the local files. Federation needs no stored Anthropic key.
 - **T38:** no access token, `Bearer` value, identity JWT or static key in any gateway or authz log.
 
 **Findings**

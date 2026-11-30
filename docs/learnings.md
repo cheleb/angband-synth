@@ -258,8 +258,8 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   - the other harnesses (`codex`, `opencode`, `pi`, `gemini`);
   - GitHub App tokens;
   - cert-manager and trust-manager;
-  - a `RunGrant` CRD;
-  - `T37_FULL` (removing the static key from the cluster during the federation run).
+  - a `RunGrant` CRD.
+- **Federation needs no stored Anthropic key at all** (T37b, 2026-11-30). With `ANTHROPIC_API_KEY` removed from the cluster, `spike-4` still gets 200, and a run that asks for the static key gets 403 `credential unavailable`, not a crash or a policy-wide failure.
 
 ---
 
@@ -269,3 +269,4 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Work in phases with gates, and record each result in `PLAN.md` as it happens.** That made the final write-up trivial.
 - **The user owns:** the Istio install, real credentials, and admin consoles. **Claude owns:** files, the spike namespaces, local images and the tests.
 - **Branches:** each body of work goes on a branch with a PR. PR #1 was merged as one commit (phase-by-phase history lost on `master`, though content identical); the PR keeps the commits.
+- **Editor swap files leak ignored files.** `wif.env` was gitignored, but vim's `.wif.env.swp` was not, and it reached `master` in the PR #3 squash (only the four federation IDs, no credential; private repo). Fix: a root `.gitignore` for editor files (`*.swp`, `*~`, …), and check `git status`/the PR file list for dotfiles before committing or merging.
