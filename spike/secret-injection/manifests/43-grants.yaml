@@ -1,6 +1,8 @@
 # Per-run grants (option B): a run reaches only its hosts, and uses only its secrets.
 # Runs not listed (e.g. spike-2) and pods without a run label get a 403 for everything.
 # Keep each run on one line: tests.sh revokes a run (T9) by deleting its line.
+# Apply with: scripts/render-grants.sh | kubectl apply -f -   (fills the __WIF_*__ values from wif.env;
+# until then ANTHROPIC_FEDERATED is "unavailable" and only requests using it are denied).
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: angband-grants, namespace: angband-spike-egress}
@@ -8,6 +10,17 @@ data:
   grants.yaml: |
     secrets:
       GITHUB_TOKEN: {placeholder: ANGBAND_PH_GITHUB_TOKEN, hosts: [github.com, api.github.com], surfaces: [authorization]}
+      ANTHROPIC_API_KEY: {placeholder: ANGBAND_PH_ANTHROPIC_API_KEY, hosts: [api.anthropic.com], surfaces: [x-api-key], source: {type: file}}
+      ANTHROPIC_FEDERATED:
+        placeholder: ANGBAND_PH_ANTHROPIC_FEDERATED
+        hosts: [api.anthropic.com]
+        surfaces: [authorization]
+        source:
+          type: anthropic-wif
+          federationRuleId: __WIF_RULE_ID__
+          organizationId: __WIF_ORG_ID__
+          workspaceId: __WIF_WORKSPACE_ID__
     runs:
-      spike-1: {secrets: [GITHUB_TOKEN], hosts: [github.com, api.github.com, httpbin.org, expired.badssl.com]}
+      spike-1: {secrets: [GITHUB_TOKEN, ANTHROPIC_API_KEY], hosts: [github.com, api.github.com, httpbin.org, expired.badssl.com, api.anthropic.com]}
       spike-3: {secrets: [], hosts: [api.github.com]}
+      spike-4: {secrets: [ANTHROPIC_FEDERATED], hosts: [api.anthropic.com]}

@@ -47,3 +47,15 @@ spec:
   resolution: DNS
   ports:
   - {number: 80, name: http, protocol: HTTP, targetPort: 443}
+---
+# Phase 6: Anthropic API (LLM traffic for the claude harness).
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata: {name: api-anthropic-com, namespace: angband-spike-egress}
+spec:
+  hosts: [api.anthropic.com]
+  exportTo: ["."]
+  location: MESH_EXTERNAL
+  resolution: DNS
+  ports:
+  - {number: 80, name: http, protocol: HTTP, targetPort: 443}

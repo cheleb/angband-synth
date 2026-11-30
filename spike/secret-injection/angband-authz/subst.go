@@ -5,21 +5,39 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"path"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Secret is one credential the gateway can inject.
 type Secret struct {
-	Name        string   // e.g. GITHUB_TOKEN
-	Placeholder string   // e.g. ANGBAND_PH_GITHUB_TOKEN (may carry a prefix such as ghp_)
-	Value       string   // real value; never logged
-	Hosts       []string // allowed destination hosts (path.Match patterns, e.g. "*.github.com")
-	Surfaces    []string // allowed request headers (lowercase), e.g. ["authorization"]
+	Name        string           // e.g. GITHUB_TOKEN
+	Placeholder string           // e.g. ANGBAND_PH_GITHUB_TOKEN (may carry a prefix such as ghp_)
+	Value       string           // real value; never logged
+	Hosts       []string         // allowed destination hosts (path.Match patterns, e.g. "*.github.com")
+	Surfaces    []string         // allowed request headers (lowercase), e.g. ["authorization"]
+	Unavailable string           // non-empty: the value couldn't be obtained (why); requests using it are denied
+	Source      CredentialSource // nil: static Value (source "file"); else the value is fetched when used
+}
+
+// resolve returns the real value, from Value or from the Source. Errors mean the request is denied.
+func (s *Secret) resolve() (string, error) {
+	if s.Unavailable != "" {
+		return "", fmt.Errorf("%s", s.Unavailable)
+	}
+	if s.Source == nil {
+		return NormalizeValue(s.Value), nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	v, err := s.Source.Value(ctx)
+	return NormalizeValue(v), err
 }
 
 // Decision is the outcome for one request.
@@ -29,6 +47,7 @@ type Decision struct {
 	Used   []string          // names of secrets substituted, for the log
 	Reason string            // why it was denied (or "" when allowed)
 	Leak   bool              // the deny is a placeholder leak (as opposed to e.g. an unknown caller)
+	Detail string            // internal detail for the log only (never sent to the caller)
 }
 
 // anyPlaceholder matches the core of every placeholder, known or not.
@@ -111,7 +130,13 @@ func Decide(headers map[string]string, host string, known []*Secret, granted map
 			case !contains(s.Surfaces, name):
 				return deny(true, "secret %s not allowed in header %s", s.Name, name)
 			}
-			replaced = strings.ReplaceAll(replaced, s.Placeholder, NormalizeValue(s.Value))
+			v, err := s.resolve()
+			if err != nil {
+				d := deny(false, "credential unavailable for secret %s", s.Name)
+				d.Detail = err.Error()
+				return d
+			}
+			replaced = strings.ReplaceAll(replaced, s.Placeholder, v)
 			used[s.Name] = true
 		}
 		if anyPlaceholder.MatchString(replaced) {

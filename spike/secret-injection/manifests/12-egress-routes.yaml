@@ -88,3 +88,26 @@ spec:
     portLevelSettings:
     - port: {number: 80}
       tls: {mode: SIMPLE, sni: expired.badssl.com}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: api-anthropic-com, namespace: angband-spike-egress}
+spec:
+  hosts: [api.anthropic.com]
+  gateways: [angband-egress]
+  exportTo: ["."]
+  http:
+  - route:
+    - destination: {host: api.anthropic.com, port: {number: 80}}
+    # No explicit timeout: T22 checks whether long streams survive the defaults.
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: api-anthropic-com, namespace: angband-spike-egress}
+spec:
+  host: api.anthropic.com
+  exportTo: ["."]
+  trafficPolicy:
+    portLevelSettings:
+    - port: {number: 80}
+      tls: {mode: SIMPLE, sni: api.anthropic.com}

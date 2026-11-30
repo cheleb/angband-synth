@@ -15,10 +15,21 @@ type GrantsFile struct {
 
 // SecretSpec describes a secret without its value. Values come from files named after the secret.
 type SecretSpec struct {
-	Placeholder string   `json:"placeholder"`
-	Hosts       []string `json:"hosts"`
-	Surfaces    []string `json:"surfaces"`
+	Placeholder string      `json:"placeholder"`
+	Hosts       []string    `json:"hosts"`
+	Surfaces    []string    `json:"surfaces"`
+	Source      *SourceSpec `json:"source,omitempty"`
 }
+
+// SourceSpec says where a secret's value comes from. "file" (the default) reads the file named after
+// the secret. Phase 6b adds "anthropic-wif" (workload identity federation, no stored value).
+type SourceSpec struct {
+	Type      string `json:"type"`
+	WIFConfig        // anthropic-wif settings (flattened: federationRuleId, organizationId, ...)
+}
+
+// NewWIF builds (or reuses) the source for an anthropic-wif secret.
+type NewWIF func(name string, cfg WIFConfig) CredentialSource
 
 // RunGrant is what one run may do: which secrets it may use, and which hosts it may reach at all.
 type RunGrant struct {
@@ -34,7 +45,7 @@ type Policy struct {
 
 // ParseGrants builds a Policy. readValue returns the real value of a secret by name.
 // Errors are returned rather than partially applied: the caller keeps the previous policy.
-func ParseGrants(data []byte, readValue func(name string) (string, error)) (*Policy, error) {
+func ParseGrants(data []byte, readValue func(name string) (string, error), newWIF NewWIF) (*Policy, error) {
 	var f GrantsFile
 	if err := yaml.UnmarshalStrict(data, &f); err != nil {
 		return nil, fmt.Errorf("parse grants: %w", err)
@@ -56,11 +67,36 @@ func ParseGrants(data []byte, readValue func(name string) (string, error)) (*Pol
 		if !anyPlaceholder.MatchString(spec.Placeholder) {
 			return nil, fmt.Errorf("secret %s: placeholder must contain ANGBAND_PH_", n)
 		}
-		v, err := readValue(n)
-		if err != nil {
-			return nil, fmt.Errorf("secret %s: value: %w", n, err)
+		// A secret whose value can't be obtained is unavailable (requests using it are denied), not an error
+		// for the whole policy: one unloaded or unconfigured secret must not take every run down.
+		sec := &Secret{Name: n, Placeholder: spec.Placeholder, Hosts: spec.Hosts, Surfaces: spec.Surfaces}
+		typ := "file"
+		if spec.Source != nil && spec.Source.Type != "" {
+			typ = spec.Source.Type
 		}
-		p.Secrets = append(p.Secrets, &Secret{Name: n, Placeholder: spec.Placeholder, Value: NormalizeValue(v), Hosts: spec.Hosts, Surfaces: spec.Surfaces})
+		switch typ {
+		case "file":
+			if spec.Source != nil && spec.Source.WIFConfig != (WIFConfig{}) {
+				return nil, fmt.Errorf("secret %s: federation settings on a file source", n)
+			}
+			if v, err := readValue(n); err != nil {
+				sec.Unavailable = err.Error()
+			} else {
+				sec.Value = NormalizeValue(v)
+			}
+		case "anthropic-wif":
+			switch err := spec.Source.WIFConfig.validate(); {
+			case err != nil:
+				sec.Unavailable = "anthropic-wif: " + err.Error()
+			case newWIF == nil:
+				sec.Unavailable = "anthropic-wif: not available in this process"
+			default:
+				sec.Source = newWIF(n, spec.Source.WIFConfig)
+			}
+		default:
+			return nil, fmt.Errorf("secret %s: unsupported source type %q", n, typ)
+		}
+		p.Secrets = append(p.Secrets, sec)
 	}
 	for run, g := range p.Runs {
 		for _, s := range g.Secrets {

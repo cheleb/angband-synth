@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-HOSTS=(github.com api.github.com httpbin.org expired.badssl.com)
+HOSTS=(github.com api.github.com httpbin.org expired.badssl.com api.anthropic.com)
 DAYS=90
 
 if [[ "${1:-}" == "--force" ]]; then rm -f angband-ca.* angband-mitm.* angband-mitm-chain.crt; fi

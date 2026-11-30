@@ -41,12 +41,15 @@ check "namespace exists" "kubectl get ns $AGENT_NS"
 check "PSA enforce=restricted" "[ \"\$(kubectl get ns $AGENT_NS -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')\" = restricted ]"
 check "sidecar injection disabled" "[ \"\$(kubectl get ns $AGENT_NS -o jsonpath='{.metadata.labels.istio-injection}')\" = disabled ]"
 
-echo "GitHub token (needed from phase 3)"
-if [ "$(kubectl get secret angband-real-secrets -n "$EGRESS_NS" -o go-template='{{if index .data "GITHUB_TOKEN"}}present{{end}}' 2>/dev/null)" = present ]; then
-  ok "Secret angband-real-secrets has key GITHUB_TOKEN (value not shown)"
-else
-  warn "Secret angband-real-secrets/GITHUB_TOKEN not created yet (see README.md, step 5)"
-fi
+echo "Real secrets (values never shown)"
+for key in GITHUB_TOKEN:3 ANTHROPIC_API_KEY:6a; do
+  name=${key%%:*}; phase=${key##*:}
+  if [ "$(kubectl get secret angband-real-secrets -n "$EGRESS_NS" -o go-template="{{if index .data \"$name\"}}present{{end}}" 2>/dev/null)" = present ]; then
+    ok "angband-real-secrets has key $name"
+  else
+    warn "angband-real-secrets/$name not loaded yet (needed from phase $phase, README.md step 5)"
+  fi
+done
 
 echo
 if [ "$fails" -eq 0 ]; then echo "All prerequisites OK."; else echo "$fails check(s) failed."; exit 1; fi

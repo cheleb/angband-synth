@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	authnv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/informers"
@@ -75,7 +77,7 @@ func (s *server) Check(_ context.Context, req *authv3.CheckRequest) (*authv3.Che
 
 	attrs := []any{"source", source, "pod", podInfo.Name, "run", run, "host", host, "method", httpReq.GetMethod(), "path", httpReq.GetPath()}
 	if !d.Allow {
-		s.log.Warn("deny", append(attrs, "leak", d.Leak, "reason", d.Reason)...)
+		s.log.Warn("deny", append(attrs, "leak", d.Leak, "reason", d.Reason, "detail", d.Detail)...)
 		return &authv3.CheckResponse{
 			Status: &status.Status{Code: int32(codes.PermissionDenied)},
 			HttpResponse: &authv3.CheckResponse_DeniedResponse{DeniedResponse: &authv3.DeniedHttpResponse{
@@ -123,6 +125,39 @@ func main() {
 		return string(b), err
 	}
 
+	// Workload identity federation: a fresh token for our own ServiceAccount per exchange (TokenRequest API),
+	// one source per (secret, settings), kept across grants reloads so cached access tokens survive.
+	selfNS, selfSA := grantsNS, env("ANGBAND_SELF_SERVICE_ACCOUNT", "angband-authz")
+	var maxCache time.Duration
+	if v := os.Getenv("ANGBAND_WIF_MAX_CACHE"); v != "" {
+		if maxCache, err = time.ParseDuration(v); err != nil {
+			fatal("ANGBAND_WIF_MAX_CACHE", err)
+		}
+	}
+	mint := func(ctx context.Context, audience string) (string, error) {
+		exp := int64(600)
+		tr, err := client.CoreV1().ServiceAccounts(selfNS).CreateToken(ctx, selfSA, &authnv1.TokenRequest{
+			Spec: authnv1.TokenRequestSpec{Audiences: []string{audience}, ExpirationSeconds: &exp},
+		}, metav1.CreateOptions{})
+		if err != nil {
+			return "", err
+		}
+		return tr.Status.Token, nil
+	}
+	var wifMu sync.Mutex
+	wifSources := map[string]*WIFSource{}
+	newWIF := func(name string, cfg WIFConfig) CredentialSource {
+		wifMu.Lock()
+		defer wifMu.Unlock()
+		k := name + "|" + cfg.key()
+		if s, ok := wifSources[k]; ok {
+			return s
+		}
+		s := NewWIFSource(name, cfg, mint, nil, log, maxCache)
+		wifSources[k] = s
+		return s
+	}
+
 	// Pods in the agent namespace → identity.
 	podFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(agentNS))
 	podInf := podFactory.Core().V1().Pods().Informer()
@@ -142,10 +177,15 @@ func main() {
 	// The grants ConfigMap → policy (swapped in one step; a bad file keeps the previous policy).
 	load := func(o any) {
 		cm := o.(*corev1.ConfigMap)
-		p, err := ParseGrants([]byte(cm.Data["grants.yaml"]), readValue)
+		p, err := ParseGrants([]byte(cm.Data["grants.yaml"]), readValue, newWIF)
 		if err != nil {
 			log.Error("grants rejected, keeping previous policy", "err", err, "resourceVersion", cm.ResourceVersion)
 			return
+		}
+		for _, sec := range p.Secrets {
+			if sec.Unavailable != "" {
+				log.Warn("secret unavailable", "secret", sec.Name, "err", sec.Unavailable)
+			}
 		}
 		srv.policy.Store(p)
 		runs := []string{}

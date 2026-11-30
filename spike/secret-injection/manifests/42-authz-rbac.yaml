@@ -24,3 +24,18 @@ metadata: {name: angband-authz-grants, namespace: angband-spike-egress}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-grants}
 subjects:
 - {kind: ServiceAccount, name: angband-authz, namespace: angband-spike-egress}
+---
+# Phase 6b: workload identity federation. angband-authz requests fresh tokens for its OWN ServiceAccount
+# (TokenRequest API), one per exchange, because Anthropic accepts a JWT carrying a jti only once.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: angband-authz-wif, namespace: angband-spike-egress}
+rules:
+- {apiGroups: [""], resources: [serviceaccounts/token], resourceNames: [angband-authz], verbs: [create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: angband-authz-wif, namespace: angband-spike-egress}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-wif}
+subjects:
+- {kind: ServiceAccount, name: angband-authz, namespace: angband-spike-egress}

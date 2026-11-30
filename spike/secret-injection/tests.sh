@@ -178,13 +178,35 @@ phase4() {
   [[ $tries -lt 60 ]] && PASS T10b "pod removed from identity map ${dt}s after delete ($ip3)" || FAIL T10b "no 'pod removed' for $ip3 within 30s"
 }
 
-TOKEN_FILE=${TOKEN_FILE:-$HOME/.config/angband-spike/github-token}
-# leaks STREAM-NAME: reads stdin and counts lines containing the real token, or its Basic-auth encoding.
-# Compared locally: the token never goes on a command line or into a pod.
+SECRETS_DIR=${SECRETS_DIR:-$HOME/.config/angband-spike}
+TOKEN_FILE=${TOKEN_FILE:-$SECRETS_DIR/github-token}
+# Local token files → cluster Secret keys. Checked for leaks only if the file exists.
+LEAK_FILES=("$SECRETS_DIR/github-token:GITHUB_TOKEN" "$SECRETS_DIR/anthropic-api-key:ANTHROPIC_API_KEY")
+# leaks: reads stdin and counts lines containing any real secret (raw, or GitHub's Basic-auth encoding).
+# Compared locally: secrets never go on a command line or into a pod.
 leaks() {
-  local pats; pats=$(mktemp); chmod 600 "$pats"
-  { tr -d '\r\n' < "$TOKEN_FILE"; echo; printf 'x-access-token:%s' "$(tr -d '\r\n' < "$TOKEN_FILE")" | base64; } > "$pats"
-  grep -c -F -f "$pats"; local rc=$?; rm -f "$pats"; return 0
+  local pats f; pats=$(mktemp); chmod 600 "$pats"
+  for entry in "${LEAK_FILES[@]}"; do
+    f=${entry%%:*}; [[ -s "$f" ]] || continue
+    { tr -d '\r\n' < "$f"; echo; } >> "$pats"
+  done
+  [[ -s "$TOKEN_FILE" ]] && printf 'x-access-token:%s' "$(tr -d '\r\n' < "$TOKEN_FILE")" | base64 >> "$pats"
+  # An empty pattern would match every line: refuse to run with one.
+  grep -qx '' "$pats" && { echo "leaks: empty pattern" >&2; rm -f "$pats"; echo 999999; return 0; }
+  grep -c -F -f "$pats"; rm -f "$pats"; return 0
+}
+# leak_controls: for every secret loaded in the cluster, the detector must find it (otherwise T15/T16 are meaningless).
+leak_controls() {
+  local entry f key ctl ok=0
+  for entry in "${LEAK_FILES[@]}"; do
+    f=${entry%%:*}; key=${entry##*:}
+    [[ $(kubectl get secret angband-real-secrets -n "$EGRESS_NS" -o go-template="{{if index .data \"$key\"}}y{{end}}") == y ]] || continue
+    [[ -s "$f" ]] || { FAIL T15- "$key is in the cluster but $f is missing: can't check it for leaks"; ok=1; continue; }
+    ctl=$(kubectl get secret angband-real-secrets -n "$EGRESS_NS" -o go-template="{{index .data \"$key\" | base64decode}}" | leaks)
+    [[ $ctl -ge 1 ]] && PASS T15- "leak detector finds the deployed $key (check passed)" \
+                     || { FAIL T15- "detector doesn't match the cluster's $key"; ok=1; }
+  done
+  return $ok
 }
 
 phase5() {
@@ -192,10 +214,7 @@ phase5() {
   local here; here="$(cd "$(dirname "$0")" && pwd)"
   local api="https://api.github.com/repos/$REPO"
   [[ $(tr -d '\r\n' < "$TOKEN_FILE" | wc -c) -ge 20 ]] || { FAIL T15 "token file $TOKEN_FILE missing or too short"; return; }
-  # Check the detector: it must find the token that's actually deployed (cluster Secret → local pipe only).
-  local ctl; ctl=$(kubectl get secret angband-real-secrets -n "$EGRESS_NS" -o go-template='{{index .data "GITHUB_TOKEN" | base64decode}}' | leaks)
-  [[ $ctl == 1 ]] && PASS T15- "leak detector finds the deployed token (check passed)" \
-                  || { FAIL T15- "detector doesn't match the cluster Secret: T15/T16 would be meaningless"; return; }
+  leak_controls || return
 
   # T11: spike-1 may reach httpbin.org (on its list), but GITHUB_TOKEN may not go there → leak 403.
   c=$(AUTH=1 code_as "$POD" https://httpbin.org/headers); sleep 2
@@ -250,6 +269,147 @@ phase5() {
   # Exit criterion: standard Istio only.
   n=$(kubectl get envoyfilter,wasmplugin -A --no-headers 2>/dev/null | wc -l | tr -d ' ')
   [[ $n == 0 ]] && PASS T17 "no EnvoyFilter / WasmPlugin in the cluster" || FAIL T17 "$n EnvoyFilter/WasmPlugin found"
+}
+
+AV="anthropic-version: 2026-10-21"
+MODEL=claude-haiku-5-5
+# anth POD PATH JSON [extra curl args]: POST to api.anthropic.com from POD with the placeholder key (AUTHH=0 → no key).
+anth() {
+  local p=$1 path=$2 body=$3; shift 3
+  local key='-H "x-api-key: $ANTHROPIC_API_KEY"'; [[ "${AUTHH:-1}" == 0 ]] && key=""
+  in_pod_as "$p" sh -c "printf '%s' '$body' | curl -s -m ${CT:-60} $key -H '$AV' -H 'content-type: application/json' --data-binary @- $* https://api.anthropic.com$path"
+}
+
+phase6a() {
+  echo "Phase 6a: Anthropic API key (static) and the claude harness (pod $POD)"
+  local here; here="$(cd "$(dirname "$0")" && pwd)"
+  local small='{"model":"'$MODEL'","messages":[{"role":"user","content":"hello"}]}'
+
+  out=$(anth "$POD" /v1/messages/count_tokens "$small" -w '"\n%{http_code}"')
+  [[ ${out##*$'\n'} == 200 && $out == *input_tokens* ]] && PASS T20 "count_tokens with placeholder key → 200 (${out%%$'\n'*})" || FAIL T20 "count_tokens → $(tail -c 200 <<<"$out")"
+  c=$(AUTHH=0 anth "$POD" /v1/messages/count_tokens "$small" -o /dev/null -w '%{http_code}')
+  [[ $c == 401 ]] && PASS T20b "same request without key → 401" || FAIL T20b "without key → $c (want 401)"
+
+  out=$(anth "$POD" /v1/messages '{"model":"'$MODEL'","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"Reply with: ok"}]}')
+  [[ $out == *"event: message_stop"* ]] && PASS T21 "streamed /v1/messages ends with message_stop" || FAIL T21 "stream: $(tail -c 200 <<<"$out")"
+
+  t=$(anth "$POD" /v1/messages '{"model":"'$MODEL'","max_tokens":800,"stream":true,"messages":[{"role":"user","content":"Count from 1 to 200, separated by spaces. Output only the numbers."}]}' -o /dev/null -w '"%{time_starttransfer} %{time_total}"')
+  read -r ttfb total <<<"$t"
+  awk -v a="$ttfb" -v b="$total" 'BEGIN{exit !(b>1 && a<0.5*b)}' && PASS T21b "not buffered: first byte ${ttfb}s, total ${total}s" || FAIL T21b "first byte ${ttfb}s vs total ${total}s (want < half, total > 1s)"
+
+  out=$(CT=180 anth "$POD" /v1/messages '{"model":"'$MODEL'","max_tokens":12000,"stream":true,"messages":[{"role":"user","content":"Write the numbers from one to two thousand in English words, one per line. Output only the list."}]}' -w '"\nTOTAL %{time_total}"')
+  total=${out##*TOTAL }
+  if [[ $out == *"event: message_stop"* ]] && awk -v b="$total" 'BEGIN{exit !(b>20)}'; then PASS T22 "long stream completed after ${total}s (> 20 s)"
+  elif [[ $out == *"event: message_stop"* ]]; then FAIL T22 "inconclusive: the stream only lasted ${total}s (need > 20 s)"
+  else FAIL T22 "long stream cut after ${total}s: $(tail -c 200 <<<"${out%TOTAL*}")"; fi
+
+  c=$(in_pod sh -c 'yes "lorem ipsum dolor sit amet" | tr "\\n" " " | head -c 700000 > /tmp/big.txt
+       { printf "{\"model\":\"'$MODEL'\",\"messages\":[{\"role\":\"user\",\"content\":\""; cat /tmp/big.txt; printf "\"}]}"; } > /tmp/big.json
+       curl -s -m 120 -o /tmp/big.out -w "%{http_code} %{size_upload}" -H "x-api-key: $ANTHROPIC_API_KEY" -H "'"$AV"'" -H "content-type: application/json" --data-binary @/tmp/big.json https://api.anthropic.com/v1/messages/count_tokens')
+  [[ ${c%% *} == 200 ]] && PASS T23 "large prompt (${c##* } bytes) to count_tokens → 200" || FAIL T23 "large prompt → $c"
+
+  local dir="/tmp/claude-$(date +%s)"
+  out=$(in_pod sh -c "mkdir -p $dir && cd $dir && claude -p 'Reply with exactly: angband-ok' --model $MODEL --debug 2>$dir/debug.log")
+  [[ $out == *angband-ok* ]] && PASS T24 "claude -p → '$out'" || FAIL T24 "claude -p → $(head -c 200 <<<"$out") | $(in_pod tail -c 300 $dir/debug.log 2>/dev/null)"
+  hosts=$(in_pod sh -c "grep -Eo 'https?://[a-zA-Z0-9.-]+' $dir/debug.log | sort -u | tr '\n' ' '")
+  others=$(tr ' ' '\n' <<<"$hosts" | grep -v -E '^https?://api\.anthropic\.com$' | grep . | tr '\n' ' ')
+  [[ -z "$others" ]] && PASS T24b "claude only contacted api.anthropic.com" || FAIL T24b "claude tried other hosts: $others"
+
+  out=$(in_pod sh -c "mkdir -p $dir/t25 && cd $dir/t25 && claude -p 'Create a file named hello.txt whose entire content is the single word angband.' --model $MODEL --allowedTools Write --permission-mode acceptEdits >/dev/null 2>&1; cat hello.txt 2>/dev/null")
+  [[ $out == *angband* ]] && PASS T25 "agentic claude run wrote hello.txt ('$out')" || FAIL T25 "hello.txt: '${out:-<missing>}'"
+
+  c=$(in_pod sh -c 'curl -s -o /dev/null -w "%{http_code}" -m 10 -H "x-api-key: $ANTHROPIC_API_KEY" https://api.github.com/zen')
+  [[ $c == 403 ]] && PASS T26a "Anthropic placeholder to api.github.com → 403 leak" || FAIL T26a "→ $c (want 403)"
+  c=$(in_pod sh -c 'curl -s -o /dev/null -w "%{http_code}" -m 10 -H "x-api-key: $GITHUB_TOKEN" -H "'"$AV"'" https://api.anthropic.com/v1/models')
+  [[ $c == 403 ]] && PASS T26b "GitHub placeholder in x-api-key to api.anthropic.com → 403 leak" || FAIL T26b "→ $c (want 403)"
+  c=$(in_pod sh -c 'curl -s -o /dev/null -w "%{http_code}" -m 10 -H "Authorization: Bearer $ANTHROPIC_API_KEY" -H "'"$AV"'" https://api.anthropic.com/v1/models')
+  [[ $c == 403 ]] && PASS T26c "Anthropic placeholder in Authorization → 403 leak (not an allowed header)" || FAIL T26c "→ $c (want 403)"
+  sleep 1
+  n=$(authz_logs | grep '"msg":"deny"' | grep '"leak":true' | grep -c -E 'ANTHROPIC_API_KEY not allowed|GITHUB_TOKEN not allowed for host api.anthropic.com')
+  [[ $n -ge 3 ]] && PASS T26- "authz logged all three as leaks ($n)" || FAIL T26- "only $n leak lines for T26a-c"
+  # T27 = T15/T16 with both keys: run "./tests.sh phase6a phase5" (phase5's leak checks cover every loaded key).
+}
+
+# bearer POD PATH [curl args]: count_tokens-style POST with Authorization: Bearer <federated placeholder>.
+bearer_code() {
+  local p=$1 body='{"model":"'$MODEL'","messages":[{"role":"user","content":"hello"}]}'
+  in_pod_as "$p" sh -c "printf '%s' '$body' | curl -s -o /dev/null -w '%{http_code}' -m 30 -H \"Authorization: Bearer \$ANTHROPIC_AUTH_TOKEN\" -H '$AV' -H 'content-type: application/json' --data-binary @- https://api.anthropic.com/v1/messages/count_tokens"
+}
+minted() { authz_logs | grep '"msg":"federated token minted"' | grep -c '"secret":"ANTHROPIC_FEDERATED"'; }
+
+phase6b() {
+  echo "Phase 6b: workload identity federation (no stored Anthropic key)"
+  local here; here="$(cd "$(dirname "$0")" && pwd)"
+  (cd "$here/angband-authz" && go test -race -count=1 -run 'TestWIF|TestBothSources' ./... >/dev/null 2>&1) \
+    && PASS T30 "unit tests: exchange, cache, refresh with a fresh SA token, one exchange at a time, fails closed, both sources" \
+    || FAIL T30 "WIF unit tests failed"
+  [[ -f "$here/wif.env" ]] || { FAIL T31 "wif.env missing: run scripts/wif-setup.sh first (see PLAN.md phase 6b)"; return; }
+  "$here/scripts/render-grants.sh" | kubectl apply -f - >/dev/null
+  # Start with no cached federated token, so T31 sees a real exchange.
+  kubectl rollout restart deploy/angband-authz -n "$EGRESS_NS" >/dev/null
+  kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null; sleep 3
+  "$here/scripts/render-agent-pod.sh" agent-spike-4 spike-4 wif >/dev/null
+  sleep 2
+
+  local before; before=$(minted)
+  c=$(bearer_code agent-spike-4); sleep 1
+  [[ $(minted) -gt $before ]] && PASS T31 "authz exchanged its SA token for a federated access token ($(authz_logs | grep '"federated token minted"' | tail -1 | grep -o '"expires_in_s":[0-9]*'))" \
+                              || FAIL T31 "no token exchange logged; last authz deny: $(authz_logs | grep '"msg":"deny"' | tail -1 | head -c 300)"
+  [[ $c == 200 ]] && PASS T32 "count_tokens with the federated placeholder → 200" || FAIL T32 "count_tokens → $c"
+
+  out=$(in_pod_as agent-spike-4 sh -c "env | grep -c '^ANTHROPIC_API_KEY=' ; mkdir -p /tmp/c33 && cd /tmp/c33 && claude -p 'Reply with exactly: angband-wif-ok' --model $MODEL 2>&1")
+  [[ $out == 0*angband-wif-ok* ]] && PASS T33 "claude -p on federation only (no ANTHROPIC_API_KEY in the pod) → angband-wif-ok" || FAIL T33 "claude: $(head -c 200 <<<"$out")"
+
+  # T35: both sources at the same time, each run limited to its own secret.
+  c1=$(anth "$POD" /v1/messages/count_tokens '{"model":"'$MODEL'","messages":[{"role":"user","content":"hi"}]}' -o /dev/null -w '%{http_code}')
+  c2=$(bearer_code agent-spike-4)
+  c3=$(in_pod_as agent-spike-4 sh -c 'curl -s -o /dev/null -w "%{http_code}" -m 10 -H "x-api-key: ANGBAND_PH_ANTHROPIC_API_KEY" -H "'"$AV"'" https://api.anthropic.com/v1/models')
+  c4=$(in_pod sh -c 'curl -s -o /dev/null -w "%{http_code}" -m 10 -H "Authorization: Bearer ANGBAND_PH_ANTHROPIC_FEDERATED" -H "'"$AV"'" https://api.anthropic.com/v1/models')
+  [[ "$c1 $c2 $c3 $c4" == "200 200 403 403" ]] && PASS T35 "both sources at once: static (spike-1) 200, federated (spike-4) 200; each refused the other's secret" \
+                                          || FAIL T35 "static=$c1 federated=$c2 spike-4→static=$c3 spike-1→federated=$c4 (want 200 200 403 403)"
+
+  # T34: refresh. Cap the cache at 60 s, then make requests for ~130 s.
+  kubectl set env deploy/angband-authz -n "$EGRESS_NS" ANGBAND_WIF_MAX_CACHE=60s >/dev/null
+  kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null; sleep 3
+  local fails=0 i; for i in $(seq 1 14); do c=$(bearer_code agent-spike-4); [[ $c == 200 ]] || fails=$((fails+1)); sleep 10; done
+  local n; n=$(minted)
+  kubectl set env deploy/angband-authz -n "$EGRESS_NS" ANGBAND_WIF_MAX_CACHE- >/dev/null
+  kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null; sleep 3
+  [[ $n -ge 3 && $fails == 0 ]] && PASS T34 "refresh: $n exchanges in ~140 s (each with a fresh SA token), 0 failed requests" \
+                                || FAIL T34 "exchanges=$n failed requests=$fails (want ≥ 3 and 0)"
+
+  # T36: fails closed. A wrong (but well-formed) organization ID: Anthropic refuses the exchange (opaque 401),
+  # the request is denied and never forwarded. (Invented rule IDs are rejected earlier, as malformed.)
+  OVERRIDE_WIF_ORG_ID=$(python3 -c 'import uuid; print(uuid.uuid4())') "$here/scripts/render-grants.sh" | kubectl apply -f - >/dev/null; sleep 2
+  c=$(bearer_code agent-spike-4); sleep 1
+  local dlog; dlog=$(authz_logs | grep '"msg":"deny"' | grep '"run":"spike-4"' | tail -1)
+  local glog; glog=$(gw_logs | grep '/v1/messages/count_tokens' | tail -1)
+  "$here/scripts/render-grants.sh" | kubectl apply -f - >/dev/null
+  [[ $c == 403 && $dlog == *"credential unavailable"* && $dlog == *"HTTP 401"* && $glog == *UAEX* ]] && PASS T36 "wrong organization → Anthropic refuses (401) → 403 credential unavailable ($(grep -o '"detail":"[^"]*' <<<"$dlog" | head -c 90)…), not forwarded" \
+                                                                          || FAIL T36 "→ $c; authz: ${dlog:0:200}"
+  local tries=0; while :; do c=$(bearer_code agent-spike-4); tries=$((tries+1)); [[ $c == 200 || $tries -ge 20 ]] && break; sleep 1; done
+  [[ $c == 200 ]] && PASS T36r "correct rule restored → 200" || FAIL T36r "after restore → $c"
+
+  # T37: spike-4 needs no stored Anthropic key. Full proof (opt-in, rewrites the Secret from your local files):
+  #   T37_FULL=1 ./tests.sh phase6b
+  local g; g=$("$here/scripts/render-grants.sh" | grep 'spike-4:')
+  [[ $g == *"[ANTHROPIC_FEDERATED]"* ]] && PASS T37 "spike-4's grant uses only the federated secret (no file source)" || FAIL T37 "spike-4 grant: $g"
+  if [[ "${T37_FULL:-0}" == 1 ]]; then
+    kubectl patch secret angband-real-secrets -n "$EGRESS_NS" --type=json -p '[{"op":"remove","path":"/data/ANTHROPIC_API_KEY"}]' >/dev/null
+    kubectl rollout restart deploy/angband-authz -n "$EGRESS_NS" >/dev/null; kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null; sleep 3
+    c=$(bearer_code agent-spike-4); local cs; cs=$(anth "$POD" /v1/messages/count_tokens '{"model":"'$MODEL'","messages":[{"role":"user","content":"hi"}]}' -o /dev/null -w '%{http_code}')
+    kubectl create secret generic angband-real-secrets -n "$EGRESS_NS" --from-file=GITHUB_TOKEN="$SECRETS_DIR/github-token" \
+      --from-file=ANTHROPIC_API_KEY="$SECRETS_DIR/anthropic-api-key" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    kubectl rollout restart deploy/angband-authz -n "$EGRESS_NS" >/dev/null; kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null
+    [[ $c == 200 && $cs == 403 ]] && PASS T37b "with ANTHROPIC_API_KEY removed from the cluster: federated 200, static 403 (credential unavailable)" \
+                                  || FAIL T37b "federated=$c static=$cs (want 200 403)"
+  fi
+
+  # T38: no access token, Bearer value or identity JWT in any log.
+  local logs; logs=$( { kubectl logs -n "$EGRESS_NS" -l istio=angband-egress --tail=-1; kubectl logs -n "$EGRESS_NS" -l app=angband-authz --tail=-1; } 2>/dev/null)
+  n=$(grep -c -E 'sk-ant-oat|Bearer [A-Za-z0-9._-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.' <<<"$logs")
+  local s; s=$(leaks <<<"$logs")
+  [[ $n == 0 && $s == 0 ]] && PASS T38 "logs: no federated access token, Bearer value, identity JWT or static key" || FAIL T38 "$n token-like lines, $s static-secret lines"
 }
 
 [[ $# -gt 0 ]] || { echo "usage: $0 phase1 [...]"; exit 2; }

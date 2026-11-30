@@ -5,3 +5,5 @@ ca/*.crt
 ca/*.srl
 # never store tokens here
 *token*
+# workload identity federation IDs (not secrets, but organization-specific)
+wif.env

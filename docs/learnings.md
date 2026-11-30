@@ -1,0 +1,271 @@
+# Angband Synth: what we learned
+
+A running log of every lesson from building and testing Angband Synth. It's the raw material for the final guide. Keep adding to it as work goes on.
+
+- **Scope so far:** the secret-injection spike, phases 1–6b, 2026-11-28 → 2026-11-30.
+- **Environment:**
+  - OrbStack Kubernetes 1.36.5 (single node, arm64);
+  - Istio 1.32.0;
+  - Claude Code 2.1.332;
+  - GitHub through a dedicated account (`AngbandSpike`);
+  - Anthropic API on a Team organization.
+- **Result:** the full suite (`spike/secret-injection/tests.sh`, phases 1–6b) passes **69/69**.
+
+Each entry says **what** we learned, **how we know** (test IDs refer to `spike/secret-injection/PLAN.md`), and, where it matters, **what to do**.
+
+---
+
+## 1. The architecture we ended up with, and why
+
+**The goal:** agent pods never hold a real credential.
+
+**The design that works:**
+- Agents see only placeholders (`ANGBAND_PH_<NAME>`).
+- All their traffic goes to an Istio **egress gateway**.
+- The gateway decrypts it, using certificates from a CA that only agent pods trust.
+- It asks `angband-authz` (an ext_authz gRPC service) whether to allow the request.
+- `angband-authz` swaps the placeholder for the real value **in an allowed header only**.
+- The gateway re-encrypts toward the real host and checks its certificate.
+
+```
+agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)                 internet
+ curl/git/gh/claude → https://api.x ──TLS──▶  terminate (spike CA) → ext_authz → re-encrypt ──▶ api.x
+ env: X=ANGBAND_PH_X, trusts only spike CA             ▲ AuthorizationPolicy CUSTOM
+ hostAliases: api.x → gateway ClusterIP                │
+ NetworkPolicy: gateway:8443 + DNS only     angband-authz: pod IP → run → grant → swap header value
+                                            values from: file (Secret) | anthropic-wif (federation)
+```
+
+**How the design evolved** (each step was a lesson):
+
+| Step | Idea | Why we moved on |
+|---|---|---|
+| 1 | ext_authz **adds** a header; agents call plain `http://` base URLs; the gateway re-encrypts (no CA) | Every harness would need a plain-HTTP base URL. `gh` can't do it. No leak detection. |
+| 2 | Sandcat's model (VirtualLab's local agent sandbox): **placeholders** swapped anywhere (URL, headers, Basic auth, body), mitmproxy plus a trusted CA | Proven with real harnesses, and clients need no changes. That's the model we kept. |
+| 3 | Do it with `ext_proc` (can change bodies) | Only reachable through `EnvoyFilter` (Alpha). Body substitution enables **reflection attacks** (see §5). |
+| 4 | Wasm plugin | Alpha. Still needs a separate service for identity and grants. Caches secrets in the gateway. |
+| 5 | Secret in a sidecar, injected with Lua or ext_proc inside the pod | The secret sits **inside the agent's trust boundary**: shared network namespace, and Envoy's admin API on `localhost:15000`. |
+| 6 | **Chosen:** decrypt at the gateway + ext_authz (`CUSTOM` AuthorizationPolicy) + **header-only** substitution | Only Stable/Beta Istio features. No body substitution, which is a feature, not a gap. |
+
+**Rule we adopted:** use only standard, stable Istio features (first-class CRDs). No `EnvoyFilter`, no `WasmPlugin`, no Lua. T17 checks the cluster has none.
+
+**Principle:** whatever holds the secrets must sit **outside the agent's pod**. Sandcat does the same thing: the agent shares the network namespace of `wg-client`, not mitmproxy's.
+
+---
+
+## 2. Istio
+
+### Installation
+- **The `istio/gateway` Helm chart lagged behind:** its newest version was 1.30.8 while `istiod` was 1.32.0. Install the egress gateway as a component of `istioctl` instead (`components.egressGateways` in the `IstioOperator` overlay), so it matches `istiod`'s version. File: `spike/secret-injection/istio/mesh-overlay.yaml`.
+- **`istioctl install -f overlay.yaml` replaces the whole configuration.** The overlay must carry every option, or anything left out is dropped.
+- `meshConfig.extensionProviders` can point at a service that **doesn't exist yet**. Declare it at install time.
+- `meshConfig.accessLogFile: /dev/stdout` is needed to see decisions. The default format includes the **downstream address (the pod IP)**, response flags and the SNI.
+
+### Egress gateway
+- **The gateway pod listens on 8080 and 8443**; the Service exposes 80 and 443. A `Gateway` resource uses the Service port (443).
+- **Decrypting agent HTTPS:** a `Gateway` server with `protocol: HTTPS`, `tls.mode: SIMPLE`, `credentialName: <secret>`. The TLS Secret must be **in the gateway's namespace**. One certificate with several names (SANs) covers several hosts.
+- **An SNI the gateway doesn't know has no listener, so the TLS handshake fails** (curl exit 35). That's a free fail-closed for unknown hosts (T3b).
+- **The re-encryption pattern that works:** a `ServiceEntry` with port `80/HTTP, targetPort: 443`, `resolution: DNS`; a `VirtualService` bound to the gateway, routing to `<host>:80`; a `DestinationRule` with `portLevelSettings` port 80 `tls: {mode: SIMPLE, sni: <host>}`. Use `exportTo: ["."]` to keep these private to the gateway's namespace.
+- **Istio 1.32 checks the upstream certificate by default,** against the system roots. `istioctl analyze` still warns `IST0129` ("no caCertificates"), but T2 proves verification happens: an expired certificate gives `CERTIFICATE_VERIFY_FAILED … certificate_has_expired`. **The warning is misleading here.**
+- **After a failed upstream connection, Envoy retries, and the 503 body no longer carries the TLS reason.** Read the gateway access log, not the response body (this was T2's first false failure).
+- **HTTP routes have no timeout by default in Istio,** so a 32 s stream completes with no `timeout` setting (T22). Envoy's own 15 s default doesn't apply.
+- **Streamed responses (SSE) aren't held back:** first byte at 0.5 s of 1.5 s (T21b).
+- Clients talk **HTTP/2** to the gateway without any configuration.
+
+### External authorization (ext_authz)
+- `AuthorizationPolicy` with `action: CUSTOM` and `provider.name` referencing the `envoyExtAuthzGrpc` provider. Maturity on the 1.32 feature-stages page: **External Authorization: Beta**; "Enabling custom filters in Envoy" (EnvoyFilter): Alpha; WebAssembly: Alpha. (These came from a summarized fetch of the page.)
+- **The gRPC provider's header override works:** `OkHttpResponse.headers` with `AppendAction: OVERWRITE_IF_EXISTS_OR_ADD` replaces the header **upstream** (T5). The HTTP-provider fallback wasn't needed. Istio's docs don't say this; Envoy's behaviour does.
+- **ext_authz can only change headers,** not the URL or the body. With header-only substitution, that's enough.
+- **ext_authz doesn't read bodies** unless configured to. So **no buffering limit** applies: a 700 KB prompt passes (T23).
+- **The check request carries the caller's address** (`attributes.source.address`): the real pod IP, because there's no source NAT on OrbStack (T1c).
+- **When the authz service is down, requests are denied** (403) by default (T14).
+- **Requests denied by ext_authz carry the `UAEX` flag in the gateway log,** with no upstream host, which proves the upstream was never contacted (T11).
+
+---
+
+## 3. Kubernetes and OrbStack
+
+- **OrbStack enforces NetworkPolicy,** even though no network-plugin pods are visible. Proven by `scripts/netpol-probe.sh`: without a policy, 200/301; with deny-all, DNS fails (exit 6) and connections fail (exit 7).
+- **NetworkPolicy is checked after the ClusterIP is translated to the pod,** so allow the gateway **pod port 8443**, not the Service port 443.
+- **OrbStack's cluster shares Docker's images:** build locally and use `imagePullPolicy: Never`, with no registry.
+- **`hostAliases` are a simple, standard way to send chosen hosts to the gateway** (its ClusterIP), without DNS tricks or a mesh.
+- **Agent pods sit outside the mesh** (no sidecar, `istio-injection: disabled`). Jobs then never hang on a sidecar, and the gateway is the single enforcement point.
+- **PSA `restricted`:** non-root, `seccompProfile: RuntimeDefault`, drop all capabilities, `allowPrivilegeEscalation: false`. Use `readOnlyRootFilesystem` with `emptyDir` for `$HOME` and `/tmp`.
+- **A non-root container reading a Secret volume needs `fsGroup` plus `defaultMode: 0440`.** With `0400` the files are root-owned and unreadable (authz crashed in phase 3).
+- **Pod informer, identity by pod IP:**
+  - only map `Running` pods that aren't terminating (no `deletionTimestamp`);
+  - remove entries **by UID**, so a late event for an old pod can't evict a new pod that reused the IP (T10a, unit tests);
+  - a pod is `Running` before kubelet reports it Ready, so **no timing problem at pod start** was seen (T8e);
+  - a deleted pod is unmapped in **0.1 s** (T10b), and a revoked grant takes effect in **0.1 s** (T9);
+  - on OrbStack we can't force a new pod onto a given IP, so IP reuse is covered by unit tests.
+- **ServiceAccount tokens (OrbStack):** `iss: https://kubernetes.default.svc.cluster.local` (not public); signed `RS256` with a `kid`; **they carry `jti`**. Public keys: `kubectl get --raw /openid/v1/jwks`. Issuer: `kubectl get --raw /.well-known/openid-configuration`.
+- **Requesting a token for a pod's own ServiceAccount:** a Role with `serviceaccounts/token: create` and `resourceNames: [<own SA>]`. Check with `kubectl auth can-i create serviceaccounts/<sa> --subresource=token --as=system:serviceaccount:<ns>:<sa>` (own: yes, `default`: no).
+- The pod's own ServiceAccount name is available through the downward API: `fieldRef: spec.serviceAccountName`.
+- **Scaling a Deployment to 0 deletes its pods' logs.** Run log assertions before any failure test that scales down (phase 5's first T16 run read only post-restart logs).
+
+---
+
+## 4. Clients and harnesses through a decrypting gateway
+
+**Trusting only the spike CA**, per runtime. That's stricter than adding it to the system bundle, and the network only reaches the gateway anyway:
+
+| Client | Setting |
+|---|---|
+| curl (OpenSSL) | `CURL_CA_BUNDLE` (and `SSL_CERT_FILE`) |
+| git | `GIT_SSL_CAINFO` |
+| gh (Go) | `SSL_CERT_FILE` |
+| Node (Claude Code) | `NODE_OPTIONS=--use-openssl-ca` plus `SSL_CERT_FILE` (the `NODE_EXTRA_CA_CERTS` fallback wasn't needed) |
+| JVM (Orca, scala-cli, coursier) | a truststore is needed. Not tested yet. |
+
+**GitHub**
+- **`git` over HTTPS:** a credential helper supplied through environment variables only (`GIT_CONFIG_COUNT/KEY_0/VALUE_0`). It returns `username=x-access-token` and `password=$GITHUB_TOKEN`, which is the placeholder. git sends `Authorization: Basic base64(x-access-token:<placeholder>)`, and the gateway decodes, swaps and re-encodes it (T6).
+- **`gh` accepts the plain placeholder.** No `ghp_` prefix is needed. It only uses `github.com` and `api.github.com` (T7).
+- A **private** test repo is what makes the check meaningful: 200 with the swap, 404 without credentials (T5/T5b).
+
+**Claude Code (`claude`)**
+- Installed with `npm i -g @anthropic-ai/claude-code@<pinned>` on Alpine, plus `ripgrep` and `USE_BUILTIN_RIPGREP=0`.
+- **`ANTHROPIC_API_KEY` sends `x-api-key`; `ANTHROPIC_AUTH_TOKEN` sends `Authorization: Bearer`.** Choose the placeholder variable to match the credential source (§6).
+- **`claude` accepts the plain placeholder.** No `sk-ant-` prefix is needed (T24).
+- **With `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (and `DISABLE_AUTOUPDATER=1`), `claude` only contacts `api.anthropic.com`.** Verified from its `--debug` log (T24b).
+- A multi-step run with tools (`--allowedTools Write --permission-mode acceptEdits`) completes through the gateway (T25).
+- Subscription or OAuth logins don't fit this model: their tokens live in the agent's home. Use API keys or federation.
+
+**General**
+- **None of the planned fallbacks were needed:** no special placeholder formats, no alternative CA settings, no extra hosts, no route timeouts.
+
+---
+
+## 5. How secrets are handled
+
+**Placeholders and leak detection (from Sandcat)**
+- Each secret has a placeholder, a list of allowed **hosts**, and a list of allowed **surfaces** (headers).
+- **A placeholder on the wrong host, in the wrong header, in the URL, or for a secret the run wasn't granted gets a 403, logged as a leak** (T11, T12, T26a–c).
+- Basic credentials are **decoded** before scanning, which makes git work.
+
+**Header-only substitution is a security feature**
+- Swapping placeholders inside bodies would let an agent write `$TOKEN` into a GitHub issue or gist and read the real token back. Swapping in headers only blocks that: the issue stores the **literal placeholder** (T13).
+
+**Per-run grants: option B, decided for T8c**
+- **A request needs:** a known pod, a run label, a grant for that run, and a host on that run's list. Anything else gets a 403, **with or without a placeholder**.
+- Pods without a label and runs without a grant get no network at all (T8a–c), and each run reaches only its own hosts (T8d).
+- **Limitation:** hosts that pass through without being decrypted (planned for package registries) never reach `angband-authz`, so per-run lists can't cover them.
+
+**Robustness lessons**
+- **One missing secret must not take every run down.** At first, a grants file referencing a secret whose value wasn't loaded was rejected as a whole. After a restart there was no policy at all, and **every request was denied**. Now such a secret is marked **unavailable**: only requests using it are denied (`credential unavailable for secret X`), and it's logged when the grants load.
+- **Configuration placeholders must be rejected locally.** A `wif.env` still holding the template's `fdrl_...` passed a prefix check and reached Anthropic. IDs are now checked as `<prefix><letters/digits>`, and anything else counts as "not configured".
+- **Keep internal error details out of what the agent sees.** The 403 body carries only a generic reason; the detail (for example `token exchange: HTTP 401…`) goes to the authz log only.
+- **gRPC health stays `NOT_SERVING` until the pod and grant caches are synced.** Before that the policy is empty, which means deny.
+
+**Where real values live**
+- Real values sit only in the Secret `angband-real-secrets`, in `angband-spike-egress`, readable only by `angband-authz`.
+- The agent namespace has **no Secret objects at all** (T15d).
+- **Tokens are loaded with `--from-file`, never `--from-literal`, and never printed.** `scripts/check-prereqs.sh` only reports whether each key is present.
+
+---
+
+## 6. Credential sources: a static key and workload identity federation
+
+**Decision:** keep **both** sources for the long term. Each secret declares `source: {type: file | anthropic-wif}`, and each run is granted one or the other. They work side by side (T35).
+
+### Static key (`file`), phase 6a
+- The value is read from the Secret when the grants load. Rotating it means updating the Secret and restarting `angband-authz`.
+
+### Anthropic workload identity federation (`anthropic-wif`), phase 6b
+
+**The exchange**
+- `POST https://api.anthropic.com/v1/oauth/token`, JSON body:
+  - `grant_type: urn:ietf:params:oauth:grant-type:jwt-bearer`
+  - `assertion`
+  - `federation_rule_id`
+  - `organization_id`
+  - optionally `workspace_id` and `service_account_id`
+- The response carries `access_token` (`sk-ant-oat01-…`), `token_type: Bearer` and `expires_in`.
+- The token is used as `Authorization: Bearer`. **No beta header is needed.**
+
+**Tokens and their lifetime**
+- **A JWT carrying a `jti` can be exchanged only once per issuer.** Kubernetes tokens carry one, so **request a fresh token through the TokenRequest API for every exchange**. Re-reading the mounted file doesn't work, because the kubelet only rotates it occasionally.
+- **Lifetime:** the rule's `token_lifetime_seconds` (600). `angband-authz` renews at **80%** (8 min), runs one exchange at a time, and keeps the cache across grant reloads.
+- **Measured:** with the cache capped at 60 s, 3 exchanges in about 140 s and **0 failed requests** (T34).
+- **The cache lives in memory,** so after a restart the first federated request waits for one exchange.
+
+**A private cluster works**
+- **Anthropic never connects to the cluster.** The cluster's **public keys are uploaded once** (`jwks: {type: inline, keys: [...]}`), and the issuer URL is only compared, as text, with the token's `iss`. The only requirement is that `angband-authz` can reach `api.anthropic.com` **outbound**.
+- Inline keys never refresh by themselves. **After the cluster's signing key rotates, re-upload them** (`scripts/wif-rotate-jwks.sh`).
+
+**Account and setup requirements (found the hard way)**
+- **Federation requires a Team (or larger) organization.** On an *individual* account, the federation endpoints return `404 not_found_error` even with a valid `org:admin` token, while `/me` and the workspace listing work. Converting the organization to a Team fixed it.
+- **The Console's "Connect workload" wizard only accepts publicly reachable issuers.** It won't submit unless the "discovery document and JWKS are reachable from the public internet" box is checked. For a private cluster, **use the Admin API** (`scripts/wif-setup.sh --apply`), which accepts inline keys.
+- **Admin API access:**
+  - install `ant` with `brew install anthropics/tap/ant`;
+  - log in with `ant auth login --profile admin --scope "org:admin"` (opens a browser);
+  - get the token with `ant auth print-credentials --profile admin --access-token`;
+  - the federation endpoints only accept **OAuth** tokens, not Admin API keys.
+- An individual account still has an organization. Its ID is available at `GET /v1/organizations/me`, and the script looks it up.
+
+**The rule we use**
+- `subject_prefix: system:serviceaccount:angband-spike-egress:angband-authz` (exact, no `*`)
+- `audience: https://api.anthropic.com`
+- `oauth_scope: workspace:inference` (only Messages, token counting and Models)
+- `token_lifetime_seconds: 600`
+- `workspace_id` set; the service account must be a member of that workspace
+
+**Errors**
+- **Refusals are an opaque `401 Authentication failed`.** The reason (unknown `kid`, mismatched subject, missing workspace…) is only shown in the Console's **authentication history**, so keep the `request_id`.
+- **Anthropic's IDs are validated more strictly than their prefix.** An invented `fdrl_…`, even of the right length, is refused as **malformed (`400`)** before authentication. To test a real refusal, use a **wrong organization ID**, which is well-formed and gets an opaque `401` (T36).
+- The `400` errors are explicit (for example "federation_rule_id is not a well-formed fdrl_ tagged ID"). Use them to catch configuration mistakes.
+
+### GitHub (not federated yet)
+- As far as we know, GitHub's API doesn't accept tokens from another identity provider. The path to short-lived GitHub credentials is a **GitHub App** creating installation tokens per run (1 h, one repo). The App's private key stays in `angband-authz`, or in a KMS later.
+- A classic `ghp_` token is 40 characters; fine-grained ones are longer. A classic token reaches every repo of its account, which is acceptable only because `AngbandSpike` is dedicated to the spike.
+
+---
+
+## 7. Testing method (most of the bugs were in the tests)
+
+- **Prove that each negative test can fail.** Run it without the control in place. In phase 2, three tests passed *without* the NetworkPolicy, each for an unrelated reason:
+  - T3a: curl exit 60 came from untrusted-certificate errors, not from blocking. **Fix:** `-k`, and accept only exit 7 or 28.
+  - T4b: ssh exits 255 on an auth failure, not only when blocked. **Fix:** `nc -z`.
+  - T4d: the gateway's port 80 had no listener. **Fix:** target the Envoy health port 15021, which does have one.
+- **Check the leak detector itself first.** It must find each **actually deployed** secret (T15-), otherwise "no leak found" means nothing.
+- **An empty pattern matches every line.** A stray blank line in `grep -F -f` patterns produced false "leaks". The detector now refuses empty patterns.
+- **Never put a real secret on a command line or into an agent pod, even to test for it.** Compare **locally**, streaming pod content out to the laptop. Read tokens from files; pass admin tokens to curl in a header file (`-H @file`, mode 600).
+- **Check *why* something is denied, not just the status code.** Read authz's `reason` for every 403 (unknown caller / no grant / host not allowed / leak / credential unavailable).
+- **Mind the order of tests:** log assertions (T16) run before T14, which scales authz to 0. The cache-sensitive exchange test (T31) starts from a **cold cache** (an authz restart).
+- **Test bugs caught by reading the evidence:**
+  - T2: Envoy's retries hid the TLS reason in the response body.
+  - T23: generated text with raw newlines made invalid JSON. The API's 400 still proved the body crossed the gateway.
+  - T36: invented IDs fail validation before authentication.
+- **Measure, don't assume:** revocation 0.1 s, unmapping 0.1 s, first byte 0.5 s, a 32 s stream, 700 KB body, 3 exchanges in 140 s.
+- **Cost control:** use the smallest model (`claude-haiku-5-5`) and the free `count_tokens` endpoint for large bodies. A full suite run costs well under $0.10.
+- **Clean up external state:** tests that create GitHub issues, PRs and branches close or delete them through the gateway, then check (0 open, only `main`).
+- **Shell traps met:**
+  - in zsh, `path` is tied to `PATH`, so a loop variable named `path` wipes the command search path;
+  - zsh doesn't word-split `$CMD`, so use functions;
+  - `sed -E` on macOS differs from GNU;
+  - `kubectl exec -- sh -c '…'` quoting: expand inside the pod (`\$VAR`) to keep placeholders, never on the laptop.
+
+---
+
+## 8. Limitations and open items
+
+- **The egress namespace has no NetworkPolicy:** `angband-authz` and the gateway can reach anywhere outbound. In production, limit authz to the Kubernetes API and credential endpoints, and the gateway to its allowed hosts.
+- **Hosts that pass through without decryption** (planned for registries) bypass per-run checks.
+- **Data can still leave *to* allowed hosts** in request bodies (a gist, a prompt). Scoped tokens and per-run host lists reduce this but don't remove it.
+- **Everything was measured on one quiet node.** Recheck latency, timing at pod start, and source-IP preservation on the target cluster and network plugin.
+- **Usage on Anthropic's side is attributed to one service account** (`angband-authz`). Per-run attribution exists only in our logs.
+- **Not yet tested:**
+  - the JVM truststore (Orca);
+  - the other harnesses (`codex`, `opencode`, `pi`, `gemini`);
+  - GitHub App tokens;
+  - cert-manager and trust-manager;
+  - a `RunGrant` CRD;
+  - `T37_FULL` (removing the static key from the cluster during the federation run).
+
+---
+
+## 9. Process notes
+
+- **Stay on stable Istio features; push back on anything Alpha or `EnvoyFilter`.** This shaped the whole design (§1).
+- **Work in phases with gates, and record each result in `PLAN.md` as it happens.** That made the final write-up trivial.
+- **The user owns:** the Istio install, real credentials, and admin consoles. **Claude owns:** files, the spike namespaces, local images and the tests.
+- **Branches:** each body of work goes on a branch with a PR. PR #1 was merged as one commit (phase-by-phase history lost on `master`, though content identical); the PR keeps the commits.

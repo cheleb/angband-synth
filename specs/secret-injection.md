@@ -237,8 +237,17 @@ spike/secret-injection/
 - Negative tests must be checked against a run where the control is off. Three phase 2 tests first passed for unrelated reasons: certificate trust, an ssh auth failure, and a port with no listener.
 - Scaling authz to zero deletes its logs, so log assertions must run before failure tests.
 
+### Phase 6a (2026-11-29): LLM traffic with a static key, 59/59
+
+`claude` (Claude Code 2.1.332) works with only the placeholder `ANGBAND_PH_ANTHROPIC_API_KEY`. The gateway swaps the real key into `x-api-key` for `api.anthropic.com` only. Streaming isn't buffered, a 32 s stream completes with Istio's defaults, and a 700 KB prompt passes. `claude` contacts nothing but `api.anthropic.com` once non-essential traffic is off. `NODE_OPTIONS=--use-openssl-ca` makes Node trust only the spike CA. Neither key appears in the pod or the logs. A secret whose value is missing is now *unavailable* (only requests using it are denied) instead of rejecting the whole policy. Details: `PLAN.md` → Phase 6.
+
+### Phase 6b (2026-11-29): workload identity federation, 69/69 (whole suite)
+
+`angband-authz` gets Anthropic credentials **without any stored key** (`source: anthropic-wif`). For each exchange it requests a fresh ServiceAccount token (OrbStack's tokens carry `jti`, and Anthropic accepts a JWT carrying a `jti` only once), exchanges it at `/v1/oauth/token` for a 600 s access token, renews it at 80% of its lifetime, and fails closed. `claude` runs on federation alone; renewal causes no failed request; the static key (6a) and federation run **side by side**, each limited to its own run. Requirements found: a **Team** organization (individual accounts get `404` on federation resources), and the **Admin API** for a private cluster's inline keys (the Console wizard only accepts publicly reachable issuers). Details: `PLAN.md` → Phase 6b.
+
 ### Limitations, not yet addressed
 
+- `angband-spike-egress` (gateway + `angband-authz`) has no NetworkPolicy, so its outbound traffic isn't restricted. In production, limit `angband-authz` to the Kubernetes API and the credential endpoints, and the gateway to its allowed hosts.
 - Measured on a single-node, quiet cluster. Latency, the timing at pod start, and source-IP preservation must be rechecked on the target cluster and CNI.
 - Hosts that pass through without being decrypted (planned for package registries) bypass `angband-authz`, so per-run host lists can't cover them.
 - Data can still be sent *to* an allowed host through request bodies (for example a gist, or a prompt). Scoped tokens and per-run host lists reduce this but don't remove it.
@@ -248,5 +257,5 @@ spike/secret-injection/
 1. **GitHub App** tokens created per run and scoped to one repo, replacing the PAT.
 2. **cert-manager + trust-manager** for the CA and the certificates.
 3. A **`RunGrant` CRD**, owned by the run's Job, instead of the ConfigMap; the factory control plane creates and revokes grants.
-4. **LLM API keys** (`x-api-key` / `Authorization`) and the other harnesses (`claude`, `codex`, …), reusing the same mechanism.
+4. **LLM credentials** and the other harnesses (`claude`, `codex`, …), reusing the same mechanism. **Two credential sources are kept side by side** (decided 2026-11-29): a **static key** (`source: file`, phase 6a) and **workload identity federation** (`source: anthropic-wif`, phase 6b). With federation, `angband-authz` exchanges its own ServiceAccount token for short-lived Anthropic access tokens, so no Anthropic key is stored in the cluster. Each secret declares its source, and each run is granted one or the other. Plan: `spike/secret-injection/PLAN.md` → Phase 6.
 5. Optional: a **body scan for leaks**, deny-only, over a prefix (`includeRequestBodyInCheck`).

@@ -84,21 +84,25 @@ If it reports `NOT enforced`, the bypass tests (T3, T4) can't be trusted on that
    chmod 600 ~/.config/angband-spike/github-token
    ```
 
-## 5. Load the token into the cluster
+## 5. Load the tokens into the cluster
+
+All real values go into **one** Secret, `angband-real-secrets`, with one key per secret. Recreate it whenever a key is added or rotated (the command is idempotent):
 
 ```sh
-kubectl create secret generic angband-real-secrets \
-  -n angband-spike-egress \
-  --from-file=GITHUB_TOKEN="$HOME/.config/angband-spike/github-token"
+kubectl create secret generic angband-real-secrets -n angband-spike-egress \
+  --from-file=GITHUB_TOKEN="$HOME/.config/angband-spike/github-token" \
+  --from-file=ANTHROPIC_API_KEY="$HOME/.config/angband-spike/anthropic-api-key" \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl rollout restart deploy/angband-authz -n angband-spike-egress   # values are read when the grants load
 ```
 
-Rules for the token:
-- **Never** pass it with `--from-literal` or `echo` it (it would end up in shell history).
-- **Never** paste it into a chat or commit it.
-- **Never** print it: `kubectl get secret -o yaml` would show it base64-encoded, so use `scripts/check-prereqs.sh`, which only reports that it's present.
-- The Secret lives **only** in `angband-spike-egress`, never in `angband-spike`.
+`ANTHROPIC_API_KEY` is needed from phase 6a: a **dedicated** key, ideally in a workspace with a low spending limit, saved like the GitHub token (`chmod 600`, no trailing newline). Leave that `--from-file` line out before phase 6a. In phase 6b, runs using workload identity federation need no stored Anthropic key at all.
 
-To rotate it: `kubectl delete secret angband-real-secrets -n angband-spike-egress`, then repeat this step.
+Rules for the tokens:
+- **Never** pass them with `--from-literal` or `echo` them (they would end up in shell history).
+- **Never** paste them into a chat or commit them.
+- **Never** print them: `kubectl get secret -o yaml` would show them base64-encoded, so use `scripts/check-prereqs.sh`, which only reports which keys are present.
+- The Secret lives **only** in `angband-spike-egress`, never in `angband-spike`.
 
 ## 6. Check everything
 

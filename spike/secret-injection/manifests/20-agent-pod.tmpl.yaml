@@ -13,7 +13,7 @@ spec:
   enableServiceLinks: false
   hostAliases:
   - ip: "__GATEWAY_IP__"
-    hostnames: [github.com, api.github.com, httpbin.org, expired.badssl.com]
+    hostnames: [github.com, api.github.com, httpbin.org, expired.badssl.com, api.anthropic.com]
   securityContext:
     runAsNonRoot: true
     runAsUser: 10001
@@ -38,6 +38,12 @@ spec:
     - {name: GIT_CONFIG_COUNT, value: "1"}
     - {name: GIT_CONFIG_KEY_0, value: credential.helper}
     - {name: GIT_CONFIG_VALUE_0, value: '!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f'}
+    # Phase 6a: claude (Claude Code). Placeholder key only; Node trusts SSL_CERT_FILE (only the angband CA).
+    - __ANTHROPIC_PLACEHOLDER_ENV__   # key mode: ANTHROPIC_API_KEY; wif mode: ANTHROPIC_AUTH_TOKEN (render script)
+    - {name: NODE_OPTIONS, value: --use-openssl-ca}
+    - {name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, value: "1"}
+    - {name: DISABLE_AUTOUPDATER, value: "1"}
+    - {name: USE_BUILTIN_RIPGREP, value: "0"}
     - {name: GIT_AUTHOR_NAME, value: angband-spike}
     - {name: GIT_AUTHOR_EMAIL, value: angband-spike@users.noreply.github.com}
     - {name: GIT_COMMITTER_NAME, value: angband-spike}

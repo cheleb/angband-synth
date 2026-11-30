@@ -219,6 +219,209 @@ On OrbStack we can't force a new pod onto a given IP, so the IP-reuse case is co
 - Fix made to the tests: T14 now runs last, because scaling authz to 0 deletes the logs T16 has to check.
 - GitHub left clean: 0 open issues, 0 open PRs, only `main`.
 
+## Phase 6: LLM credentials and the `claude` harness
+
+**Decision (2026-11-29): option A, then both.** First check the harness with a static key (6a), then add workload identity federation as a second credential source (6b). **Long term, both sources stay available:** each secret in the grants declares where its value comes from, and each run is granted one or the other.
+
+### Credential sources (design for 6a + 6b)
+
+Each secret gets a `source`. 6a only uses `file` (today's behaviour, so it's the default). 6b adds `anthropic-wif`.
+
+```yaml
+secrets:
+  ANTHROPIC_API_KEY:                      # 6a: static key
+    placeholder: ANGBAND_PH_ANTHROPIC_API_KEY
+    hosts: [api.anthropic.com]
+    surfaces: [x-api-key]
+    source: {type: file}                  # value = file /var/run/angband/secrets/ANTHROPIC_API_KEY (default)
+  ANTHROPIC_FEDERATED:                    # 6b: no stored key, token minted on demand
+    placeholder: ANGBAND_PH_ANTHROPIC_FEDERATED
+    hosts: [api.anthropic.com]
+    surfaces: [authorization]             # agent uses ANTHROPIC_AUTH_TOKEN → "Authorization: Bearer <placeholder>"
+    source:
+      type: anthropic-wif
+      federationRuleId: fdrl_...
+      organizationId: <org-uuid>
+      workspaceId: wrkspc_...             # optional, depending on the rule
+      audience: <K8s token audience the rule expects>
+      extraHeaders: {}                    # e.g. anthropic-beta, if federated tokens need it (checked in 6b)
+runs:
+  spike-1: {secrets: [GITHUB_TOKEN, ANTHROPIC_API_KEY], hosts: [...]}
+  spike-4: {secrets: [ANTHROPIC_FEDERATED], hosts: [api.anthropic.com]}
+```
+
+In `angband-authz`:
+- a `CredentialSource` interface;
+- `FileSource`: read when the grants are loaded, as now;
+- `WIFSource`:
+  - mints a **fresh** Kubernetes SA token for each exchange through the TokenRequest API, because Anthropic accepts a token carrying a `jti` claim only once;
+  - exchanges it at Anthropic's token endpoint;
+  - caches the access token and refreshes it before it expires, with a single exchange at a time;
+  - fails closed: if no token can be obtained, the request is **denied, never forwarded**.
+
+The agent side doesn't change: placeholders, no real value.
+
+
+**Goal:** the same mechanism carries the agents' main traffic. `claude` (Claude Code) runs in the agent pod with only `ANTHROPIC_API_KEY=ANGBAND_PH_ANTHROPIC_API_KEY`. The gateway swaps the real key into `x-api-key` for `api.anthropic.com` only. Streamed responses, long requests and large prompts pass cleanly.
+
+**Prerequisites (user)**
+- A **dedicated Anthropic API key**, ideally in a workspace with a low spending limit. Expected cost: **well under $0.10 per full `phase6` run**, since it uses the smallest model, `claude-haiku-5-5`, small outputs, and the free `count_tokens` endpoint for the large-body test.
+- Saved like the GitHub token: `~/.config/angband-spike/anthropic-api-key` (chmod 600, no trailing newline).
+- The Secret recreated with **both** keys (README step 5 will be updated):
+  ```sh
+  kubectl create secret generic angband-real-secrets -n angband-spike-egress \
+    --from-file=GITHUB_TOKEN="$HOME/.config/angband-spike/github-token" \
+    --from-file=ANTHROPIC_API_KEY="$HOME/.config/angband-spike/anthropic-api-key" \
+    --dry-run=client -o yaml | kubectl apply -f -
+  ```
+
+**Changes**
+
+| File | Change |
+|------|--------|
+| `ca/make-ca.sh` | Add the SAN `api.anthropic.com` (regenerate the certificate and reload it; the CA is unchanged, so pods keep trusting it). |
+| `manifests/10–12` | ServiceEntry, Gateway host, VirtualService and DestinationRule for `api.anthropic.com`, in the same pattern as GitHub. |
+| `manifests/43-grants.yaml` | Secret `ANTHROPIC_API_KEY: {placeholder: ANGBAND_PH_ANTHROPIC_API_KEY, hosts: [api.anthropic.com], surfaces: [x-api-key]}`. Run `spike-1` gets the secret and the host. **No code change expected:** surfaces and values are already generic. |
+| `images/agent/Dockerfile` | Add `nodejs`, `npm`, `ripgrep` and a **pinned** `@anthropic-ai/claude-code`. |
+| `manifests/20-agent-pod.tmpl.yaml` | Env:<br>- `ANTHROPIC_API_KEY` = placeholder;<br>- `NODE_OPTIONS=--use-openssl-ca`, so Node trusts `SSL_CERT_FILE` (only the angband CA) instead of its built-in roots;<br>- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_AUTOUPDATER=1`, to avoid telemetry and update calls;<br>- `USE_BUILTIN_RIPGREP=0` (Alpine). |
+| `tests.sh` | `phase6`. The leak check (`leaks()`) covers **all** token files, so T15/T16 also check the Anthropic key. |
+
+**Tests**
+
+| ID | Check | Expected |
+|----|-------|----------|
+| T20 | `curl POST /v1/messages/count_tokens` with `x-api-key: $ANTHROPIC_API_KEY` (the placeholder) | `200` with `input_tokens` (this endpoint is free) |
+| T20b | The same request without the header | `401` (proves the swap is what made it work) |
+| T21 | `POST /v1/messages` with `stream: true` and a short reply | An SSE stream ending with `message_stop` |
+| T21b | Streaming is not buffered: a reply of about 400 tokens | Time to the first byte is well under the total time (the gateway passes events as they arrive) |
+| T22 | A stream that lasts **more than 20 s**, beyond Envoy's 15 s default route timeout | It completes. If not, set an explicit `timeout` on the VirtualService (a standard field) and record it. |
+| T23 | A large prompt (about 700 KB) to `count_tokens` | `200` (no body limit or buffering in the path; ext_authz doesn't read bodies) |
+| T24 | `claude -p "Reply with exactly: angband-ok" --model claude-haiku-5-5` | Output contains `angband-ok` |
+| T24b | Hosts `claude` tried to reach (authz log plus gateway TLS failures for unknown hosts) | Only `api.anthropic.com`; anything else is recorded |
+| T25 | An agentic task with tools: `claude -p "Create hello.txt containing angband" --allowedTools Write` in a scratch directory | The file exists with that content (a multi-turn exchange through the gateway) |
+| T26a | The Anthropic placeholder sent to `api.github.com` | `403` leak |
+| T26b | The GitHub placeholder in `x-api-key` to `api.anthropic.com` | `403` leak (wrong host for that secret) |
+| T26c | The Anthropic placeholder in `Authorization` to `api.anthropic.com` | `403` leak (not an allowed surface) |
+| T27 | Rerun T15/T16 with both keys | Neither key appears in the pod or the logs |
+
+**Decision points**
+- **`claude` rejects the placeholder's format** (for example it expects `sk-ant-…`): use a custom placeholder such as `sk-ant-api03-ANGBAND_PH_ANTHROPIC_API_KEY`, the same mechanism as the `ghp_` case.
+- **`claude` doesn't honour `NODE_OPTIONS=--use-openssl-ca`** (for example a non-Node build): fall back to `NODE_EXTRA_CA_CERTS`, which adds our CA to its built-in roots. That's still safe, because the network only allows the gateway.
+- **`claude` needs other hosts:** decide per host whether to allow it, add it to the gateway and the grant, or turn it off with an env var.
+- **Streams are cut:** set an explicit VirtualService `timeout` or `idleTimeout` on the route. No `EnvoyFilter`.
+
+**Progress (2026-11-29):** everything that doesn't need the key is in place:
+- `api.anthropic.com` on the gateway (certificate, ServiceEntry, VirtualService, DestinationRule);
+- the agent image with Claude Code 2.1.332;
+- the pod settings and the grants;
+- `tests.sh phase6a`.
+
+Phases 1–5 still pass (45/45). The tests wait for `ANTHROPIC_API_KEY` in `angband-real-secrets` (README step 5).
+
+**Finding:** a grants file referencing a secret whose value isn't loaded used to be rejected as a whole. After an `angband-authz` restart there was then no policy at all, so **every** run was denied. That failed closed, but one missing secret shouldn't take every run down. Now such a secret is marked **unavailable**: only requests using it are denied (`credential unavailable for secret X`, not flagged as a leak), and it's logged at load. 6b's federation source will reuse the same path when no token can be obtained.
+
+**Gate 6a:** T20–T27 pass, phases 1–5 still pass (all 45 tests), and the findings (placeholder format, CA trust, hosts, stream timing) are recorded here and in the spec.
+
+**✅ Result 6a (2026-11-29): gate passed** (`./tests.sh phase1 phase2 phase3 phase4 phase6a phase5`, **59/59**)
+- **T20/T20b:** `count_tokens` with only the placeholder returns 200; without a key it returns 401.
+- **T21/T21b:** streaming works and **isn't buffered** by the gateway: first byte after 0.5 s, total 1.5 s.
+- **T22:** a **32 s** stream completes, past Envoy's 15 s default route timeout. No VirtualService `timeout` is needed: Istio leaves HTTP routes without a timeout by default.
+- **T23:** a 700 KB prompt passes. ext_authz doesn't read bodies, so no buffering limit applies.
+- **T24:** `claude -p` works with **the plain placeholder** (`ANGBAND_PH_ANTHROPIC_API_KEY`, no `sk-ant-` prefix needed).
+  - `NODE_OPTIONS=--use-openssl-ca` makes Claude Code (Node) trust only the angband CA, so the `NODE_EXTRA_CA_CERTS` fallback isn't needed.
+- **T24b:** with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `claude` contacts **only** `api.anthropic.com` (from its `--debug` log).
+- **T25:** an agentic run (multi-turn, tool use: `Write`) completes through the gateway.
+- **T26a–c:** each key is refused on the other service's host, and the Anthropic key is refused in `Authorization`; all are logged as leaks.
+- **T27:** phase 5's T15/T16 now cover **both** keys. The detector is checked against each deployed key first. Neither key appears in the pod (environment, filesystem, spec) or in any log.
+- Fix made to the tests: T23 first got a **400 from the API**, which already proved the body crossed the gateway. The test's generated text contained raw newlines inside a JSON string.
+
+## Phase 6b: workload identity federation (no stored Anthropic key)
+
+**Goal:** a second credential source for the same Anthropic traffic. `angband-authz` proves its identity with its own Kubernetes ServiceAccount token and gets **short-lived** Anthropic access tokens. **No Anthropic secret is stored anywhere in the cluster** for runs using this source. The static-key source from 6a keeps working next to it.
+
+**Prerequisites (user, org-admin on the Anthropic organization).** I'll provide a script; you run it with your `org:admin` login.
+1. **Issuer:** `issuer_url` is the cluster's issuer (`kubectl get --raw /.well-known/openid-configuration`). The cluster isn't reachable from the internet, so use `jwks: {type: inline, keys: <kubectl get --raw /openid/v1/jwks>}`.
+2. **Service account:** for example `angband-spike-authz`, `organization_role: developer`, a member of the spike workspace.
+3. **Federation rule:**
+   - `match.subject_prefix: system:serviceaccount:angband-spike-egress:angband-authz`, an exact match with no `*`;
+   - `oauth_scope: workspace:inference`;
+   - `token_lifetime_seconds: 600`;
+   - `workspace_id` of the spike workspace.
+
+To read first in 6b: the WIF reference (the exchange request, the audience claim, whether federated tokens need extra headers). Where a page and this plan disagree, the page wins.
+
+**Changes**
+
+| File | Change |
+|------|--------|
+| `angband-authz/source.go` + tests | `CredentialSource`, `FileSource`, `WIFSource`. Tests use a fake token endpoint and a fake TokenRequest: caching, refresh before expiry, one exchange at a time, a fresh SA token each time (distinct `jti`), and fail-closed on errors. |
+| `angband-authz/policy.go` | `source` in the grants; `Decide` takes the value from the source at the moment it swaps. If the source fails, the request is denied with "credential unavailable" (not flagged as a leak). |
+| `manifests/42-authz-rbac.yaml` | `create` on `serviceaccounts/token`, limited to its own SA (`resourceNames: [angband-authz]`). |
+| `manifests/43-grants.yaml` | Secret `ANTHROPIC_FEDERATED` and run `spike-4`. |
+| `scripts/wif-setup.sh` | Prints the issuer URL and the inline JWKS, then creates the issuer, service account and rule with `ant` (run by the user). |
+| `scripts/wif-rotate-jwks.sh` | Re-uploads the inline JWKS after the cluster's signing key rotates. |
+
+**Tests**
+
+| ID | Check | Expected |
+|----|-------|----------|
+| T30 | Unit tests for `WIFSource` | Pass |
+| T31 | `angband-authz` performs a token exchange | Authz log `federated token minted` with its lifetime, never the token |
+| T32 | `curl count_tokens` from `agent-spike-4` with `Authorization: Bearer $ANTHROPIC_AUTH_TOKEN` (the placeholder) | `200` |
+| T33 | `claude -p … --model claude-haiku-5-5` in `agent-spike-4` (`ANTHROPIC_AUTH_TOKEN` = placeholder, no `ANTHROPIC_API_KEY`) | Works |
+| T34 | Refresh: a short cache lifetime set for the test (`ANGBAND_WIF_MAX_CACHE=60s`), then requests for 2+ minutes | Several exchanges, each with a new SA token; no failed request |
+| T35 | **Both sources at once:** `spike-1` (static key) and `spike-4` (federation) | Both `200`; each run only gets its own secret (`spike-4` sending `x-api-key: ANGBAND_PH_ANTHROPIC_API_KEY` gets a `403`) |
+| T36 | Fails closed: point the rule ID at a wrong value, then T32 | Denied, never forwarded; authz log `credential unavailable` |
+| T37 | No stored key: run `spike-4` with **no** `ANTHROPIC_API_KEY` in `angband-real-secrets` | T32/T33 still pass |
+| T38 | Logs | No access token, `Bearer` value or identity JWT in the gateway or authz logs |
+
+**Limitations to record**
+- Inline JWKS: when the cluster's signing key rotates, the issuer's keys must be re-uploaded (`wif-rotate-jwks.sh`). In production, prefer a cluster whose issuer is public (`jwks: {type: discovery}`).
+- Usage on the Anthropic side is attributed to one service account (`angband-authz`). Per-run attribution stays in our logs.
+
+**Progress (2026-11-29): code done; waiting for the Anthropic-side setup.**
+- From the WIF docs:
+  - The exchange is `POST /v1/oauth/token` with JSON fields `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `federation_rule_id`, `organization_id`, and optionally `workspace_id` / `service_account_id`.
+  - The response carries `access_token` (`sk-ant-oat01-…`), `token_type: Bearer` and `expires_in`.
+  - The token is used as `Authorization: Bearer`, with **no extra beta header**.
+  - The rule matches `aud` exactly through `match.audience`.
+  - A JWT carrying a `jti` can be exchanged once per issuer.
+  - With `inline` JWKS the issuer URL is only compared to `iss`, so an internal URL is fine.
+  - Most refusals are an opaque `401`; the reason is only visible in the Console's authentication history.
+- **Checked on OrbStack:**
+  - projected SA tokens **carry `jti`** (so a fresh TokenRequest per exchange is required, as designed);
+  - they're signed `RS256` with a `kid`;
+  - the issuer is `https://kubernetes.default.svc.cluster.local` (not public, hence inline JWKS).
+- Code: `source.go` (`WIFSource`) and policy wiring. The `angband-authz-wif` Role allows `create serviceaccounts/token` on **its own SA only**: checked with `kubectl auth can-i` (own SA: yes, `default`: no).
+  - The grants template gets `__WIF_*__` values from `wif.env` (`scripts/render-grants.sh`). Until those are set, `ANTHROPIC_FEDERATED` is unavailable and nothing else is affected.
+  - Agent pods get a `wif` mode (`ANTHROPIC_AUTH_TOKEN` placeholder, no `ANTHROPIC_API_KEY`).
+  - `scripts/wif-setup.sh` prints the Console values, or with `--apply` creates them through the Admin API. `scripts/wif-rotate-jwks.sh` re-uploads the keys.
+- Results so far: T30 passes (with `-race`), the earlier 59 tests still pass, and T31+ wait for `wif.env`.
+
+**Account requirement (2026-11-29):** workload identity federation was **not available on an individual Console account**. With a valid `org:admin` token, `GET /v1/organizations/federation_issuers` returned `404 not_found_error`, while `/me` and the workspaces worked. It became available after **converting the organization to a Team**. Also, the Console's "Connect workload" wizard refused to submit unless the "issuer's discovery document and JWKS are reachable from the public internet" box was checked. The Admin API accepts inline keys (`scripts/wif-setup.sh --apply`).
+
+**Gate 6b:** T30–T38 pass, and phases 1–6a still pass.
+
+**✅ Result 6b (2026-11-29): gate passed.** `./tests.sh phase1 phase2 phase3 phase4 phase6a phase5 phase6b` gives **69/69**.
+- **T31/T32:** `angband-authz` exchanges a fresh ServiceAccount token for an Anthropic access token (`expires_in` 600 s, matching the rule). `count_tokens` with only the federated placeholder returns 200.
+- **T33:** `claude -p` works on federation alone. The pod has `ANTHROPIC_AUTH_TOKEN` = placeholder and **no** `ANTHROPIC_API_KEY`.
+- **T34:** with the cache capped at 60 s, there were 3 exchanges in ~140 s, each with a new SA token (Anthropic would refuse a reused `jti`), and **0 failed requests**.
+- **T35:** both sources at once. `spike-1` (static key) and `spike-4` (federation) both return 200, and each run is refused the other's secret (leak 403).
+- **T36:** fails closed. A wrong organization ID is refused by Anthropic (opaque `401`). The request is denied with `credential unavailable` and never forwarded (`UAEX`), and it recovers once restored.
+- **T37:** `spike-4`'s grant has no file-source secret. The opt-in full test, which removes `ANTHROPIC_API_KEY` from the cluster (`T37_FULL=1`), was not run.
+- **T38:** no access token, `Bearer` value, identity JWT or static key in any gateway or authz log.
+
+**Findings**
+- Federation needs a **Team** (or larger) organization. An individual account gets `404` on federation resources.
+- The Console wizard only takes **publicly reachable** issuers. For a private cluster, use the Admin API with inline JWKS (`wif-setup.sh --apply`).
+- Anthropic's IDs are validated more strictly than their prefix: an invented `fdrl_…` is refused as malformed (`400`) before authentication. To test a real refusal, use a wrong **organization** ID instead (T36).
+- Refusals are an opaque `401`. The reason is only in the Console's authentication history, so `angband-authz` logs the request ID with the error.
+- The token cache lives in memory. After an `angband-authz` restart, the first federated request waits for one exchange (T31 restarts authz on purpose to see it).
+- Fixes made to the tests along the way:
+  - `wif.env` was first left with the template's `fdrl_...`. `angband-authz` now treats such placeholders as "not configured" instead of sending them.
+  - T31 needs a cold cache.
+  - T36 switched from an invented rule ID to a wrong organization ID.
+
 ## Final layout
 
 ```
@@ -244,3 +447,5 @@ spike/secret-injection/
 | The upstream certificate isn't checked by default | T2 | Set `caCertificates` explicitly in the DestinationRules |
 | `gh` checks the token format or uses extra hosts | T7 | Custom placeholder; extend the host list |
 | HTTP/2 or `gh`'s HTTP client behaves differently through the gateway | T7 | Investigate with the gateway access log; pin `h2`/`http/1.1` with ALPN in the Gateway if needed |
+| Long or streamed LLM responses cut by a default timeout | T22 | Explicit VirtualService `timeout`/`idleTimeout` |
+| `claude` checks the key format, ignores the CA settings, or calls other hosts | T24, T24b | Custom placeholder; `NODE_EXTRA_CA_CERTS`; allow or turn off each host |
