@@ -319,3 +319,9 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **The user owns:** the Istio install, real credentials, and admin consoles. **Claude owns:** files, the spike namespaces, local images and the tests.
 - **Branches:** each body of work goes on a branch with a PR. PR #1 was merged as one commit (phase-by-phase history lost on `master`, though content identical); the PR keeps the commits.
 - **Editor swap files leak ignored files.** `wif.env` was gitignored, but vim's `.wif.env.swp` was not, and it reached `master` in the PR #3 squash (only the four federation IDs, no credential; private repo). Fix: a root `.gitignore` for editor files (`*.swp`, `*~`, …), and check `git status`/the PR file list for dotfiles before committing or merging.
+- **A secret leaked into history isn't fixed by deleting the file.** The swap file stayed in the history after PR #4 removed it. To make the repo public (2026-12-01):
+  1. rewrite a fresh clone with `git filter-repo --path <file> --invert-paths`;
+  2. check the tip's tree hash is unchanged and scan the history with `gitleaks`;
+  3. **delete and recreate the GitHub repo**, rather than force-push, so old PR refs and diffs go too;
+  4. push, then `git reset --hard` + `reflog expire` + `gc` locally.
+- **A new GitHub repo can be created with SHA-256 object IDs.** Pushing SHA-1 history to it fails with `the receiving end does not support this repository's hash algorithm`. Check with `GIT_TRACE_PACKET=1 git ls-remote <url> | grep object-format`. Keep SHA-1: ArgoCD and the Go git library only partly support SHA-256.

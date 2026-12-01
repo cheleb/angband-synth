@@ -16,7 +16,7 @@ The real repo layout, with angband-authz copied out of the frozen spike, typed `
 - The CRD is hand-written: `spike/…/manifests/05-agentgrant-crd.yaml` (schema, CEL rules, printer columns, status subresource).
 - `AgentGrant` objects are read through a dynamic informer and a JSON round trip into the internal `AgentGrantSpec`. Status is written as unstructured data.
 - The image is built locally (`angband-spike/authz:dev`, `imagePullPolicy: Never`). Its Dockerfile runs the tests during the build.
-- No CI. The GitHub repo is **private**.
+- No CI. The GitHub repo is **public** (recreated on 2026-12-01 with the leaked file removed from its history).
 
 ## Target layout
 
@@ -104,6 +104,7 @@ Comparing the YAML text isn't enough: descriptions, field order and the conditio
 | `test` | every PR and push | `go vet ./...`, `go test -race ./...` (including envtest), `staticcheck ./...` |
 | `verify` | every PR and push | `make generate`, then `git diff --exit-code` (the CRD and deepcopy are committed and current); `go mod tidy -diff` |
 | `vuln` | every PR and push, plus weekly | `govulncheck ./...` |
+| `secrets` | every PR and push | `gitleaks` over the commits being pushed (the repo is public) |
 | `image` | PRs: build only. `master`: build and push | `ghcr.io/cheleb/angband-authz`, tagged with the commit SHA and `master` |
 
 - Actions pinned by commit SHA, and minimal `permissions:`: `contents: read`, plus `packages: write` only for the push on `master`.
@@ -133,7 +134,7 @@ Helm chart, ArgoCD and namespaces (phase 1); certificates (phase 2); the secret 
 
 | # | Question | Proposed |
 |---|----------|----------|
-| 1 | The image's visibility. The repo is private, so the GHCR package is private by default and a cluster needs a pull secret. | Keep it private. OrbStack keeps using locally built images until phase 1 adds a pull secret, or the package is made public then. |
+| 1 | The image's visibility | **Decided: public**, like the repo (recreated public on 2026-12-01). No pull secret needed. |
 | 2 | Where phase plans live | `plans/phase-N-*.md`, linked from `PLAN.md` |
 | 3 | Image name | `ghcr.io/cheleb/angband-authz` |
 
