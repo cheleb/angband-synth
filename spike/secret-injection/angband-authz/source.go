@@ -98,10 +98,12 @@ func (c *tokenCache) Value(ctx context.Context) (string, error) {
 	if c.token != "" && c.now().Before(c.renewAt) {
 		return c.token, nil
 	}
+	start := time.Now()
 	tok, ttl, attrs, err := c.fetch(ctx)
 	if err != nil {
 		return "", err
 	}
+	took := time.Since(start)
 	margin := ttl / 5
 	if margin < 30*time.Second {
 		margin = 30 * time.Second
@@ -114,7 +116,8 @@ func (c *tokenCache) Value(ctx context.Context) (string, error) {
 		life = c.maxCache
 	}
 	c.token, c.renewAt = tok, c.now().Add(life)
-	c.log.Info(c.msg, append([]any{"secret", c.name, "expires_in_s", int(ttl.Seconds()), "renew_in_s", int(life.Seconds())}, attrs...)...)
+	c.log.Info(c.msg, append([]any{"secret", c.name, "expires_in_s", int(ttl.Seconds()), "renew_in_s", int(life.Seconds()),
+		"took_ms", took.Milliseconds()}, attrs...)...)
 	return tok, nil
 }
 

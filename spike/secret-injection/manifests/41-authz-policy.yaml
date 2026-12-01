@@ -9,4 +9,6 @@ spec:
   action: CUSTOM
   provider: {name: angband-authz}
   rules:
-  - {}
+  # Port 8443 only (the agents' decrypted listener). Port 8444 carries angband-authz's own token traffic:
+  # checking it with angband-authz would loop (phase 8b).
+  - to: [{operation: {ports: ["8443"]}}]

@@ -756,6 +756,101 @@ status:
   - T65 checked a sort order;
   - T63b didn't wait for the volume's finalizer.
 
+## Phase 8b: one exit to the internet, limited to named hosts
+
+**Why.** NetworkPolicy works on IPs and ports, never hostnames (phase 8). The agents' traffic is already filtered by name, after decryption, at the gateway. Two components still reach the internet with only an IP-level backstop ("443 to public addresses"):
+- **the gateway**: Envoy only connects to hosts in its configuration (a `resolution: DNS` ServiceEntry resolves the name itself and ignores the address the client asked for), so this one is limited by name already;
+- **`angband-authz`**: its token endpoints are limited only by an allowlist in its own code. A compromised authz process could reach any public HTTPS host.
+
+**Goal:** route `angband-authz`'s token traffic **through the gateway**, on a dedicated **pass-through** listener that routes by SNI to named hosts only. Then remove authz's internet access. The whole system ends with **one exit**, the gateway pods, which reach only hosts named in the Istio configuration. It is the same on OrbStack and in production, and uses stable Istio features only. In production, a perimeter firewall or network-plugin rules with domain names can be added as an independent outer layer; they're out of scope here.
+
+**Design**
+
+```
+agent ──8443 (decrypted, ext_authz)──┐
+                                      ├─ gateway ── named hosts only ──▶ internet
+authz ──8444 (pass-through, by SNI)──┘
+authz ──▶ API server, kube-dns          (no internet)
+```
+
+- **Pass-through, not decryption:**
+  - authz keeps its own TLS to `api.anthropic.com` and `api.github.com`, checked against the public roots in its image;
+  - it doesn't need to trust our CA;
+  - the identity JWT it sends isn't decrypted on the way.
+- **A dedicated port, `8444`, and no ext_authz on it.** authz *is* the ext_authz service: calling it for its own traffic would loop. The CUSTOM policy is limited to port `8443`.
+- **Only authz may use 8444:**
+  - the gateway's ingress policy allows 8444 from authz pods only;
+  - agents still reach 8443 only.
+- **Named hosts only:**
+  - a `Gateway` server on 8444 (`protocol: TLS`, `tls.mode: PASSTHROUGH`, hosts `api.anthropic.com` and `api.github.com`);
+  - a `VirtualService` `tls` route per SNI to a ServiceEntry port `443/TLS`.
+  - An unknown SNI finds no route, so the connection is closed.
+- **How authz gets there:** a custom dialer in its HTTP client. Connections to the token hosts go to `angband-egress-internal:8444` (env `ANGBAND_TOKEN_EGRESS`), while TLS still uses the real host name. No `hostAliases` and no DNS tricks. If the variable is unset, the code connects directly, which the NetworkPolicy then blocks.
+- **The address of port 8444:** a plain Service in the egress namespace (`angband-egress-internal`, port 8444 → 8444, selecting the gateway pods). It's ours, so the mesh configuration doesn't change.
+
+**Unknowns to settle first (in this order)**
+1. **Does `istiod` open a listener on 8444** for a Gateway server on a port that the istioctl-managed Service doesn't expose, with only our extra Service? Check with `istioctl proxy-config listeners`. **Fallback:** add the port in `istio/mesh-overlay.yaml` (`k8s.service.ports`). That's a user step, because it changes the mesh installation.
+2. **Port-scoped CUSTOM policy:** `to: [{operation: {ports: ["8443"]}}]` keeps ext_authz off 8444, while 8443 still fails closed. Check that both hold.
+3. **The access log for pass-through connections** shows the SNI (`%REQUESTED_SERVER_NAME%`, already in the default format). It's needed as evidence for T68.
+
+**Changes**
+
+| File | Change |
+|------|--------|
+| `manifests/10-egress-hosts.yaml` | `api.anthropic.com`, `api.github.com`: an extra port `{number: 443, name: tls, protocol: TLS}` |
+| `manifests/11-egress-gateway.yaml` | A second Gateway `angband-egress-tokens`: port 8444, TLS pass-through, the two token hosts |
+| `manifests/12-egress-routes.yaml` | A `VirtualService` with `tls` routes by SNI on port 8444 → `<host>:443` |
+| `manifests/13-egress-internal-svc.yaml` | Service `angband-egress-internal` (8444 → 8444, gateway pods) |
+| `manifests/41-authz-policy.yaml` | CUSTOM rule limited to port 8443 |
+| `manifests/31-egress-netpol.tmpl.yaml` | authz: egress to the gateway pods on 8444 instead of public 443. Gateway: ingress from authz pods on 8444. |
+| `angband-authz/egress.go` + tests, `main.go`, `manifests/40-authz.yaml` | A dialer for the token hosts → `ANGBAND_TOKEN_EGRESS`, used by both minting sources. The time each mint takes is logged (`took_ms`). |
+| `tests.sh` | `phase8b`; phase 8's T53/T54 updated (authz no longer reaches public 443 directly) |
+
+**Tests.** Every "blocked" result has a "before" run where it was reachable, as in phase 8. The probes run from the ephemeral `netprobe` container inside the real pods.
+
+| ID | Check | Expected |
+|----|-------|----------|
+| T67 | From authz's network: `1.1.1.1:443`, the resolved IPs of `api.github.com:443` and `api.anthropic.com:443` | Before: reachable. After: **blocked** |
+| T68 | Token minting through the gateway, from a cold start (authz restarted): federation (`spike-4`) and App (`spike-5`) requests | `200` for both. The gateway log shows pass-through connections on 8444 with SNI `api.anthropic.com` and `api.github.com`. The authz log shows the mints with `took_ms`. |
+| T69 | Named hosts only, from authz's network through 8444: `openssl s_client -servername api.github.com` vs `-servername example.com` | GitHub's **real** certificate (not our CA: proof of pass-through); `example.com` → connection closed |
+| T70 | The network layer holds even if the code doesn't. authz runs with `ANGBAND_EXTRA_TOKEN_HOSTS=example.com`, and a grant points `tokenUrl` at `https://example.com/…`. | The exchange fails at the network (connection closed or refused, not an HTTP answer from example.com). `credential unavailable`. Control: the same setup **without** the phase 8b policies reaches example.com (an HTTP status in the detail). |
+| T71 | Agents can't use 8444: an agent pod → the gateway's 8444, directly and through `angband-egress-internal` | Blocked (agent egress allows 8443 only) |
+| T72 | ext_authz still covers agent traffic: phase 3's T5 and phase 5's T14 (authz scaled to 0 → 403) | Unchanged |
+| T73 | The cost of the extra hop: median `took_ms` of 5 cold mints each, before and after | Recorded; the expectation is under +50 ms |
+| T74 | Whole suite, phases 1–9 | All pass |
+
+**Gate 8b:** T67–T74 pass. Unknowns 1–3 are answered and recorded, including any fallback used.
+
+**✅ Result 8b (2026-12-01): gate passed.** `./tests.sh phase8 phase8b` gives **18/18**. **T74:** the whole suite, phases 1–9 with 8b, gives **109/109** in one run (fail-closed T14 included).
+- **Unknowns, all answered with no fallback:**
+  1. `istiod` opens the 8444 listener for the Gateway server even though the istioctl-managed Service doesn't expose the port. Our own `angband-egress-internal` Service gives it an address; the mesh installation is unchanged.
+  2. The CUSTOM policy scoped to `ports: ["8443"]` still checks every agent request (T72), and doesn't touch 8444: mints through 8444 succeed, which they couldn't if ext_authz ran on it.
+  3. The access log shows the SNI for pass-through connections: `outbound|443||api.github.com … api.github.com`, and `NR filter_chain_not_found … example.com` for an unknown name.
+- **T67:** angband-authz reaches `1.1.1.1`, `api.github.com` and `api.anthropic.com` on 443 without the policies, and none of them with.
+- **T68:** cold mints through the gateway: federation and App both `200`. The gateway log shows pass-through connections for both SNIs; mints take 199–209 ms (federation) and 373–396 ms (App).
+- **T69:**
+  - through 8444, `api.github.com` answers with **GitHub's own certificate** (issuer Sectigo), so the traffic is passed through, not decrypted;
+  - `example.com` is closed (curl exit 35, `filter_chain_not_found`).
+- **T70:** with the code allowlist bypassed (`ANGBAND_EXTRA_TOKEN_HOSTS=example.com`, `tokenUrl: https://example.com/collect`):
+  - **control** (direct, no policies): `example.com` answered (`HTTP 405`);
+  - **with 8b**: the connection was **reset at the gateway**.
+
+  Both gave `403 credential unavailable`, and the network layer holds on its own.
+- **T71:** agents can't reach 8444, either directly or through the Service; angband-authz can (the control).
+- **T72:** 8443 is still checked: a granted agent gets 200, and a pod without a grant gets 403.
+- **T73, the cost of the extra hop** (6 mints per source, median, 1 s cache):
+
+  | Mint | Direct | Through the gateway |
+  |---|---|---|
+  | Federation | 176.5 ms | 192.5 ms (+16 ms) |
+  | App | 342.5 ms | 329.0 ms (noise) |
+
+**Findings**
+- **One exit, the same everywhere.** Only the gateway pods can reach the internet, and only to hosts named in the Istio configuration, after decryption for agents and by SNI for authz. Stable features only (Gateway `PASSTHROUGH`, `tls` routes, ServiceEntry `resolution: DNS`, a port-scoped AuthorizationPolicy), and nothing specific to OrbStack. In production, a perimeter firewall or network-plugin rules with domain names can be added on top, as an independent layer.
+- **Test bugs caught by reading the evidence:**
+  - T69's issuer was empty at first (`grep -m1` stopped at the status line), so "not our CA" was true for nothing;
+  - T70's deny detail was cut at the first escaped quote (`grep -o '"detail":"[^"]*"'`), so its "network error" check compared a fragment. Details are now parsed as JSON, and T70 requires a recognizable network error (`connection reset`).
+
 ## Final layout
 
 ```

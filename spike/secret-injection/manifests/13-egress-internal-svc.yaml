@@ -1,0 +1,10 @@
+# Phase 8b: the address angband-authz dials for its token traffic (the gateway's pass-through listener).
+# Our own Service, so the mesh installation (istioctl) doesn't change.
+apiVersion: v1
+kind: Service
+metadata: {name: angband-egress-internal, namespace: angband-spike-egress}
+spec:
+  type: ClusterIP
+  selector: {istio: angband-egress}
+  ports:
+  - {name: tls-tokens, port: 8444, targetPort: 8444, protocol: TCP}

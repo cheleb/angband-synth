@@ -264,6 +264,10 @@ Standard NetworkPolicy only:
 
 A pod planted in the namespace reaches nothing; every "blocked" check was proved reachable without the policies. Since NetworkPolicy can't name hosts, `angband-authz` also refuses token endpoints that aren't `https` on `api.anthropic.com` or `api.github.com` (more only through the Deployment), so a grants edit can't collect its JWTs. OrbStack lets the kubelet's health checks through. Details: `PLAN.md` → Phase 8.
 
+### Phase 8b (2026-12-01): one exit to the internet, limited to named hosts
+
+angband-authz's token traffic now leaves through a second gateway listener (TLS pass-through, routed by SNI to `api.anthropic.com` and `api.github.com` only), and authz has no internet access. With the code's allowlist bypassed, an exchange to `example.com` is reset at the gateway (T70). Stable Istio only; the same on OrbStack and in production; +16 ms per federated mint. Details: `PLAN.md` → Phase 8b.
+
 ### Phase 9 (2026-11-30): `AgentGrant` CRD and a long-lived agent per repo
 
 Each agent's rights are now an **`AgentGrant`** object in the agents' namespace, named after the agent (pod label `angband.io/agent`). It replaces the hand-edited `runs:` of the ConfigMap, which keeps only the secret **catalog**.
@@ -276,7 +280,7 @@ Details: `PLAN.md` → Phase 9.
 
 ### Limitations, not yet addressed
 
-- ~~`angband-spike-egress` has no NetworkPolicy~~: done in phase 8. Its outbound HTTPS is limited to **public addresses**, not to hostnames: NetworkPolicy has none. The gateway only connects to its configured hosts anyway, and `angband-authz` only sends identity material to an allowlist enforced in code. In production, a name-based egress (mesh `REGISTRY_ONLY` for authz, or a network plugin with FQDN rules) would close the rest.
+- ~~`angband-spike-egress` has no NetworkPolicy~~: done in phase 8. ~~authz reaches public HTTPS directly~~: done in phase 8b. **One exit:** only the gateway pods reach the internet, and only to hosts named in the Istio configuration. The NetworkPolicy backstop on them is IP-level ("public 443"). In production, add a perimeter firewall or network-plugin rules with domain names as an independent layer.
 - Measured on a single-node, quiet cluster. Latency, the timing at pod start, and source-IP preservation must be rechecked on the target cluster and CNI.
 - Hosts that pass through without being decrypted (planned for package registries) bypass `angband-authz`, so per-run host lists can't cover them.
 - Data can still be sent *to* an allowed host through request bodies (for example a gist, or a prompt). Scoped tokens and per-run host lists reduce this but don't remove it.

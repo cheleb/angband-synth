@@ -22,6 +22,9 @@ spec:
   - from:                                   # agent pods, HTTPS listener only (not 8080)
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: angband-spike}}
     ports: [{protocol: TCP, port: 8443}]
+  - from:                                   # phase 8b: angband-authz's token traffic (pass-through listener)
+    - podSelector: {matchLabels: {app: angband-authz}}
+    ports: [{protocol: TCP, port: 8444}]
   egress:
   - to:                                     # DNS (ServiceEntry hosts resolve through it)
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
@@ -40,7 +43,8 @@ spec:
         except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
     ports: [{protocol: TCP, port: 443}]
 ---
-# angband-authz: the gateway in; the API server and the token endpoints out.
+# angband-authz: the gateway in; the API server and the gateway's pass-through listener out. No internet access
+# (phase 8b): its token traffic leaves through the gateway, which routes it by SNI to named hosts only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: angband-authz, namespace: angband-spike-egress}
@@ -59,8 +63,6 @@ spec:
   - to:                                     # pods, grants, TokenRequest
     - ipBlock: {cidr: __API_SERVER_IP__/32}
     ports: [{protocol: TCP, port: __API_SERVER_PORT__}]
-  - to:                                     # token endpoints (hosts limited in code: api.anthropic.com, api.github.com)
-    - ipBlock:
-        cidr: 0.0.0.0/0
-        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
-    ports: [{protocol: TCP, port: 443}]
+  - to:                                     # phase 8b: token endpoints, through the gateway's pass-through listener
+    - podSelector: {matchLabels: {istio: angband-egress}}
+    ports: [{protocol: TCP, port: 8444}]

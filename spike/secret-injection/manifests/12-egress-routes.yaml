@@ -111,3 +111,17 @@ spec:
     portLevelSettings:
     - port: {number: 80}
       tls: {mode: SIMPLE, sni: api.anthropic.com}
+---
+# Phase 8b: pass-through routes for angband-authz's token traffic (port 8444), by SNI, to the real hosts.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: token-endpoints, namespace: angband-spike-egress}
+spec:
+  hosts: [api.anthropic.com, api.github.com]
+  gateways: [angband-egress-tokens]
+  exportTo: ["."]
+  tls:
+  - match: [{port: 8444, sniHosts: [api.anthropic.com]}]
+    route: [{destination: {host: api.anthropic.com, port: {number: 443}}}]
+  - match: [{port: 8444, sniHosts: [api.github.com]}]
+    route: [{destination: {host: api.github.com, port: {number: 443}}}]

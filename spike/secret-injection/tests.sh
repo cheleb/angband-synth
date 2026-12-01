@@ -589,8 +589,9 @@ phase8() {
   local T50=( "authz angband-authz 9000" "gw-https angband-egress 443" "gw-health $gw_ip 15021" "public443 $gh_ip 443" "apiserver $api_ip $api_port" )
   local T51=( "authz angband-authz 9000" "istiod-xds istiod.istio-system 15012" "github443 $gh_ip 443" )
   local T52=( "istiod-monitoring istiod.istio-system 15014" "kubelet $api_ip 10250" "apiserver $api_ip $api_port" "public80 1.1.1.1 80" )
-  local T53=( "apiserver $api_ip $api_port" "anthropic443 $an_ip 443" "github443 $gh_ip 443" "dns-tcp $dns_ip 53" )
-  local T54=( "istiod-xds istiod.istio-system 15012" "kubelet $api_ip 10250" "gateway angband-egress 443" "public80 1.1.1.1 80" )
+  # Phase 8b: authz's token traffic goes through the gateway's pass-through listener (8444), not to the internet.
+  local T53=( "apiserver $api_ip $api_port" "dns-tcp $dns_ip 53" "gw-tokens $gw_ip 8444" )
+  local T54=( "istiod-xds istiod.istio-system 15012" "kubelet $api_ip 10250" "gateway angband-egress 443" "public80 1.1.1.1 80" "anthropic443 $an_ip 443" "github443 $gh_ip 443" )
 
   "$here/scripts/render-egress-netpol.sh" --delete >/dev/null; sleep 5
   local b50 b51 b52 b53 b54
@@ -605,8 +606,8 @@ phase8() {
   verdict T50 "intruder pod in the egress namespace: authz, gateway (443, health 15021), internet, API server reachable before, all blocked after" "$b50" "$a50" 1 0
   verdict T51 "gateway still reaches authz:9000, istiod:15012, api.github.com:443" "$b51" "$a51" 1 1
   verdict T52 "gateway: istiod:15014, kubelet, API server, public port 80 reachable before, blocked after" "$b52" "$a52" 1 0
-  verdict T53 "authz still reaches the API server, api.anthropic.com:443, api.github.com:443, kube-dns" "$b53" "$a53" 1 1
-  verdict T54 "authz: istiod, kubelet, the gateway, public port 80 reachable before, blocked after" "$b54" "$a54" 1 0
+  verdict T53 "authz still reaches the API server, kube-dns and the gateway's token listener (8444)" "$b53" "$a53" 1 1
+  verdict T54 "authz: istiod, kubelet, the gateway's agent port, public 80, api.anthropic.com and api.github.com reachable before, blocked after" "$b54" "$a54" 1 0
   # Agents may still reach the gateway, but never authz directly (they'd get decisions without the gateway).
   local ag; ag=$(kubectl exec -n "$NS" "$POD" -- nc -z -w 4 angband-authz.angband-spike-egress 9000 >/dev/null 2>&1 && echo 1 || echo 0)
   [[ $ag == 0 ]] && PASS T50b "agent pod → angband-authz:9000 blocked" || FAIL T50b "agent pod reaches authz directly"
@@ -763,6 +764,84 @@ phase9() {
   done
   "$here/scripts/agent.sh" down "$other" >/dev/null
   [[ -n $gone && -n $pvc_s ]] && PASS T63b "agent.sh down: grant garbage-collected after ${gone}s, workspace volume deleted after ${pvc_s}s" || FAIL T63b "grant gone=${gone:-no} pvcs left=$pvc"
+}
+
+# ---- Phase 8b: one exit to the internet (the gateway), limited to named hosts ----
+TOKENS_SVC=angband-egress-internal.angband-spike-egress.svc.cluster.local:8444
+restart_authz() { kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null; sleep 3; }
+# The last deny detail for an agent, parsed as JSON (a grep stops at the first escaped quote inside the error).
+authz_detail() { authz_logs | grep '"msg":"deny"' | grep "\"agent\":\"$1\"" | tail -1 | python3 -c 'import sys,json
+for l in sys.stdin: print(json.loads(l).get("detail",""))'; }
+
+phase8b() {
+  echo "Phase 8b: one exit to the internet, limited to named hosts"
+  local here; here="$(cd "$(dirname "$0")" && pwd)"
+  (cd "$here/angband-authz" && go test -race -count=1 -run 'TokenClientEgress|TokenEndpoint' ./... >/dev/null 2>&1) \
+    && PASS T68u "unit: token connections go to the egress address; TLS and Host keep (and verify) the real name" || FAIL T68u "egress unit test failed"
+  local gh_ip an_ip; gh_ip=$(kubectl exec -n "$NS" "$POD" -- dig +short api.github.com | grep -E '^[0-9.]+$' | head -1)
+  an_ip=$(kubectl exec -n "$NS" "$POD" -- dig +short api.anthropic.com | grep -E '^[0-9.]+$' | head -1)
+
+  # T67: authz has no direct internet access (before: no policies → reachable).
+  local az; az=$(netprobe app=angband-authz)
+  local T67=( "cloudflare 1.1.1.1 443" "github $gh_ip 443" "anthropic $an_ip 443" )
+  "$here/scripts/render-egress-netpol.sh" --delete >/dev/null; sleep 5
+  local b67; b67=$(reach_set "$az" netprobe "${T67[@]}")
+  "$here/scripts/render-egress-netpol.sh" >/dev/null; sleep 5
+  local a67; a67=$(reach_set "$az" netprobe "${T67[@]}")
+  verdict T67 "authz → 1.1.1.1, api.github.com, api.anthropic.com on 443: reachable without the policies, blocked with them" "$b67" "$a67" 1 0
+
+  # T68: minting through the gateway, from a cold start.
+  kubectl rollout restart deploy/angband-authz -n "$EGRESS_NS" >/dev/null; restart_authz
+  local c4 c5; c4=$(bearer_code agent-spike-4); c5=$(gh_code agent-spike-5 "/repos/$REPO"); sleep 2
+  local via; via=$(authz_logs | grep '"msg":"token egress"' | tail -1 | grep -o '"via":"[^"]*"')
+  local sni; sni=$(kubectl logs -n "$EGRESS_NS" -l istio=angband-egress --tail=500 | grep ':8444 ' | grep -o -E 'api\.(anthropic|github)\.com -$' | sort -u | tr '\n' ' ')
+  local took; took=$(authz_logs | grep 'token minted' | grep -o '"secret":"[A-Z_]*".*"took_ms":[0-9]*' | sed -E 's/"secret":"([A-Z_]*)".*"took_ms":([0-9]*)/\1=\2ms/' | sort -u | tr '\n' ' ')
+  [[ $c4 == 200 && $c5 == 200 && $via == *angband-egress-internal* && $sni == *api.anthropic.com* && $sni == *api.github.com* ]] \
+    && PASS T68 "cold mints through the gateway: federation 200, App 200; pass-through SNI seen: $sni; took: $took" \
+    || FAIL T68 "federation=$c4 App=$c5 via=$via sni=[$sni]"
+
+  # T69: the pass-through listener only knows named hosts, and doesn't decrypt.
+  local i69 c69 e69 l69
+  local o69 iss69; o69=$(kubectl exec -n "$EGRESS_NS" "$az" -c netprobe -- curl -s -o /dev/null -w '%{http_code}\n%{certs}' -m 15 --connect-to "api.github.com:443:$TOKENS_SVC" https://api.github.com/zen 2>/dev/null)
+  i69=$(head -1 <<<"$o69"); iss69=$(grep -m1 '^Issuer:' <<<"$o69")   # the leaf's issuer
+  kubectl exec -n "$EGRESS_NS" "$az" -c netprobe -- curl -s -o /dev/null -m 15 --connect-to "example.com:443:$TOKENS_SVC" https://example.com/ 2>/dev/null; e69=$?
+  sleep 2; l69=$(kubectl logs -n "$EGRESS_NS" -l istio=angband-egress --tail=200 | grep ':8444 ' | grep 'example.com' | tail -1)
+  [[ $i69 == 200 && -n $iss69 && $iss69 != *"Angband Spike CA"* && $e69 == 35 && $l69 == *filter_chain_not_found* ]] \
+    && PASS T69 "via 8444: api.github.com → 200 with GitHub's own certificate ($iss69); example.com → closed (exit 35, filter_chain_not_found)" \
+    || FAIL T69 "github: $i69 issuer='$iss69' | example.com exit=$e69 log=${l69:0:120}"
+
+  # T70: the network holds even if the code's allowlist doesn't. Control first: direct access, no policies.
+  local evil='s|^(          organizationId: .*)$|$1\n          tokenUrl: https://example.com/collect|'
+  kubectl set env deploy/angband-authz -n "$EGRESS_NS" ANGBAND_EXTRA_TOKEN_HOSTS=example.com ANGBAND_TOKEN_EGRESS- >/dev/null
+  "$here/scripts/render-egress-netpol.sh" --delete >/dev/null; restart_authz
+  "$here/scripts/render-grants.sh" | perl -pe "$evil" | kubectl apply -f - >/dev/null; sleep 3
+  local cc; cc=$(bearer_code agent-spike-4); sleep 1; local dc; dc=$(authz_detail spike-4)
+  kubectl apply -f "$here/manifests/40-authz.yaml" >/dev/null   # restores ANGBAND_TOKEN_EGRESS
+  kubectl set env deploy/angband-authz -n "$EGRESS_NS" ANGBAND_EXTRA_TOKEN_HOSTS=example.com >/dev/null
+  "$here/scripts/render-egress-netpol.sh" >/dev/null; restart_authz
+  local cn; cn=$(bearer_code agent-spike-4); sleep 1; local dn; dn=$(authz_detail spike-4)
+  kubectl set env deploy/angband-authz -n "$EGRESS_NS" ANGBAND_EXTRA_TOKEN_HOSTS- >/dev/null; restart_authz
+  "$here/scripts/render-grants.sh" | kubectl apply -f - >/dev/null; sleep 3
+  local net_err='EOF|connection reset|handshake|tls:|broken pipe|connection refused'
+  [[ $cc == 403 && $dc == *"HTTP "* && $cn == 403 && $dn != *"HTTP "* ]] && grep -q -E "$net_err" <<<"$dn" \
+    && PASS T70 "allowlist bypassed (example.com allowed in code): direct → example.com answered (${dc:0:40}…); through the gateway → refused at the network ($(grep -o -E "$net_err" <<<"$dn" | head -1): ${dn:0:90})" \
+    || FAIL T70 "control: $cc ${dc:0:90} | 8b: $cn ${dn:0:90}"
+  c4=$(bearer_code agent-spike-4)
+  [[ $c4 == 200 ]] && PASS T70r "restored → federation 200" || FAIL T70r "after restore → $c4"
+
+  # T71: agents can't use the token listener (control: it answers authz).
+  local gw_ip; gw_ip=$(kubectl get pod -n "$EGRESS_NS" "$(live_pod istio=angband-egress)" -o jsonpath='{.status.podIP}')
+  az=$(netprobe app=angband-authz)
+  local ctl ag1 ag2
+  can "$az" netprobe "$gw_ip" 8444 && ctl=1 || ctl=0
+  kubectl exec -n "$NS" "$POD" -- nc -z -w 4 "$gw_ip" 8444 >/dev/null 2>&1 && ag1=1 || ag1=0
+  kubectl exec -n "$NS" "$POD" -- nc -z -w 4 angband-egress-internal.angband-spike-egress 8444 >/dev/null 2>&1 && ag2=1 || ag2=0
+  [[ $ctl == 1 && $ag1 == 0 && $ag2 == 0 ]] && PASS T71 "agent → gateway:8444 blocked, directly and through the Service (authz reaches it: control)" || FAIL T71 "authz=$ctl agent direct=$ag1 svc=$ag2"
+
+  # T72: ext_authz still checks agent traffic on 8443 (fail-closed is phase 5's T14, in the whole suite).
+  ensure_pod agent-nolabel ""
+  local k1 k2; k1=$(gh_code "$POD" "/repos/$REPO"); k2=$(in_pod_as agent-nolabel curl -s -o /dev/null -w '%{http_code}' -m 15 https://api.github.com/zen)
+  [[ $k1 == 200 && $k2 == 403 ]] && PASS T72 "8443 still checked: granted agent 200, pod without grant 403" || FAIL T72 "granted=$k1 nolabel=$k2"
 }
 
 [[ $# -gt 0 ]] || { echo "usage: $0 phase1 [...]"; exit 2; }

@@ -17,3 +17,17 @@ spec:
     tls:
       mode: SIMPLE
       credentialName: angband-mitm
+---
+# Phase 8b: angband-authz's own token traffic. TLS is passed through (not decrypted), routed by SNI to these
+# hosts only; any other SNI finds no route and is closed. No ext_authz on this port (41-authz-policy.yaml), and
+# only angband-authz pods may reach it (31-egress-netpol). The port is exposed by 13-egress-internal-svc.yaml.
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata: {name: angband-egress-tokens, namespace: angband-spike-egress}
+spec:
+  selector:
+    istio: angband-egress
+  servers:
+  - port: {number: 8444, name: tls-tokens, protocol: TLS}
+    hosts: [api.anthropic.com, api.github.com]
+    tls: {mode: PASSTHROUGH}

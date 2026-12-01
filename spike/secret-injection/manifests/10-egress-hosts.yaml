@@ -23,6 +23,7 @@ spec:
   resolution: DNS
   ports:
   - {number: 80, name: http, protocol: HTTP, targetPort: 443}
+  - {number: 443, name: tls, protocol: TLS}   # phase 8b: angband-authz's token traffic, passed through by SNI
 ---
 # Test host for T11 (leak detection): it echoes request headers back.
 apiVersion: networking.istio.io/v1
@@ -59,3 +60,4 @@ spec:
   resolution: DNS
   ports:
   - {number: 80, name: http, protocol: HTTP, targetPort: 443}
+  - {number: 443, name: tls, protocol: TLS}   # phase 8b: angband-authz's token traffic, passed through by SNI

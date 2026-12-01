@@ -156,6 +156,10 @@ func main() {
 		}
 		return tr.Status.Token, nil
 	}
+	// Phase 8b: token traffic leaves through the gateway's pass-through listener (authz has no internet access).
+	tokenEgress := os.Getenv("ANGBAND_TOKEN_EGRESS")
+	tokenClient := NewTokenClient(tokenEgress, nil, 15*time.Second)
+	log.Info("token egress", "via", map[bool]string{true: tokenEgress, false: "direct"}[tokenEgress != ""])
 	var wifMu sync.Mutex
 	wifSources := map[string]*WIFSource{}
 	newWIF := func(name string, cfg WIFConfig) CredentialSource {
@@ -165,7 +169,7 @@ func main() {
 		if s, ok := wifSources[k]; ok {
 			return s
 		}
-		s := NewWIFSource(name, cfg, mint, nil, log, maxCache)
+		s := NewWIFSource(name, cfg, mint, tokenClient, log, maxCache)
 		wifSources[k] = s
 		return s
 	}
@@ -179,7 +183,7 @@ func main() {
 		if s, ok := appSources[k]; ok {
 			return s
 		}
-		s := NewGitHubAppSource(name, cfg, key, nil, log, maxCache)
+		s := NewGitHubAppSource(name, cfg, key, tokenClient, log, maxCache)
 		appSources[k] = s
 		return s
 	}
