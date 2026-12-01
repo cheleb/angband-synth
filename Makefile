@@ -8,11 +8,15 @@ TAG ?= dev
 all: generate lint test
 
 generate:
-	$(TOOL) controller-gen object paths=./api/... 
+	$(TOOL) controller-gen object paths=./api/...
 	$(TOOL) controller-gen crd paths=./api/... output:crd:artifacts:config=deploy/crds
 
+# envtest: a real kube-apiserver + etcd for the CRD tests (same minor version as the clusters).
+ENVTEST_K8S_VERSION ?= 1.36.x
+ENVTEST_ASSETS = $(shell $(TOOL) setup-envtest use -p path $(ENVTEST_K8S_VERSION))
+
 test:
-	go test -race ./...
+	KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test -race ./...
 
 lint:
 	go vet ./...
