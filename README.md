@@ -22,6 +22,10 @@ Secret injection is the hardest part of the swap from Sandcat to Istio. It needs
 4. Where flows live: a git repo of `.sc` flows, synced by ArgoCD as ConfigMaps or baked into images?
 5. Forge integration (GitHub/GitLab) and how runs are triggered (API, issue label, webhook).
 
+## Plan
+
+The next step, turning the spike into the real platform: [PLAN.md](PLAN.md).
+
 ## What we learned
 
 - **The guide**, one page per topic: [docs/guide/](docs/guide/README.md). It covers the architecture, the Istio egress gateway, angband-authz, credential sources, grants, agents and harnesses, network lockdown, testing method, and operations and production.

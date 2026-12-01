@@ -1,0 +1,147 @@
+# Plan: the definitive solution
+
+**Status: proposed (2026-12-01).** This plan turns the secret-injection spike into the real platform. The spike's design is kept; its tooling is rebuilt. Starting point: the "carries over vs rebuilt" table in [`spike/secret-injection/REPORT.md`](spike/secret-injection/REPORT.md).
+
+`spike/` stays frozen. Code is **copied** out of it, not moved, so the spike keeps working as a reference.
+
+## Goals
+
+- The secret-injection design from the spike, deployed by **ArgoCD** from this repo, with no manual `kubectl apply` except bootstrapping.
+- Certificates from **cert-manager**, with the CA bundle distributed by **trust-manager**.
+- Real credentials from a **secret store**, never from laptop files.
+- **angband-authz** ready for production: several replicas, metrics, alerts.
+- **End-to-end tests in Go**, run in CI on a disposable cluster.
+- A **CLI** to manage long-lived agents (one per repo), replacing `agent.sh`.
+- The same manifests on OrbStack and on a production cluster. Only values differ.
+
+**Out of scope here:** Orca workflows, forge triggers (webhooks, issue labels), multi-tenancy. They follow once this base works (phase 7).
+
+## Decisions carried over from the spike
+
+These are settled; the plan doesn't revisit them:
+- Stable Istio features only (no `EnvoyFilter`, Wasm or Lua).
+- Decryption at the egress gateway, ext_authz, placeholders in **headers only**.
+- The catalog (egress namespace) vs one `AgentGrant` per agent (agents' namespace).
+- Static and minted credential sources, both kept (Anthropic federation, GitHub App tokens).
+- One exit to the internet: the gateway, limited to named hosts.
+- A long-lived agent per repo (StatefulSet + workspace volume), driven through `kubectl exec`.
+- Agents outside the mesh, PSA `restricted`, identified by pod IP.
+
+## Repo layout
+
+```
+api/v1alpha1/            AgentGrant Go types; the CRD is generated from them
+cmd/angband-authz/       the ext_authz service (main)
+cmd/angband/             the CLI (if Go: see "The CLI's language")
+internal/authz/          identity, substitution, sources, grants, egress (from the spike)
+deploy/
+  charts/angband/        Helm chart: angband-authz, CRD, catalog, policies, Istio resources
+  argocd/                app-of-apps: Istio, cert-manager, trust-manager, secret store, angband
+  values/                orbstack.yaml, production.yaml
+test/e2e/                Go end-to-end tests (the spike's test cases as the specification)
+images/agent/            the agent image (harnesses, CA trust settings)
+docs/                    guide and learnings (existing)
+specs/                   design (existing)
+spike/                   frozen
+```
+
+One Go module at the root (`github.com/cheleb/angband-synth`), so the CLI, the service and the tests share the `AgentGrant` types.
+
+## Phases
+
+Each phase is one PR, with its plan written first and its lessons added to `docs/learnings.md`. Same working rules as the spike.
+
+### Phase 0: repo and CI
+
+- The root Go module; angband-authz's code and unit tests copied in under `internal/authz/` and `cmd/angband-authz/`.
+- `AgentGrant` types in `api/v1alpha1/`, and the CRD generated with `controller-gen`. It must match the spike's CRD, including the CEL rules.
+- CI (GitHub Actions): `go vet`, `go test`, `staticcheck`, build and push the image to GHCR on `master`, plus a check that the generated CRD is committed.
+- **Done when:** the spike's unit tests pass in the new layout, and CI publishes an image.
+
+### Phase 1: GitOps base
+
+- The ArgoCD bootstrap (installed by the cluster admin, once), then an app-of-apps in `deploy/argocd/`.
+- **Istio** from its Helm charts (`base`, `istiod`, `gateway`), version-pinned. The spike found the `gateway` chart lagging behind `istiod`, so recheck it first. If it still lags, commit the gateway's manifests rendered by `istioctl` instead.
+- The mesh settings from `istio/mesh-overlay.yaml` (the ext_authz provider and the access log) in `istiod`'s values.
+- The namespaces with their PSA labels, and NetworkPolicies for both namespaces. The API server endpoint becomes a value, since it's per cluster.
+- **Done when:** a fresh OrbStack cluster reaches the spike's state from git alone, with zero drift in ArgoCD.
+
+### Phase 2: certificates
+
+- **cert-manager:** a CA `Issuer` for the agent-facing CA, and the gateway `Certificate` whose names are the provider hosts, generated from the chart's host list.
+- **trust-manager:** a `Bundle` that writes the CA into each agents' namespace, replacing `load-ca.sh`.
+- Rotation: renewing the gateway certificate must not break running agents. Test a CA rotation too (old and new CA both in the bundle during the switch).
+- **Done when:** the spike's phase 1 tests pass with cert-manager's certificates, and a forced renewal causes no failed requests.
+
+### Phase 3: secret store
+
+- **Proposed:** the External Secrets Operator syncs the real values into a Secret in the egress namespace. angband-authz doesn't change: it still reads files.
+- The store: Vault or a cloud secret manager in production. On OrbStack, Vault in dev mode or a local store.
+- Later, the GitHub App key in a KMS signer, so angband-authz never holds it. That needs a code change (signing the JWT through the KMS).
+- **Done when:** `load-secrets.sh` isn't needed, and rotating a value in the store reaches angband-authz without a manual restart.
+
+### Phase 4: angband-authz for production
+
+- At least 2 replicas, a PodDisruptionBudget, and resource requests and limits.
+- **Status writes behind leader election** (a `Lease`): with several replicas, only one writes `AgentGrant` status. Decisions stay on every replica.
+- Prometheus metrics:
+  - decisions by reason;
+  - leaks;
+  - mint latency and failures by source;
+  - cache hits;
+  - grants by state.
+- Alerts on leaks, on a rising deny rate, and on mint failures.
+- Reload the catalog when its ConfigMap changes, instead of restarting.
+- **Done when:** killing one replica during a load test fails no request, and the metrics show it.
+
+### Phase 5: end-to-end tests in Go
+
+- Port the spike's test cases (`tests.sh`, about 110 checks) to Go in `test/e2e/`, keeping the rules from [`docs/guide/08-testing.md`](docs/guide/08-testing.md): a before/after control, the denial reason checked, non-empty evidence.
+- **Stage 1, in every PR:** a disposable cluster in CI, with **fake upstreams** (an in-cluster fake GitHub and Anthropic behind their own test CA), so no real accounts are needed.
+  The cluster must enforce NetworkPolicy. Check it with the netpol probe before anything else; kind needs a network plugin that enforces policies.
+- **Stage 2, nightly or on demand:** the same tests against real GitHub and Anthropic, with the credentials in CI secrets. Costs and rate limits as in the spike.
+- **Done when:** stage 1 runs in CI in under ~15 minutes, and a deliberate mutation (for example the NetworkPolicy removed) fails it.
+
+### Phase 6: the CLI
+
+- Commands as in `agent.sh`: `up`, `exec`, `extend`, `status`, `down`, plus `logs` (this agent's decisions from angband-authz).
+- **First version:** the CLI talks to the Kubernetes API with the user's kubeconfig. It creates the StatefulSet and the `AgentGrant`, and runs commands through the `exec` subresource. The user needs the `agentgrant-admin` role.
+- **Later:** a control-plane service that owns agent creation, so users don't need these rights directly. The CLI then talks to it.
+- **Done when:** the spike's phase 9 tests pass using the CLI instead of `agent.sh`.
+
+### Phase 7: next
+
+Not planned in detail yet:
+- Orca (JVM truststore, Orca image, short-lived Jobs using the same `AgentGrant`);
+- forge triggers;
+- the other harnesses (`codex`, `opencode`, `pi`, `gemini`);
+- the production cluster, with a perimeter firewall as the outer layer.
+
+## The CLI's language
+
+**Proposed: Go.** Zig was suggested as an alternative. Here is the comparison:
+
+| | Go | Zig |
+|---|---|---|
+| Kubernetes API | `client-go`: kubeconfig, auth plugins (`exec`, OIDC), watch, `exec` over WebSocket | no mature client; we'd write kubeconfig parsing, auth plugins and the exec stream protocol ourselves |
+| `AgentGrant` types | shared with angband-authz and the tests (one module) | duplicated, and kept in sync by hand or by code generation |
+| Language stability | stable, with a compatibility promise | pre-1.0: releases still break code and the standard library |
+| Single static binary, cross-compiled | yes | yes (Zig's strength) |
+| Start-up time and binary size | ~10 ms, ~30–50 MB | faster and much smaller |
+| Team cost | one language for the platform | a second language and toolchain |
+
+Zig's advantages, a small binary and fast start-up, matter little for a command people run a few times an hour. The cost is rebuilding what `client-go` already provides, the part most likely to have security bugs (credentials, TLS, auth plugins).
+
+**When Zig would fit better:** once the control-plane service exists (phase 6, "later"), the CLI becomes a thin client of one HTTP API and no longer needs the Kubernetes API. A Zig CLI could then be written against that API without the costs above. Keeping that API small and documented keeps the option open.
+
+## Open decisions
+
+| # | Decision | Proposed | Decided in |
+|---|----------|----------|------------|
+| 1 | The CLI's language | Go now; Zig possible for a thin client later | phase 6 |
+| 2 | Packaging | One Helm chart for Angband, upstream charts for the rest | phase 1 |
+| 3 | Istio gateway install | The Helm chart if it has caught up, else committed `istioctl` output | phase 1 |
+| 4 | Secret store | External Secrets Operator + Vault or a cloud secret manager | phase 3 |
+| 5 | CI cluster | kind with a network plugin that enforces policies, or k3d | phase 5 |
+| 6 | Image registry | GHCR | phase 0 |
+| 7 | Production target | Which cloud and network plugin; this decides the perimeter layer | before phase 7 |
