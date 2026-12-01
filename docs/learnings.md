@@ -325,3 +325,15 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   3. **delete and recreate the GitHub repo**, rather than force-push, so old PR refs and diffs go too;
   4. push, then `git reset --hard` + `reflog expire` + `gc` locally.
 - **A new GitHub repo can be created with SHA-256 object IDs.** Pushing SHA-1 history to it fails with `the receiving end does not support this repository's hash algorithm`. Check with `GIT_TRACE_PACKET=1 git ls-remote <url> | grep object-format`. Keep SHA-1: ArgoCD and the Go git library only partly support SHA-256.
+
+## 10. Phase 0: from the spike to the real repo
+
+- **"0 failed" isn't a pass; check the count.** The first run of the spike suite against the new image said `86 passed, 0 failed`. The command had named `phase6`, which doesn't exist (`phase6a`, `phase6b`), and `tests.sh` printed `command not found` and carried on, exiting 0. Only comparing with the expected total (109) caught it. The Go end-to-end tests (phase 5) must fail on an unknown selection, and report the expected count.
+- **Prove a generated CRD by behaviour, not by diffing YAML.** The same table of objects goes to a real API server (envtest) with the new CRD and with the old one as the control. Agreement on every case, plus mutations (a removed rule → exactly its cases fail), is the evidence. Descriptions and the condition schema legitimately differ.
+- **`metav1.Condition` is stricter than a hand-written condition schema.** `reason` (a pattern, at least 1 character), `message` and `lastTransitionTime` are required. A status write missing one is rejected by the API server, and our writer only logs a warning. Test the real write against envtest.
+- **Pin tools in a separate module** (`tools/go.mod`, `go tool -modfile=tools/go.mod …`). Tool dependencies (controller-runtime, cel-go, otel, older grpc) then never raise the product's versions through Go's version selection. Check with `go list -m` before and after.
+- **Adding a tool with `go get -tool` doesn't tidy `go.sum`;** CI's `go mod tidy -diff` caught it. Run `go -C tools mod tidy` after adding one.
+- **staticcheck finds what the spike never checked** (an unused test helper). Run linters before moving code, so the move doesn't hide what was already there.
+- **A secret scanner flags placeholders in auth headers.** Exempt the placeholder pattern (`ANGBAND_PH_[A-Z0-9_]+`), not individual findings, and prove a real-looking token is still caught.
+- **The spike suite re-applies its own Deployment mid-run** (`40-authz.yaml`), resetting the image. To test a new image under it, give the new image the spike's tag, not a new one; keep the old one under a backup tag.
+- **A public GHCR package can't be made private again.** Decide the visibility before the first push.
