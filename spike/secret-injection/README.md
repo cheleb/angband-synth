@@ -49,6 +49,14 @@ kubectl apply -f manifests/00-agent-namespace.yaml
 
 This labels the namespace with `pod-security.kubernetes.io/enforce: restricted` and `istio-injection: disabled`.
 
+Install the **AgentGrant** CRD (phase 9). It is cluster-scoped, so it's yours to apply, like Istio:
+
+```sh
+kubectl apply -f manifests/05-agentgrant-crd.yaml
+```
+
+Each agent's grant is an `AgentGrant` in `angband-spike` (the test agents' grants: `kubectl apply -f manifests/44-agentgrants.yaml`). The secret catalog stays in the `angband-grants` ConfigMap (`scripts/render-grants.sh | kubectl apply -f -`). A long-lived agent per repo is started with `scripts/agent.sh up <repo>`, and stopped with `scripts/agent.sh down <repo>`.
+
 ## 3. Check that NetworkPolicy is enforced (once per cluster)
 
 ```sh

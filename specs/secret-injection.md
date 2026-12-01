@@ -188,9 +188,9 @@ spike/secret-injection/
 
 ## 6. Out of scope for the spike, next steps afterwards
 
-- A GitHub App creating tokens per run (done in phase 7, scoped per secret; per-run scope comes with the `RunGrant` CRD).
+- A GitHub App creating tokens per run (done in phase 7; per-agent scope done in phase 9).
 - cert-manager plus trust-manager for the CA and certificates.
-- A `RunGrant` CRD instead of the ConfigMap; the control plane creating and revoking grants.
+- A grant object instead of the ConfigMap (done in phase 9: `AgentGrant`); the control plane creating and revoking grants.
 - Other secrets (LLM API keys) and the other harnesses.
 - Optional prefix-limited body *scanning* for leaks (`includeRequestBodyInCheck`, deny only).
 
@@ -264,6 +264,16 @@ Standard NetworkPolicy only:
 
 A pod planted in the namespace reaches nothing; every "blocked" check was proved reachable without the policies. Since NetworkPolicy can't name hosts, `angband-authz` also refuses token endpoints that aren't `https` on `api.anthropic.com` or `api.github.com` (more only through the Deployment), so a grants edit can't collect its JWTs. OrbStack lets the kubelet's health checks through. Details: `PLAN.md` → Phase 8.
 
+### Phase 9 (2026-11-30): `AgentGrant` CRD and a long-lived agent per repo
+
+Each agent's rights are now an **`AgentGrant`** object in the agents' namespace, named after the agent (pod label `angband.io/agent`). It replaces the hand-edited `runs:` of the ConfigMap, which keeps only the secret **catalog**.
+- **Shape** is checked by the API server (schema + CEL); **meaning** by `angband-authz`, which writes `status.conditions[Accepted]`. A refused grant denies everything for its agent.
+- **Lifecycle:** revocation by deleting the object (0.1 s), `expiresAt`, and an owner reference to the agent's workload for garbage collection.
+- **Agents are long-lived, one per repo** (decision 2026-11-30): a StatefulSet with a workspace volume, started only once its grant is accepted (no 403 at start), driven by `kubectl exec` (agents still accept no connections), and stopped by deleting the StatefulSet (grant and volume go with it). `scripts/agent.sh` does this; the full CLI is phase 10.
+- **Per-agent GitHub scope:** an App secret's `repositories` are a ceiling; each agent's grant narrows it to its repo, with one token cache per scope.
+
+Details: `PLAN.md` → Phase 9.
+
 ### Limitations, not yet addressed
 
 - ~~`angband-spike-egress` has no NetworkPolicy~~: done in phase 8. Its outbound HTTPS is limited to **public addresses**, not to hostnames: NetworkPolicy has none. The gateway only connects to its configured hosts anyway, and `angband-authz` only sends identity material to an allowlist enforced in code. In production, a name-based egress (mesh `REGISTRY_ONLY` for authz, or a network plugin with FQDN rules) would close the rest.
@@ -275,6 +285,6 @@ A pod planted in the namespace reaches nothing; every "blocked" check was proved
 
 1. ~~**GitHub App** tokens~~: done in phase 7, as a second source next to the PAT. Still open: a scope **per run** (the run's own repo), which needs a token cache per (secret, scope) and comes with the `RunGrant` CRD.
 2. **cert-manager + trust-manager** for the CA and the certificates.
-3. A **`RunGrant` CRD**, owned by the run's Job, instead of the ConfigMap; the factory control plane creates and revokes grants.
+3. ~~A **`RunGrant` CRD**~~: done in phase 9 as **`AgentGrant`**, owned by a long-lived agent per repo (StatefulSet). Next: the CLI (phase 10), and Job-based short-lived agents for autonomous tasks, with the same grant object.
 4. **LLM credentials** and the other harnesses (`claude`, `codex`, …), reusing the same mechanism. **Two credential sources are kept side by side** (decided 2026-11-29): a **static key** (`source: file`, phase 6a) and **workload identity federation** (`source: anthropic-wif`, phase 6b). With federation, `angband-authz` exchanges its own ServiceAccount token for short-lived Anthropic access tokens, so no Anthropic key is stored in the cluster. Each secret declares its source, and each run is granted one or the other. Plan: `spike/secret-injection/PLAN.md` → Phase 6.
 5. Optional: a **body scan for leaks**, deny-only, over a prefix (`includeRequestBodyInCheck`).

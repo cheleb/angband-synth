@@ -1,9 +1,12 @@
-# angband-authz reads pods in the agent namespace (pod IP → run) and the grants ConfigMap. Read-only.
+# angband-authz reads pods (pod IP → agent) and AgentGrants in the agent namespace, and writes only the grants'
+# status (Accepted). It reads the secret catalog ConfigMap in its own namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: angband-authz-pods, namespace: angband-spike}
 rules:
 - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+- {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch]}
+- {apiGroups: [angband.io], resources: [agentgrants/status], verbs: [update]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -39,3 +42,11 @@ metadata: {name: angband-authz-wif, namespace: angband-spike-egress}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-wif}
 subjects:
 - {kind: ServiceAccount, name: angband-authz, namespace: angband-spike-egress}
+---
+# Phase 9: what the control plane (later Orca, for now the CLI run by you) needs to manage agents' grants.
+# Bound to nobody in the spike. Agents get nothing: no token in their pods, no rights for the default SA.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: agentgrant-admin, namespace: angband-spike}
+rules:
+- {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}

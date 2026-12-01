@@ -11,9 +11,9 @@ import (
 )
 
 // GrantsFile is the content of the angband-grants ConfigMap (key grants.yaml).
+// Since phase 9 it is only the secret catalog: what each agent may use is in its AgentGrant.
 type GrantsFile struct {
 	Secrets map[string]SecretSpec `json:"secrets"`
-	Runs    map[string]RunGrant   `json:"runs"`
 }
 
 // SecretSpec describes a secret without its value. Values come from files named after the secret.
@@ -67,16 +67,9 @@ func checkTokenEndpoint(raw string, extra []string) error {
 		strings.Join(append(append([]string{}, defaultTokenHosts...), extra...), ", "))
 }
 
-// RunGrant is what one run may do: which secrets it may use, and which hosts it may reach at all.
-type RunGrant struct {
-	Secrets []string `json:"secrets"`
-	Hosts   []string `json:"hosts"`
-}
-
-// Policy is an immutable snapshot: the secrets (with values) and the per-run grants.
+// Policy is an immutable snapshot of the secret catalog (with values or sources).
 type Policy struct {
 	Secrets []*Secret
-	Runs    map[string]RunGrant
 }
 
 // ParseGrants builds a Policy. readValue returns the real value of a secret by name.
@@ -86,10 +79,7 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 	if err := yaml.UnmarshalStrict(data, &f); err != nil {
 		return nil, fmt.Errorf("parse grants: %w", err)
 	}
-	p := &Policy{Runs: f.Runs}
-	if p.Runs == nil {
-		p.Runs = map[string]RunGrant{}
-	}
+	p := &Policy{}
 	names := make([]string, 0, len(f.Secrets))
 	for n := range f.Secrets {
 		names = append(names, n)
@@ -147,41 +137,12 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 				sec.Unavailable = "github-app: private key " + cfg.PrivateKey + ": " + err.Error()
 			} else {
 				sec.Source = src.GitHubApp(n, cfg, key)
+				sec.Scopable, sec.Ceiling = true, cfg.Repositories
 			}
 		default:
 			return nil, fmt.Errorf("secret %s: unsupported source type %q", n, typ)
 		}
 		p.Secrets = append(p.Secrets, sec)
 	}
-	for run, g := range p.Runs {
-		for _, s := range g.Secrets {
-			if _, ok := f.Secrets[s]; !ok {
-				return nil, fmt.Errorf("run %s: unknown secret %s", run, s)
-			}
-		}
-	}
 	return p, nil
-}
-
-// Authorize decides one request (option B: deny unless a known, granted run calls a host on its list).
-// run is "" when the caller is not a known pod with a run label.
-func Authorize(p *Policy, run, host string, headers map[string]string) Decision {
-	if p == nil {
-		return deny(false, "no policy loaded")
-	}
-	if run == "" {
-		return deny(false, "unknown caller")
-	}
-	g, ok := p.Runs[run]
-	if !ok {
-		return deny(false, "no grant for run %s", run)
-	}
-	if !hostAllowed(host, g.Hosts) {
-		return deny(false, "host %s not allowed for run %s", host, run)
-	}
-	granted := map[string]bool{}
-	for _, s := range g.Secrets {
-		granted[s] = true
-	}
-	return Decide(headers, host, p.Secrets, granted)
 }

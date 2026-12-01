@@ -23,6 +23,9 @@ import (
 	authnv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -39,6 +42,7 @@ func env(k, def string) string {
 type server struct {
 	authv3.UnimplementedAuthorizationServer
 	policy   atomic.Pointer[Policy]
+	grants   *GrantStore
 	identity *Identity
 	log      *slog.Logger
 }
@@ -70,13 +74,15 @@ func (s *server) Check(_ context.Context, req *authv3.CheckRequest) (*authv3.Che
 	source := req.GetAttributes().GetSource().GetAddress().GetSocketAddress().GetAddress()
 
 	podInfo, known := s.identity.Lookup(source)
-	run := ""
-	if known {
-		run = podInfo.Run
+	agent := ""
+	var grant *AgentGrant
+	if known && podInfo.Agent != "" {
+		agent = podInfo.Agent
+		grant = s.grants.Get(podInfo.Namespace, agent)
 	}
-	d := Authorize(s.policy.Load(), run, host, headers)
+	d := Authorize(s.policy.Load(), grant, time.Now(), agent, host, headers)
 
-	attrs := []any{"source", source, "pod", podInfo.Name, "run", run, "host", host, "method", httpReq.GetMethod(), "path", httpReq.GetPath()}
+	attrs := []any{"source", source, "pod", podInfo.Name, "agent", agent, "host", host, "method", httpReq.GetMethod(), "path", httpReq.GetPath()}
 	if !d.Allow {
 		s.log.Warn("deny", append(attrs, "leak", d.Leak, "reason", d.Reason, "detail", d.Detail)...)
 		return &authv3.CheckResponse{
@@ -120,7 +126,8 @@ func main() {
 		fatal("kubernetes client", err)
 	}
 
-	srv := &server{identity: NewIdentity(log), log: log}
+	srv := &server{identity: NewIdentity(log), grants: NewGrantStore(), log: log}
+	resyncStatus := func() {} // set once the AgentGrant informer exists
 	readValue := func(name string) (string, error) {
 		b, err := os.ReadFile(filepath.Join(secretsDir, filepath.Base(name)))
 		return string(b), err
@@ -162,9 +169,10 @@ func main() {
 		wifSources[k] = s
 		return s
 	}
-	// GitHub App: one source per (secret, settings, key), so a rotated key or new scope starts a new cache.
+	// GitHub App: one source per (secret, settings incl. scope, key), so a rotated key or a new scope gets its own
+	// cache, and agents with the same scope share a token. The family is the secret; Scoped() picks the per-scope source.
 	appSources := map[string]*GitHubAppSource{}
-	newGitHubApp := func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource {
+	getApp := func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource {
 		wifMu.Lock()
 		defer wifMu.Unlock()
 		k := name + "|" + cfg.key() + "|" + keyID(key)
@@ -174,6 +182,9 @@ func main() {
 		s := NewGitHubAppSource(name, cfg, key, nil, log, maxCache)
 		appSources[k] = s
 		return s
+	}
+	newGitHubApp := func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource {
+		return &GitHubAppFamily{Name: name, Cfg: cfg, Key: key, Get: getApp}
 	}
 	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp, ExtraTokenHosts: strings.Fields(strings.ReplaceAll(os.Getenv("ANGBAND_EXTRA_TOKEN_HOSTS"), ",", " "))}
 
@@ -193,7 +204,56 @@ func main() {
 		},
 	})
 
-	// The grants ConfigMap → policy (swapped in one step; a bad file keeps the previous policy).
+	// AgentGrants in the agent namespace → grant store, and their Accepted status.
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		fatal("dynamic client", err)
+	}
+	status := &StatusWriter{Dyn: dyn, Log: log, Policy: srv.policy.Load, Now: time.Now}
+	grantFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dyn, 0, agentNS, nil)
+	grantInf := grantFactory.ForResource(AgentGrantGVR).Informer()
+	upsertGrant := func(o any) {
+		u, ok := o.(*unstructured.Unstructured)
+		if !ok {
+			return
+		}
+		if g, err := grantFromUnstructured(u); err != nil {
+			log.Error("agentgrant unreadable: its agent is denied", "grant", u.GetNamespace()+"/"+u.GetName(), "err", err)
+			srv.grants.Delete(u.GetNamespace(), u.GetName())
+		} else {
+			prev := srv.grants.Get(g.Namespace, g.Name)
+			srv.grants.Upsert(g)
+			if prev == nil || prev.Generation != g.Generation {
+				log.Info("agentgrant loaded", "grant", g.Namespace+"/"+g.Name, "generation", g.Generation, "secrets", g.Spec.Secrets, "hosts", g.Spec.Hosts)
+			}
+		}
+		status.Sync(u)
+	}
+	grantInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    upsertGrant,
+		UpdateFunc: func(_, o any) { upsertGrant(o) },
+		DeleteFunc: func(o any) {
+			if t, ok := o.(cache.DeletedFinalStateUnknown); ok {
+				o = t.Obj
+			}
+			if u, ok := o.(*unstructured.Unstructured); ok {
+				srv.grants.Delete(u.GetNamespace(), u.GetName())
+				log.Info("agentgrant removed", "grant", u.GetNamespace()+"/"+u.GetName())
+			}
+		},
+	})
+	resyncStatus = func() {
+		if !grantInf.HasSynced() {
+			return
+		}
+		for _, o := range grantInf.GetStore().List() {
+			if u, ok := o.(*unstructured.Unstructured); ok {
+				status.Sync(u)
+			}
+		}
+	}
+
+	// The grants ConfigMap → the secret catalog (swapped in one step; a bad file keeps the previous one).
 	load := func(o any) {
 		cm := o.(*corev1.ConfigMap)
 		p, err := ParseGrants([]byte(cm.Data["grants.yaml"]), readValue, sources)
@@ -207,11 +267,8 @@ func main() {
 			}
 		}
 		srv.policy.Store(p)
-		runs := []string{}
-		for r := range p.Runs {
-			runs = append(runs, r)
-		}
-		log.Info("grants loaded", "runs", runs, "secrets", len(p.Secrets), "resourceVersion", cm.ResourceVersion)
+		log.Info("secret catalog loaded", "secrets", len(p.Secrets), "resourceVersion", cm.ResourceVersion)
+		resyncStatus() // acceptance depends on the catalog (known secrets, ceilings)
 	}
 	cmFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(grantsNS),
 		informers.WithTweakListOptions(func(o *metav1.ListOptions) { o.FieldSelector = "metadata.name=" + grantsCM }))
@@ -220,8 +277,9 @@ func main() {
 		AddFunc:    load,
 		UpdateFunc: func(_, o any) { load(o) },
 		DeleteFunc: func(any) {
-			srv.policy.Store(&Policy{Runs: map[string]RunGrant{}})
-			log.Warn("grants deleted: denying everything")
+			srv.policy.Store(nil)
+			log.Warn("secret catalog deleted: denying everything")
+			resyncStatus()
 		},
 	})
 
@@ -238,17 +296,19 @@ func main() {
 	stop := make(chan struct{})
 	podFactory.Start(stop)
 	cmFactory.Start(stop)
+	grantFactory.Start(stop)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		if !cache.WaitForCacheSync(ctx.Done(), podInf.HasSynced, cmInf.HasSynced) {
-			fatal("cache sync", ctx.Err())
+		if !cache.WaitForCacheSync(ctx.Done(), podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced) {
+			fatal("cache sync (is the AgentGrant CRD installed?)", ctx.Err())
 		}
+		resyncStatus()
 		hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 		log.Info("caches synced, serving")
 	}()
 
-	log.Info("listening", "addr", ":9000", "agentNamespace", agentNS, "grants", grantsNS+"/"+grantsCM)
+	log.Info("listening", "addr", ":9000", "agentNamespace", agentNS, "catalog", grantsNS+"/"+grantsCM)
 	if err := g.Serve(lis); err != nil {
 		fatal("serve", err)
 	}

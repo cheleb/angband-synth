@@ -1,4 +1,4 @@
-# Agent test pod. Rendered by scripts/render-agent-pod.sh, which fills in __GATEWAY_IP__, __NAME__ and __RUN__.
+# Agent test pod. Rendered by scripts/render-agent-pod.sh, which fills in __GATEWAY_IP__, __NAME__ and __AGENT__.
 # Not in the mesh. Meets the PSA "restricted" level. Trusts ONLY the angband CA.
 apiVersion: v1
 kind: Pod
@@ -7,7 +7,7 @@ metadata:
   namespace: angband-spike
   labels:
     app: angband-agent
-    angband.io/run: "__RUN__"   # empty = no run (agent-nolabel)
+    angband.io/agent: "__AGENT__"   # the AgentGrant's name; empty = no agent (agent-nolabel)
 spec:
   automountServiceAccountToken: false
   enableServiceLinks: false

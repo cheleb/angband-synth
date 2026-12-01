@@ -1,0 +1,89 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+)
+
+// AgentGrantGVR is the AgentGrant resource (CRD manifests/05-agentgrant-crd.yaml).
+var AgentGrantGVR = schema.GroupVersionResource{Group: "angband.io", Version: "v1alpha1", Resource: "agentgrants"}
+
+// grantFromUnstructured reads an AgentGrant from the dynamic informer (no generated client: JSON round trip).
+func grantFromUnstructured(u *unstructured.Unstructured) (*AgentGrant, error) {
+	raw, err := json.Marshal(u.Object["spec"])
+	if err != nil {
+		return nil, err
+	}
+	var spec AgentGrantSpec
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return nil, fmt.Errorf("agentgrant %s/%s: %w", u.GetNamespace(), u.GetName(), err)
+	}
+	return &AgentGrant{Namespace: u.GetNamespace(), Name: u.GetName(), Generation: u.GetGeneration(), Spec: spec}, nil
+}
+
+// acceptedCondition is the Accepted condition currently on the object (empty map if none).
+func acceptedCondition(u *unstructured.Unstructured) map[string]any {
+	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
+	for _, c := range conds {
+		if m, ok := c.(map[string]any); ok && m["type"] == "Accepted" {
+			return m
+		}
+	}
+	return map[string]any{}
+}
+
+// StatusWriter keeps status.conditions[Accepted] of each AgentGrant in line with CheckGrant.
+// It writes only when something changed, so its own status updates don't loop.
+type StatusWriter struct {
+	Dyn    dynamic.Interface
+	Log    *slog.Logger
+	Policy func() *Policy
+	Now    func() time.Time
+}
+
+func (w *StatusWriter) Sync(u *unstructured.Unstructured) {
+	g, err := grantFromUnstructured(u)
+	ok, reason, msg := false, "Invalid", ""
+	if err != nil {
+		msg = err.Error()
+	} else {
+		ok, reason, msg = CheckGrant(w.Policy(), g)
+	}
+	status := "False"
+	if ok {
+		status = "True"
+	}
+	cur := acceptedCondition(u)
+	gen := u.GetGeneration()
+	curGen, _ := cur["observedGeneration"].(int64)
+	if cur["status"] == status && cur["reason"] == reason && cur["message"] == msg && curGen == gen {
+		return
+	}
+	lastTransition := cur["lastTransitionTime"]
+	if cur["status"] != status || lastTransition == nil {
+		lastTransition = metav1.NewTime(w.Now()).UTC().Format(time.RFC3339)
+	}
+	cond := map[string]any{"type": "Accepted", "status": status, "reason": reason, "message": msg,
+		"observedGeneration": gen, "lastTransitionTime": lastTransition}
+	upd := u.DeepCopy()
+	if err := unstructured.SetNestedSlice(upd.Object, []any{cond}, "status", "conditions"); err != nil {
+		w.Log.Error("agentgrant status", "grant", u.GetNamespace()+"/"+u.GetName(), "err", err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := w.Dyn.Resource(AgentGrantGVR).Namespace(u.GetNamespace()).UpdateStatus(ctx, upd, metav1.UpdateOptions{}); err != nil {
+		// A conflict means a newer version is on its way through the informer, which will call Sync again.
+		w.Log.Warn("agentgrant status not written", "grant", u.GetNamespace()+"/"+u.GetName(), "err", err)
+		return
+	}
+	w.Log.Info("agentgrant status", "grant", u.GetNamespace()+"/"+u.GetName(), "accepted", status, "reason", reason, "message", msg)
+}

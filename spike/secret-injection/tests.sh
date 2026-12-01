@@ -32,12 +32,18 @@ phase1() {
     && PASS T1d "git ls-remote github.com/git/git" || FAIL T1d "git ls-remote failed"
 
   # After Envoy retries, the response body no longer carries the TLS reason, so check the gateway log.
-  code=$(in_pod curl -s -o /dev/null -w '%{http_code}' -m 15 https://expired.badssl.com/)
-  sleep 2
-  line=$(gw_logs | grep '"expired.badssl.com"' | tail -1)
+  # badssl.com sometimes resets the connection mid-handshake (Broken_pipe): still a 503, but that proves nothing
+  # about certificate checks. Retry up to 3 times; pass only on the certificate reason.
+  local try
+  for try in 1 2 3; do
+    code=$(in_pod curl -s -o /dev/null -w '%{http_code}' -m 20 https://expired.badssl.com/)
+    sleep 2
+    line=$(gw_logs | grep '"expired.badssl.com"' | tail -1)
+    [[ "$code" == 503 && "$line" == *CERTIFICATE_VERIFY_FAILED*certificate_has_expired* ]] && break
+  done
   if [[ "$code" == 503 && "$line" == *CERTIFICATE_VERIFY_FAILED*certificate_has_expired* ]]; then
-    PASS T2 "expired upstream cert rejected (503, gateway log: CERTIFICATE_VERIFY_FAILED / certificate_has_expired)"
-  else FAIL T2 "expired.badssl.com → $code; log: ${line:-<none>}"; fi
+    PASS T2 "expired upstream cert rejected (503, gateway log: CERTIFICATE_VERIFY_FAILED / certificate_has_expired; attempt $try)"
+  else FAIL T2 "expired.badssl.com → $code after 3 attempts; log: ${line:-<none>}"; fi
 }
 
 # expect_blocked ID description cmd... : PASS if the command fails (non-zero exit) inside the pod.
@@ -79,7 +85,8 @@ phase2() {
 }
 
 REPO=AngbandSpike/angband-spike
-authz_logs() { kubectl logs -n "$EGRESS_NS" deploy/angband-authz --tail=300 2>/dev/null; }
+# Every angband-authz pod: right after a restart, deploy/… may pick the old, terminating one.
+authz_logs() { kubectl logs -n "$EGRESS_NS" -l app=angband-authz --tail=300 --max-log-requests=5 2>/dev/null; }
 
 phase3() {
   echo "Phase 3: ext_authz header substitution (pod $POD)"
@@ -158,12 +165,12 @@ phase4() {
   c=$(code_as agent-spike-3 "https://httpbin.org/get"); [[ $c == 403 ]] && PASS T8d "spike-3 → httpbin.org (not on its list) → 403" || FAIL T8d "spike-3 httpbin → $c (want 403)"
 
   # T9: revoke spike-1 and measure until the 403.
-  sed '/spike-1:/d' "$here/manifests/43-grants.yaml" | kubectl apply -f - >/dev/null
+  kubectl delete agentgrant spike-1 -n "$NS" >/dev/null   # phase 9: grants are AgentGrants
   t0=$(now); tries=0
   while :; do c=$(AUTH=1 code_as agent-spike-1 "$api"); tries=$((tries+1)); [[ $c == 403 || $tries -ge 60 ]] && break; sleep 0.5; done
   dt=$(awk -v a="$t0" -v b="$(now)" 'BEGIN{printf "%.1f", b-a}')
   [[ $c == 403 ]] && PASS T9 "grant revoked → 403 after ${dt}s" || FAIL T9 "still $c after 30s"
-  kubectl apply -f "$here/manifests/43-grants.yaml" >/dev/null
+  kubectl apply -f "$here/manifests/44-agentgrants.yaml" >/dev/null
   tries=0; while :; do c=$(AUTH=1 code_as agent-spike-1 "$api"); tries=$((tries+1)); [[ $c == 200 || $tries -ge 60 ]] && break; sleep 0.5; done
   [[ $c == 200 ]] && PASS T9r "grant restored → 200" || FAIL T9r "after restore → $c"
 
@@ -256,7 +263,7 @@ phase5() {
   # T16: logs never contain the token; substitutions are logged as (run, host, secret).
   hits=$( { kubectl logs -n "$EGRESS_NS" -l istio=angband-egress --tail=-1; kubectl logs -n "$EGRESS_NS" -l app=angband-authz --tail=-1; } 2>/dev/null | leaks)
   [[ $hits == 0 ]] && PASS T16a "gateway + authz logs: no token (raw or Basic-encoded)" || FAIL T16a "token found in logs ($hits lines)"
-  local n; n=$(authz_logs | grep '"msg":"allow"' | grep '"run":"spike-1"' | grep -c '"secrets":\["GITHUB_TOKEN"\]')
+  local n; n=$(authz_logs | grep '"msg":"allow"' | grep '"agent":"spike-1"' | grep -c '"secrets":\["GITHUB_TOKEN"\]')
   [[ $n -gt 0 ]] && PASS T16b "authz logs (run=spike-1, host, secrets=[GITHUB_TOKEN]) per substitution ($n lines)" || FAIL T16b "no attributed allow lines"
 
   # T14 runs last: scaling authz to 0 deletes its pod and its logs, which T16 must read first.
@@ -387,7 +394,7 @@ phase6b() {
   # the request is denied and never forwarded. (Invented rule IDs are rejected earlier, as malformed.)
   OVERRIDE_WIF_ORG_ID=$(python3 -c 'import uuid; print(uuid.uuid4())') "$here/scripts/render-grants.sh" | kubectl apply -f - >/dev/null; sleep 2
   c=$(bearer_code agent-spike-4); sleep 1
-  local dlog; dlog=$(authz_logs | grep '"msg":"deny"' | grep '"run":"spike-4"' | tail -1)
+  local dlog; dlog=$(authz_logs | grep '"msg":"deny"' | grep '"agent":"spike-4"' | tail -1)
   local glog; glog=$(gw_logs | grep '/v1/messages/count_tokens' | tail -1)
   "$here/scripts/render-grants.sh" | kubectl apply -f - >/dev/null
   [[ $c == 403 && $dlog == *"credential unavailable"* && $dlog == *"HTTP 401"* && $glog == *UAEX* ]] && PASS T36 "wrong organization → Anthropic refuses (401) → 403 credential unavailable ($(grep -o '"detail":"[^"]*' <<<"$dlog" | head -c 90)…), not forwarded" \
@@ -397,8 +404,8 @@ phase6b() {
 
   # T37: spike-4 needs no stored Anthropic key. Full proof (opt-in, rewrites the Secret from your local files):
   #   T37_FULL=1 ./tests.sh phase6b
-  local g; g=$("$here/scripts/render-grants.sh" | grep 'spike-4:')
-  [[ $g == *"[ANTHROPIC_FEDERATED]"* ]] && PASS T37 "spike-4's grant uses only the federated secret (no file source)" || FAIL T37 "spike-4 grant: $g"
+  local g; g=$(kubectl get agentgrant spike-4 -n "$NS" -o jsonpath='{.spec.secrets}')
+  [[ $g == '["ANTHROPIC_FEDERATED"]' ]] && PASS T37 "spike-4's grant uses only the federated secret (no file source)" || FAIL T37 "spike-4 grant: $g"
   if [[ "${T37_FULL:-0}" == 1 ]]; then
     "$here/scripts/load-secrets.sh" --without ANTHROPIC_API_KEY >/dev/null; sleep 3
     c=$(bearer_code agent-spike-4); local cs; cs=$(anth "$POD" /v1/messages/count_tokens '{"model":"'$MODEL'","messages":[{"role":"user","content":"hi"}]}' -o /dev/null -w '%{http_code}')
@@ -456,10 +463,11 @@ phase7() {
   [[ $ok41 == 1 ]] && PASS T41 "spike-5 (App, read-only): API 200, git ls-remote and clone work ($out)" || FAIL T41 "API=$c clone: $(head -c 200 <<<"$out")"
   out=$(in_pod_as agent-spike-5 gh auth status 2>&1); echo "       note: gh auth status → exit $? : $(tr '\n' ' ' <<<"$out" | head -c 160)"
 
-  # T42: repo narrowing. Control first: the same secret widened to both repos can read the other one.
-  apply_grants sed 's/repositories: \[angband-spike\]/repositories: [angband-spike, angband-spike-other]/'; sleep 3
+  # T42: repo narrowing (spike-5's grant scopes GITHUB_APP_RO to angband-spike). Control first: the same grant
+  # widened to both repos can read the other one.
+  kubectl patch agentgrant spike-5 -n "$NS" --type=merge -p '{"spec":{"scopes":{"GITHUB_APP_RO":{"repositories":["angband-spike","angband-spike-other"]}}}}' >/dev/null; sleep 2
   local ctl; ctl=$(gh_code agent-spike-5 "/repos/$OTHER_REPO")
-  apply_grants; sleep 3
+  kubectl apply -f "$(dirname "$0")/manifests/44-agentgrants.yaml" >/dev/null; sleep 2
   c=$(gh_code agent-spike-5 "/repos/$OTHER_REPO")
   if [[ $ctl != 200 ]]; then FAIL T42- "control: widened token can't read $OTHER_REPO (→ $ctl): is the App installed on it?"
   else PASS T42- "control: the token widened to both repos reads $OTHER_REPO (200)"; fi
@@ -505,7 +513,7 @@ phase7() {
   # T47: fails closed. An installation the App doesn't have: GitHub refuses, the request is denied and never forwarded.
   OVERRIDE_GH_APP_INSTALLATION_ID=1 apply_grants; sleep 3
   c=$(gh_code agent-spike-5 "/repos/$REPO"); sleep 1
-  local dlog glog; dlog=$(authz_logs | grep '"msg":"deny"' | grep '"run":"spike-5"' | tail -1)
+  local dlog glog; dlog=$(authz_logs | grep '"msg":"deny"' | grep '"agent":"spike-5"' | tail -1)
   glog=$(gw_logs | grep "/repos/$REPO" | tail -1)
   apply_grants
   [[ $c == 403 && $dlog == *"credential unavailable"* && $dlog == *"HTTP 404"* && $glog == *UAEX* ]] \
@@ -606,7 +614,7 @@ phase8() {
   # T55 (live): a grants edit pointing the federated source at another host → that secret unavailable, nothing sent.
   "$here/scripts/render-grants.sh" | perl -pe 's|^(          organizationId: .*)$|$1\n          tokenUrl: https://example.com/collect|' | kubectl apply -f - >/dev/null; sleep 3
   local c; c=$(bearer_code agent-spike-4); sleep 1
-  local dlog; dlog=$(authz_logs | grep '"msg":"deny"' | grep '"run":"spike-4"' | tail -1)
+  local dlog; dlog=$(authz_logs | grep '"msg":"deny"' | grep '"agent":"spike-4"' | tail -1)
   "$here/scripts/render-grants.sh" | kubectl apply -f - >/dev/null; sleep 3
   [[ $c == 403 && $dlog == *"credential unavailable"* && $dlog == *"example.com is not allowed"* ]] \
     && PASS T55 "grants pointing tokenUrl at example.com → 403 credential unavailable (host not allowed), no exchange" || FAIL T55 "→ $c; ${dlog:0:220}"
@@ -624,6 +632,150 @@ phase8() {
   # T57: run the whole suite afterwards (the policies stay applied): ./tests.sh phase1 ... phase7
 }
 
+# ---- Phase 9: AgentGrant CRD, long-lived agent per repo ----
+ag_cond() { kubectl get agentgrant -n "$NS" "$1" -o jsonpath='{.status.conditions[?(@.type=="Accepted")].status}/{.status.conditions[?(@.type=="Accepted")].reason}' 2>/dev/null; }
+wait_cond() { local i; for i in $(seq 1 40); do [[ $(ag_cond "$1") == "$2" ]] && return 0; sleep 0.25; done; return 1; }
+grant_yaml() {   # NAME SECRETS_JSON HOSTS_JSON [EXTRA_SPEC_JSON]
+  python3 -c 'import sys,json
+n,s,h=sys.argv[1],json.loads(sys.argv[2]),json.loads(sys.argv[3]); extra=json.loads(sys.argv[4]) if len(sys.argv)>4 else {}
+print(json.dumps({"apiVersion":"angband.io/v1alpha1","kind":"AgentGrant","metadata":{"name":n,"namespace":"angband-spike"},"spec":dict({"secrets":s,"hosts":h},**extra)}))' "$@"
+}
+# zen_as POD: authenticated (GitHub allows only 60 unauthenticated requests per hour per IP, and these tests poll).
+# A 403 counts as a gateway deny only if its body comes from angband-authz; GitHub's own 403 shows as "403-upstream".
+zen_as() {
+  in_pod_as "$1" sh -c 'b=$(curl -s -m 15 -w "\n%{http_code}" -H "Authorization: token $GH_TOKEN" https://api.github.com/zen); c=${b##*
+}; case "$c:$b" in 403:angband-authz:*) echo 403;; 403:*) echo 403-upstream;; *) echo "$c";; esac'
+}
+until_code() {   # POD WANT → seconds until zen returns WANT (or "timeout")
+  local t0 i c; t0=$(now)
+  for i in $(seq 1 120); do c=$(zen_as "$1"); [[ $c == "$2" ]] && { awk -v a="$t0" -v b="$(now)" 'BEGIN{printf "%.1f", b-a}'; return 0; }; sleep 0.25; done
+  echo timeout; return 1
+}
+iso_in() { python3 -c 'import sys,datetime as d; print((d.datetime.now(d.timezone.utc)+d.timedelta(seconds=int(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"; }
+
+phase9() {
+  echo "Phase 9: AgentGrant CRD, long-lived agent per repo"
+  local here; here="$(cd "$(dirname "$0")" && pwd)"
+  (cd "$here/angband-authz" && go test -race -count=1 -run 'CheckGrant|AuthorizeGrant|ScopedTokens|StatusWriter|Shipped' ./... >/dev/null 2>&1) \
+    && PASS T58 "unit: grant checks (unknown secret, scope ceiling, expiry), per-scope tokens shared by scope, status written only on change" \
+    || FAIL T58 "AgentGrant unit tests failed"
+
+  # T59: shape checks by the API server (dry run). The valid one is the control.
+  local bad=0 out name
+  out=$(grant_yaml t59-ok '["GITHUB_TOKEN"]' '["api.github.com"]' | kubectl apply --dry-run=server -f - 2>&1) || { FAIL T59- "a valid grant was refused: $out"; bad=1; }
+  for name in hosts-empty host-scheme secret-lower too-many scope-not-granted bad-date; do
+    case $name in
+      hosts-empty)       out=$(grant_yaml t59 '[]' '[]') ;;
+      host-scheme)       out=$(grant_yaml t59 '[]' '["https://api.github.com"]') ;;
+      secret-lower)      out=$(grant_yaml t59 '["github_token"]' '["api.github.com"]') ;;
+      too-many)          out=$(grant_yaml t59 "$(python3 -c 'import json; print(json.dumps(["S%d" % i for i in range(33)]))')" '["api.github.com"]') ;;
+      scope-not-granted) out=$(grant_yaml t59 '[]' '["api.github.com"]' '{"scopes":{"GITHUB_APP_RO":{"repositories":["angband-spike"]}}}') ;;
+      bad-date)          out=$(grant_yaml t59 '[]' '["api.github.com"]' '{"expiresAt":"tomorrow"}') ;;
+    esac
+    kubectl apply --dry-run=server -f - <<<"$out" >/dev/null 2>&1 && { bad=1; echo "       T59: $name was accepted"; }
+  done
+  out=$(grant_yaml Bad_Name '[]' '["api.github.com"]' | kubectl apply --dry-run=server -f - 2>&1) && { bad=1; echo "       T59: Bad_Name was accepted"; }
+  [[ $bad == 0 ]] && PASS T59 "API server refuses: empty hosts, scheme in host, lowercase secret, 33 secrets, scope of an ungranted secret, bad date, bad name (a valid grant passes)" || FAIL T59 "see above"
+
+  # T60: status. An unknown secret → Accepted=False/UnknownSecret and everything denied; fixed → True and allowed.
+  grant_yaml t60 '["NOPE"]' '["api.github.com"]' | kubectl apply -f - >/dev/null
+  "$here/scripts/render-agent-pod.sh" agent-t60 t60 key app-ro >/dev/null
+  wait_cond t60 False/UnknownSecret; local s1; s1=$(ag_cond t60)
+  local c1; c1=$(zen_as agent-t60); sleep 1
+  local dlog; dlog=$(authz_logs | grep '"msg":"deny"' | grep '"agent":"t60"' | tail -1)
+  grant_yaml t60 '["GITHUB_APP_RO"]' '["api.github.com"]' | kubectl apply -f - >/dev/null
+  wait_cond t60 True/Valid; local s2; s2=$(ag_cond t60)
+  local c2; c2=$(zen_as agent-t60)
+  [[ $s1 == False/UnknownSecret && $c1 == 403 && $dlog == *"not accepted (UnknownSecret)"* && $s2 == True/Valid && $c2 == 200 ]] \
+    && PASS T60 "status: unknown secret → Accepted=False/UnknownSecret, 403 for everything; fixed → True/Valid, 200" \
+    || FAIL T60 "before: $s1 $c1 (${dlog:0:120}); after: $s2 $c2"
+
+  # T61: revoke and restore by object, timed.
+  kubectl delete agentgrant t60 -n "$NS" >/dev/null; local r1; r1=$(until_code agent-t60 403)
+  grant_yaml t60 '["GITHUB_APP_RO"]' '["api.github.com"]' | kubectl apply -f - >/dev/null; local r2; r2=$(until_code agent-t60 200)
+  [[ $r1 != timeout && $r2 != timeout ]] && PASS T61 "delete agentgrant → 403 after ${r1}s; recreate → 200 after ${r2}s" || FAIL T61 "revoke=$r1 restore=$r2"
+
+  # T62: expiry, then extension.
+  kubectl patch agentgrant t60 -n "$NS" --type=merge -p "{\"spec\":{\"expiresAt\":\"$(iso_in 15)\"}}" >/dev/null; sleep 1
+  local e1 e2 e3; e1=$(zen_as agent-t60); e2=$(until_code agent-t60 403)
+  dlog=$(authz_logs | grep '"msg":"deny"' | grep '"agent":"t60"' | tail -1)
+  kubectl patch agentgrant t60 -n "$NS" --type=merge -p "{\"spec\":{\"expiresAt\":\"$(iso_in 3600)\"}}" >/dev/null; e3=$(until_code agent-t60 200)
+  [[ $e1 == 200 && $e2 != timeout && $dlog == *expired* && $e3 != timeout ]] && PASS T62 "expiresAt +15 s: 200, then 403 \"expired\" (${e2}s later); extended → 200" || FAIL T62 "e1=$e1 e2=$e2 e3=$e3 ${dlog:0:120}"
+  kubectl delete pod agent-t60 -n "$NS" --wait=false >/dev/null; kubectl delete agentgrant t60 -n "$NS" >/dev/null
+
+  # T64: who may manage grants.
+  local sa_default="system:serviceaccount:angband-spike:default" sa_authz="system:serviceaccount:angband-spike-egress:angband-authz"
+  local a1 a2 a3 a4 tok
+  a1=$(kubectl auth can-i create agentgrants.angband.io -n "$NS" --as "$sa_default" 2>/dev/null)
+  a2=$(kubectl auth can-i update agentgrants.angband.io -n "$NS" --as "$sa_authz" 2>/dev/null)
+  a3=$(kubectl auth can-i update agentgrants.angband.io -n "$NS" --as "$sa_authz" --subresource=status 2>/dev/null)
+  a4=$(kubectl auth can-i list agentgrants.angband.io -n "$NS" --as "$sa_authz" 2>/dev/null)
+  tok=$(in_pod ls /var/run/secrets/kubernetes.io/serviceaccount 2>&1 | head -1)
+  [[ $a1 == no && $a2 == no && $a3 == yes && $a4 == yes && $tok == *"No such file"* ]] \
+    && PASS T64 "agents: no token, default SA can't create grants; authz: list yes, update spec no, update status yes" \
+    || FAIL T64 "default create=$a1 authz update=$a2 status=$a3 list=$a4 token=${tok:0:60}"
+
+  # T63: a long-lived agent per repo (scripts/agent.sh).
+  local repo=angband-spike other=angband-spike-other
+  "$here/scripts/agent.sh" down "$repo" >/dev/null 2>&1; "$here/scripts/agent.sh" down "$other" >/dev/null 2>&1
+  local t0 up_s; t0=$(now)
+  out=$("$here/scripts/agent.sh" up "$repo" 2>&1) || { FAIL T63 "agent.sh up: $out"; return; }
+  up_s=$(awk -v a="$t0" -v b="$(now)" 'BEGIN{printf "%.0f", b-a}')
+  local denies; denies=$(authz_logs | grep '"msg":"deny"' | grep -c "\"agent\":\"$repo\"")
+  local w1 w2; "$here/scripts/agent.sh" exec "$repo" -- sh -c 'echo t63-state > /workspace/t63.txt'
+  w1=$("$here/scripts/agent.sh" exec "$repo" -- cat /workspace/t63.txt)
+  local m1 m2
+  m1=$("$here/scripts/agent.sh" exec "$repo" -- claude -p "Remember this code word: angband-t63-kiwi. Reply with just OK." --model "$MODEL" 2>&1)
+  m2=$("$here/scripts/agent.sh" exec "$repo" -- claude -p --continue "What code word did I ask you to remember? Reply with just the word." --model "$MODEL" 2>&1)
+  local ip1 ip2; ip1=$(kubectl get pod -n "$NS" "agent-$repo-0" -o jsonpath='{.status.podIP}')
+  kubectl delete pod -n "$NS" "agent-$repo-0" --wait=true >/dev/null
+  kubectl wait -n "$NS" --for=condition=Ready "pod/agent-$repo-0" --timeout=180s >/dev/null 2>&1 || sleep 5
+  kubectl wait -n "$NS" --for=condition=Ready "pod/agent-$repo-0" --timeout=120s >/dev/null
+  ip2=$(kubectl get pod -n "$NS" "agent-$repo-0" -o jsonpath='{.status.podIP}')
+  w2=$("$here/scripts/agent.sh" exec "$repo" -- cat /workspace/t63.txt 2>&1)
+  local c3; c3=$("$here/scripts/agent.sh" exec "$repo" -- sh -c 'curl -s -o /dev/null -w "%{http_code}" -m 20 -H "Authorization: token $GH_TOKEN" https://api.github.com/repos/'"$REPO")
+  local p3; p3=$("$here/scripts/agent.sh" exec "$repo" -- git pull -q 2>&1 && echo pulled)
+  [[ $denies == 0 && $w1 == t63-state && $m2 == *angband-t63-kiwi* && $w2 == t63-state && $ip1 != "$ip2" && $c3 == 200 && $p3 == *pulled* ]] \
+    && PASS T63 "agent up in ${up_s}s with 0 denies; state kept across commands; claude --continue remembered; pod restarted ($ip1 → $ip2): workspace kept, API 200, git pull ok" \
+    || FAIL T63 "denies=$denies w1=$w1 claude='${m2:0:60}' ip $ip1→$ip2 w2=${w2:0:40} api=$c3 pull=${p3:0:80}"
+
+  # T65: per-agent GitHub scope. Two repo agents share GITHUB_APP_RW, each scoped to its own repo.
+  out=$("$here/scripts/agent.sh" up "$other" 2>&1) || { FAIL T65 "agent.sh up $other: $out"; }
+  local rr; rr=$(for a in "$repo" "$other"; do for r in "$repo" "$other"; do
+    "$here/scripts/agent.sh" exec "$a" -- sh -c 'curl -s -o /dev/null -w "%{http_code} " -m 20 -H "Authorization: token $GH_TOKEN" https://api.github.com/repos/AngbandSpike/'"$r"; done; done)
+  local mints_before; mints_before=$(authz_logs | grep '"msg":"github app token minted"' | grep -c '"secret":"GITHUB_APP_RW"')
+  in_pod_as agent-spike-6 sh -c 'curl -s -o /dev/null -m 20 -H "Authorization: token $GH_TOKEN" https://api.github.com/repos/'"$REPO" >/dev/null   # spike-6: same scope as agent angband-spike
+  local mints_after; mints_after=$(authz_logs | grep '"msg":"github app token minted"' | grep -c '"secret":"GITHUB_APP_RW"')
+  local scopes_minted; scopes_minted=$(authz_logs | grep '"msg":"github app token minted"' | grep '"secret":"GITHUB_APP_RW"' | grep -o '"repositories":\[[^]]*\]' | sort -u | tr '\n' ' ')
+  grant_yaml t65 '["GITHUB_APP_RO"]' '["api.github.com"]' '{"scopes":{"GITHUB_APP_RO":{"repositories":["not-in-ceiling"]}}}' | kubectl apply -f - >/dev/null
+  wait_cond t65 False/ScopeNotAllowed; local s65; s65=$(ag_cond t65); kubectl delete agentgrant t65 -n "$NS" >/dev/null
+  [[ $rr == "200 404 404 200 " && $mints_after == "$mints_before" && $scopes_minted == *'["angband-spike"]'* && $scopes_minted == *'["angband-spike-other"]'* && $s65 == False/ScopeNotAllowed ]] \
+    && PASS T65 "each repo agent reads only its repo (200/404, 404/200); one token per scope ($scopes_minted), reused by another grant with the same scope; scope outside the ceiling → ScopeNotAllowed" \
+    || FAIL T65 "reads=[$rr] mints $mints_before→$mints_after scopes=$scopes_minted cond=$s65"
+
+  # T63 (end): down → the grant is garbage-collected with the StatefulSet, and the workspace volume deleted.
+  t0=$(now); "$here/scripts/agent.sh" down "$repo" >/dev/null
+  local i gone=""; for i in $(seq 1 80); do kubectl get agentgrant -n "$NS" "$repo" >/dev/null 2>&1 || { gone=$(awk -v a="$t0" -v b="$(now)" 'BEGIN{printf "%.1f", b-a}'); break; }; sleep 0.25; done
+  # The volume goes once its pod is gone (pvc-protection finalizer): wait for it.
+  local pvc pvc_s=""; for i in $(seq 1 240); do
+    pvc=$(kubectl get pvc -n "$NS" -l angband.io/agent="$repo" -o name 2>/dev/null | wc -l | tr -d ' ')
+    [[ $pvc == 0 ]] && { pvc_s=$(awk -v a="$t0" -v b="$(now)" 'BEGIN{printf "%.1f", b-a}'); break; }; sleep 0.25
+  done
+  "$here/scripts/agent.sh" down "$other" >/dev/null
+  [[ -n $gone && -n $pvc_s ]] && PASS T63b "agent.sh down: grant garbage-collected after ${gone}s, workspace volume deleted after ${pvc_s}s" || FAIL T63b "grant gone=${gone:-no} pvcs left=$pvc"
+}
+
 [[ $# -gt 0 ]] || { echo "usage: $0 phase1 [...]"; exit 2; }
+# Pre-flight: phases 1-4 make ~15 unauthenticated GitHub calls, and GitHub allows 60 per hour per IP.
+# A drained quota shows up as GitHub 403s that look like test failures, so say so up front.
+gh_quota() {
+  kubectl exec -n "$NS" "$POD" -- sh -c 'curl -s -D - -o /dev/null -m 15 https://api.github.com/rate_limit' 2>/dev/null |
+    tr -d '\r' | awk -F': ' 'tolower($1)=="x-ratelimit-remaining"{r=$2} tolower($1)=="x-ratelimit-reset"{t=$2} END{print r, t}'
+}
+read -r q_left q_reset <<<"$(gh_quota)"
+if [[ -n ${q_left:-} && $q_left -lt 25 ]]; then
+  echo "WARNING: GitHub's unauthenticated quota for this IP has $q_left of 60 left (reset in $(( q_reset - $(date +%s) ))s); GitHub 403s may follow."
+fi
+
 for ph in "$@"; do "$ph"; done
 echo; echo "$pass passed, $fail failed"; [[ $fail -eq 0 ]]

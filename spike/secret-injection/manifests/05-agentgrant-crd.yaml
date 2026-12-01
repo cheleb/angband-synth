@@ -1,0 +1,90 @@
+# AgentGrant: what one agent may do (phase 9). Cluster-scoped definition, installed by the user:
+#   kubectl apply -f spike/secret-injection/manifests/05-agentgrant-crd.yaml
+# The API server checks the shape (schema + CEL). angband-authz checks the meaning (known secrets, scopes within
+# their ceiling) and writes status.conditions[Accepted]. A grant only references and narrows secrets defined in the
+# egress namespace's catalog; it can never define or widen one.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: agentgrants.angband.io
+spec:
+  group: angband.io
+  scope: Namespaced
+  names: {kind: AgentGrant, listKind: AgentGrantList, plural: agentgrants, singular: agentgrant, shortNames: [ag]}
+  versions:
+  - name: v1alpha1
+    served: true
+    storage: true
+    subresources: {status: {}}
+    additionalPrinterColumns:
+    - {name: Accepted, type: string, jsonPath: '.status.conditions[?(@.type=="Accepted")].status'}
+    - {name: Reason, type: string, jsonPath: '.status.conditions[?(@.type=="Accepted")].reason'}
+    - {name: Secrets, type: string, jsonPath: .spec.secrets}
+    - {name: Expires, type: date, jsonPath: .spec.expiresAt}
+    - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+    schema:
+      openAPIV3Schema:
+        type: object
+        required: [spec]
+        x-kubernetes-validations:
+        - rule: "self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && size(self.metadata.name) <= 63"
+          message: "the name is the agent (pod label angband.io/agent): a DNS label, at most 63 characters"
+        properties:
+          spec:
+            type: object
+            required: [secrets, hosts]
+            x-kubernetes-validations:
+            - rule: "!has(self.scopes) || self.scopes.all(k, k in self.secrets)"
+              message: "every scope must name one of the granted secrets"
+            properties:
+              secrets:
+                description: Secret names from the catalog (angband-grants in the egress namespace). May be empty.
+                type: array
+                maxItems: 32
+                x-kubernetes-list-type: set
+                items: {type: string, maxLength: 63, pattern: '^[A-Z][A-Z0-9_]*$'}
+              hosts:
+                description: Hosts the agent may reach at all ("*.example.com" allowed). No scheme, port or path.
+                type: array
+                minItems: 1
+                maxItems: 32
+                x-kubernetes-list-type: set
+                items:
+                  type: string
+                  maxLength: 253
+                  pattern: '^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$'
+              expiresAt:
+                description: Optional. After this time every request of the agent is denied.
+                type: string
+                format: date-time
+              scopes:
+                description: Optional per-secret narrowing (github-app secrets), within the secret's ceiling.
+                type: object
+                maxProperties: 32
+                additionalProperties:
+                  type: object
+                  required: [repositories]
+                  properties:
+                    repositories:
+                      type: array
+                      minItems: 1
+                      maxItems: 32
+                      x-kubernetes-list-type: set
+                      items: {type: string, maxLength: 100, pattern: '^[A-Za-z0-9._-]+$'}
+          status:
+            type: object
+            properties:
+              conditions:
+                type: array
+                x-kubernetes-list-type: map
+                x-kubernetes-list-map-keys: [type]
+                items:
+                  type: object
+                  required: [type, status]
+                  properties:
+                    type: {type: string}
+                    status: {type: string, enum: ["True", "False", "Unknown"]}
+                    reason: {type: string}
+                    message: {type: string, maxLength: 1024}
+                    observedGeneration: {type: integer, format: int64}
+                    lastTransitionTime: {type: string, format: date-time}

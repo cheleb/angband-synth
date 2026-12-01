@@ -12,7 +12,7 @@ import (
 
 func pod(uid, name, run, ip string, phase corev1.PodPhase) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{UID: types.UID(uid), Name: name, Labels: map[string]string{RunLabel: run}},
+		ObjectMeta: metav1.ObjectMeta{UID: types.UID(uid), Name: name, Labels: map[string]string{AgentLabel: run}},
 		Status:     corev1.PodStatus{PodIP: ip, Phase: phase},
 	}
 }
@@ -21,7 +21,7 @@ func newID() *Identity { return NewIdentity(slog.New(slog.NewTextHandler(io.Disc
 
 func runAt(id *Identity, ip string) string {
 	if info, ok := id.Lookup(ip); ok {
-		return info.Run
+		return info.Agent
 	}
 	return "<none>"
 }
@@ -91,7 +91,7 @@ func TestIdentityNoLabel(t *testing.T) {
 	p := pod("u2", "nolabel", "", "10.0.0.9", corev1.PodRunning)
 	id.Upsert(p)
 	info, ok := id.Lookup("10.0.0.9")
-	if !ok || info.Run != "" {
+	if !ok || info.Agent != "" {
 		t.Fatalf("want mapped with empty run, got %+v %v", info, ok)
 	}
 }

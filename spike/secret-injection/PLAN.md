@@ -627,6 +627,135 @@ The probes run from inside the real pods' network namespace through an **ephemer
   - macOS `sed` doesn't expand `\n` in a replacement; the T55 grants edit uses `perl`.
   - YAML anchors don't cross `---` documents, so the public range is written out twice.
 
+## Phase 9: `AgentGrant` CRD and a long-lived agent per repo
+
+**Decisions (2026-11-30)**
+- **One long-lived agent per repo**, driven from a CLI. Each agent is a **StatefulSet** with one replica and a workspace volume. The clone, dependencies, caches and Claude's conversation survive between tasks and across pod restarts. Short-lived Job runs for autonomous tasks are a later option; the same grant object will serve them.
+- **Renamed:** "run" becomes "agent". The object is **`AgentGrant`** and the pod label is **`angband.io/agent`**. Existing manifests and tests are updated in this phase.
+- Commands reach the agent with **`kubectl exec`** (through the API server, not the pod network), so agent pods still accept no incoming connections. The full CLI (task IDs, one task at a time, logs, reset) is phase 10. Phase 9 ships the lifecycle script the tests need.
+
+**Goal:** replace the hand-edited `runs:` section of the `angband-grants` ConfigMap with **one Kubernetes object per agent**:
+- it lives and dies with the agent (owner reference, garbage collection);
+- it is validated by the API server;
+- `angband-authz` reports on it in its `status`.
+
+The agent of repo X can also **narrow a GitHub App secret to X** (the per-agent scope left open in phase 7).
+
+**Split**
+- **9a:** the CRD replaces `runs:`, with the rename, status, lifecycle, expiry and the per-repo StatefulSet.
+- **9b:** per-agent GitHub App scope.
+
+**Prerequisite (user): install the CRD.** A CRD is cluster-scoped, outside the two spike namespaces, so it's yours to apply, like Istio:
+```sh
+kubectl apply -f spike/secret-injection/manifests/05-agentgrant-crd.yaml
+```
+Everything else stays in `angband-spike` and `angband-spike-egress`.
+
+**The object**
+
+```yaml
+apiVersion: angband.io/v1alpha1
+kind: AgentGrant
+metadata:
+  name: angband-spike           # = the agent: pods labelled angband.io/agent=angband-spike in this namespace
+  namespace: angband-spike      # the agents' namespace (so it can be owned by the agent's StatefulSet)
+  ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: agent-angband-spike, uid: …}]
+spec:
+  secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]
+  hosts: [github.com, api.github.com, api.anthropic.com]
+  expiresAt: "2026-12-01T00:00:00Z"   # optional: denied after this time (the CLI extends it while in use)
+  scopes:                             # 9b, optional: narrow a github-app secret for this agent only
+    GITHUB_APP_RW: {repositories: [angband-spike]}
+status:
+  conditions:
+  - {type: Accepted, status: "True", reason: Valid, observedGeneration: 1}
+  # or status "False", reason UnknownSecret / ScopeNotAllowed, with a message
+```
+
+**Design decisions**
+- **The agent is the object's name.** Names are unique in a namespace, so two grants can never claim the same agent. A pod's `angband.io/agent` label plus **its own namespace** locate the grant, which also prepares for several agent namespaces.
+- **The secret catalog stays in the egress namespace** (the `secrets:` section of `angband-grants`): placeholders, hosts, sources and their ceilings, as today. An AgentGrant can only *reference* secrets and *narrow* them, never define or widen them. Whoever creates AgentGrants decides **which** credentials an agent gets, never **what** a credential is or where its value comes from.
+- **`runs:` is removed from the ConfigMap**, with no fallback: a single source of truth. The test fixtures (`spike-1`, `spike-3` … `spike-6`) become AgentGrants in `manifests/44-agentgrants.yaml`; their bare test pods get the new label.
+- **Two-step validation:**
+  - **The API server** checks the shape (OpenAPI schema plus CEL rules, both stable): a DNS-label name, secret names in `UPPER_SNAKE`, hosts without scheme or port, non-empty lists, at most 32 entries.
+  - **`angband-authz`** checks the meaning: secrets that exist, scopes within the ceiling. It writes `status.conditions[Accepted]`. A grant that isn't accepted **denies everything** for that agent, with the reason in the deny log.
+- **Reading the objects:** a dynamic informer, converted from unstructured into a Go struct (no code generation, no new dependency).
+- **RBAC:**
+  - `angband-authz` may get, list and watch `agentgrants` in `angband-spike`, and update `agentgrants/status` only;
+  - agents can't touch grants (no ServiceAccount token, and the namespace's default SA has no rights);
+  - the control plane's rights are their own Role (`agentgrant-admin`, given to nobody in the spike: the tests and the script run as you).
+- **The agent workload (StatefulSet, one replica):**
+  - the pod template is the agent pod as today (placeholders, CA trust, `hostAliases`, PSA `restricted`, no token);
+  - the main process just waits (`sleep infinity` under `tini`, or `sh -c 'trap exit TERM; sleep infinity & wait'`);
+  - one `local-path` volume (OrbStack's default class) mounted at `/workspace`;
+  - the existing agent NetworkPolicy applies unchanged (it selects every pod in the namespace);
+  - after a pod restart (new IP), the identity map follows the new pod, since it reads labels, not IPs, from the start.
+- **Start without a 403 window** (`scripts/agent.sh up <repo>`):
+  1. create the AgentGrant;
+  2. wait for `Accepted=True`;
+  3. create the StatefulSet;
+  4. set the StatefulSet as the grant's owner.
+
+  `agent.sh down <repo>` deletes the StatefulSet. The grant goes with it (garbage collection); the workspace volume is deleted too, unless `--keep-workspace`.
+- **9b, scope per agent:** a `github-app` secret's `repositories` become its **ceiling** (`GITHUB_APP_RO`/`RW` widened to both test repos). An agent's `scopes.<SECRET>.repositories` must be a subset, otherwise `Accepted=False` (`ScopeNotAllowed`). Tokens are cached **per (secret, scope)**: agents with the same scope share one token, different scopes get different tokens. An agent without a scope gets the secret's full ceiling.
+
+**Changes**
+
+| File | Change |
+|------|--------|
+| `manifests/05-agentgrant-crd.yaml` | The CRD: schema, CEL rules, status subresource, printer columns (Accepted, Secrets, Expires) |
+| `manifests/20-agent-pod.tmpl.yaml`, `scripts/render-agent-pod.sh` | Label `angband.io/agent` (test pods) |
+| `manifests/21-agent-statefulset.tmpl.yaml` | The per-repo agent: same pod spec, waiting main process, `/workspace` volume claim |
+| `manifests/42-authz-rbac.yaml` | `agentgrants` get/list/watch and `agentgrants/status` update in `angband-spike`; Role `agentgrant-admin` (unbound) |
+| `manifests/43-grants.yaml` | `runs:` removed; App secrets' ceiling widened to both test repos |
+| `manifests/44-agentgrants.yaml` | The test fixtures as AgentGrants |
+| `angband-authz/agentgrant.go` + tests | The AgentGrant type, its checks (accepted, expired, scope subset), the store, status writing |
+| `angband-authz/identity.go`, `policy.go`, `main.go` | The label rename; `Authorize` looks up namespace + agent in the store; App tokens minted per scope |
+| `scripts/agent.sh` | `up <repo>` / `exec <repo> -- <cmd>` / `down <repo> [--keep-workspace]` |
+| `tests.sh` | Phases 3–8 use AgentGrants (T9 revokes with `kubectl delete agentgrant`); new `phase9` |
+
+**Tests**
+
+| ID | Check | Expected |
+|----|-------|----------|
+| T58 | Unit tests: grant checks (unknown secret, scope outside the ceiling, expired), store lookups by namespace and agent, cache per scope | Pass (`-race`) |
+| T59 | The API server rejects malformed grants (`--dry-run=server`): uppercase name, empty `hosts`, `https://` in a host, lowercase secret, 33 secrets | Each one refused, with the CEL or schema message |
+| T60 | `status`: a valid grant gets `Accepted=True`; one naming an unknown secret gets `Accepted=False` / `UnknownSecret`, and its agent gets a `403` for everything | As stated |
+| T61 | Revoke: `kubectl delete agentgrant spike-1` → `403`; recreate → `200` (old T9, timed) | ≤ ~1 s each way |
+| T62 | Expiry: `expiresAt` 20 s ahead → `200`, then after it passes `403` "grant expired"; extending it restores `200` | As stated |
+| T63 | Lifecycle of a repo agent (`agent.sh`): `up angband-spike` → the **first** request is `200`. Two `exec` commands: a file written in `/workspace` by the first is seen by the second. Pod deleted → recreated by the StatefulSet with a new IP: the workspace is still there, and access is `200` again. `down` → the grant is garbage-collected and the pod is gone. | As stated, timed |
+| T64 | Agents can't manage grants: no token in the pod; `kubectl auth can-i create agentgrants --as system:serviceaccount:angband-spike:default` → no; `angband-authz` may update status but not spec | As stated |
+| T65 | 9b: agents for `angband-spike` and `angband-spike-other`, both granted `GITHUB_APP_RO` scoped to their own repo. Each reads its repo (`200`) and gets `404` on the other's. Two tokens are minted; a third grant with the same scope reuses one. A scope outside the ceiling → `Accepted=False` / `ScopeNotAllowed`. | As stated |
+| T66 | Whole suite, phases 1–8, on AgentGrants | All pass |
+
+**Gate 9:** T58–T66 pass. Every negative check has its positive counterpart in the same run.
+
+**✅ Result 9 (2026-12-01): gate passed.** `./tests.sh phase9` gives **9/9**. **T66:** the whole suite, phases 1–9, gives **101/101** in one run.
+- **T58:** unit tests pass with `-race`. Mutations are caught: no expiry check, no ceiling check, status always rewritten, unsorted scopes.
+- **T59:** the API server refuses empty hosts, a scheme in a host, a lowercase secret, 33 secrets, a scope for an ungranted secret, a bad date and a bad name; a valid grant passes.
+- **T60:** an unknown secret gives `Accepted=False` / `UnknownSecret` and a 403 for everything ("not accepted (UnknownSecret)"); once fixed, `True` / `Valid` and 200.
+- **T61:** deleting a grant blocks the agent in **0.1 s**; recreating it restores access in 0.1–0.3 s.
+- **T62:** with `expiresAt` 15 s ahead: 200, then 403 "expired" about 13 s later; extending it restores 200.
+- **T63:** `agent.sh up` takes 6–10 s with **0 denies** (the grant is accepted before the pod exists).
+  - A file written by one command is seen by the next.
+  - `claude -p --continue` recalls a code word given in the previous command.
+  - After a pod deletion, the StatefulSet recreates the pod with a new IP; the workspace is intact, the API returns 200 and `git pull` works.
+  - `down`: the grant is garbage-collected in 0.1 s and the volume in 1.5 s.
+- **T64:** agents have no token; the namespace's default SA can't create grants; `angband-authz` may list grants and update their status, not their spec.
+- **T65:** the agents for `angband-spike` and `angband-spike-other` each read only their own repo (200/404 and 404/200). One token is minted per scope, and `spike-6` (same scope) reuses one. A scope outside the ceiling gives `ScopeNotAllowed`.
+
+**Findings**
+- **Bug: agent pods ignored SIGTERM.** In `mkdir … && trap … && sleep infinity & wait`, the `&` backgrounds the whole chain, trap included, so every stop waited the 30 s grace period (teardown 31.7 s). Fixed with separate statements: 1.2 s per pod, 1.5 s per teardown.
+- **GitHub's 60 unauthenticated requests per hour per IP** drained during a suite run. T60–T62 polled `/zen` without a token, and GitHub's 403s looked like gateway denies. Fixes:
+  - polls authenticate;
+  - a 403 counts as a deny only if its body comes from `angband-authz`;
+  - `tests.sh` warns when the quota is low.
+- **`expired.badssl.com` resets some handshakes** (`Broken_pipe`, 9–15 s) since 2026-12-01. It's still a 503, but that proves nothing about certificate checks. T2 now retries up to 3 times and passes only on `certificate_has_expired`. From the Mac, the site answers in 1.4–4.4 s.
+- **Test fixes:**
+  - `authz_logs` reads every authz pod (`deploy/…` read a terminating one after a restart);
+  - T65 checked a sort order;
+  - T63b didn't wait for the volume's finalizer.
+
 ## Final layout
 
 ```

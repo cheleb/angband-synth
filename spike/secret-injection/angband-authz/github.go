@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -86,6 +87,31 @@ func ParseGitHubAppKey(pemData string) (*rsa.PrivateKey, error) {
 func keyID(k *rsa.PrivateKey) string {
 	sum := sha256.Sum256(x509.MarshalPKCS1PublicKey(&k.PublicKey))
 	return hex.EncodeToString(sum[:8])
+}
+
+// ScopedSource is a source that can be narrowed per agent (github-app: to some repositories).
+type ScopedSource interface {
+	CredentialSource
+	Scoped(repositories []string) CredentialSource
+}
+
+// GitHubAppFamily is a github-app secret: its own source (the ceiling), and one source per scope, each with its
+// own token cache. get returns the (memoized) source for a configuration.
+type GitHubAppFamily struct {
+	Name string
+	Cfg  GitHubAppConfig
+	Key  *rsa.PrivateKey
+	Get  func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource
+}
+
+func (f *GitHubAppFamily) Value(ctx context.Context) (string, error) {
+	return f.Get(f.Name, f.Cfg, f.Key).Value(ctx)
+}
+
+func (f *GitHubAppFamily) Scoped(repositories []string) CredentialSource {
+	c := f.Cfg
+	c.Repositories = slices.Sorted(slices.Values(repositories)) // same scope → same key → shared token
+	return f.Get(f.Name, c, f.Key)
 }
 
 // GitHubAppSource mints GitHub App installation tokens: it signs a short JWT with the App's key and exchanges it

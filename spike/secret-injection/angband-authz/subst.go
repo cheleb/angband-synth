@@ -24,6 +24,8 @@ type Secret struct {
 	Surfaces    []string         // allowed request headers (lowercase), e.g. ["authorization"]
 	Unavailable string           // non-empty: the value couldn't be obtained (why); requests using it are denied
 	Source      CredentialSource // nil: static Value (source "file"); else the value is fetched when used
+	Scopable    bool             // github-app: an AgentGrant may narrow it to some repositories
+	Ceiling     []string         // github-app: the repositories any agent may get (empty: the whole installation)
 }
 
 // resolve returns the real value, from Value or from the Source. Errors mean the request is denied.

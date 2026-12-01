@@ -7,14 +7,15 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// RunLabel is the pod label that names the run a pod belongs to.
-const RunLabel = "angband.io/run"
+// AgentLabel is the pod label that names the agent a pod belongs to (the AgentGrant's name, in the pod's namespace).
+const AgentLabel = "angband.io/agent"
 
 // PodInfo identifies the pod behind a source IP.
 type PodInfo struct {
-	UID  string
-	Name string
-	Run  string
+	UID       string
+	Namespace string
+	Name      string
+	Agent     string
 }
 
 // Identity maps pod IPs to pods. Only Running, non-terminating pods with an IP are mapped.
@@ -50,11 +51,11 @@ func (i *Identity) Upsert(p *corev1.Pod) {
 		}
 	}
 	if prev, ok := i.byIP[ip]; ok && prev.UID != uid {
-		i.log.Info("ip reassigned", "ip", ip, "old_pod", prev.Name, "old_run", prev.Run, "pod", p.Name, "run", p.Labels[RunLabel])
+		i.log.Info("ip reassigned", "ip", ip, "old_pod", prev.Name, "old_agent", prev.Agent, "pod", p.Name, "agent", p.Labels[AgentLabel])
 	}
-	info := PodInfo{UID: uid, Name: p.Name, Run: p.Labels[RunLabel]}
+	info := PodInfo{UID: uid, Namespace: p.Namespace, Name: p.Name, Agent: p.Labels[AgentLabel]}
 	if cur, ok := i.byIP[ip]; !ok || cur != info {
-		i.log.Info("pod mapped", "ip", ip, "pod", p.Name, "run", info.Run)
+		i.log.Info("pod mapped", "ip", ip, "pod", p.Name, "agent", info.Agent)
 	}
 	i.byIP[ip] = info
 }
@@ -70,7 +71,7 @@ func (i *Identity) removeLocked(uid, why string) {
 	for ip, info := range i.byIP {
 		if info.UID == uid {
 			delete(i.byIP, ip)
-			i.log.Info("pod removed", "ip", ip, "pod", info.Name, "run", info.Run, "why", why)
+			i.log.Info("pod removed", "ip", ip, "pod", info.Name, "agent", info.Agent, "why", why)
 		}
 	}
 }

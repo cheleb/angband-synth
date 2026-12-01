@@ -328,7 +328,7 @@ runs:
 		}
 		return &staticSource{v: "ghs_MINTED"}
 	}
-	p, err := ParseGrants([]byte(y), file, Sources{GitHubApp: newApp})
+	f, err := parseFixture(y, file, Sources{GitHubApp: newApp})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ runs:
 		t.Fatalf("source built with cfg=%+v key=%v", gotCfg, gotKey != nil)
 	}
 	unavailable := map[string]string{}
-	for _, s := range p.Secrets {
+	for _, s := range f.p.Secrets {
 		unavailable[s.Name] = s.Unavailable
 	}
 	if unavailable["GITHUB_APP_RO"] != "" || unavailable["GITHUB_TOKEN"] != "" ||
@@ -346,7 +346,7 @@ runs:
 	}
 
 	auth := func(run, ph string) Decision {
-		return Authorize(p, run, "api.github.com", map[string]string{"authorization": "token " + ph})
+		return f.auth(run, "api.github.com", map[string]string{"authorization": "token " + ph})
 	}
 	if d := auth("spike-5", "ANGBAND_PH_GITHUB_APP_RO"); !d.Allow || d.Set["authorization"] != "token ghs_MINTED" {
 		t.Fatalf("app run: %+v", d)
@@ -365,13 +365,13 @@ runs:
 	}
 	// git sends Basic x-access-token:<placeholder>: re-encoded with the minted token.
 	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:ANGBAND_PH_GITHUB_APP_RO"))
-	d := Authorize(p, "spike-5", "github.com", map[string]string{"authorization": "Basic " + basic})
+	d := f.auth("spike-5", "github.com", map[string]string{"authorization": "Basic " + basic})
 	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:ghs_MINTED"))
 	if d.Allow {
 		t.Fatal("github.com is not in spike-5's hosts in this test: must be denied")
 	}
-	p.Runs["spike-5"] = RunGrant{Secrets: []string{"GITHUB_APP_RO"}, Hosts: []string{"github.com"}}
-	if d = Authorize(p, "spike-5", "github.com", map[string]string{"authorization": "Basic " + basic}); !d.Allow || d.Set["authorization"] != want {
+	f.grants["spike-5"] = &AgentGrant{Name: "spike-5", Spec: AgentGrantSpec{Secrets: []string{"GITHUB_APP_RO"}, Hosts: []string{"github.com"}}}
+	if d = f.auth("spike-5", "github.com", map[string]string{"authorization": "Basic " + basic}); !d.Allow || d.Set["authorization"] != want {
 		t.Fatalf("git Basic auth: %+v", d)
 	}
 }
@@ -383,7 +383,7 @@ func TestSourceTypeMismatch(t *testing.T) {
 		"wif settings on github-app":    `{type: github-app, clientId: Iv23liX, installationId: "1", privateKey: K, organizationId: o}`,
 	} {
 		y := "secrets:\n  S: {placeholder: ANGBAND_PH_S, hosts: [h], surfaces: [authorization], source: " + src + "}\n"
-		if _, err := ParseGrants([]byte(y), func(string) (string, error) { return "v", nil }, Sources{}); err == nil {
+		if _, err := parseFixture(y, func(string) (string, error) { return "v", nil }, Sources{}); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
 	}
@@ -430,11 +430,11 @@ secrets:
 			return &staticSource{v: "x"}
 		},
 	}
-	p, err := ParseGrants([]byte(y), func(string) (string, error) { return keyPEM, nil }, src)
+	f, err := parseFixture(y, func(string) (string, error) { return keyPEM, nil }, src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range p.Secrets {
+	for _, s := range f.p.Secrets {
 		evil := strings.HasSuffix(s.Name, "_EVIL")
 		if evil && (s.Unavailable == "" || built[s.Name]) || !evil && (s.Unavailable != "" || !built[s.Name]) {
 			t.Errorf("%s: unavailable=%q built=%v", s.Name, s.Unavailable, built[s.Name])

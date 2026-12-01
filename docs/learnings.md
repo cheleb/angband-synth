@@ -106,6 +106,11 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Requesting a token for a pod's own ServiceAccount:** a Role with `serviceaccounts/token: create` and `resourceNames: [<own SA>]`. Check with `kubectl auth can-i create serviceaccounts/<sa> --subresource=token --as=system:serviceaccount:<ns>:<sa>` (own: yes, `default`: no).
 - The pod's own ServiceAccount name is available through the downward API: `fieldRef: spec.serviceAccountName`.
 - **Scaling a Deployment to 0 deletes its pods' logs.** Run log assertions before any failure test that scales down (phase 5's first T16 run read only post-restart logs).
+- **A CRD gets real validation from the API server, with stable features only** (phase 9, T59): OpenAPI patterns, `minItems`/`maxItems`, `x-kubernetes-list-type: set`, `format: date-time` (enforced), and CEL rules, including on `metadata.name` and across fields ("every scope must name a granted secret").
+- **No code generation is needed to watch a CRD:** a dynamic informer, then a JSON round trip from `unstructured` into a Go struct. Writing `status` needs only `update` on the `…/status` subresource. Write it only when it changes, or your own write triggers the informer again.
+- **Owner references do the cleanup:** an AgentGrant owned by the agent's StatefulSet disappears 0.1 s after the StatefulSet (T63b). With `persistentVolumeClaimRetentionPolicy.whenDeleted: Delete`, the workspace volume follows once the pod is gone (the `pvc-protection` finalizer waits for it).
+- **A PID 1 that ignores SIGTERM costs the whole grace period.** `sh -c 'mkdir … && trap "exit 0" TERM && sleep infinity & wait'` backgrounds the whole `&&` chain, trap included, so PID 1 had no trap: each pod stop took 30 s (teardown measured at 31.7 s). Separate statements (`mkdir …; trap …; sleep infinity & wait`) bring it to 1.2 s for a pod, 1.5 s for a full teardown.
+- **A StatefulSet keeps the pod name across restarts, not the IP** (T63: `.90` → `.91`). Identity by pod IP is fine because the informer remaps the new pod before it's Ready.
 
 ---
 
@@ -136,6 +141,7 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 
 **General**
 - **None of the planned fallbacks were needed:** no special placeholder formats, no alternative CA settings, no extra hosts, no route timeouts.
+- **`claude -p --continue` carries a conversation across separate `kubectl exec` calls** (T63: a code word given in one command was recalled in the next). It keys on the working directory and keeps sessions under `HOME`, so a long-lived agent puts `HOME` on its workspace volume, and they survive pod restarts.
 
 ---
 
@@ -164,6 +170,10 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - Real values sit only in the Secret `angband-real-secrets`, in `angband-spike-egress`, readable only by `angband-authz`.
 - The agent namespace has **no Secret objects at all** (T15d).
 - **Tokens are loaded with `--from-file`, never `--from-literal`, and never printed.** `scripts/check-prereqs.sh` only reports whether each key is present.
+- **Separate *what* a credential is from *who* gets it** (phase 9). The catalog (egress namespace) defines each secret: placeholder, hosts, source, ceiling. An `AgentGrant` (agents' namespace, created by the control plane) can only reference catalog secrets and narrow them. Whoever creates grants chooses which credentials an agent gets, never where a value comes from or where it may be sent.
+- **One grant object per agent, named after the agent,** found from the pod's label and namespace: two grants can't claim the same agent, revocation is `kubectl delete` (0.1 s, T61), expiry is a field (T62), and the grant's status says why it's refused (`UnknownSecret`, `ScopeNotAllowed`, T60/T65).
+- **Start an agent only once its grant is accepted** (create grant → wait for `Accepted=True` → create the workload → make it the grant's owner). The repo agent's first request was allowed, with 0 denies (T63).
+- **Per-agent narrowing needs a token cache per scope.** Agents with the same repositories share one installation token, and different scopes get different ones (T65). Scopes are normalized (sorted) so `[a, b]` and `[b, a]` share a cache.
 - **Configuration that says where to send credentials is itself sensitive.** The grants could set `tokenUrl` and `apiUrl`; whoever could edit the ConfigMap could have sent the ServiceAccount JWT or the App JWT to their own server. Token endpoints are now limited in code to `https` on `api.anthropic.com` and `api.github.com`; more only through the Deployment's `ANGBAND_EXTRA_TOKEN_HOSTS` (phase 8, T55).
 
 ---
@@ -269,6 +279,11 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Choose a mutation's separator carefully:** a `|`-separated old/new pair broke on code that itself contains `||`. Assert the mutation applied (phase 8).
 - **Validate shipped config with the real parser.** `TestShippedGrantsParse` renders `43-grants.yaml` and parses it with `ParseGrants`. YAML anchors and merge keys (`<<`) were avoided: the strict parser's handling of an overridden merged key is not worth relying on.
 - **One script owns the real-secrets Secret** (`scripts/load-secrets.sh`, from whichever local files exist; `--without KEY` for the "no stored value" tests). The T37 restore rebuilt the Secret from a hard-coded key list, so adding the App key in phase 7 would have silently deleted it on the next `T37_FULL` run.
+- **Upstream limits can pass for test results.** GitHub allows **60 unauthenticated requests per hour per IP**. In the phase 9 suite run, T60–T62 polled `/zen` without a token, drained the quota, and GitHub's 403s looked like gateway denies. Fixes: tests that poll authenticate; a 403 counts as a gateway deny only if its body starts with `angband-authz:`; `tests.sh` warns up front when the quota is low.
+- **Third-party test hosts degrade:** on 2026-12-01, `expired.badssl.com` reset some TLS handshakes (`Broken_pipe`). The gateway still refused, but a reset proves nothing about certificate checks. T2 retries up to 3 times and passes only on the certificate reason, never on a bare 503.
+- **After a restart, `kubectl logs deploy/<name>` may read the old, terminating pod.** T60 found no deny line for that reason; `authz_logs` now reads every pod by label.
+- **Order-insensitive checks:** T65 expected two scopes in a sorted order that the locale didn't produce. Check each item separately.
+- **Timings catch bugs the assertions don't:** T63b passed with a 31.7 s teardown; the number exposed PID 1 ignoring SIGTERM (§3).
 - **`go build ./...` in a directory holding a single `main` package writes the binary** (it only discards output for several packages). `git add -A` then committed 81 MB in phase 7. Ignore the binary, add files by name, and read `git status` before committing.
 - **Test scripts share one namespace of globals.** Phase 7's file-level `REPO=angband-spike` overwrote phases 3–5's `REPO=owner/name`, giving 8 failures in earlier phases. Run **the whole suite** after adding a phase, and keep a phase's variables `local` or uniquely named.
 - **Don't edit a shell script while it runs:** bash reads the file as it executes, so the running copy can pick up shifted bytes (here only its final summary line was lost).
