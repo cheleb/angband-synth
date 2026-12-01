@@ -18,7 +18,8 @@ ARG REVISION=unknown
 LABEL org.opencontainers.image.source="https://github.com/cheleb/angband-synth" \
       org.opencontainers.image.revision="$REVISION" \
       org.opencontainers.image.title="angband-authz" \
-      org.opencontainers.image.description="Envoy ext_authz service: per-agent grants and placeholder substitution"
+      org.opencontainers.image.description="Envoy ext_authz service: per-agent grants and placeholder substitution" \
+      org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out/angband-authz /angband-authz
 USER 65532:65532
 EXPOSE 9000

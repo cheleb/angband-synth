@@ -30,3 +30,7 @@ The next step, turning the spike into the real platform: [PLAN.md](PLAN.md).
 
 - **The guide**, one page per topic: [docs/guide/](docs/guide/README.md). It covers the architecture, the Istio egress gateway, angband-authz, credential sources, grants, agents and harnesses, network lockdown, testing method, and operations and production.
 - **The raw log** of every lesson, with evidence: [docs/learnings.md](docs/learnings.md).
+
+## License
+
+Apache License 2.0: see [LICENSE](LICENSE).
