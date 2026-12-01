@@ -53,6 +53,8 @@ Each phase is one PR, with its plan written first and its lessons added to `docs
 
 ### Phase 0: repo and CI
 
+Detailed plan: [`plans/phase-0-repo-and-ci.md`](plans/phase-0-repo-and-ci.md).
+
 - The root Go module; angband-authz's code and unit tests copied in under `internal/authz/` and `cmd/angband-authz/`.
 - `AgentGrant` types in `api/v1alpha1/`, and the CRD generated with `controller-gen`. It must match the spike's CRD, including the CEL rules.
 - CI (GitHub Actions): `go vet`, `go test`, `staticcheck`, build and push the image to GHCR on `master`, plus a check that the generated CRD is committed.
