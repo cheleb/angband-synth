@@ -2,31 +2,40 @@ package authz
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/cheleb/angband-synth/api/v1alpha1"
 )
 
-// AgentGrantGVR is the AgentGrant resource (CRD manifests/05-agentgrant-crd.yaml).
-var AgentGrantGVR = schema.GroupVersionResource{Group: "angband.io", Version: "v1alpha1", Resource: "agentgrants"}
+// AgentGrantGVR is the AgentGrant resource (CRD deploy/crds/angband.io_agentgrants.yaml).
+var AgentGrantGVR = v1alpha1.AgentGrantResource
 
-// grantFromUnstructured reads an AgentGrant from the dynamic informer (no generated client: JSON round trip).
+// grantFromUnstructured reads an AgentGrant from the dynamic informer into the typed API, then into the
+// internal grant.
 func grantFromUnstructured(u *unstructured.Unstructured) (*AgentGrant, error) {
-	raw, err := json.Marshal(u.Object["spec"])
-	if err != nil {
-		return nil, err
-	}
-	var spec AgentGrantSpec
-	if err := json.Unmarshal(raw, &spec); err != nil {
+	var obj v1alpha1.AgentGrant
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &obj); err != nil {
 		return nil, fmt.Errorf("agentgrant %s/%s: %w", u.GetNamespace(), u.GetName(), err)
 	}
-	return &AgentGrant{Namespace: u.GetNamespace(), Name: u.GetName(), Generation: u.GetGeneration(), Spec: spec}, nil
+	spec := AgentGrantSpec{Secrets: obj.Spec.Secrets, Hosts: obj.Spec.Hosts}
+	if obj.Spec.ExpiresAt != nil {
+		t := obj.Spec.ExpiresAt.Time
+		spec.ExpiresAt = &t
+	}
+	if obj.Spec.Scopes != nil {
+		spec.Scopes = make(map[string]Scope, len(obj.Spec.Scopes))
+		for k, v := range obj.Spec.Scopes {
+			spec.Scopes[k] = Scope{Repositories: v.Repositories}
+		}
+	}
+	return &AgentGrant{Namespace: obj.Namespace, Name: obj.Name, Generation: obj.Generation, Spec: spec}, nil
 }
 
 // acceptedCondition is the Accepted condition currently on the object (empty map if none).
