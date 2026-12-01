@@ -1,0 +1,9 @@
+# Only api/, cmd/, internal/ and go.mod/go.sum are copied; keep everything else out of the build context.
+*
+!go.mod
+!go.sum
+!api/
+!cmd/
+!internal/
+internal/**/testdata/
+**/*_test.go

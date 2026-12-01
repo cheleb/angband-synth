@@ -1,0 +1,216 @@
+package authz
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+)
+
+// The CRD generated from api/v1alpha1 must behave like the spike's hand-written one. Both are installed in a real
+// API server (envtest) in turn, and the same table of AgentGrants is submitted to each. Running the table against
+// the spike's CRD is the control: it proves each rejection comes from a rule both CRDs have.
+//
+// Needs the envtest binaries: KUBEBUILDER_ASSETS (the Makefile sets it). Skipped without them, except in CI.
+
+type crdCase struct {
+	name   string
+	obj    func() map[string]any // the object; metadata.name defaults to "agent-1"
+	accept bool
+}
+
+func validGrant() map[string]any {
+	return map[string]any{
+		"apiVersion": "angband.io/v1alpha1", "kind": "AgentGrant",
+		"metadata": map[string]any{"name": "agent-1", "namespace": "default"},
+		"spec": map[string]any{
+			"secrets":   []any{"GITHUB_APP_RO", "ANTHROPIC_API_KEY"},
+			"hosts":     []any{"api.github.com", "*.example.com"},
+			"expiresAt": "2030-01-01T00:00:00Z",
+			"scopes":    map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []any{"repo-1", "repo.2_x"}}},
+		},
+	}
+}
+
+// with returns validGrant() changed by f.
+func with(f func(o, spec map[string]any)) func() map[string]any {
+	return func() map[string]any {
+		o := validGrant()
+		f(o, o["spec"].(map[string]any))
+		return o
+	}
+}
+
+func strs(prefix string, n int) []any {
+	out := make([]any, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("%s%d", prefix, i)
+	}
+	return out
+}
+
+var crdCases = []crdCase{
+	{"valid, full", validGrant, true},
+	{"valid, no secrets", with(func(_, s map[string]any) { s["secrets"] = []any{}; delete(s, "scopes") }), true},
+	{"valid, minimal", with(func(_, s map[string]any) { delete(s, "scopes"); delete(s, "expiresAt") }), true},
+	{"valid, 32 secrets", with(func(_, s map[string]any) { s["secrets"] = strs("S", 32); delete(s, "scopes") }), true},
+	{"name not a DNS label (a subdomain)", with(func(o, _ map[string]any) { o["metadata"].(map[string]any)["name"] = "agent.one" }), false},
+	{"name longer than 63", with(func(o, _ map[string]any) { o["metadata"].(map[string]any)["name"] = strings.Repeat("a", 64) }), false},
+	{"no spec", with(func(o, _ map[string]any) { delete(o, "spec") }), false},
+	{"no secrets field", with(func(_, s map[string]any) { delete(s, "secrets"); delete(s, "scopes") }), false},
+	{"lower-case secret", with(func(_, s map[string]any) { s["secrets"] = []any{"github_token"}; delete(s, "scopes") }), false},
+	{"secret name too long", with(func(_, s map[string]any) { s["secrets"] = []any{"S" + strings.Repeat("A", 63)}; delete(s, "scopes") }), false},
+	{"33 secrets", with(func(_, s map[string]any) { s["secrets"] = strs("S", 33); delete(s, "scopes") }), false},
+	{"duplicate secret", with(func(_, s map[string]any) { s["secrets"] = []any{"A", "A"}; delete(s, "scopes") }), false},
+	{"no hosts field", with(func(_, s map[string]any) { delete(s, "hosts") }), false},
+	{"empty hosts", with(func(_, s map[string]any) { s["hosts"] = []any{} }), false},
+	{"host with a scheme", with(func(_, s map[string]any) { s["hosts"] = []any{"https://api.github.com"} }), false},
+	{"host with a port", with(func(_, s map[string]any) { s["hosts"] = []any{"api.github.com:443"} }), false},
+	{"host with a path", with(func(_, s map[string]any) { s["hosts"] = []any{"api.github.com/x"} }), false},
+	{"upper-case host", with(func(_, s map[string]any) { s["hosts"] = []any{"API.github.com"} }), false},
+	{"wildcard in the middle", with(func(_, s map[string]any) { s["hosts"] = []any{"api.*.com"} }), false},
+	{"33 hosts", with(func(_, s map[string]any) {
+		h := strs("h", 33)
+		for i := range h {
+			h[i] = h[i].(string) + ".io"
+		}
+		s["hosts"] = h
+	}), false},
+	{"bad expiresAt", with(func(_, s map[string]any) { s["expiresAt"] = "tomorrow" }), false},
+	{"scope for an ungranted secret", with(func(_, s map[string]any) {
+		s["scopes"] = map[string]any{"GITHUB_APP_RW": map[string]any{"repositories": []any{"r"}}}
+	}), false},
+	{"scope without repositories", with(func(_, s map[string]any) {
+		s["scopes"] = map[string]any{"GITHUB_APP_RO": map[string]any{}}
+	}), false},
+	{"scope with no repository", with(func(_, s map[string]any) {
+		s["scopes"] = map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []any{}}}
+	}), false},
+	{"repository with a slash", with(func(_, s map[string]any) {
+		s["scopes"] = map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []any{"owner/repo"}}}
+	}), false},
+	{"33 repositories", with(func(_, s map[string]any) {
+		s["scopes"] = map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": strs("r", 33)}}
+	}), false},
+}
+
+func repoRoot(t *testing.T) string {
+	_, file, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(file), "..", "..")
+}
+
+func startAPIServer(t *testing.T, crdPath string) dynamic.Interface {
+	t.Helper()
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("KUBEBUILDER_ASSETS not set: the CRD tests must run in CI")
+		}
+		t.Skip("KUBEBUILDER_ASSETS not set (run through the Makefile)")
+	}
+	env := &envtest.Environment{
+		CRDInstallOptions:     envtest.CRDInstallOptions{Paths: []string{crdPath}},
+		ErrorIfCRDPathMissing: true,
+	}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.Stop() })
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dyn
+}
+
+func TestCRDValidation(t *testing.T) {
+	root := repoRoot(t)
+	crds := []struct{ name, path string }{
+		{"generated", filepath.Join(root, "deploy", "crds", "angband.io_agentgrants.yaml")},
+		{"spike (control)", filepath.Join(root, "spike", "secret-injection", "manifests", "05-agentgrant-crd.yaml")},
+	}
+	results := map[string]map[string]bool{}
+	for _, crd := range crds {
+		t.Run(crd.name, func(t *testing.T) {
+			dyn := startAPIServer(t, crd.path)
+			res := dyn.Resource(AgentGrantGVR).Namespace("default")
+			results[crd.name] = map[string]bool{}
+			for _, c := range crdCases {
+				_, err := res.Create(context.Background(), &unstructured.Unstructured{Object: c.obj()},
+					metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+				accepted := err == nil
+				results[crd.name][c.name] = accepted
+				switch {
+				case accepted != c.accept:
+					t.Errorf("%s: accepted=%v, want %v (err: %v)", c.name, accepted, c.accept, err)
+				case err != nil && !apierrors.IsInvalid(err) && !apierrors.IsBadRequest(err):
+					t.Errorf("%s: rejected for the wrong reason: %v", c.name, err)
+				}
+			}
+		})
+	}
+	g, s := results["generated"], results["spike (control)"]
+	if len(g) != len(crdCases) || len(s) != len(crdCases) {
+		return // a run was skipped or failed early
+	}
+	for _, c := range crdCases {
+		if g[c.name] != s[c.name] {
+			t.Errorf("%s: generated CRD accepted=%v, spike CRD accepted=%v", c.name, g[c.name], s[c.name])
+		}
+	}
+}
+
+// The status writer's condition passes the generated CRD's stricter (metav1.Condition) status schema,
+// for an accepted grant and for a rejected one.
+func TestCRDStatusWrite(t *testing.T) {
+	dyn := startAPIServer(t, filepath.Join(repoRoot(t), "deploy", "crds", "angband.io_agentgrants.yaml"))
+	res := dyn.Resource(AgentGrantGVR).Namespace("default")
+	ctx := context.Background()
+
+	p, err := ParseGrants([]byte(`secrets:
+  ANTHROPIC_API_KEY: {placeholder: ANGBAND_PH_ANTHROPIC_API_KEY, hosts: [api.anthropic.com], surfaces: [x-api-key]}
+`), func(string) (string, error) { return "v", nil }, Sources{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &StatusWriter{Dyn: dyn, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Policy: func() *Policy { return p }, Now: time.Now}
+
+	for name, want := range map[string][2]string{
+		"good": {"True", ReasonValid},
+		"bad":  {"False", ReasonUnknownSecret},
+	} {
+		o := validGrant()
+		o["metadata"].(map[string]any)["name"] = name
+		spec := o["spec"].(map[string]any)
+		delete(spec, "scopes")
+		spec["secrets"] = []any{"ANTHROPIC_API_KEY"}
+		if name == "bad" {
+			spec["secrets"] = []any{"NOT_IN_CATALOG"}
+		}
+		created, err := res.Create(ctx, &unstructured.Unstructured{Object: o}, metav1.CreateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Sync(created)
+		got, err := res.Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := acceptedCondition(got)
+		if c["status"] != want[0] || c["reason"] != want[1] {
+			t.Errorf("%s: condition %v, want status %s reason %s (was the status write rejected?)", name, c, want[0], want[1])
+		}
+	}
+}

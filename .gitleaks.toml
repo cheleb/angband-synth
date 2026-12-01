@@ -1,0 +1,9 @@
+# gitleaks: the default rules, plus one exception. Angband placeholders (ANGBAND_PH_*) stand in for secrets by
+# design; tests send them in auth headers, which the default rules otherwise report.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Angband placeholders are not secrets"
+regexTarget = "match"
+regexes = ['''ANGBAND_PH_[A-Z0-9_]+''']
