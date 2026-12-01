@@ -1,15 +1,15 @@
 # Angband Synth: what we learned
 
-A running log of every lesson from building and testing Angband Synth. It's the raw material for the final guide. Keep adding to it as work goes on.
+A running log of every lesson from building and testing Angband Synth. The organized version is the guide, [`docs/guide/`](guide/README.md). Keep adding to this log as work goes on, and fold new lessons into the guide.
 
-- **Scope so far:** the secret-injection spike, phases 1–6b, 2026-11-28 → 2026-11-30.
+- **Scope so far:** the secret-injection spike, phases 1–9 and 8b, 2026-11-28 → 2026-12-01 (closed; report: `spike/secret-injection/REPORT.md`).
 - **Environment:**
   - OrbStack Kubernetes 1.36.5 (single node, arm64);
   - Istio 1.32.0;
   - Claude Code 2.1.332;
   - GitHub through a dedicated account (`AngbandSpike`);
   - Anthropic API on a Team organization.
-- **Result:** the full suite (`spike/secret-injection/tests.sh`, phases 1–6b) passes **69/69**.
+- **Result:** the final suite (`spike/secret-injection/tests.sh`, phases 1–9 and 8b) passes **109/109**.
 
 Each entry says **what** we learned, **how we know** (test IDs refer to `spike/secret-injection/PLAN.md`), and, where it matters, **what to do**.
 
@@ -185,7 +185,7 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 
 ## 6. Credential sources: a static key and workload identity federation
 
-**Decision:** keep **both** sources for the long term. Each secret declares `source: {type: file | anthropic-wif}`, and each run is granted one or the other. They work side by side (T35).
+**Decision:** keep **both** sources for the long term. Each secret declares `source: {type: file | anthropic-wif | github-app}`, and each agent is granted one or the other. They work side by side (T35, T46). **Federation needs no stored Anthropic key at all** (T37b): with `ANTHROPIC_API_KEY` removed from the cluster, federated agents still work, and an agent asking for the static key gets `credential unavailable`, not a crash.
 
 ### Static key (`file`), phase 6a
 - The value is read from the Secret when the grants load. Rotating it means updating the Secret and restarting `angband-authz`.
@@ -251,7 +251,7 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   - turn the webhook off ("Active" unticked), or the form also asks for a webhook URL;
   - the installation ID is the number at the end of the installation's settings URL;
   - the client ID is on the App's page.
-- **Scope belongs to the secret** (`GITHUB_APP_RO`, `GITHUB_APP_RW`), each with its own cache. A scope per run (the run's own repo) needs a cache per (secret, scope); that comes with the `RunGrant` CRD.
+- **Scope:** the catalog secret's `repositories` are a ceiling; each agent's `AgentGrant` narrows it, with one token cache per (secret, scope) (phase 9, §5).
 - A classic `ghp_` token is 40 characters; fine-grained ones are longer. A classic token reaches every repo of its account, which is acceptable only because `AngbandSpike` is dedicated to the spike.
 
 ---
@@ -308,8 +308,7 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   - the JVM truststore (Orca);
   - the other harnesses (`codex`, `opencode`, `pi`, `gemini`);
   - cert-manager and trust-manager;
-  - a `RunGrant` CRD.
-- **Federation needs no stored Anthropic key at all** (T37b, 2026-11-30). With `ANTHROPIC_API_KEY` removed from the cluster, `spike-4` still gets 200, and a run that asks for the static key gets 403 `credential unavailable`, not a crash or a policy-wide failure.
+  - short-lived Job agents (the `AgentGrant` model supports them).
 
 ---
 

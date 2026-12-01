@@ -1,0 +1,106 @@
+# 3. angband-authz
+
+angband-authz is an Envoy **ext_authz gRPC service** (Go, `spike/secret-injection/angband-authz/`, port 9000). For every agent request the gateway forwards, it decides **allow** (with headers to overwrite) or **deny** (403, with a short reason).
+
+| File | What it does |
+|------|--------------|
+| `main.go` | gRPC server, informers (pods, catalog ConfigMap, AgentGrants), wiring |
+| `identity.go` | Source IP → pod → agent |
+| `subst.go` | Placeholder scan, leak detection, substitution (pure logic, no I/O) |
+| `policy.go` | The secret catalog: parsing, sources, token-endpoint allowlist |
+| `agentgrant.go`, `grantwatch.go` | Grant checks, the grant store, the `Accepted` status |
+| `source.go`, `github.go`, `egress.go` | Minting sources (federation, GitHub App), their shared cache, the egress dialer |
+
+## A decision, in order
+
+1. **Who is calling?** Map `attributes.source.address` to a pod, then to its `angband.io/agent` label. Unknown → `unknown caller`.
+2. **What may it do?** Look up the `AgentGrant` named after the agent, **in the pod's namespace**. None → `no grant for agent X`. Not accepted (an unknown secret, a scope outside its ceiling) → `grant … not accepted (Reason)`. Expired → `grant … expired`.
+3. **May it reach this host?** It must be on the grant's `hosts`. Otherwise → `host X not allowed`. This applies **with or without a placeholder**: no grant means no network ("option B").
+4. **Placeholders.** Scan every header for `ANGBAND_PH_*`, decoding `Authorization: Basic` first. Each placeholder must be:
+   - for a secret the agent was granted;
+   - on a host the secret allows;
+   - in a header (**surface**) the secret allows (`authorization`, `x-api-key` …).
+
+   Anything else → **leak**, 403, logged with `leak: true`.
+5. **Swap.** Replace each placeholder with the real value, obtained from its source ([page 4](04-credential-sources.md)) and narrowed to the agent's scope, if any. Re-encode `Basic` for git. Return the headers to overwrite.
+6. **Log** the decision as (agent, pod, host, method, path, secrets used). **Never a value.**
+
+## Caller identity by pod IP
+
+The gateway terminates the agent's TLS, so the hop from the agent to the gateway can't also be Istio mTLS. The caller is identified by its **source pod IP**, which needs no source NAT between the pod and the gateway (true on OrbStack, T1c; recheck on your network plugin).
+
+The pod informer must be careful:
+- **map only `Running` pods that aren't terminating** (no `deletionTimestamp`);
+- **remove entries by UID,** so a late event for an old pod can't evict a new pod that reused its IP (unit tests);
+- pods are mapped before kubelet reports them Ready, so **no timing gap at start** (T8e);
+- a deleted pod is unmapped in **0.1 s** (T10b);
+- a StatefulSet pod that restarts gets a new IP, and the informer remaps it before it's Ready (T63).
+
+## The secret catalog
+
+The ConfigMap `angband-grants` (egress namespace) defines what each secret *is*:
+
+```yaml
+secrets:
+  GITHUB_TOKEN:                                    # source: file (the default)
+    placeholder: ANGBAND_PH_GITHUB_TOKEN
+    hosts: [github.com, api.github.com]
+    surfaces: [authorization]
+  ANTHROPIC_API_KEY:
+    placeholder: ANGBAND_PH_ANTHROPIC_API_KEY
+    hosts: [api.anthropic.com]
+    surfaces: [x-api-key]
+  ANTHROPIC_FEDERATED:                             # minted on demand
+    placeholder: ANGBAND_PH_ANTHROPIC_FEDERATED
+    hosts: [api.anthropic.com]
+    surfaces: [authorization]
+    source: {type: anthropic-wif, federationRuleId: fdrl_…, organizationId: …, workspaceId: wrkspc_…}
+  GITHUB_APP_RW:
+    placeholder: ANGBAND_PH_GITHUB_APP_RW
+    hosts: [github.com, api.github.com]
+    surfaces: [authorization]
+    source: {type: github-app, clientId: Iv23…, installationId: "…", privateKey: GITHUB_APP_PRIVATE_KEY,
+             repositories: [repo-a, repo-b], permissions: {contents: write}}   # repositories = the ceiling
+```
+
+- **Who may get each secret is not here.** That's the AgentGrant ([page 5](05-grants.md)).
+- Static values come from files named after the secret, in the mounted Secret `angband-real-secrets`.
+- **A bad catalog is rejected as a whole and the previous one is kept.** Strict parsing: unknown fields, a missing placeholder, hosts or surfaces, or settings of another source type are all errors.
+
+## Failure behaviour
+
+| Situation | Behaviour |
+|-----------|-----------|
+| angband-authz down | The gateway denies everything (T14) |
+| Starting up | gRPC health stays `NOT_SERVING` until the pod, catalog and grant caches are synced: an empty policy would mean deny |
+| A secret's value is missing, or its source isn't configured | **Only that secret is unavailable**: requests using it get `credential unavailable for secret X`, everything else works. (At first, one missing value rejected the whole catalog, and after a restart *every* request was denied.) |
+| A minting source fails (Anthropic 401, GitHub 404) | That request is denied, never forwarded (`UAEX`), and the next request retries (T36, T47) |
+| Configuration left as a placeholder (`fdrl_...`, `__WIF_RULE_ID__`) | Treated as "not configured", never sent upstream. IDs are checked as `<prefix><letters and digits>`. |
+| A token URL in the catalog points elsewhere | Refused: token endpoints must be `https` on `api.anthropic.com` or `api.github.com`; more only through the Deployment's `ANGBAND_EXTRA_TOKEN_HOSTS` (T55). |
+
+**Keep internal details out of what the agent sees.** The 403 body carries a short reason (`angband-authz: credential unavailable for secret X`). The detail (for example `token exchange: HTTP 401 …`) goes to the log only.
+
+## Logs
+
+JSON on stdout. The fields to grep for:
+
+| `msg` | Fields |
+|-------|--------|
+| `allow` | `agent`, `pod`, `source`, `host`, `method`, `path`, `secrets` |
+| `deny` | the same, plus `reason`, `leak`, `detail` |
+| `federated token minted` / `github app token minted` | `secret`, `expires_in_s`, `renew_in_s`, `took_ms`, and for GitHub `repositories`, `permissions` |
+| `agentgrant loaded` / `agentgrant status` / `agentgrant removed` | `grant`, `generation`, `accepted`, `reason`, `message` |
+| `pod mapped` / `pod removed` | `ip`, `pod`, `agent` |
+| `secret unavailable` | `secret`, `err` |
+
+**Parse them as JSON.** `grep -o '"detail":"[^"]*"'` stops at the first escaped quote ([page 8](08-testing.md)).
+
+## Deployment details
+
+- **Distroless image, non-root.** It reads the Secret volume through `fsGroup` plus `defaultMode: 0440`. With `0400` the files are root-owned and unreadable (it crashed in phase 3).
+- **Its ServiceAccount may:**
+  - read pods and AgentGrants in the agents' namespace;
+  - update **only** `agentgrants/status`;
+  - read the catalog ConfigMap;
+  - create tokens for **itself only** (`serviceaccounts/token`, `resourceNames: [angband-authz]`).
+- Its own ServiceAccount name comes from the downward API (`fieldRef: spec.serviceAccountName`).

@@ -1,6 +1,6 @@
 # Secret injection: design and validation spike
 
-Status: **spike passed: validated end to end (45/45 tests), 2026-11-29.** Results are in section 8. Scope: **secret injection only**. The spike is built around **`GITHUB_TOKEN`**.
+Status: **spike closed 2026-12-01.** Validated end to end: the final suite passes 109/109 (phases 1–9 and 8b). The final report is [`spike/secret-injection/REPORT.md`](../spike/secret-injection/REPORT.md), and the guide is [`docs/guide/`](../docs/guide/README.md). Sections 1–7 are the original design (2026-11-28; `GITHUB_TOKEN` first). Section 8 records the results phase by phase, including the parts that changed: LLM credentials, federation, GitHub App tokens, the egress lockdown, `AgentGrant`.
 
 ## 1. Goal
 

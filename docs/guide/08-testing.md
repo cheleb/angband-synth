@@ -1,0 +1,71 @@
+# 8. Testing method
+
+Most of the bugs found during the spike were **in the tests**. A security test that passes for the wrong reason is worse than none: it tells you a control works when nothing was checked. These rules come from real false passes and false failures. The suite is `spike/secret-injection/tests.sh`: about 110 checks across phases 1–9.
+
+## Make every pass mean something
+
+1. **Prove that each negative test can fail.** Run it without the control in place (a "before" run) and see it succeed. In phase 2, three tests passed *without* the NetworkPolicy:
+
+   | Test | Why it passed anyway | Fix |
+   |------|----------------------|-----|
+   | T3a | curl exit 60 was an untrusted-certificate error, not a block | `-k`, and accept only exit 7 or 28 |
+   | T4b | ssh exits 255 on an auth failure too | `nc -z` |
+   | T4d | the gateway's port 80 had no listener | target a port that has one (Envoy's health port 15021) |
+
+   Phase 8's first T50 fell into the same trap as T4d. Only the before/after comparison caught it.
+2. **Check the detector before trusting its silence.** The leak detector must first find each **actually deployed** secret (T15-); only then does "no leak found" mean anything.
+3. **Check *why* something was denied, not just the status code.** Read angband-authz's `reason` for every 403: unknown caller, no grant, host not allowed, leak, credential unavailable, grant not accepted, expired.
+4. **Make the evidence part of the assertion.** An empty capture can make a negative check pass:
+   - T69's "not our CA" was compared against an empty issuer;
+   - T70's "network error" check compared a truncated detail.
+
+   Require the evidence to be non-empty and specific (`connection reset`, the issuer's name).
+5. **Parse structured data with a parser.** `grep -o '"detail":"[^"]*"'` stops at the first escaped quote inside an error. Parse JSON logs as JSON.
+6. **Tell upstream answers from gateway answers.** GitHub's own 403 (a rate limit) looked like a gateway deny. A 403 counts as a deny only if its body starts with `angband-authz:`.
+7. **Mutation checks for unit tests:** break the code on purpose, and the test must fail. **Assert that the mutation applied.** One "surviving" mutation had replaced nothing, because `(` is a group in `sed -E`; another separator broke on code containing `||`. Use literal replacements that check the old text is there.
+
+## Keep secrets out of the tests
+
+- **Never put a real secret on a command line or into an agent pod, even to test for it.** Compare **locally**: stream pod content out to the laptop and grep it against the token files there.
+- Read tokens from files. Pass admin tokens to curl in a header file (`-H @file`, mode 600).
+- PEM keys span lines: match their base64 lines, not the whole file.
+- **An empty pattern matches every line.** The detector refuses to run with one.
+- **One script owns the real-secrets Secret** (`scripts/load-secrets.sh`). A restore step that rebuilt the Secret from a hard-coded key list would have silently deleted a key added later.
+
+## Order, state and timing
+
+- **Log assertions run before anything that deletes logs.** Scaling a Deployment to 0 deletes its pods' logs (T16 before T14).
+- **Start cache-sensitive tests from a cold cache** (restart angband-authz before T31 and T68).
+- **After a restart, `kubectl logs deploy/<name>` may read the old, terminating pod.** Read every pod by label (`-l app=… --max-log-requests=5`).
+- **Wait for asynchronous cleanup** instead of checking immediately. A volume is deleted only after its pod (T63b).
+- **Measure, don't assume.** Timings caught a bug the assertions missed: a 31.7 s teardown exposed PID 1 ignoring SIGTERM.
+
+## External dependencies
+
+- **Upstream rate limits:** GitHub allows **60 unauthenticated requests per hour per IP**. Tests that poll must authenticate; the suite warns up front when the quota is low.
+- **Third-party test hosts degrade:** `expired.badssl.com` started resetting some handshakes. A reset proves nothing about certificate checks. T2 retries up to 3 times and passes only on the certificate reason, never on a bare 503.
+- **Use a private test repo** so that 200 vs 404 proves the substitution.
+- **Clean up external state:** tests that create issues, PRs and branches delete them, then check (0 open, only `main`).
+- **Keep costs down:** use the smallest model (`claude-haiku-5-5`) and the free `count_tokens` endpoint for large bodies. A full suite run costs well under $0.10.
+
+## Shell and tooling traps
+
+| Trap | Fix |
+|------|-----|
+| Test phases share bash's global variables (phase 7's `REPO` overwrote phases 3–5's) | `local` variables or unique names; run the **whole suite** after adding a phase |
+| Editing a shell script while it runs (bash reads as it goes) | don't; wait for the run to end |
+| `kubectl exec -- sh -c '…'` quoting | expand variables inside the pod (`\$VAR`) so placeholders stay placeholders |
+| zsh: `path` is tied to `PATH`; `$CMD` isn't word-split | other names; use functions |
+| macOS `sed`: no `\n` in replacements, ERE differences | `perl -pe` for multi-line edits |
+| `go build ./...` writes the binary when the directory holds a single `main` package | gitignore it; prefer `go vet`; add files to git by name |
+| An editing tool can turn `"﻿"` into a literal BOM in Go source | `go vet` reports `illegal byte order mark`; keep the escape |
+| YAML anchors don't cross `---` documents; merge keys and strict parsers mix badly | write the values out |
+| Editor swap files (`.wif.env.swp`) copy ignored files into git | a root `.gitignore` for `*.swp`, `*~`; check the PR's file list |
+
+## Shape of a good test
+
+1. **The control:** the same check without the protection succeeds.
+2. **The check:** with the protection, it fails in the expected way (exit code, status, and reason).
+3. **The evidence:** a log line or header that proves *why*, captured and non-empty.
+4. **The counterpart:** the legitimate path still works in the same run.
+5. **The timing,** recorded when it matters (revocation, renewal, teardown).

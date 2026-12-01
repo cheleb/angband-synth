@@ -21,14 +21,14 @@ Each Sandcat feature and the Istio / Kubernetes mechanism that would replace it:
 
 | Sandcat feature | Istio / Kubernetes equivalent |
 |-----------------|-------------------------------|
-| Allow/deny list for HTTP(S) and DNS | `meshConfig.outboundTrafficPolicy: REGISTRY_ONLY` + `ServiceEntry` per allowed host, Istio DNS proxying |
-| All egress goes through one proxy | Dedicated **egress gateway** + `AuthorizationPolicy` on it (per agent `ServiceAccount`) |
+| Allow/deny list for HTTP(S) and DNS | Agents (outside the mesh) reach only the egress gateway; it has a listener and route only for allowed hosts (`ServiceEntry` per host); each agent's `AgentGrant` lists its hosts. *Validated by the spike.* |
+| All egress goes through one proxy | Dedicated **egress gateway**, the only component allowed to reach the internet (NetworkPolicy); agents are identified by pod IP and checked by `angband-authz` (ext_authz). *Validated by the spike.* |
 | Drop raw TCP/UDP, iptables kill switch | `NetworkPolicy` that only lets agent pods reach the egress gateway and kube-dns. This still holds if the sidecar is bypassed. Consider **ambient mode** (ztunnel), where traffic capture is not inside the pod. |
 | Secrets injected at the proxy; the agent never sees real values | ⚠️ **Not built into Istio.** Decided: the egress gateway terminates TLS with certificates from an internal CA (cert-manager) that agent images trust, an `ext_authz` service (`angband-authz`, AuthorizationPolicy CUSTOM) swaps Sandcat-style placeholders in headers per run, and the gateway re-encrypts upstream. See [secret-injection.md](secret-injection.md). |
 | No `NET_ADMIN`, `no-new-privileges`, no sudo | Pod Security Admission `restricted` on agent namespaces |
-| Leak detection | Egress gateway access logs + a Wasm/ext_proc filter that scans request bodies |
+| Leak detection | `angband-authz` refuses a placeholder on a host, header or agent it isn't allowed for (403, logged as a leak). Header-only substitution blocks reflection. A deny-only body scan remains optional. *Validated by the spike.* |
 
-**Secret injection is the hardest part of the swap.** It needs its own design spike.
+**Secret injection was the hardest part of the swap.** The spike validated it: [`spike/secret-injection/REPORT.md`](../spike/secret-injection/REPORT.md).
 
 ## Orca: deterministic workflows
 

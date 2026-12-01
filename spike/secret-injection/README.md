@@ -1,5 +1,7 @@
 # Secret-injection spike: setup
 
+> **Frozen reference (closed 2026-12-01).** The spike answered its question: see [`REPORT.md`](REPORT.md). The how-to built from it is [`docs/guide/`](../../docs/guide/README.md). This directory is kept as it was at the end (109/109 tests) and isn't developed further. The definitive solution is built separately.
+
 This prepares a local cluster for the spike described in [`specs/secret-injection.md`](../../specs/secret-injection.md). The steps are done **once**. When you're finished, `scripts/check-prereqs.sh` must report `All prerequisites OK.`
 
 All commands are run from this directory (`spike/secret-injection/`). The phase-by-phase execution plan is in [`PLAN.md`](PLAN.md).

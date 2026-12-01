@@ -1,0 +1,126 @@
+# 4. Credential sources
+
+Each catalog secret declares where its value comes from. **Both a static and a minted source exist for each provider, and stay available side by side**: each agent is granted one or the other (T35, T46).
+
+| Source | Value | Stored in the cluster | Lifetime | Used for |
+|--------|-------|-----------------------|----------|----------|
+| `file` | a Kubernetes Secret key | the value itself | until rotated | GitHub PAT, Anthropic API key |
+| `anthropic-wif` | an Anthropic access token (`sk-ant-oat01-…`) | **nothing** | 600 s | Anthropic API |
+| `github-app` | a GitHub installation token (`ghs_…`) | the App's private key | 1 h | GitHub API and git |
+
+**Minted sources share one cache:**
+- one exchange at a time (concurrent callers share the result);
+- renewal at **80%** of the lifetime, at least 30 s before expiry;
+- a cache per (secret, settings, scope), kept across catalog reloads;
+- errors are errors: never a stale or empty token, and the request is denied.
+
+The cache is in memory, so after a restart the first request waits for one exchange. `ANGBAND_MAX_TOKEN_CACHE` caps the cache for tests.
+
+## `file`: static secrets
+
+- The value is read when the catalog loads. Whitespace and a UTF-8 BOM are stripped, a common cause of 401s.
+- **Rotating:** update the Secret, then restart angband-authz.
+- **Loading:** `scripts/load-secrets.sh` builds `angband-real-secrets` from whichever local files exist (`--from-file`, so values never reach a command line), and prints key names only. Never use `--from-literal`, never print a value, never paste one anywhere.
+
+## `anthropic-wif`: workload identity federation
+
+angband-authz proves its identity with **its own Kubernetes ServiceAccount token**, and Anthropic returns a short-lived access token. **No Anthropic secret is stored anywhere** (T37b: with the static key removed from the cluster, federated agents still work).
+
+**The exchange:**
+```
+POST https://api.anthropic.com/v1/oauth/token
+{ "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+  "assertion": "<a fresh ServiceAccount JWT, audience https://api.anthropic.com>",
+  "federation_rule_id": "fdrl_…", "organization_id": "…", "workspace_id": "wrkspc_…" }
+→ { "access_token": "sk-ant-oat01-…", "token_type": "Bearer", "expires_in": 600 }
+```
+The agent's placeholder is sent as `Authorization: Bearer` (`ANTHROPIC_AUTH_TOKEN` in Claude Code), and the swapped token needs **no beta header**.
+
+**Fresh tokens:**
+- **A JWT carrying a `jti` can be exchanged only once.** Kubernetes ServiceAccount tokens carry one, so **request a new token through the TokenRequest API for every exchange**. Re-reading the mounted token file doesn't work, because the kubelet only rotates it occasionally.
+- RBAC: `serviceaccounts/token: create`, with `resourceNames` limited to angband-authz's own ServiceAccount.
+- **Measured:** with the cache capped at 60 s, 3 exchanges in about 140 s and **0 failed requests** (T34).
+
+**A private cluster works:**
+- Anthropic never connects to the cluster. Upload the cluster's **public keys** once (`jwks: {type: inline}`). The issuer URL is only compared, as text, with the token's `iss`.
+  - The keys are at `kubectl get --raw /openid/v1/jwks`.
+  - The issuer is at `kubectl get --raw /.well-known/openid-configuration` (OrbStack's is `https://kubernetes.default.svc.cluster.local`).
+- Inline keys never refresh by themselves. **Re-upload them after the cluster's signing key rotates** (`scripts/wif-rotate-jwks.sh`).
+- The only network need is **outbound** access to `api.anthropic.com`, through the gateway's pass-through listener ([page 2](02-istio-egress-gateway.md)).
+
+**Account and setup requirements (found the hard way):**
+- **A Team (or larger) organization is required.** On an *individual* account, the federation endpoints return `404 not_found_error` even with a valid admin token. Converting the organization to a Team fixed it.
+- **The Console's "Connect workload" wizard only accepts publicly reachable issuers.** It won't submit unless you confirm the discovery document and JWKS are reachable from the internet. For a private cluster, **use the Admin API** (`scripts/wif-setup.sh --apply`), which accepts inline keys.
+- **Admin API access:**
+  1. install the `ant` CLI (`brew install anthropics/tap/ant`);
+  2. log in with `ant auth login --profile admin --scope "org:admin"`;
+  3. get the token with `ant auth print-credentials --profile admin --access-token`.
+
+  The federation endpoints accept **OAuth tokens only**, not Admin API keys. Pass the token to curl in a header file (`-H @file`, mode 600), never on the command line.
+- **The rule we use:**
+
+  | Field | Value |
+  |---|---|
+  | `match.subject_prefix` | `system:serviceaccount:<egress-ns>:angband-authz` (exact, no `*`) |
+  | `match.audience` | `https://api.anthropic.com` |
+  | `oauth_scope` | `workspace:inference` (Messages, token counting and Models only) |
+  | `token_lifetime_seconds` | `600` |
+  | `workspace_id` | set; the target service account must be a member of that workspace |
+
+**Errors:**
+- **Refusals are an opaque `401 Authentication failed`.** The reason (an unknown `kid`, a mismatched subject, a missing workspace…) is only shown in the Console's **authentication history**. Keep the `request_id`.
+- **IDs are validated more strictly than their prefix.** An invented `fdrl_…` is refused as **malformed** (`400`) before authentication. To test a real refusal, use a **wrong organization ID**: it's well-formed and gets the `401` (T36).
+- The `400` messages are explicit (for example "federation_rule_id is not a well-formed fdrl_ tagged ID"). Use them to catch configuration mistakes.
+
+## `github-app`: installation tokens
+
+As far as we know, GitHub doesn't accept tokens from another identity provider. A **GitHub App** is the way to short-lived GitHub credentials. Its private key is the one stored secret: egress namespace only, never granted to an agent, later a KMS signer.
+
+**The exchange:**
+1. **An App JWT**, signed RS256 with the standard library:
+   - `iss` = the client ID;
+   - `iat` backdated 60 s for clock skew;
+   - `exp` at most 10 min later;
+   - a new one for each exchange.
+2. `POST https://api.github.com/app/installations/{id}/access_tokens`, with `Accept: application/vnd.github+json` and `X-GitHub-Api-Version: 2022-11-28`, and a body that narrows the token:
+   ```json
+   {"repositories": ["angband-spike"], "permissions": {"contents": "read"}}
+   ```
+3. `201` with `token` (`ghs_…`), `expires_at` (1 h), and the effective `permissions` and `repositories`.
+
+**Narrowing:**
+- One App and one key serve every scope: each request says which repositories and permissions it wants.
+- GitHub **adds `metadata:read`** on its own.
+- A token can never exceed the App's own permissions (T44: `Resource not accessible by integration`).
+- The catalog's `repositories` are the **ceiling**. An agent's grant can narrow further ([page 5](05-grants.md)). Agents with the same scope share one token; different scopes get different tokens (T65).
+
+**What a refusal looks like:**
+
+| Case | GitHub's answer |
+|------|-----------------|
+| A repo outside the token | `404`, not `403` (T42) |
+| A push with `contents:read` | `403` (T43) |
+| An unknown installation | `404` at minting time (T47) |
+
+**Clients:**
+- `git` takes the token as the password, with username `x-access-token`;
+- `gh api` works;
+- **`gh auth status` works too**, showing `<app>[bot]`. We had expected it to fail on `/user`.
+
+**Setting up the App:**
+- The form requires a Homepage URL, even though it's unused.
+- Turn the webhook **off** (untick "Active"), or the form also asks for a webhook URL.
+- Grant only what agents need (we used Contents: Read and write, plus Metadata: Read).
+- Install it on chosen repositories.
+- The **installation ID** is the number at the end of the installation's settings URL. The **client ID** is on the App's page. Both are identifiers, not secrets.
+- Save the private key with `chmod 600`, and load it with `--from-file`.
+
+## Choosing between them
+
+| | Static (`file`) | Minted (`anthropic-wif`, `github-app`) |
+|--|--|--|
+| Stored secret | the credential itself | nothing (federation), or one App key (GitHub) |
+| If it leaked from the cluster | valid until revoked | valid at most 10 min / 1 h |
+| Narrowing | fixed at creation | per agent (GitHub repositories) |
+| Setup | trivial | an organization setting or a GitHub App |
+| Attribution upstream | the key's owner | one service account (Anthropic) or the App's bot (GitHub). Per-agent attribution stays in our logs. |
