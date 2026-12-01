@@ -1,7 +1,6 @@
 package authz
 
 import (
-	"testing"
 	"time"
 
 	"sigs.k8s.io/yaml"
@@ -31,15 +30,6 @@ func parseFixture(data string, readValue func(string) (string, error), src Sourc
 		f.grants[name] = &AgentGrant{Namespace: "angband-spike", Name: name, Generation: 1, Spec: spec}
 	}
 	return f, nil
-}
-
-func mustFixture(t *testing.T, data string, readValue func(string) (string, error), src Sources) *fixture {
-	t.Helper()
-	f, err := parseFixture(data, readValue, src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return f
 }
 
 // auth authorizes a request from agent (its grant looked up by name; "" = unknown caller).

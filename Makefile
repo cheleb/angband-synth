@@ -3,7 +3,7 @@ TOOL := go tool -modfile=tools/go.mod
 IMAGE ?= ghcr.io/cheleb/angband-authz
 TAG ?= dev
 
-.PHONY: all generate test lint vuln verify image
+.PHONY: all generate test lint vuln secrets verify image
 
 all: generate lint test
 
@@ -24,6 +24,10 @@ lint:
 
 vuln:
 	$(TOOL) govulncheck ./...
+
+# The whole git history, with .gitleaks.toml (default rules; Angband placeholders aren't secrets).
+secrets:
+	$(TOOL) gitleaks git --no-banner --redact --config .gitleaks.toml .
 
 # Fails if generated files or go.mod/go.sum are out of date.
 verify: generate
