@@ -5,3 +5,9 @@
 .#*
 \#*\#
 .DS_Store
+
+# Build output and local secrets
+/bin/
+/angband-authz
+*.env
+!*.env.example
