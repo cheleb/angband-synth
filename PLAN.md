@@ -62,6 +62,8 @@ Detailed plan: [`plans/phase-0-repo-and-ci.md`](plans/phase-0-repo-and-ci.md).
 
 ### Phase 1: GitOps base
 
+Detailed plan: [`plans/phase-1-gitops-base.md`](plans/phase-1-gitops-base.md).
+
 - The ArgoCD bootstrap (installed by the cluster admin, once), then an app-of-apps in `deploy/argocd/`.
 - **Istio** from its Helm charts (`base`, `istiod`, `gateway`), version-pinned. The spike found the `gateway` chart lagging behind `istiod`, so recheck it first. If it still lags, commit the gateway's manifests rendered by `istioctl` instead.
 - The mesh settings from `istio/mesh-overlay.yaml` (the ext_authz provider and the access log) in `istiod`'s values.
