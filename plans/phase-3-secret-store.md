@@ -1,6 +1,6 @@
 # Phase 3: secret store
 
-**Status: proposed (2026-12-02).** Part of [`PLAN.md`](../PLAN.md).
+**Status: decided (2026-12-02).** Part of [`PLAN.md`](../PLAN.md).
 
 ## Goal
 
@@ -27,14 +27,14 @@ The real values (the GitHub token, the Anthropic API key, the GitHub App's priva
 
 ## Decisions
 
-| # | Question | Proposal |
+| # | Question | Decision |
 |---|----------|----------|
-| 1 | **Which store** | **OpenBao.** It's the open-source fork of Vault (MPL-2.0, Linux Foundation), with the same API, so ESO's `vault` provider and every Vault guide apply. Vault itself is under the BSL licence since 2023; it would work the same, the choice is about the licence. A cloud secret manager (AWS, GCP, Azure) is the production alternative, through the same ESO objects; there is none on OrbStack. |
-| 2 | **Who installs the store and ESO** | **You, with `helm`, outside ArgoCD**, from `deploy/secret-store/README.md`, as for cert-manager. Both are cluster infrastructure (CRDs, webhooks, cluster-wide RBAC); the store also holds data that must survive a re-sync. |
-| 3 | **How the store keeps its data on OrbStack** | **Standalone, on a persistent volume (Raft), sealed.** You initialise it once: one unseal key and the root token go to files under `~/.config/angband-store/` (mode 600), never printed. After a pod restart, you unseal with `scripts/store-unseal.sh` (it reads the key from the file). Rejected: **dev mode**, which loses every value on restart and runs with a known root token. Possible: OpenBao's **static auto-unseal** (the key in a Kubernetes Secret), more convenient but anyone who reads that Secret can unseal. |
-| 4 | **How ESO proves who it is to the store** | **The store's Kubernetes auth method.** A ServiceAccount `angband-secrets` in the egress namespace, used by a **namespaced** `SecretStore` there. The store's role for it allows only reading `angband/<env>/*`. Rejected: a `ClusterSecretStore`, which any namespace could use; a store token in a Secret. |
-| 5 | **How a new value reaches angband-authz** | **angband-authz notices that the mounted files changed and reloads the values, keeping the catalog and the token caches.** The kubelet swaps the whole directory at once (the `..data` link), so a check every 10 s for a new `..data` target is enough, with no extra library. Rejected: restarting the pod on change (Reloader), which breaks the in-memory caches and, with one replica, requests in flight. |
-| 6 | **The GitHub App key in the store's signer** (Transit) | **Later, phase 4.** OpenBao's Transit engine can sign the App's JWT (RS256), so angband-authz would never hold the key. It's a code change in the App source, and best done with angband-authz's other production changes. In phase 3 the key is a value like the others. |
+| 1 | **Which store** | **Decided:** **OpenBao.** It's the open-source fork of Vault (MPL-2.0, Linux Foundation), with the same API, so ESO's `vault` provider and every Vault guide apply. Vault itself is under the BSL licence since 2023; it would work the same, the choice is about the licence. A cloud secret manager (AWS, GCP, Azure) is the production alternative, through the same ESO objects; there is none on OrbStack. |
+| 2 | **Who installs the store and ESO** | **Decided:** **You, with `helm`, outside ArgoCD**, from `deploy/secret-store/README.md`, as for cert-manager. Both are cluster infrastructure (CRDs, webhooks, cluster-wide RBAC); the store also holds data that must survive a re-sync. |
+| 3 | **How the store keeps its data on OrbStack** | **Decided:** **Standalone, on a persistent volume (Raft), sealed.** You initialise it once: one unseal key and the root token go to files under `~/.config/angband-store/` (mode 600), never printed. After a pod restart, you unseal with `scripts/store-unseal.sh` (it reads the key from the file). Rejected: **dev mode**, which loses every value on restart and runs with a known root token. Possible: OpenBao's **static auto-unseal** (the key in a Kubernetes Secret), more convenient but anyone who reads that Secret can unseal. |
+| 4 | **How ESO proves who it is to the store** | **Decided:** **The store's Kubernetes auth method.** A ServiceAccount `angband-secrets` in the egress namespace, used by a **namespaced** `SecretStore` there. The store's role for it allows only reading `angband/<env>/*`. Rejected: a `ClusterSecretStore`, which any namespace could use; a store token in a Secret. |
+| 5 | **How a new value reaches angband-authz** | **Decided:** **angband-authz notices that the mounted files changed and reloads the values, keeping the catalog and the token caches.** The kubelet swaps the whole directory at once (the `..data` link), so a check every 10 s for a new `..data` target is enough, with no extra library. Rejected: restarting the pod on change (Reloader), which breaks the in-memory caches and, with one replica, requests in flight. |
+| 6 | **The GitHub App key in the store's signer** (Transit) | **Decided:** **Later, phase 4.** OpenBao's Transit engine can sign the App's JWT (RS256), so angband-authz would never hold the key. It's a code change in the App source, and best done with angband-authz's other production changes. In phase 3 the key is a value like the others. |
 
 ## What is where
 
