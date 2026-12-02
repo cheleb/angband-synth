@@ -75,9 +75,12 @@ Detailed plan: [`plans/phase-1-gitops-base.md`](plans/phase-1-gitops-base.md).
 
 Detailed plan: [`plans/phase-2-certificates.md`](plans/phase-2-certificates.md).
 
+**Done (2026-12-02).**
+
 - **cert-manager:** a CA `ClusterIssuer` for the agent-facing CA (its key outside the egress namespace), and the gateway `Certificate` whose names are the provider hosts, generated from the chart's host list.
 - **trust-manager:** a `Bundle` that writes the CA into each agents' namespace, replacing `load-ca.sh`.
 - Rotation: renewing the gateway certificate must not break running agents. Test a CA rotation too (old and new CA both in the bundle during the switch).
+- **Result:** cert-manager and trust-manager are helm prerequisites; the CA key is replaced every 180 days by `angband-rotate-ca`, run by cron, with no right on Secrets. Renewals and two full CA rotations ran under load with zero failed requests and no gateway restart. OrbStack 109/109; a fresh kind cluster needs no `load-ca.sh`.
 - **Done when:** the spike's phase 1 tests pass with cert-manager's certificates, and a forced renewal causes no failed requests.
 
 ### Phase 3: secret store

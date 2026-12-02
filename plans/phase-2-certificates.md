@@ -1,6 +1,6 @@
 # Phase 2: certificates
 
-**Status: proposed (2026-12-02).** Part of [`PLAN.md`](../PLAN.md).
+**Status: done (2026-12-02).** Part of [`PLAN.md`](../PLAN.md).
 
 ## Goal
 
@@ -175,21 +175,40 @@ The README also covers:
 
 ## Done when
 
-- [ ] `deploy/cert-manager/README.md`: you installed from it, on OrbStack and kind, without other help.
-- [ ] The prerequisite check passes, and names each missing piece, including an overdue rotation.
-- [ ] CI renders and validates both values files with the new kinds; every provider host is in the certificate.
-- [ ] OrbStack: taken over with no failed request; the suite 109/109; no `load-ca.sh`.
-- [ ] A forced renewal and three automatic short-lived renewals: zero failed requests, no gateway restart.
-- [ ] The CA rotation:
+- [x] `deploy/cert-manager/README.md`: you installed from it, on OrbStack and kind, without other help.
+- [x] The prerequisite check passes, and names each missing piece, including an overdue rotation.
+- [x] CI renders and validates both values files with the new kinds; every provider host is in the certificate.
+- [x] OrbStack: taken over with no failed request; the suite 109/109; no `load-ca.sh`.
+- [x] A forced renewal and three automatic short-lived renewals: zero failed requests, no gateway restart.
+- [x] The CA rotation:
   - a complete rotation with zero failed requests, and the old CA refused afterwards;
   - early runs do nothing, and an interrupted run is recovered;
   - the long-running process result recorded;
   - the cron line runs.
-- [ ] kind: from git plus the prerequisites and the real-values Secret only; the suite passes except federation.
-- [ ] Docs:
+- [x] kind: from git plus the prerequisites and the real-values Secret only; the suite passes except federation.
+- [x] Docs:
   - `docs/guide/02-istio-egress-gateway.md` (the gateway certificate) and `06-agents.md` (the CA bundle) updated for cert-manager and trust-manager;
   - `09-operations.md` setup order and routine tasks (renewal, the rotation job, adding a host);
   - lessons in `docs/learnings.md`.
+
+## Results (2026-12-02)
+
+| Check | Result |
+|---|---|
+| Install from the README | cert-manager v1.21.3 and trust-manager v0.26.0 by helm, then `rotate-ca init`, on OrbStack and kind; `check-prereqs` all OK on both |
+| CI render and validation | `make chart`: 48 resources valid per values file, 0 skipped; the chart test checks the certificate's names equal the HTTPS gateway hosts |
+| OrbStack takeover | three commits (bundle with both CAs, the Certificate, the spike CA removed); 5,926 requests, 0 TLS failures; suite **109/109** |
+| Forced renewal | served within seconds; 1,016 requests, 0 failures; no gateway restart |
+| Three automatic renewals (1 h certificate, every 10 min) | revisions 4–6, each served within 10 s; 11,758 requests, 0 failures; no gateway restart |
+| A host added in git | in the served certificate after about 4 min; removed the same way after the revert |
+| The job's rights | no Secrets anywhere; issuer `angband-ca` only; the gateway Certificate only |
+| Two CA rotations under load, as the job | 5,558 curl requests and 430 from a Node client, 0 failures; every pod held only the new CA about a minute after each |
+| Early runs, interrupted runs | early runs only wait; a run killed right after creating its CA was adopted by the next run, twice |
+| The old CA afterwards | a client trusting only an old CA gets curl exit 60 |
+| Long-running process | a Node client (as `claude`) kept working through both rotations: it reads the CA file per connection |
+| The kubelet's file refresh | 57 s to over 2 min: `--overlap` under 5 min is now refused |
+| cron | the crontab line ran on schedule with the job's kubeconfig and logged `steady:`; no Full Disk Access needed |
+| kind, fresh | from git plus the prerequisites and the real-values Secret only; suite **92/99**, the same 7 federation tests as phase 1 |
 
 ## Not in phase 2
 
