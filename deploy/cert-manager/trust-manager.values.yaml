@@ -1,0 +1,13 @@
+# trust-manager v0.26.0: Angband's settings (deploy/cert-manager/README.md).
+app:
+  trust:
+    namespace: cert-manager # where the CA Secrets are; the Bundle's sources are read only here
+  # trust-manager may write ConfigMaps only in these namespaces: the agents' namespaces. Production default below;
+  # OrbStack: --set 'app.targetNamespaces={angband-spike}'. Adding a namespace is a helm upgrade.
+  targetNamespaces: [angband-agents]
+
+secretTargets:
+  enabled: false # the Bundle writes ConfigMaps only (the CA certificate is public)
+
+defaultPackage:
+  enabled: false # Angband's agents trust only the Angband CA, not the public roots
