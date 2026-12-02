@@ -22,6 +22,8 @@ Angband's certificates come from **cert-manager**, and the CA that agents trust 
 
 From the repo root, with your admin kubeconfig. Each step ends with what to check.
 
+Already installed? `helm install` then fails with `cannot reuse a name that is still in use`. `helm list -n cert-manager` and `helm get values <release> -n cert-manager` show what's there; to apply these values, use `helm upgrade` with the same arguments.
+
 **1. cert-manager**
 
 ```sh

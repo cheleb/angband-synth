@@ -1,0 +1,47 @@
+{{- if .Values.pki.enabled }}
+# The gateway's decrypting certificate, from the ClusterIssuer angband-ca (deploy/cert-manager/README.md). Its names
+# are the provider hosts, the same list that makes the Gateway servers. istiod pushes each renewal to the gateway.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.gateway.tlsSecret }}
+  namespace: {{ .Values.namespaces.egress }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+spec:
+  secretName: {{ .Values.gateway.tlsSecret }}
+  dnsNames:
+  {{- range .Values.providers }}
+  - {{ .host }}
+  {{- end }}
+  duration: {{ .Values.pki.duration }}
+  renewBefore: {{ .Values.pki.renewBefore }}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}   # a new key on every renewal
+  usages: [server auth, digital signature]
+  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: {{ .Values.pki.issuer }}}
+  revisionHistoryLimit: 3
+---
+# The CA certificates agents trust, copied into the ConfigMap angband-ca (key ca.crt) of each agents' namespace.
+# The sources are the CA Secrets labelled angband.io/trusted-ca in the trust namespace: one CA normally, two during
+# a rotation (angband-rotate-ca), so the bundle follows the rotation with no change here.
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata:
+  name: angband-ca
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+spec:
+  sources:
+  - secret:
+      selector: {matchLabels: {angband.io/trusted-ca: "true"}}
+      key: tls.crt
+  {{- if .Values.pki.trustConfigMaps }}
+  - configMap:                              # CAs from outside, by their certificate only (pki.trustConfigMaps)
+      selector: {matchLabels: {angband.io/trusted-ca: "true"}}
+      key: ca.crt
+  {{- end }}
+  target:
+    configMap: {key: ca.crt}
+    namespaceSelector:
+      matchLabels: {angband.io/agents: "true"}
+{{- end }}

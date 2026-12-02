@@ -51,6 +51,7 @@ chart:
 	  helm lint --quiet $(CHART) -f $$v; \
 	  helm template angband $(CHART) -f $$v | $(KUBECONFORM) -; \
 	done
+	CHART_TEST=1 go test ./test/chart/
 # (The CRD itself is checked by a real API server in the envtest tests.)
 
 image:

@@ -27,7 +27,7 @@ gateway:
   deployment: angband-egress-gateway
   serviceAccount: angband-egress-gateway
   selector: angband-egress              # pod label istio=<selector>: Gateways, policies and NetworkPolicies use it
-  tlsSecret: angband-mitm               # the decrypting certificate (manual until phase 2)
+  tlsSecret: angband-mitm               # the decrypting certificate's Secret (cert-manager, see pki)
   replicas: 1
   resources:
     requests: {cpu: 100m, memory: 128Mi}
@@ -53,6 +53,17 @@ authz:
 catalog:
   create: false
   secrets: {}
+
+# Certificates (deploy/cert-manager/README.md): the gateway's from cert-manager, the CA bundle to the agents'
+# namespaces by trust-manager. enabled=false keeps a manual Secret (gateway.tlsSecret) and ConfigMap angband-ca.
+pki:
+  enabled: true
+  issuer: angband-ca                    # the ClusterIssuer made by angband-rotate-ca init
+  duration: 720h                        # 30 days
+  renewBefore: 240h                     # renewed 10 days before expiry, with a new key
+  # Also trust CA certificates from ConfigMaps labelled angband.io/trusted-ca (key ca.crt) in the trust namespace:
+  # a CA from outside, such as the spike's during a takeover.
+  trustConfigMaps: false
 
 networkPolicies:
   enabled: true
