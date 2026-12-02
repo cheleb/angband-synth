@@ -122,7 +122,7 @@ Comparing the YAML text isn't enough: descriptions, field order and the conditio
 - [x] `go test ./...` at the root passes, with the same unit tests as the spike plus the envtest CRD table.
 - [x] Both CRDs give the same answers to the envtest table.
 - [x] CI is green on the PR: test, verify, vuln, image build.
-- [ ] After the merge, CI pushes `ghcr.io/cheleb/angband-authz:<sha>` for both architectures.
+- [x] After the merge, CI pushes `ghcr.io/cheleb/angband-authz:<sha>` for both architectures (8bee0d8: amd64 + arm64, public, linked to the repo).
 - [x] The spike suite passes 109/109 with the new image and the generated CRD.
 - [x] Lessons added to `docs/learnings.md`.
 
