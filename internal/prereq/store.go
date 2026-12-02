@@ -8,6 +8,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
@@ -20,7 +21,12 @@ type StoreExpect struct {
 	ESONamespace    string // External Secrets' namespace
 	EgressNamespace string // ESO must be scoped to it, and trust-manager must write the store CA there
 	CertNamespace   string // cert-manager's namespace: the store CA's Certificate, trust-manager
+	RealSecrets     string // the Secret angband-authz reads, written by the ExternalSecret of the same name
+	Keys            []string
 }
+
+// ExternalSecretGVR is External Secrets' ExternalSecret.
+var ExternalSecretGVR = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
 
 // The store CA and the listener certificate (deploy/secret-store/store-tls.yaml).
 const (
@@ -84,7 +90,43 @@ func CheckStore(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interf
 			r.ok("trust-manager may write the store CA in %s", e.EgressNamespace)
 		}
 	}
+	if e.RealSecrets != "" {
+		checkRealSecrets(ctx, &r, kc, dyn, e)
+	}
 	return r
+}
+
+// checkRealSecrets checks the ExternalSecret is syncing, and the Secret has every key (names only: values are
+// never decoded).
+func checkRealSecrets(ctx context.Context, r *Report, kc kubernetes.Interface, dyn dynamic.Interface, e StoreExpect) {
+	es, err := dyn.Resource(ExternalSecretGVR).Namespace(e.EgressNamespace).Get(ctx, e.RealSecrets, metav1.GetOptions{})
+	switch {
+	case err != nil:
+		r.fail("ExternalSecret %s/%s: %v (the Angband chart's secretStore)", e.EgressNamespace, e.RealSecrets, err)
+	default:
+		if ok, note := pki.ReadyCondition(es); !ok {
+			r.fail("ExternalSecret %s not syncing: %s (agents keep the last values meanwhile)", e.RealSecrets, note)
+		} else {
+			t, _, _ := unstructured.NestedString(es.Object, "status", "refreshTime")
+			r.ok("ExternalSecret %s syncing, last refresh %s", e.RealSecrets, t)
+		}
+	}
+	sec, err := kc.CoreV1().Secrets(e.EgressNamespace).Get(ctx, e.RealSecrets, metav1.GetOptions{})
+	if err != nil {
+		r.fail("Secret %s/%s: %v", e.EgressNamespace, e.RealSecrets, err)
+		return
+	}
+	var missing []string
+	for _, k := range e.Keys {
+		if len(sec.Data[k]) == 0 {
+			missing = append(missing, k)
+		}
+	}
+	if len(missing) > 0 {
+		r.fail("Secret %s lacks %v: `scripts/store.sh put` them", e.RealSecrets, missing)
+		return
+	}
+	r.ok("Secret %s has %v", e.RealSecrets, e.Keys)
 }
 
 func checkESOScope(r *Report, d *appsv1.Deployment, egress string) {

@@ -27,6 +27,8 @@ func main() {
 	maxAge := flag.Duration("max-ca-age", 200*24*time.Hour, "the current CA's key must be younger than this (the rotation runs at 180 days)")
 	storeNS := flag.String("store-namespace", "openbao", "OpenBao's namespace")
 	esoNS := flag.String("eso-namespace", "external-secrets", "External Secrets' namespace")
+	realSecrets := flag.String("real-secrets", "angband-real-secrets", "the Secret angband-authz reads, and its ExternalSecret")
+	keys := flag.String("keys", "GITHUB_TOKEN,ANTHROPIC_API_KEY,GITHUB_APP_PRIVATE_KEY", "the keys it must have")
 	flag.Parse()
 
 	kc, dyn, err := kube.Clients()
@@ -49,6 +51,7 @@ func main() {
 	fmt.Println("== the secret store, External Secrets")
 	rs := prereq.CheckStore(ctx, kc, dyn, prereq.StoreExpect{
 		StoreNamespace: *storeNS, ESONamespace: *esoNS, EgressNamespace: *egressNS, CertNamespace: *certNS,
+		RealSecrets: *realSecrets, Keys: strings.Split(*keys, ","),
 	})
 	rs.Print()
 	if len(ri.Problems)+len(rp.Problems)+len(rs.Problems) > 0 {

@@ -13,7 +13,25 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-var storeExpect = StoreExpect{StoreNamespace: "openbao", ESONamespace: "external-secrets", EgressNamespace: "egress", CertNamespace: "cert-manager"}
+var storeExpect = StoreExpect{StoreNamespace: "openbao", ESONamespace: "external-secrets", EgressNamespace: "egress",
+	CertNamespace: "cert-manager", RealSecrets: "real", Keys: []string{"A", "B"}}
+
+func externalSecret(ok bool) *unstructured.Unstructured {
+	o := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
+		"metadata": map[string]any{"name": "real", "namespace": "egress"},
+		"status":   map[string]any{"refreshTime": "2026-12-02T21:00:00Z"},
+	}}
+	return ready(o, ok)
+}
+
+func realSecret(keys ...string) *corev1.Secret {
+	s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "real", Namespace: "egress"}, Data: map[string][]byte{}}
+	for _, k := range keys {
+		s.Data[k] = []byte("x")
+	}
+	return s
+}
 
 func inNS(d *appsv1.Deployment, ns string) *appsv1.Deployment { d.Namespace = ns; return d }
 
@@ -49,8 +67,9 @@ func healthyStore() storeWorld {
 				"--namespace=egress", "--enable-cluster-store-reconciler=false"), "external-secrets"),
 			inNS(deploy("external-secrets-webhook", "ghcr.io/external-secrets/external-secrets:v2.15.0", 1, "webhook"), "external-secrets"),
 			deploy("trust-manager", "quay.io/jetstack/trust-manager:v0.26.0", 1, "--target-namespaces=agents,egress"),
+			realSecret("A", "B"),
 		},
-		dyn: []runtime.Object{cert("cert-manager", StoreCA, true), cert("openbao", StoreTLS, true)},
+		dyn: []runtime.Object{cert("cert-manager", StoreCA, true), cert("openbao", StoreTLS, true), externalSecret(true)},
 	}
 }
 
@@ -80,6 +99,10 @@ func TestCheckStore(t *testing.T) {
 		{"cert controller present", func(w *storeWorld) {
 			w.kube = append(w.kube, inNS(deploy("external-secrets-cert-controller", "x:v2.15.0", 1), "external-secrets"))
 		}, "every Secret"},
+		{"ExternalSecret failing", func(w *storeWorld) { w.dyn[2] = externalSecret(false) }, "not syncing"},
+		{"no ExternalSecret", func(w *storeWorld) { w.dyn = w.dyn[:2] }, "ExternalSecret egress/real"},
+		{"a key missing", func(w *storeWorld) { w.kube[4] = realSecret("A") }, "lacks [B]"},
+		{"no Secret", func(w *storeWorld) { w.kube = w.kube[:4] }, "Secret egress/real"},
 		{"trust-manager can't reach egress", func(w *storeWorld) {
 			w.kube[3] = deploy("trust-manager", "x:v0.26.0", 1, "--target-namespaces=agents")
 		}, "can't write in egress"},
@@ -94,7 +117,7 @@ func TestCheckStore(t *testing.T) {
 				if got != "" {
 					t.Fatalf("problems: %s", got)
 				}
-				if len(r.OK) < 7 {
+				if len(r.OK) < 9 {
 					t.Fatalf("only %d OK lines: %v", len(r.OK), r.OK)
 				}
 				return
