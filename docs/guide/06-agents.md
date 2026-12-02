@@ -17,6 +17,8 @@ Defined once in `spike/secret-injection/manifests/20-agent-pod.tmpl.yaml`. The l
 
 ## Trusting the CA, per client
 
+The CA file is the ConfigMap `angband-ca` (key `ca.crt`), written by trust-manager in each namespace labelled `angband.io/agents: "true"`, mounted at `/etc/angband/ca.crt`. During a CA rotation it holds two CAs. The kubelet refreshes the mounted file within about 1–2 minutes of a change; clients that read it per connection (curl, Node with `--use-openssl-ca`, checked through two rotations) pick up the change with no restart.
+
 | Client | Setting |
 |--------|---------|
 | curl (OpenSSL) | `CURL_CA_BUNDLE` (and `SSL_CERT_FILE`) |

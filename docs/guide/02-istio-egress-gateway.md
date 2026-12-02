@@ -30,7 +30,8 @@ Defined in `deploy/istio/overlay.yaml` (the mesh settings) and the Angband chart
 ## Decrypting agent traffic (port 8443)
 
 1. **Terminate:** a `Gateway` server with `protocol: HTTPS`, `tls.mode: SIMPLE`, `credentialName: angband-mitm`.
-   - The TLS Secret must be **in the gateway's namespace**.
+   - The TLS Secret must be **in the gateway's namespace**. Since phase 2 it is a cert-manager `Certificate` from the chart: its names are the provider hosts, valid 30 days, renewed 10 days before expiry with a new key. istiod pushes a renewed Secret to the gateway without a restart.
+   - cert-manager also writes `ca.crt` in the Secret. In `SIMPLE` mode Istio ignores it: no client certificate is requested (checked).
    - One certificate with several names (SANs) covers several hosts.
    - **An unknown SNI has no listener**, so the handshake fails (curl exit 35, T3b). Unknown hosts fail closed for free.
 2. **Route and re-encrypt** (Istio's TLS-origination pattern), per host:
