@@ -17,3 +17,7 @@ providers:
 catalog:
   create: false
 
+# The real values from the secret store (deploy/secret-store/README.md): angband/orbstack/<KEY>.
+secretStore:
+  env: orbstack
+  externalSecret: false               # TEMPORARY: phase 3 takeover, the store connection first
