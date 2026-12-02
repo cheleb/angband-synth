@@ -17,8 +17,7 @@ providers:
 catalog:
   create: false
 
-# Phase 2 takeover (plans/phase-2-certificates.md, step 3): first the bundle, with the spike CA (a labelled
-# ConfigMap in cert-manager) next to the new one; the gateway Certificate once every agent pod has both.
+# Phase 2 takeover (plans/phase-2-certificates.md, step 3): the bundle carries the spike CA (a labelled ConfigMap in
+# cert-manager) next to the new one, until the gateway serves the new certificate and agents have used it.
 pki:
   trustConfigMaps: true
-  gatewayCertificate: false
