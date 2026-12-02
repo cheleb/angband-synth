@@ -105,6 +105,7 @@ func (s *server) Check(_ context.Context, req *authv3.CheckRequest) (*authv3.Che
 // Config is angband-authz's configuration. cmd/angband-authz fills it from the environment.
 type Config struct {
 	SecretsDir         string        // mounted real values, one file per key
+	ValuesPoll         time.Duration // how often SecretsDir is checked for new values (0 = 10 s)
 	AgentNamespace     string        // pods and AgentGrants
 	GrantsNamespace    string        // the catalog ConfigMap, and our own ServiceAccount
 	GrantsConfigMap    string        // the catalog's name
@@ -253,8 +254,10 @@ func Run(ctx context.Context, c Config) error {
 	}
 
 	// The grants ConfigMap → the secret catalog (swapped in one step; a bad file keeps the previous one).
+	var lastCM atomic.Pointer[corev1.ConfigMap]
 	load := func(o any) {
 		cm := o.(*corev1.ConfigMap)
+		lastCM.Store(cm)
 		p, err := ParseGrants([]byte(cm.Data["grants.yaml"]), readValue, sources)
 		if err != nil {
 			log.Error("grants rejected, keeping previous policy", "err", err, "resourceVersion", cm.ResourceVersion)
@@ -291,6 +294,19 @@ func Run(ctx context.Context, c Config) error {
 	hs := health.NewServer()
 	hs.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
 	healthpb.RegisterHealthServer(g, hs)
+
+	// New real values (the Secret updated, the kubelet swapped the files) → the catalog parsed again with them.
+	// Sources are reused by settings and key, so unchanged secrets keep their cached tokens.
+	poll := c.ValuesPoll
+	if poll <= 0 {
+		poll = 10 * time.Second
+	}
+	go WatchValues(ctx, secretsDir, poll, log, func(changed []string) {
+		log.Info("secret values changed", "keys", changed)
+		if cm := lastCM.Load(); cm != nil {
+			load(cm)
+		}
+	})
 
 	stop := ctx.Done()
 	podFactory.Start(stop)
