@@ -76,7 +76,12 @@ func TestCertificateCoversDecryptedHosts(t *testing.T) {
 					dns = append(dns, o.Spec.DNSNames...)
 				}
 			}
-			if certs != 1 {
+			switch certs {
+			case 0:
+				t.Logf("no gateway Certificate (pki.gatewayCertificate false: a takeover in progress)")
+				return
+			case 1:
+			default:
 				t.Fatalf("%d Certificates, want 1", certs)
 			}
 			slices.Sort(https)

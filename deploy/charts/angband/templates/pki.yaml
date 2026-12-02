@@ -1,4 +1,5 @@
 {{- if .Values.pki.enabled }}
+{{- if .Values.pki.gatewayCertificate }}
 # The gateway's decrypting certificate, from the ClusterIssuer angband-ca (deploy/cert-manager/README.md). Its names
 # are the provider hosts, the same list that makes the Gateway servers. istiod pushes each renewal to the gateway.
 apiVersion: cert-manager.io/v1
@@ -21,6 +22,7 @@ spec:
   issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: {{ .Values.pki.issuer }}}
   revisionHistoryLimit: 3
 ---
+{{- end }}
 # The CA certificates agents trust, copied into the ConfigMap angband-ca (key ca.crt) of each agents' namespace.
 # The sources are the CA Secrets labelled angband.io/trusted-ca in the trust namespace: one CA normally, two during
 # a rotation (angband-rotate-ca), so the bundle follows the rotation with no change here.

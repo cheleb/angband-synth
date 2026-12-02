@@ -16,3 +16,9 @@ providers:
 # The catalog stays manual here (spike/secret-injection/scripts/render-grants.sh): it holds private account IDs.
 catalog:
   create: false
+
+# Phase 2 takeover (plans/phase-2-certificates.md, step 3): first the bundle, with the spike CA (a labelled
+# ConfigMap in cert-manager) next to the new one; the gateway Certificate once every agent pod has both.
+pki:
+  trustConfigMaps: true
+  gatewayCertificate: false

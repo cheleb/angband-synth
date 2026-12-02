@@ -59,6 +59,9 @@ catalog:
 pki:
   enabled: true
   issuer: angband-ca                    # the ClusterIssuer made by angband-rotate-ca init
+  # The gateway Certificate. false only during a takeover: the bundle first, so agents trust the new CA before the
+  # gateway serves a certificate from it.
+  gatewayCertificate: true
   duration: 720h                        # 30 days
   renewBefore: 240h                     # renewed 10 days before expiry, with a new key
   # Also trust CA certificates from ConfigMaps labelled angband.io/trusted-ca (key ca.crt) in the trust namespace:
