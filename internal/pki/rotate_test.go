@@ -17,6 +17,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	dynfake "k8s.io/client-go/dynamic/fake"
@@ -174,9 +175,7 @@ func (w *world) run(dryRun bool) (string, []string) {
 		default:
 			name := ""
 			switch x := a.(type) {
-			case clienttesting.CreateAction:
-				name = x.GetObject().(*unstructured.Unstructured).GetName()
-			case clienttesting.UpdateAction:
+			case interface{ GetObject() runtime.Object }: // create and update
 				name = x.GetObject().(*unstructured.Unstructured).GetName()
 			case clienttesting.DeleteAction:
 				name = x.GetName()
