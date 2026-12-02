@@ -85,21 +85,21 @@ func TestCACertificateSpec(t *testing.T) {
 }
 
 // The CA's certificate comes from its newest CertificateRequest, never from the Secret.
-func TestCACertPEM(t *testing.T) {
+func TestCertPEM(t *testing.T) {
 	old, cur := selfSigned(t, "old"), selfSigned(t, "Angband CA")
 	dyn := fakeDyn(
 		request("a-1", "angband-ca-a", "1", old),
 		request("a-2", "angband-ca-a", "2", cur),
 		request("b-1", "angband-ca-b", "1", nil),
 	)
-	got, err := CACertPEM(context.Background(), dyn, "cert-manager", "angband-ca-a")
+	got, err := CertPEM(context.Background(), dyn, "cert-manager", "angband-ca-a")
 	if err != nil || string(got) != string(cur) {
-		t.Fatalf("CACertPEM = %q, %v; want the revision 2 certificate", got, err)
+		t.Fatalf("CertPEM = %q, %v; want the revision 2 certificate", got, err)
 	}
-	if _, err := CACertPEM(context.Background(), dyn, "cert-manager", "angband-ca-b"); err == nil || !strings.Contains(err.Error(), "no certificate yet") {
+	if _, err := CertPEM(context.Background(), dyn, "cert-manager", "angband-ca-b"); err == nil || !strings.Contains(err.Error(), "no certificate yet") {
 		t.Errorf("unsigned request: err = %v", err)
 	}
-	if _, err := CACertPEM(context.Background(), dyn, "cert-manager", "angband-ca-c"); err == nil {
+	if _, err := CertPEM(context.Background(), dyn, "cert-manager", "angband-ca-c"); err == nil {
 		t.Error("no request: want an error")
 	}
 	for _, a := range dyn.Actions() {

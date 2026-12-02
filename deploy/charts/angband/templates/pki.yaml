@@ -47,3 +47,58 @@ spec:
     namespaceSelector:
       matchLabels: {angband.io/agents: "true"}
 {{- end }}
+{{- if and .Values.pki.enabled .Values.pki.rotation.enabled }}
+---
+# The CA rotation job (angband-rotate-ca run, deploy/cert-manager/README.md) checks that the new CA reached the agents'
+# bundle, and renews the gateway certificate. Only those two objects, by name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-rotate-ca
+  namespace: {{ .Values.namespaces.agents }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: [configmaps]
+  resourceNames: [angband-ca]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-rotate-ca
+  namespace: {{ .Values.namespaces.agents }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-rotate-ca}
+subjects:
+- {kind: ServiceAccount, name: {{ .Values.pki.rotation.serviceAccount.name }}, namespace: {{ .Values.pki.rotation.serviceAccount.namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-rotate-ca
+  namespace: {{ .Values.namespaces.egress }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+rules:
+- apiGroups: [cert-manager.io]
+  resources: [certificates, certificates/status]
+  resourceNames: [{{ .Values.gateway.tlsSecret }}]
+  verbs: [get, update]
+- apiGroups: [cert-manager.io]
+  resources: [certificaterequests]
+  verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-rotate-ca
+  namespace: {{ .Values.namespaces.egress }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-rotate-ca}
+subjects:
+- {kind: ServiceAccount, name: {{ .Values.pki.rotation.serviceAccount.name }}, namespace: {{ .Values.pki.rotation.serviceAccount.namespace }}}
+{{- end }}

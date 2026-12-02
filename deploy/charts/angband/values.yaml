@@ -67,6 +67,10 @@ pki:
   # Also trust CA certificates from ConfigMaps labelled angband.io/trusted-ca (key ca.crt) in the trust namespace:
   # a CA from outside, such as the spike's during a takeover.
   trustConfigMaps: false
+  # The CA rotation job's rights on Angband's objects (its identity: deploy/cert-manager/rotate-ca-rbac.yaml).
+  rotation:
+    enabled: true
+    serviceAccount: {namespace: cert-manager, name: angband-rotate-ca}
 
 networkPolicies:
   enabled: true

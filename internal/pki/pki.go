@@ -177,9 +177,9 @@ func GetState(ctx context.Context, dyn dynamic.Interface) (State, error) {
 	return s, nil
 }
 
-// CACertPEM returns the PEM certificate of CA generation name, from its newest CertificateRequest (public data;
-// the Secret holding the key isn't read).
-func CACertPEM(ctx context.Context, dyn dynamic.Interface, ns, name string) ([]byte, error) {
+// CertPEM returns the PEM certificate issued for the Certificate name in ns, from its newest CertificateRequest
+// (public data: the Secret holding the key isn't read).
+func CertPEM(ctx context.Context, dyn dynamic.Interface, ns, name string) ([]byte, error) {
 	l, err := dyn.Resource(CertificateRequestGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err

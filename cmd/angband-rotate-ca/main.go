@@ -2,6 +2,7 @@
 //
 //	angband-rotate-ca init     once per cluster: the bootstrap issuer, the first CA, the ClusterIssuer angband-ca
 //	angband-rotate-ca status   the current CA, its key's age, the rotation stage
+//	angband-rotate-ca run      advance the key rotation by at most one stage (run it daily, from cron)
 //
 // It never reads a Secret, so the kubeconfig it runs with needs no access to the CA's key.
 package main
@@ -11,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"k8s.io/client-go/dynamic"
@@ -23,8 +25,14 @@ func main() {
 	fs := flag.NewFlagSet("angband-rotate-ca", flag.ExitOnError)
 	ns := fs.String("namespace", "cert-manager", "the trust namespace: where the CAs live (trust-manager's app.trust.namespace)")
 	maxAge := fs.Duration("max-age", 180*24*time.Hour, "replace the CA's key when it is older than this")
+	overlap := fs.Duration("overlap", 48*time.Hour, "run: how long agents trust both CAs before the gateway switches")
+	hold := fs.Duration("hold", 24*time.Hour, "run: how long the old CA stays trusted after the switch")
+	agentsNS := fs.String("agents-namespaces", "angband-agents", "run: the agents' namespaces, comma-separated")
+	egressNS := fs.String("egress-namespace", "angband-egress", "run: the gateway certificate's namespace")
+	gatewayCert := fs.String("gateway-certificate", "angband-mitm", "run: the gateway Certificate (the chart's gateway.tlsSecret)")
+	dryRun := fs.Bool("dry-run", false, "run: say what the run would do, change nothing")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: angband-rotate-ca [flags] init|status")
+		fmt.Fprintln(os.Stderr, "usage: angband-rotate-ca init|status|run [flags]")
 		fs.PrintDefaults()
 	}
 	if len(os.Args) < 2 {
@@ -48,6 +56,20 @@ func main() {
 			fail(err)
 		}
 		fmt.Println("done: run scripts/check-prereqs.sh")
+	case "run":
+		msg, err := pki.Rotate(ctx, dyn, pki.RotateConfig{
+			Namespace: *ns, AgentNamespaces: strings.Split(*agentsNS, ","), EgressNamespace: *egressNS,
+			GatewayCert: *gatewayCert, BundleConfigMap: "angband-ca",
+			MaxAge: *maxAge, Overlap: *overlap, Hold: *hold, DryRun: *dryRun, WaitTimeout: 2 * time.Minute,
+			Logf: func(f string, a ...any) {
+				fmt.Printf("%s %s\n", time.Now().UTC().Format(time.RFC3339), fmt.Sprintf(f, a...))
+			},
+			Now: time.Now,
+		})
+		if err != nil {
+			fail(err)
+		}
+		fmt.Printf("%s %s\n", time.Now().UTC().Format(time.RFC3339), msg)
 	case "status":
 		if err := status(ctx, dyn, *ns, now, *maxAge); err != nil {
 			fail(err)
@@ -110,6 +132,6 @@ func or(s string) string {
 }
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, "angband-rotate-ca:", err)
+	fmt.Fprintf(os.Stderr, "%s angband-rotate-ca: %v\n", time.Now().UTC().Format(time.RFC3339), err)
 	os.Exit(1)
 }

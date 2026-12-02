@@ -67,6 +67,59 @@ scripts/check-prereqs.sh --egress-namespace angband-spike-egress --agents-namesp
 ```
 Every line must start with `OK`. A `FAIL` line names the missing piece.
 
+## The CA key rotation (cron)
+
+The CA's key is replaced every 180 days, with no outage, by `angband-rotate-ca run`. Each run advances the rotation by **at most one stage**, and does nothing when it's too early, so run it **every day** from cron:
+
+| Stage | The run moves on when | What it does |
+|---|---|---|
+| steady → overlap | the current CA's key is older than `--max-age` (180 days) | creates a new CA. Its Secret is labelled, so the bundle now holds both CAs, and agents trust both |
+| overlap → switched | the new CA is in every agents' namespace's `angband-ca`, and `--overlap` (2 days) has passed | points the issuer `angband-ca` at the new CA, and renews the gateway certificate |
+| switched → steady | the gateway's certificate is from the new CA, and `--hold` (1 day) has passed | deletes the old CA (and so its Secret): it leaves the bundle |
+
+A run that was interrupted is completed by the next one. The stage is kept as annotations on the issuer `angband-ca`.
+
+**Long-running agent sessions:** the files in agent pods are updated within about a minute, but a process that read its CA file at start-up keeps its old list. The 2-day overlap covers any session shorter than that.
+
+### Set it up, once
+
+1. The job's identity: a ServiceAccount with only the rights it needs, and **no right on Secrets**. Its rights on Angband's own objects come with the Angband chart (`pki.rotation`).
+   ```sh
+   kubectl apply -f deploy/cert-manager/rotate-ca-rbac.yaml
+   ```
+2. Its kubeconfig. The script writes the token straight into the file, mode 600, without printing it:
+   ```sh
+   scripts/rotate-ca-kubeconfig.sh                   # writes ~/.kube/angband-rotate-ca
+   KUBECONFIG=~/.kube/angband-rotate-ca kubectl auth can-i get secrets -n cert-manager   # must say: no
+   ```
+3. The binary, and a dry run with the job's kubeconfig (it says what the next run would do):
+   ```sh
+   go build -o ~/bin/angband-rotate-ca ./cmd/angband-rotate-ca     # again after each update of this repo
+   mkdir -p ~/.angband
+   KUBECONFIG=~/.kube/angband-rotate-ca ~/bin/angband-rotate-ca run --dry-run \
+     --agents-namespaces angband-spike --egress-namespace angband-spike-egress   # OrbStack's namespaces
+   ```
+4. The crontab line (`crontab -e`). cron runs with almost no environment, so use absolute paths:
+   ```
+   # Angband: advance the CA key rotation by at most one stage, every day at 03:17
+   17 3 * * * KUBECONFIG=/Users/<you>/.kube/angband-rotate-ca /Users/<you>/bin/angband-rotate-ca run --agents-namespaces angband-spike --egress-namespace angband-spike-egress >> /Users/<you>/.angband/rotate-ca.log 2>&1
+   ```
+   On macOS, cron may need **Full Disk Access** (System Settings → Privacy & Security) to read files under your home directory. If the log stays empty after the run time, that's the likely cause.
+
+### Check it runs
+
+- `tail ~/.angband/rotate-ca.log`: one line per day, such as `steady: CA angband-ca-…, key 12d old; next rotation due …`. An error line starts with `angband-rotate-ca:`.
+- `scripts/rotate-ca.sh status` (with your admin kubeconfig): the stage, the CAs and their key ages.
+- `scripts/check-prereqs.sh` fails when the current key is older than 200 days: the job has stopped. Nothing breaks meanwhile, because cert-manager renews the CA certificate with the same key.
+
+### Rotate now
+
+Run it by hand with `--max-age 0`. It creates the new CA and starts the overlap; the daily cron runs finish the rotation over the next 3 days. To finish faster (in a test), shorten the periods: `--max-age 0 --overlap 2m --hold 2m`, running it again after each period.
+
+### Revoke the job's access
+
+`kubectl -n cert-manager delete secret angband-rotate-ca-token` invalidates the token at once. Re-apply `rotate-ca-rbac.yaml` and rerun `scripts/rotate-ca-kubeconfig.sh` for a new one.
+
 ## Upgrades
 
 - Read the release notes first: cert-manager's ([cert-manager.io/docs/releases](https://cert-manager.io/docs/releases/)) and trust-manager's (its GitHub releases).
