@@ -1,0 +1,18 @@
+# Istio for Angband: a prerequisite, installed and upgraded with istioctl (not ArgoCD). See README.md.
+#   istioctl install -f deploy/istio/overlay.yaml
+# Tested with Istio 1.32.0. The egress gateway is NOT here: the Angband chart deploys it (gateway injection).
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+spec:
+  # minimal = istiod only. The default profile also installs istio-ingressgateway, which Angband doesn't use.
+  profile: minimal
+  meshConfig:
+    # The gateway's access log carries the ext_authz decision of every request (see docs/guide/02).
+    accessLogFile: /dev/stdout
+    extensionProviders:
+    # Must point at angband-authz in the egress namespace (the chart's egress.namespace value).
+    # scripts/check-istio.sh checks it.
+    - name: angband-authz
+      envoyExtAuthzGrpc:
+        service: angband-authz.angband-spike-egress.svc.cluster.local
+        port: 9000
