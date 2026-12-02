@@ -28,7 +28,7 @@ scripts/check-istio.sh --egress-namespace <egress namespace>
 
 - **The egress namespace in `overlay.yaml` must match the chart's `egress.namespace`.** The check compares them.
 - **The `minimal` profile** installs istiod only. The `default` profile also adds `istio-ingressgateway`, which Angband doesn't use.
-- **Upgrades:** follow Istio's own guide (`istioctl x precheck`, then a revision-based canary or an in-place upgrade). The gateway follows istiod: restart it (`kubectl rollout restart deploy/angband-egress -n <egress namespace>`) to pick up the new proxy.
+- **Upgrades:** follow Istio's own guide (`istioctl x precheck`, then a revision-based canary or an in-place upgrade). The gateway follows istiod: restart it (`kubectl rollout restart deploy/angband-egress-gateway -n <egress namespace>`) to pick up the new proxy.
 
 ## Not ArgoCD, for now
 

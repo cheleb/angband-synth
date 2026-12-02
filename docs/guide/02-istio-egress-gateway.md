@@ -7,11 +7,13 @@ The gateway is the system's single path to the internet. It has two listeners:
 | **8443** (Service 443) | agents | **terminated** with our CA's certificate, then re-encrypted upstream | yes (ext_authz on every request) |
 | **8444** | angband-authz's own token traffic | **passed through**, routed by SNI | no (that would loop) |
 
-Manifests: `spike/secret-injection/istio/mesh-overlay.yaml` and `manifests/10`–`13`, `41`.
+Defined in `deploy/istio/overlay.yaml` (the mesh settings) and the Angband chart, `deploy/charts/angband/templates/gateway.yaml` and `routing.yaml`. The spike's originals are `spike/secret-injection/istio/mesh-overlay.yaml` and `manifests/10`–`13`, `41`.
 
 ## Installing
 
-- **Install the gateway as an `istioctl` component** (`components.egressGateways` in the `IstioOperator` overlay), not with the `istio/gateway` Helm chart. The chart lagged behind: its newest version was 1.30.8 while `istiod` was 1.32.0, and the gateway must run `istiod`'s version.
+- **The gateway is a plain Deployment in the Angband chart, using Istio's gateway injection.** The pod template has the annotation `inject.istio.io/templates: gateway`, the label `sidecar.istio.io/inject: "true"` and `image: auto`. istiod fills in the proxy at its own version, so the gateway follows istiod with no chart change; restart it after an Istio upgrade. ArgoCD owns it; `istioctl` installs only istiod (the `minimal` profile).
+  - The spike installed it as an `istioctl` component (`components.egressGateways`) because the `istio/gateway` Helm chart lagged behind `istiod` (1.30.8 against 1.32.0). Injection avoids both.
+- **The pod only listens on 8443 if a Service selects it.** With gateway injection, istiod maps the Service's port 443 to the pod's 8443 (non-root pods can't bind below 1024). A pod that no Service selects listens on 443 itself, and connections to the Service's target port 8443 are refused. Keep the Service's selector (`istio: angband-egress`) matching the pod's labels.
 - **`istioctl install -f overlay.yaml` replaces the whole configuration.** The overlay must carry every option you use, or anything left out is dropped.
 - Two mesh settings are needed:
   ```yaml
