@@ -31,6 +31,7 @@ func main() {
 	egressNS := fs.String("egress-namespace", "angband-egress", "run: the gateway certificate's namespace")
 	gatewayCert := fs.String("gateway-certificate", "angband-mitm", "run: the gateway Certificate (the chart's gateway.tlsSecret)")
 	dryRun := fs.Bool("dry-run", false, "run: say what the run would do, change nothing")
+	shortOverlap := fs.Bool("allow-short-overlap", false, "run: accept an --overlap under 5m (tests only: pods' CA files may not be refreshed yet)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: angband-rotate-ca init|status|run [flags]")
 		fs.PrintDefaults()
@@ -57,6 +58,9 @@ func main() {
 		}
 		fmt.Println("done: run scripts/check-prereqs.sh")
 	case "run":
+		if *overlap < 5*time.Minute && !*shortOverlap {
+			fail(fmt.Errorf("--overlap %s is too short: the kubelet can take over 2 minutes to refresh the CA file in pods (use --allow-short-overlap in tests)", *overlap))
+		}
 		msg, err := pki.Rotate(ctx, dyn, pki.RotateConfig{
 			Namespace: *ns, AgentNamespaces: strings.Split(*agentsNS, ","), EgressNamespace: *egressNS,
 			GatewayCert: *gatewayCert, BundleConfigMap: "angband-ca",

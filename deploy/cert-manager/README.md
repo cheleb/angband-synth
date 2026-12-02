@@ -79,7 +79,9 @@ The CA's key is replaced every 180 days, with no outage, by `angband-rotate-ca r
 
 A run that was interrupted is completed by the next one. The stage is kept as annotations on the issuer `angband-ca`.
 
-**Long-running agent sessions:** the files in agent pods are updated within about a minute, but a process that read its CA file at start-up keeps its old list. The 2-day overlap covers any session shorter than that.
+**`--overlap` must be at least 5 minutes.** The run checks that trust-manager has updated each agents' namespace's ConfigMap, but it can't see the files inside the pods: the kubelet refreshes those later, at its own pace (from under a minute to over 2 minutes, measured on OrbStack). A pod whose file isn't refreshed yet when the gateway switches would refuse the new certificate. The default, 2 days, is far above it.
+
+**Long-running processes:** tested with a Node client (as `claude` uses, `NODE_OPTIONS=--use-openssl-ca`) started before a rotation and kept running through it: it kept working, because each new connection reads the CA file again. A process that caches its trust list at start-up would instead fail at the switch; restart it after the rotation.
 
 ### Set it up, once
 
@@ -114,7 +116,7 @@ A run that was interrupted is completed by the next one. The stage is kept as an
 
 ### Rotate now
 
-Run it by hand with `--max-age 0`. It creates the new CA and starts the overlap; the daily cron runs finish the rotation over the next 3 days. To finish faster (in a test), shorten the periods: `--max-age 0 --overlap 2m --hold 2m`, running it again after each period.
+Run it by hand with `--max-age 0`. It creates the new CA and starts the overlap; the daily cron runs finish the rotation over the next 3 days. To finish faster (in a test), shorten the periods: `--max-age 0 --overlap 5m --hold 2m` (an `--overlap` under 5 minutes is refused, unless you add `--allow-short-overlap`), running it again after each period.
 
 ### Revoke the job's access
 
