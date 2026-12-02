@@ -220,5 +220,5 @@ func (g *GitHubAppSource) exchange(ctx context.Context) (string, time.Duration, 
 		perms = append(perms, p+":"+l)
 	}
 	sort.Strings(perms)
-	return t.Token, ttl, []any{"repository_selection", t.RepositorySelection, "repositories", repos, "permissions", perms}, nil
+	return t.Token, ttl, []any{"key", keyID(g.key), "repository_selection", t.RepositorySelection, "repositories", repos, "permissions", perms}, nil
 }
