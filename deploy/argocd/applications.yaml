@@ -1,0 +1,47 @@
+# Angband's Applications for one environment. Not an app-of-apps on purpose: a root Application syncing
+# Applications from git would let anyone who can write to the repo create one in another (unrestricted) project.
+# These are applied by a cluster admin with scripts/render-argocd.sh, which fills __ENV__ and __REVISION__.
+# No resources finalizer: deleting an Application leaves what it deployed in place.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: angband-crds
+  namespace: argocd
+spec:
+  project: angband
+  source:
+    repoURL: https://github.com/cheleb/angband-synth.git
+    targetRevision: __REVISION__
+    path: deploy/crds
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: angband-crds-unused   # cluster-scoped only; required by ArgoCD, matches the project's angband-*
+  syncPolicy:
+    automated:
+      prune: false                 # never delete a CRD from git: it would delete every AgentGrant
+      selfHeal: true
+    syncOptions:
+    - ServerSideApply=true         # CRDs are large
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: angband
+  namespace: argocd
+spec:
+  project: angband
+  source:
+    repoURL: https://github.com/cheleb/angband-synth.git
+    targetRevision: __REVISION__
+    path: deploy/charts/angband
+    helm:
+      releaseName: angband
+      valueFiles:
+      - ../../values/__ENV__.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: __EGRESS_NS__        # every object names its namespace; this is only the default
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
