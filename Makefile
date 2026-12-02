@@ -19,6 +19,8 @@ test:
 	KUBEBUILDER_ASSETS="$(ENVTEST_ASSETS)" go test -race ./...
 
 lint:
+	@out="$$(git ls-files '*.go' | grep -v '^spike/' | xargs gofmt -l)"; \
+	  if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 	go vet ./...
 	$(TOOL) staticcheck ./...
 
@@ -49,6 +51,7 @@ chart:
 	  helm lint --quiet $(CHART) -f $$v; \
 	  helm template angband $(CHART) -f $$v | $(KUBECONFORM) -; \
 	done
+	CHART_TEST=1 go test ./test/chart/
 # (The CRD itself is checked by a real API server in the envtest tests.)
 
 image:

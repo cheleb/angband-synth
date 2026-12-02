@@ -1,6 +1,6 @@
 # Phase 2: certificates
 
-**Status: proposed (2026-12-02).** Part of [`PLAN.md`](../PLAN.md).
+**Status: done (2026-12-02).** Part of [`PLAN.md`](../PLAN.md).
 
 ## Goal
 
@@ -40,14 +40,15 @@ The gateway's certificate and the CA that agents trust come from **cert-manager*
 | Piece | Owner | Where it's defined |
 |---|---|---|
 | cert-manager, trust-manager | **you, with `helm`** | `deploy/cert-manager/{cert-manager,trust-manager}.values.yaml`; versions and commands in `deploy/cert-manager/README.md` |
-| The bootstrap self-signed `ClusterIssuer`, and the `ClusterIssuer` `angband-ca` | **you**, once per cluster | `deploy/cert-manager/pki.yaml` |
-| The CA `Certificate`s and their Secrets (`angband-ca-<date>`, in `cert-manager`) | **the rotation job** (the first one: `angband-rotate-ca init`) | created by the job, never in git |
-| The trust ConfigMap `angband-ca-trust` in `cert-manager`: the public certificates of every CA that agents must trust right now (one normally, two during a rotation) | **the rotation job** | created by the job, never in git |
+| The bootstrap self-signed `ClusterIssuer`, and the `ClusterIssuer` `angband-ca` | **you**, once per cluster: `angband-rotate-ca init` | created by the command, never in git |
+| The CA `Certificate`s and their Secrets (`angband-ca-<date>`, in `cert-manager`). Each Secret carries the label `angband.io/trusted-ca`: one CA normally, two during a rotation | **the rotation job** (the first one: `angband-rotate-ca init`) | created by the job, never in git |
 | The gateway `Certificate` (names from `providers`), its Secret `angband-mitm` | ArgoCD (the Secret: cert-manager) | Angband chart, `templates/certificate.yaml` |
-| The `Bundle` `angband-ca`: `angband-ca-trust` → ConfigMap `angband-ca` in the agents' namespaces | ArgoCD (the ConfigMaps: trust-manager) | Angband chart, `templates/bundle.yaml` |
+| The `Bundle` `angband-ca`: every Secret and ConfigMap labelled `angband.io/trusted-ca` in `cert-manager` → ConfigMap `angband-ca` in the agents' namespaces | ArgoCD (the ConfigMaps: trust-manager) | Angband chart, `templates/bundle.yaml` |
 | The real-values Secret | manual | phase 3 |
 
-**Why the rotation touches no git file:** the chart names only fixed objects, the `ClusterIssuer` `angband-ca` and the ConfigMap `angband-ca-trust`. A rotation changes what they point to and contain. You own both, so the cron job and ArgoCD never edit the same thing.
+**Why the rotation touches no git file:** the chart names only the `ClusterIssuer` `angband-ca` and the label `angband.io/trusted-ca`. A rotation creates and deletes labelled CAs, and repoints the issuer. You own those, so the cron job and ArgoCD never edit the same thing.
+
+**Why the rotation reads no Secret** (changed during step 1, from a trust ConfigMap the job would fill): trust-manager 0.26 selects its sources by label, so a new CA joins the bundle when it's created, and leaves it when its `Certificate` is deleted (cert-manager's `enableCertificateOwnerRef` deletes the Secret with it). The job learns a CA's certificate from its CertificateRequest, and its key's age from its Certificate. Its token therefore needs no right on Secrets, and can't leak the CA's key.
 
 The AppProject `angband` gains two kinds:
 - `cert-manager.io/Certificate`, namespaced;
@@ -62,20 +63,19 @@ Each step is a commit.
 ### 1. The cert-manager prerequisite, and your install instructions
 
 - `deploy/cert-manager/`:
-  - `cert-manager.values.yaml`: `crds.enabled: true`;
-  - `trust-manager.values.yaml`: `app.trust.namespace: cert-manager`, `app.targetNamespaces: [<agents' namespaces>]`, `secretTargets.enabled: false`;
-  - `pki.yaml`: the self-signed bootstrap `ClusterIssuer`, and the CA `ClusterIssuer` `angband-ca`;
+  - `cert-manager.values.yaml`: `crds.enabled: true`, `crds.keep: true`, `enableCertificateOwnerRef: true`;
+  - `trust-manager.values.yaml`: `app.trust.namespace: cert-manager`, `app.targetNamespaces: [<agents' namespaces>]`, `secretTargets.enabled: false`, `defaultPackage.enabled: false`;
   - **`README.md`: your instructions.** The exact commands, in order, each followed by what to check:
     1. `helm install cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 -n cert-manager --create-namespace -f deploy/cert-manager/cert-manager.values.yaml`;
     2. `helm install trust-manager oci://quay.io/jetstack/charts/trust-manager --version v0.26.0 -n cert-manager -f deploy/cert-manager/trust-manager.values.yaml`;
-    3. `kubectl apply -f deploy/cert-manager/pki.yaml`, then `angband-rotate-ca init` (the first CA and the trust ConfigMap);
+    3. `angband-rotate-ca init`: the bootstrap issuer, the first CA, the issuer `angband-ca`;
     4. `scripts/check-prereqs.sh`.
 
     It also covers upgrades (`helm upgrade`, after reading the release notes) and adding an agents' namespace.
 - **The prerequisite check** grows into `cmd/angband-check-prereqs` (`scripts/check-prereqs.sh`). `check-istio.sh` stays, as a wrapper of its Istio part. The new checks:
   - cert-manager's and trust-manager's Deployments are ready, and their versions;
   - the `ClusterIssuer` `angband-ca` is `Ready`;
-  - `angband-ca-trust` exists and contains the issuer's CA;
+  - the issuer's CA `Certificate` is `Ready`;
   - trust-manager's target namespaces include the chart's agents' namespace;
   - **the current CA key is younger than 200 days**, i.e. the rotation job is running.
 - **Check:** passes on OrbStack after the install; fails for each missing piece, naming it.
@@ -88,7 +88,7 @@ Each step is a commit.
   - `issuerRef: {kind: ClusterIssuer, name: {{ pki.issuer }}}`;
   - ECDSA P-256, 30 days, renewed 10 days before expiry, `rotationPolicy: Always`.
 - `templates/bundle.yaml`: the `Bundle` `angband-ca`:
-  - source: the ConfigMap `angband-ca-trust`, key `ca.crt`, in the trust namespace;
+  - sources, in the trust namespace: Secrets labelled `angband.io/trusted-ca` (key `tls.crt`), and ConfigMaps with the same label (key `ca.crt`, for a CA from outside, such as the spike's during the takeover);
   - target: ConfigMap key `ca.crt`, in namespaces labelled `angband.io/agents: "true"` (the chart adds the label to the agents' namespace).
 - `pki.enabled` (default `true`). `false` keeps phase 1's manual Secret and ConfigMap, for a cluster without cert-manager.
 - **Check:**
@@ -101,13 +101,13 @@ Each step is a commit.
 Running agents trust only the spike CA. The new CA must reach them **before** the gateway serves a certificate signed by it. The order:
 
 1. **You** follow `deploy/cert-manager/README.md` (step 1), and run the check.
-2. **You** add the spike CA's **certificate** (public, no key) to `angband-ca-trust`: `angband-rotate-ca trust-add spike/secret-injection/ca/angband-ca.crt`.
+2. **You** load the spike CA's **certificate** (public, no key) as a ConfigMap labelled `angband.io/trusted-ca` in `cert-manager`.
 3. Merge, and let ArgoCD sync. The `Bundle` takes over the ConfigMap `angband-ca`, which now holds **both** CAs. The `Certificate` replaces the Secret `angband-mitm` with a leaf signed by the new CA, and istiod pushes it to the gateway, with no restart.
 4. Check from an agent pod:
    - the new chain is served (issuer `CN=Angband CA`);
    - requests succeed;
    - a loop of requests running through steps 3–5 sees no failure.
-5. `angband-rotate-ca trust-remove <the spike CA>`. The bundle now holds only the new CA.
+5. **You** delete that ConfigMap. The bundle now holds only the new CA.
 
 **Checks:**
 - the spike suite **109/109** (through the copy: the Deployment name, and T1b's CA name);
@@ -129,14 +129,14 @@ Running agents trust only the spike CA. The new CA must reach them **before** th
 
 | Stage | When | What the run does |
 |---|---|---|
-| **steady** → **overlap** | the current CA key is older than `--max-age` (180 days) | creates a new CA `Certificate` `angband-ca-<date>` (a new key), and adds its certificate to `angband-ca-trust`. Agents now trust both |
+| **steady** → **overlap** | the current CA key is older than `--max-age` (180 days) | creates a new CA `Certificate` `angband-ca-<date>` (a new key). Its Secret is labelled, so the bundle now carries both |
 | **overlap** → **switched** | the new CA is in **every** agents' namespace's `angband-ca` ConfigMap, and `--overlap` (2 days) has passed | points the `ClusterIssuer` `angband-ca` at the new CA's Secret, and renews the gateway `Certificate` (the same call as `cmctl renew`). The gateway serves a leaf from the new CA |
-| **switched** → **steady** | the served leaf is signed by the new CA, and `--hold` (1 day) has passed | removes the old CA's certificate from `angband-ca-trust`, then deletes the old CA `Certificate` and Secret |
+| **switched** → **steady** | the served leaf is signed by the new CA, and `--hold` (1 day) has passed | deletes the old CA `Certificate` (and so its Secret): the bundle drops it |
 
-- The stage and its start time are annotations on `angband-ca-trust`. `angband-rotate-ca status` prints them; `--dry-run` says what the next run would do.
+- The stage and its start time are annotations on the `ClusterIssuer` `angband-ca`. `angband-rotate-ca status` prints them; `--dry-run` says what the next run would do.
 - **The overlap and hold periods are for long-running processes.** The kubelet refreshes mounted files within about a minute, but a process that read its CA file at start-up keeps the old list. With two days of overlap, an agent session started before the rotation keeps working through it, unless it runs longer than that.
 - **It runs with its own narrow rights,** not your admin kubeconfig:
-  - `Certificate`s and `ConfigMap`s in `cert-manager`;
+  - `Certificate`s (create, delete) and `CertificateRequest`s (read) in `cert-manager`, `ConfigMap`s `angband-ca` (read) in the agents' namespaces, **no Secret**;
   - the `ClusterIssuer` `angband-ca`;
   - the gateway `Certificate`'s status.
 
@@ -156,7 +156,7 @@ The README also covers:
 - how to force a rotation now (`--max-age 0`).
 
 **Checks**, with short periods (`--max-age 0 --overlap 2m --hold 2m`) and the request loop running:
-- a complete rotation in three runs: **zero failed requests**; the gateway's leaf issued by the new CA; one CA in `angband-ca-trust` at the end;
+- a complete rotation in three runs: **zero failed requests**; the gateway's leaf issued by the new CA; one labelled CA left at the end;
 - **a run that comes too early does nothing** (before the overlap is over, before the new CA has reached every namespace);
 - **a run interrupted** (killed) after creating the new CA is completed by the next run;
 - afterwards, a certificate signed by the old CA is refused by an agent (`curl` against a test listener, exit 60);
@@ -175,21 +175,40 @@ The README also covers:
 
 ## Done when
 
-- [ ] `deploy/cert-manager/README.md`: you installed from it, on OrbStack and kind, without other help.
-- [ ] The prerequisite check passes, and names each missing piece, including an overdue rotation.
-- [ ] CI renders and validates both values files with the new kinds; every provider host is in the certificate.
-- [ ] OrbStack: taken over with no failed request; the suite 109/109; no `load-ca.sh`.
-- [ ] A forced renewal and three automatic short-lived renewals: zero failed requests, no gateway restart.
-- [ ] The CA rotation:
+- [x] `deploy/cert-manager/README.md`: you installed from it, on OrbStack and kind, without other help.
+- [x] The prerequisite check passes, and names each missing piece, including an overdue rotation.
+- [x] CI renders and validates both values files with the new kinds; every provider host is in the certificate.
+- [x] OrbStack: taken over with no failed request; the suite 109/109; no `load-ca.sh`.
+- [x] A forced renewal and three automatic short-lived renewals: zero failed requests, no gateway restart.
+- [x] The CA rotation:
   - a complete rotation with zero failed requests, and the old CA refused afterwards;
   - early runs do nothing, and an interrupted run is recovered;
   - the long-running process result recorded;
   - the cron line runs.
-- [ ] kind: from git plus the prerequisites and the real-values Secret only; the suite passes except federation.
-- [ ] Docs:
+- [x] kind: from git plus the prerequisites and the real-values Secret only; the suite passes except federation.
+- [x] Docs:
   - `docs/guide/02-istio-egress-gateway.md` (the gateway certificate) and `06-agents.md` (the CA bundle) updated for cert-manager and trust-manager;
   - `09-operations.md` setup order and routine tasks (renewal, the rotation job, adding a host);
   - lessons in `docs/learnings.md`.
+
+## Results (2026-12-02)
+
+| Check | Result |
+|---|---|
+| Install from the README | cert-manager v1.21.3 and trust-manager v0.26.0 by helm, then `rotate-ca init`, on OrbStack and kind; `check-prereqs` all OK on both |
+| CI render and validation | `make chart`: 48 resources valid per values file, 0 skipped; the chart test checks the certificate's names equal the HTTPS gateway hosts |
+| OrbStack takeover | three commits (bundle with both CAs, the Certificate, the spike CA removed); 5,926 requests, 0 TLS failures; suite **109/109** |
+| Forced renewal | served within seconds; 1,016 requests, 0 failures; no gateway restart |
+| Three automatic renewals (1 h certificate, every 10 min) | revisions 4–6, each served within 10 s; 11,758 requests, 0 failures; no gateway restart |
+| A host added in git | in the served certificate after about 4 min; removed the same way after the revert |
+| The job's rights | no Secrets anywhere; issuer `angband-ca` only; the gateway Certificate only |
+| Two CA rotations under load, as the job | 5,558 curl requests and 430 from a Node client, 0 failures; every pod held only the new CA about a minute after each |
+| Early runs, interrupted runs | early runs only wait; a run killed right after creating its CA was adopted by the next run, twice |
+| The old CA afterwards | a client trusting only an old CA gets curl exit 60 |
+| Long-running process | a Node client (as `claude`) kept working through both rotations: it reads the CA file per connection |
+| The kubelet's file refresh | 57 s to over 2 min: `--overlap` under 5 min is now refused |
+| cron | the crontab line ran on schedule with the job's kubeconfig and logged `steady:`; no Full Disk Access needed |
+| kind, fresh | from git plus the prerequisites and the real-values Secret only; suite **92/99**, the same 7 federation tests as phase 1 |
 
 ## Not in phase 2
 

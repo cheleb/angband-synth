@@ -1,0 +1,8 @@
+# cert-manager v1.21.3: Angband's settings (deploy/cert-manager/README.md).
+crds:
+  enabled: true # the chart installs the CRDs
+  keep: true    # and keeps them on uninstall, so the certificates survive a reinstall
+
+# Deleting a Certificate deletes its Secret. The CA rotation (angband-rotate-ca) then retires an old CA by deleting
+# its Certificate, and never needs any right on Secrets. Applies to every Certificate in the cluster.
+enableCertificateOwnerRef: true

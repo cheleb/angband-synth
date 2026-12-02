@@ -1,0 +1,50 @@
+// Command angband-check-prereqs checks everything Angband needs from the cluster but doesn't install, without
+// changing anything: Istio (deploy/istio/README.md), then cert-manager, trust-manager and the CA
+// (deploy/cert-manager/README.md). Exit status 1 if anything is missing. Run it through scripts/check-prereqs.sh.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/cheleb/angband-synth/internal/kube"
+	"github.com/cheleb/angband-synth/internal/prereq"
+)
+
+func main() {
+	istioNS := flag.String("istio-namespace", "istio-system", "istiod's namespace")
+	configMap := flag.String("configmap", "istio", "the mesh settings ConfigMap (istio-<revision> for a revision)")
+	istiod := flag.String("istiod", "istiod", "istiod's Deployment (istiod-<revision> for a revision)")
+	egressNS := flag.String("egress-namespace", "angband-egress", "the namespace angband-authz runs in")
+	agentsNS := flag.String("agents-namespaces", "angband-agents", "the agents' namespaces, comma-separated")
+	provider := flag.String("provider", "angband-authz", "the ext_authz provider name")
+	port := flag.Int("port", 9000, "angband-authz's gRPC port")
+	certNS := flag.String("cert-manager-namespace", "cert-manager", "cert-manager's namespace, also trust-manager's trust namespace")
+	maxAge := flag.Duration("max-ca-age", 200*24*time.Hour, "the current CA's key must be younger than this (the rotation runs at 180 days)")
+	flag.Parse()
+
+	kc, dyn, err := kube.Clients()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "angband-check-prereqs:", err)
+		os.Exit(2)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	fmt.Println("== Istio")
+	ri := prereq.CheckIstio(ctx, kc, prereq.IstioCluster{Namespace: *istioNS, Istiod: *istiod, ConfigMap: *configMap},
+		prereq.IstioExpect{Provider: *provider, Service: "angband-authz." + *egressNS + ".svc.cluster.local", Port: *port})
+	ri.Print()
+	fmt.Println("== cert-manager, trust-manager, the CA")
+	rp := prereq.CheckPKI(ctx, kc, dyn, prereq.PKIExpect{
+		Namespace: *certNS, AgentNamespaces: strings.Split(*agentsNS, ","), MaxCAAge: *maxAge,
+	}, time.Now())
+	rp.Print()
+	if len(ri.Problems)+len(rp.Problems) > 0 {
+		os.Exit(1)
+	}
+}

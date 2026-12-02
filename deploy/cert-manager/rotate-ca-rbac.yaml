@@ -1,0 +1,60 @@
+# The identity the CA rotation job runs as (angband-rotate-ca run, from your crontab): deploy/cert-manager/README.md.
+# Applied by you, once. It may create and delete CA Certificates, read their CertificateRequests (public
+# certificates), and repoint the ClusterIssuer angband-ca. It has NO right on Secrets: it can't read the CA's key.
+# Its rights in the Angband namespaces (the agents' bundle, the gateway certificate) come from the Angband chart.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: angband-rotate-ca
+  namespace: cert-manager
+---
+# A long-lived token for the crontab's kubeconfig (scripts/rotate-ca-kubeconfig.sh reads it; never print it).
+# Revoke it by deleting this Secret; recreate it to issue a new one.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: angband-rotate-ca-token
+  namespace: cert-manager
+  annotations:
+    kubernetes.io/service-account.name: angband-rotate-ca
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-rotate-ca
+  namespace: cert-manager
+rules:
+- apiGroups: [cert-manager.io]
+  resources: [certificates]
+  verbs: [get, list, create, delete]
+- apiGroups: [cert-manager.io]
+  resources: [certificaterequests]
+  verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-rotate-ca
+  namespace: cert-manager
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-rotate-ca}
+subjects:
+- {kind: ServiceAccount, name: angband-rotate-ca, namespace: cert-manager}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: angband-rotate-ca
+rules:
+- apiGroups: [cert-manager.io]
+  resources: [clusterissuers]
+  resourceNames: [angband-ca]
+  verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: angband-rotate-ca
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: angband-rotate-ca}
+subjects:
+- {kind: ServiceAccount, name: angband-rotate-ca, namespace: cert-manager}

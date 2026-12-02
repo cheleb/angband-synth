@@ -8,15 +8,15 @@ Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bo
 |---|------|-----|
 | 1 | Check that NetworkPolicy is enforced (`spike/secret-injection/scripts/netpol-probe.sh`) | — |
 | 2 | Istio: `istioctl install -f deploy/istio/overlay.yaml`, then `scripts/check-istio.sh` ([`deploy/istio/README.md`](../../deploy/istio/README.md)) | cluster admin |
-| 3 | ArgoCD, once per cluster (it may be shared with other workloads) | cluster admin |
+| 3 | cert-manager and trust-manager (helm), then the CA: `scripts/rotate-ca.sh init`, then `scripts/check-prereqs.sh`; the rotation cron job ([`deploy/cert-manager/README.md`](../../deploy/cert-manager/README.md)) | cluster admin |
+| 3b | ArgoCD, once per cluster (it may be shared with other workloads) | cluster admin |
 | 4 | `deploy/values/<env>.yaml`: namespaces, API server endpoint, provider hosts, image | operator, through git |
 | 5 | `scripts/render-argocd.sh <env> \| kubectl apply -f -`: the AppProject `angband` and two Applications, the CRD and the chart. ArgoCD then creates the namespaces, the gateway, the routes, angband-authz and the policies | cluster admin |
-| 6 | The CA and the gateway certificate: `ca/make-ca.sh`, `scripts/load-ca.sh` (until phase 2) | operator |
-| 7 | Real values: `scripts/load-secrets.sh` (from local files, `--from-file`), then restart angband-authz (until phase 3); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
-| 8 | The catalog: `scripts/render-grants.sh \| kubectl apply -f -`. It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
-| 9 | Agents: grants and workloads (`scripts/agent.sh up <repo>`) | control plane |
+| 6 | Real values: `scripts/load-secrets.sh` (from local files, `--from-file`), then restart angband-authz (until phase 3); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
+| 7 | The catalog: `scripts/render-grants.sh \| kubectl apply -f -`. It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
+| 8 | Agents: grants and workloads (`scripts/agent.sh up <repo>`) | control plane |
 
-Steps 6–8 need the namespaces, so they come after step 5. Until they're done, the gateway pod waits for its TLS Secret and angband-authz denies everything.
+Steps 6–7 need the namespaces, so they come after step 5. Until they're done, angband-authz denies everything. The gateway certificate and the agents' CA bundle need no manual step: the chart asks cert-manager and trust-manager for them.
 
 ### What is in git, what is manual
 
@@ -27,8 +27,11 @@ Steps 6–8 need the namespaces, so they come after step 5. Until they're done, 
 | Gateways, ServiceEntries, routes, DestinationRules | ArgoCD | the chart, generated from `providers` in the values |
 | angband-authz, its RBAC and AuthorizationPolicy | ArgoCD | the chart |
 | Namespaces (PSA labels), NetworkPolicies | ArgoCD | the chart |
+| cert-manager, trust-manager | cluster admin, `helm` | `deploy/cert-manager/*.values.yaml` |
+| The CA generations, the ClusterIssuer `angband-ca` | the rotation job (cron) | `angband-rotate-ca`, never git |
+| The gateway Certificate, the CA Bundle, the rotation job's namespaced rights | ArgoCD | the chart (`pki` in the values) |
 | The AgentGrant CRD | ArgoCD | `deploy/crds/` |
-| The gateway TLS Secret, the CA ConfigMap, the real-values Secret, the catalog | manual | phases 2 and 3 replace the first three |
+| The real-values Secret, the catalog | manual | phase 3 replaces the first |
 | Agents (StatefulSets, AgentGrants) | the control plane | never ArgoCD |
 
 ArgoCD doesn't track the manual objects, so it never prunes them.
@@ -42,8 +45,10 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | Rotate a static secret | update the local file → `scripts/load-secrets.sh` (it restarts angband-authz) |
 | Rotate the GitHub App key | generate a second key on GitHub (two can be active) → load it → restart → delete the old one on GitHub |
 | The cluster's signing key rotated | `scripts/wif-rotate-jwks.sh` (re-uploads the inline JWKS to Anthropic) |
-| Add a provider host | add it to `providers` in `deploy/values/<env>.yaml` (`tokenEndpoint: true` if angband-authz mints tokens there); ArgoCD creates the ServiceEntry, route, DestinationRule and gateway server. Still by hand: the gateway certificate's names (until phase 2), the catalog secret's `hosts`, the agents' `hostAliases` |
+| Add a provider host | add it to `providers` in `deploy/values/<env>.yaml` (`tokenEndpoint: true` if angband-authz mints tokens there); ArgoCD creates the ServiceEntry, route, DestinationRule and gateway server. and adds the host to the gateway certificate (measured: served about 4 minutes after the push). Still by hand: the catalog secret's `hosts`, the agents' `hostAliases` |
 | Run tests that change managed objects | pause auto-sync first (`kubectl -n argocd patch application angband --type=merge -p '{"spec":{"syncPolicy":{"automated":null}}}'`), or self-heal undoes the changes mid-run. Afterwards, re-apply `scripts/render-argocd.sh <env>`: ArgoCD restores everything |
+| Rotate the CA | automatic, by cron: `angband-rotate-ca run` every night does one step when due (every 180 days: a new CA, 2 days of overlap, the switch, then the old CA removed a day later). Check with `angband-rotate-ca status`; [`deploy/cert-manager/README.md`](../../deploy/cert-manager/README.md) |
+| Renew the gateway certificate | automatic (cert-manager: 30 days, renewed 10 days before, a new key each time). Force one with `cmctl renew -n <egress ns> angband-mitm`; istiod serves it with no gateway restart |
 | Upgrade Istio | [`deploy/istio/README.md`](../../deploy/istio/README.md), then restart the gateway so it gets the new proxy |
 | Stop federation entirely | delete the federation rule in Anthropic's Console or Admin API; federated secrets become unavailable |
 
@@ -86,7 +91,7 @@ The design carries over unchanged; most of the spike's tooling doesn't:
 | Spike | Production |
 |-------|------------|
 | `kubectl apply` by hand; `istioctl install` | **Done in phase 1:** ArgoCD and a Helm chart for Angband. Istio stays an `istioctl` prerequisite; managing it with ArgoCD is later platform work |
-| A CA made with `openssl`, keys on a laptop | **cert-manager + trust-manager** (the CA bundle distributed to agent namespaces) |
+| A CA made with `openssl`, keys on a laptop | **Done in phase 2:** cert-manager + trust-manager, the CA rotated by a cron job. Later: the CA key in Vault PKI or a KMS |
 | Real values loaded from laptop files | A secret store (Vault, a cloud KMS); the GitHub App key in a KMS signer |
 | angband-authz: one replica, in-memory caches, logs only | Several replicas (each caches its own tokens), metrics, alerts on leaks and denials, a PodDisruptionBudget |
 | `tests.sh` in bash, against real accounts | Go end-to-end tests in CI on a disposable cluster; real accounts only in a separate stage |

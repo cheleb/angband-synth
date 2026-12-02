@@ -1,6 +1,7 @@
 # The AppProject for Angband. Applied by a cluster admin (scripts/render-argocd.sh). It limits what Angband's
 # Applications can touch: this repo only, the Angband namespaces only, and of cluster-scoped kinds only
-# Namespaces and CRDs. Istio (istio-system) is out of reach: it's a prerequisite (deploy/istio).
+# Namespaces, CRDs and the CA Bundle. Istio (istio-system) and the ClusterIssuers are out of reach: they're
+# prerequisites (deploy/istio, deploy/cert-manager).
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -15,6 +16,7 @@ spec:
   clusterResourceWhitelist:
   - {group: "", kind: Namespace}
   - {group: apiextensions.k8s.io, kind: CustomResourceDefinition}
+  - {group: trust.cert-manager.io, kind: Bundle}     # writes only where trust-manager may (its targetNamespaces)
   namespaceResourceWhitelist:
   - {group: "", kind: ServiceAccount}
   - {group: "", kind: Service}
@@ -28,3 +30,4 @@ spec:
   - {group: networking.istio.io, kind: DestinationRule}
   - {group: networking.istio.io, kind: ServiceEntry}
   - {group: security.istio.io, kind: AuthorizationPolicy}
+  - {group: cert-manager.io, kind: Certificate}

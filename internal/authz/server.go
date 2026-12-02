@@ -2,8 +2,8 @@ package authz
 
 import (
 	"context"
-	"fmt"
 	"crypto/rsa"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"

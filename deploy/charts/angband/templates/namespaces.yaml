@@ -9,6 +9,7 @@ metadata:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
     istio-injection: disabled           # agents stay outside the mesh
+    angband.io/agents: "true"           # trust-manager writes the CA bundle here (pki)
   annotations:
     argocd.argoproj.io/sync-options: Delete=false
     argocd.argoproj.io/sync-wave: "-1"
