@@ -30,7 +30,11 @@ func (r *Report) Print() {
 
 // imageTag is the tag of a Deployment's first container image.
 func imageTag(d *appsv1.Deployment) string {
-	img := d.Spec.Template.Spec.Containers[0].Image
+	return tagOf(d.Spec.Template.Spec.Containers[0].Image)
+}
+
+// tagOf is an image reference's tag.
+func tagOf(img string) string {
 	img = strings.SplitN(img, "@", 2)[0]
 	if i := strings.LastIndex(img, ":"); i > strings.LastIndex(img, "/") {
 		return img[i+1:]

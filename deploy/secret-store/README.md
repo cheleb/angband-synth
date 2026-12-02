@@ -1,0 +1,116 @@
+# The secret store: a prerequisite
+
+Angband's real values (the GitHub token, the Anthropic API key, the GitHub App's private key) live in **OpenBao**. The **External Secrets Operator** (ESO) copies them into the Secret `angband-real-secrets` in the egress namespace, which angband-authz reads. Both are cluster infrastructure, installed with `helm` once per cluster, like cert-manager ([`deploy/cert-manager/README.md`](../cert-manager/README.md)), which must be installed first.
+
+**Tested with OpenBao 2.7.3 (chart `openbao` 0.30.8) and External Secrets v2.15.0.**
+
+## What is where
+
+| Object | Made by | Notes |
+|---|---|---|
+| OpenBao, namespace `openbao` | you, with `helm` | one server, data on a volume (Raft), **sealed** at each start. Reached only from the `external-secrets` namespace (NetworkPolicy), and by you through `kubectl port-forward` |
+| The store CA (`angband-store-ca`, in `cert-manager`) and the listener certificate (`openbao-tls`) | you: `store-tls.yaml` | cert-manager. The CA's key never leaves the `cert-manager` namespace |
+| ESO, namespace `external-secrets` | you, with `helm` | **scoped to the egress namespace**: it has no rights on Secrets anywhere else, and no cluster-wide stores |
+| The KV engine `angband/`, the Kubernetes auth method, the policies, ESO's role | you: `scripts/store.sh setup` | ESO's role reads `angband/<env>/*` only, and only for the ServiceAccount `angband-secrets` of the egress namespace |
+| The values, one per key at `angband/<env>/<KEY>` (field `value`) | you: `scripts/store.sh put` | never in git, never on a command line |
+| The `SecretStore`, the `ExternalSecret`, the ServiceAccount `angband-secrets`, the Bundle `angband-store-ca` | ArgoCD (the Angband chart) | |
+| The Secret `angband-real-secrets` | ESO | don't edit it by hand: ESO puts it back |
+
+`scripts/store.sh` talks to the store's API through a port-forward, over TLS checked against the store CA. It keeps the unseal key, the root token and a writer token in `~/.config/angband-store/<kube context>/`, mode 600, and never prints them. **Back that directory up**: without the unseal key, the store's data is lost.
+
+## Install
+
+From the repo root, with your admin kubeconfig. Each step ends with what to check. cert-manager, trust-manager and `rotate-ca.sh init` come first.
+
+**1. trust-manager may write in the egress namespace**
+
+ESO verifies the store with the store CA, which trust-manager copies into the egress namespace. Add it to trust-manager's namespaces (it writes ConfigMaps only):
+
+```sh
+helm upgrade trust-manager oci://quay.io/jetstack/charts/trust-manager --version v0.26.0 \
+  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml \
+  --set 'app.targetNamespaces={angband-spike,angband-spike-egress}'      # OrbStack
+```
+Check: `kubectl -n cert-manager get deploy trust-manager -o jsonpath='{.spec.template.spec.containers[0].args}'` lists both namespaces.
+
+**2. The store's TLS**
+
+```sh
+kubectl create namespace openbao
+kubectl apply -f deploy/secret-store/store-tls.yaml
+kubectl -n openbao wait certificate openbao-tls --for=condition=Ready
+```
+Check: `kubectl -n cert-manager get certificate angband-store-ca` and `kubectl -n openbao get certificate openbao-tls` are `Ready`.
+
+**3. OpenBao**
+
+```sh
+helm repo add openbao https://openbao.github.io/openbao-helm
+helm install openbao openbao/openbao --version 0.30.8 \
+  --namespace openbao -f deploy/secret-store/openbao.values.yaml
+kubectl -n openbao get pod openbao-0 -w        # Running, 0/1: it waits to be initialised
+```
+The pod stays `0/1` (not ready) while the store is sealed: that's expected.
+
+**4. Initialise and unseal**
+
+```sh
+scripts/store.sh init
+```
+It writes the unseal key and the root token to files, then unseals. Check: `scripts/store.sh status` says `initialized true, sealed false`, and `openbao-0` is `1/1`.
+
+**5. The engine, the auth method, ESO's role**
+
+```sh
+scripts/store.sh setup --env orbstack --egress-namespace angband-spike-egress     # OrbStack
+```
+It can run again safely. Check: it prints the policies and the role, and writes a writer token.
+
+**6. External Secrets**
+
+```sh
+helm repo add external-secrets https://charts.external-secrets.io
+helm install external-secrets external-secrets/external-secrets --version 2.15.0 \
+  --namespace external-secrets --create-namespace \
+  -f deploy/secret-store/external-secrets.values.yaml \
+  --set scopedNamespace=angband-spike-egress                                       # OrbStack
+kubectl -n external-secrets rollout status deploy/external-secrets-webhook
+```
+Check: `kubectl -n external-secrets get deploy` shows `external-secrets` and `external-secrets-webhook`, `1/1`. There is no cert-controller: cert-manager makes the webhook's certificate.
+
+**7. The values**
+
+From the files you keep them in, one key at a time:
+
+```sh
+scripts/store.sh put --env orbstack GITHUB_TOKEN          ~/.config/angband-spike/github-token
+scripts/store.sh put --env orbstack ANTHROPIC_API_KEY     ~/.config/angband-spike/anthropic-api-key
+scripts/store.sh put --env orbstack GITHUB_APP_PRIVATE_KEY ~/.config/angband-spike/github-app.pem
+```
+Each prints the key and its new version. Check: `scripts/store.sh status --env orbstack` lists the three key names.
+
+**8. Check everything**
+
+```sh
+scripts/check-prereqs.sh --egress-namespace angband-spike-egress --agents-namespaces angband-spike   # OrbStack
+```
+Every line must start with `OK`.
+
+## Day to day
+
+| Task | How |
+|---|---|
+| **Change a value** | `scripts/store.sh put --env <env> <KEY> <file>`. ESO copies it within a minute, the kubelet updates angband-authz's files within about 2 more, and angband-authz reloads it: no restart |
+| **After the store's pod restarts** (a node or laptop restart, an upgrade) | `scripts/store.sh unseal`. Meanwhile agents keep working on the last copied values; the `ExternalSecret` reports errors until it's unsealed |
+| Back up the data | `scripts/store.sh` has no backup command yet; a Raft snapshot (`bao operator raft snapshot save`, with the root token) is the way. Keep `~/.config/angband-store/` backed up in any case |
+| The listener certificate was renewed (every year; 30 days before expiry) | OpenBao reads it at start-up and on SIGHUP: `kubectl -n openbao exec openbao-0 -- kill -HUP 1` |
+| The writer token expired (31 days without a `put`) | `scripts/store.sh setup …` again makes a new one |
+| Revoke the root token | possible once setup is done; a new one can be made later from the unseal key (`bao operator generate-root`) |
+
+## Upgrades
+
+Read the release notes first, then `helm upgrade` with the same arguments and the new `--version`. Upgrading OpenBao restarts its pod: unseal it afterwards.
+
+## Not ArgoCD
+
+Like cert-manager, these are cluster infrastructure with their own life cycle, and the store holds data that a re-sync must never touch. ArgoCD managing them is later platform work.

@@ -1,6 +1,6 @@
 // Command angband-check-prereqs checks everything Angband needs from the cluster but doesn't install, without
 // changing anything: Istio (deploy/istio/README.md), then cert-manager, trust-manager and the CA
-// (deploy/cert-manager/README.md). Exit status 1 if anything is missing. Run it through scripts/check-prereqs.sh.
+// (deploy/cert-manager/README.md), then the secret store and External Secrets (deploy/secret-store/README.md). Exit status 1 if anything is missing. Run it through scripts/check-prereqs.sh.
 package main
 
 import (
@@ -25,6 +25,8 @@ func main() {
 	port := flag.Int("port", 9000, "angband-authz's gRPC port")
 	certNS := flag.String("cert-manager-namespace", "cert-manager", "cert-manager's namespace, also trust-manager's trust namespace")
 	maxAge := flag.Duration("max-ca-age", 200*24*time.Hour, "the current CA's key must be younger than this (the rotation runs at 180 days)")
+	storeNS := flag.String("store-namespace", "openbao", "OpenBao's namespace")
+	esoNS := flag.String("eso-namespace", "external-secrets", "External Secrets' namespace")
 	flag.Parse()
 
 	kc, dyn, err := kube.Clients()
@@ -44,7 +46,12 @@ func main() {
 		Namespace: *certNS, AgentNamespaces: strings.Split(*agentsNS, ","), MaxCAAge: *maxAge,
 	}, time.Now())
 	rp.Print()
-	if len(ri.Problems)+len(rp.Problems) > 0 {
+	fmt.Println("== the secret store, External Secrets")
+	rs := prereq.CheckStore(ctx, kc, dyn, prereq.StoreExpect{
+		StoreNamespace: *storeNS, ESONamespace: *esoNS, EgressNamespace: *egressNS, CertNamespace: *certNS,
+	})
+	rs.Print()
+	if len(ri.Problems)+len(rp.Problems)+len(rs.Problems) > 0 {
 		os.Exit(1)
 	}
 }
