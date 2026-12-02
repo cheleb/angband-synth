@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,6 +24,8 @@ type StoreExpect struct {
 	CertNamespace   string // cert-manager's namespace: the store CA's Certificate, trust-manager
 	RealSecrets     string // the Secret angband-authz reads, written by the ExternalSecret of the same name
 	Keys            []string
+	MaxStale        time.Duration // the ExternalSecret's last refresh must be younger (its controller is running)
+	Now             time.Time
 }
 
 // ExternalSecretGVR is External Secrets' ExternalSecret.
@@ -107,8 +110,18 @@ func checkRealSecrets(ctx context.Context, r *Report, kc kubernetes.Interface, d
 		if ok, note := pki.ReadyCondition(es); !ok {
 			r.fail("ExternalSecret %s not syncing: %s (agents keep the last values meanwhile)", e.RealSecrets, note)
 		} else {
-			t, _, _ := unstructured.NestedString(es.Object, "status", "refreshTime")
-			r.ok("ExternalSecret %s syncing, last refresh %s", e.RealSecrets, t)
+			// Ready stays True when nobody updates it (the controller stopped): the refresh time tells.
+			s, _, _ := unstructured.NestedString(es.Object, "status", "refreshTime")
+			t, err := time.Parse(time.RFC3339, s)
+			switch age := e.Now.Sub(t); {
+			case err != nil:
+				r.fail("ExternalSecret %s: no refresh time (%q)", e.RealSecrets, s)
+			case e.MaxStale > 0 && age > e.MaxStale:
+				r.fail("ExternalSecret %s last refreshed %s ago (%s): is External Secrets' controller running?",
+					e.RealSecrets, age.Round(time.Second), s)
+			default:
+				r.ok("ExternalSecret %s syncing, last refresh %s ago", e.RealSecrets, age.Round(time.Second))
+			}
 		}
 	}
 	sec, err := kc.CoreV1().Secrets(e.EgressNamespace).Get(ctx, e.RealSecrets, metav1.GetOptions{})

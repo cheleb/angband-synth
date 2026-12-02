@@ -102,6 +102,7 @@ Every line must start with `OK`.
 |---|---|
 | **Change a value** | `scripts/store.sh put --env <env> <KEY> <file>`. ESO copies it within a minute, the kubelet updates angband-authz's files within about 2 more, and angband-authz reloads it: no restart |
 | **After the store's pod restarts** (a node or laptop restart, an upgrade) | `scripts/store.sh unseal`. Meanwhile agents keep working on the last copied values; the `ExternalSecret` reports errors until it's unsealed |
+| **Know it's working** | `scripts/check-prereqs.sh`: the ExternalSecret must have refreshed within 5 minutes. Don't rely on the `SecretStore`'s `Ready` (its check doesn't log in: it stayed `Ready` with the store sealed), nor on the `ExternalSecret`'s alone (it stays `Ready` when the controller is stopped, since nobody updates it) |
 | Back up the data | `scripts/store.sh` has no backup command yet; a Raft snapshot (`bao operator raft snapshot save`, with the root token) is the way. Keep `~/.config/angband-store/` backed up in any case |
 | The listener certificate was renewed (every year; 30 days before expiry) | OpenBao reads it at start-up and on SIGHUP: `kubectl -n openbao exec openbao-0 -- kill -HUP 1` |
 | The writer token expired (31 days without a `put`) | `scripts/store.sh setup …` again makes a new one |

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -14,13 +15,18 @@ import (
 )
 
 var storeExpect = StoreExpect{StoreNamespace: "openbao", ESONamespace: "external-secrets", EgressNamespace: "egress",
-	CertNamespace: "cert-manager", RealSecrets: "real", Keys: []string{"A", "B"}}
+	CertNamespace: "cert-manager", RealSecrets: "real", Keys: []string{"A", "B"},
+	MaxStale: 5 * time.Minute, Now: now}
 
 func externalSecret(ok bool) *unstructured.Unstructured {
+	return externalSecretAt(ok, now.Add(-time.Minute))
+}
+
+func externalSecretAt(ok bool, refreshed time.Time) *unstructured.Unstructured {
 	o := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
 		"metadata": map[string]any{"name": "real", "namespace": "egress"},
-		"status":   map[string]any{"refreshTime": "2026-12-02T21:00:00Z"},
+		"status":   map[string]any{"refreshTime": refreshed.UTC().Format(time.RFC3339)},
 	}}
 	return ready(o, ok)
 }
@@ -100,6 +106,7 @@ func TestCheckStore(t *testing.T) {
 			w.kube = append(w.kube, inNS(deploy("external-secrets-cert-controller", "x:v2.15.0", 1), "external-secrets"))
 		}, "every Secret"},
 		{"ExternalSecret failing", func(w *storeWorld) { w.dyn[2] = externalSecret(false) }, "not syncing"},
+		{"ExternalSecret stale (controller stopped)", func(w *storeWorld) { w.dyn[2] = externalSecretAt(true, now.Add(-8*time.Minute)) }, "controller running"},
 		{"no ExternalSecret", func(w *storeWorld) { w.dyn = w.dyn[:2] }, "ExternalSecret egress/real"},
 		{"a key missing", func(w *storeWorld) { w.kube[4] = realSecret("A") }, "lacks [B]"},
 		{"no Secret", func(w *storeWorld) { w.kube = w.kube[:4] }, "Secret egress/real"},

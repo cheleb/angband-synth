@@ -28,6 +28,7 @@ func main() {
 	storeNS := flag.String("store-namespace", "openbao", "OpenBao's namespace")
 	esoNS := flag.String("eso-namespace", "external-secrets", "External Secrets' namespace")
 	realSecrets := flag.String("real-secrets", "angband-real-secrets", "the Secret angband-authz reads, and its ExternalSecret")
+	maxStale := flag.Duration("max-refresh-age", 5*time.Minute, "the ExternalSecret's last refresh must be younger (it refreshes every minute)")
 	keys := flag.String("keys", "GITHUB_TOKEN,ANTHROPIC_API_KEY,GITHUB_APP_PRIVATE_KEY", "the keys it must have")
 	flag.Parse()
 
@@ -51,7 +52,7 @@ func main() {
 	fmt.Println("== the secret store, External Secrets")
 	rs := prereq.CheckStore(ctx, kc, dyn, prereq.StoreExpect{
 		StoreNamespace: *storeNS, ESONamespace: *esoNS, EgressNamespace: *egressNS, CertNamespace: *certNS,
-		RealSecrets: *realSecrets, Keys: strings.Split(*keys, ","),
+		RealSecrets: *realSecrets, Keys: strings.Split(*keys, ","), MaxStale: *maxStale, Now: time.Now(),
 	})
 	rs.Print()
 	if len(ri.Problems)+len(rp.Problems)+len(rs.Problems) > 0 {
