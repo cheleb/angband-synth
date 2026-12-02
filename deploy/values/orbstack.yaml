@@ -12,7 +12,6 @@ providers:
 - {host: httpbin.org}                 # test host: echoes request headers (leak tests)
 - {host: expired.badssl.com}          # test host: expired certificate (upstream verification test)
 - {host: api.anthropic.com, tokenEndpoint: true}
-- {host: example.com}                 # TEMPORARY: phase 2 check, a host added through git reaches the certificate
 
 # The catalog stays manual here (spike/secret-injection/scripts/render-grants.sh): it holds private account IDs.
 catalog:
