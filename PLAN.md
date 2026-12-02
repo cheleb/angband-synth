@@ -85,7 +85,9 @@ Detailed plan: [`plans/phase-2-certificates.md`](plans/phase-2-certificates.md).
 
 ### Phase 3: secret store
 
-- **Proposed:** the External Secrets Operator syncs the real values into a Secret in the egress namespace. angband-authz doesn't change: it still reads files.
+Detailed plan: [`plans/phase-3-secret-store.md`](plans/phase-3-secret-store.md).
+
+- **Proposed:** the External Secrets Operator syncs the real values into a Secret in the egress namespace. angband-authz still reads files, but must reload them when they change (it reads them only when the catalog loads today).
 - The store: Vault or a cloud secret manager in production. On OrbStack, Vault in dev mode or a local store.
 - Later, the GitHub App key in a KMS signer, so angband-authz never holds it. That needs a code change (signing the JWT through the KMS).
 - **Done when:** `load-secrets.sh` isn't needed, and rotating a value in the store reaches angband-authz without a manual restart.
