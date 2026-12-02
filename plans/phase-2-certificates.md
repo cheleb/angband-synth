@@ -8,7 +8,8 @@ The gateway's certificate and the CA that agents trust come from **cert-manager*
 - the CA's private key is generated in the cluster and never leaves it;
 - the gateway certificate's names are generated from the chart's provider list, so adding a host is one change in git;
 - the CA certificate reaches each agents' namespace through a trust-manager `Bundle`, replacing `load-ca.sh`;
-- renewing the gateway certificate, and replacing the CA's key, cause **no failed requests**.
+- renewing the gateway certificate causes **no failed requests**;
+- **the CA's key is replaced on a schedule**, by a cron job, also with no failed requests.
 
 ## What exists today (checked 2026-12-02)
 
@@ -26,65 +27,70 @@ The gateway's certificate and the CA that agents trust come from **cert-manager*
 
 ## Decisions
 
-| # | Question | Proposed |
+| # | Question | Decision |
 |---|----------|----------|
-| 1 | **Who installs cert-manager and trust-manager** | **The cluster admin, with `helm`, outside ArgoCD**: the same reasoning as Istio. Both are cluster infrastructure (CRDs, webhooks, cluster-wide RBAC) that other workloads may share, or that a production cluster already has. Their values files and pinned versions live in `deploy/cert-manager/`, with a prerequisite check. ArgoCD managing them is the same later platform work as for Istio. |
-| 2 | **Where the CA's key lives** | **In the `cert-manager` namespace, behind a `ClusterIssuer`**, not a namespaced `Issuer` in the egress namespace. A namespaced CA `Issuer` must keep its key in the egress namespace, where the gateway's service account can read it: a compromised gateway could then sign for any host. The CA objects (a self-signed bootstrap issuer, the CA `Certificate`, the `ClusterIssuer`) belong to the platform install (`deploy/cert-manager/pki.yaml`). In production, the `ClusterIssuer` could instead be a company CA or Vault, and Angband wouldn't change. |
-| 3 | **The CA's name** | `CN=Angband CA`. T1b checks the old name, so the frozen suite runs through the copy that already renames the gateway Deployment, with that one string changed too. |
-| 4 | **Lifetimes** | Gateway certificate: **30 days, renewed 10 days before expiry**, with a new key on every renewal. CA: **1 year, renewed 3 months before expiry with the same key** (`rotationPolicy: Never`). Renewing the CA certificate with its old key doesn't change what agents must trust. Replacing the CA's key is a manual procedure with an overlap (step 5), tested in this phase. |
-| 5 | **trust-manager's reach** | `app.targetNamespaces` set to the agents' namespaces, so trust-manager can only write ConfigMaps there. Adding an agents' namespace then means a `helm upgrade`; that's acceptable while there is one. |
+| 1 | **Who installs cert-manager and trust-manager** | **Decided: you, with `helm`, outside ArgoCD, from the instructions in `deploy/cert-manager/README.md`.** Both are cluster infrastructure (CRDs, webhooks, cluster-wide RBAC), like Istio. ArgoCD managing them is the same later platform work. |
+| 2 | **Where the CA's key lives** | **Open.** Proposed: the `cert-manager` namespace, behind a `ClusterIssuer`. The alternatives are in the PR discussion. |
+| 3 | **The CA's name** | **Decided: `CN=Angband CA`.** T1b checks the old name, so the frozen suite runs through the test copy (which already renames the gateway Deployment) with that string changed too. |
+| 4 | **Lifetimes and the key replacement** | **Decided.** Gateway certificate: **30 days, renewed 10 days before expiry, a new key each time** (cert-manager). CA: **a new key every 180 days**, replaced by a **cron job** with an overlap (step 5). Each CA certificate is valid 1 year, so it never expires while the cron job works. If the cron job stops, cert-manager renews it 3 months before expiry **with the same key**, which changes nothing for agents, and the prerequisite check reports the overdue rotation. |
+| 5 | **trust-manager's reach** | **Decided: limited to the agents' namespaces** (`app.targetNamespaces`). Adding an agents' namespace means a `helm upgrade`. |
 
 ## What is where
 
 | Piece | Owner | Where it's defined |
 |---|---|---|
-| cert-manager, trust-manager | **you, with `helm`** | `deploy/cert-manager/{cert-manager,trust-manager}.values.yaml`, versions in `deploy/cert-manager/README.md` |
-| The CA: self-signed bootstrap `ClusterIssuer`, CA `Certificate` and Secret (in `cert-manager`), the CA `ClusterIssuer` `angband-ca` | **you**, once per cluster | `deploy/cert-manager/pki.yaml` |
+| cert-manager, trust-manager | **you, with `helm`** | `deploy/cert-manager/{cert-manager,trust-manager}.values.yaml`; versions and commands in `deploy/cert-manager/README.md` |
+| The bootstrap self-signed `ClusterIssuer`, and the `ClusterIssuer` `angband-ca` | **you**, once per cluster | `deploy/cert-manager/pki.yaml` |
+| The CA `Certificate`s and their Secrets (`angband-ca-<date>`, in `cert-manager`) | **the rotation job** (the first one: `angband-rotate-ca init`) | created by the job, never in git |
+| The trust ConfigMap `angband-ca-trust` in `cert-manager`: the public certificates of every CA that agents must trust right now (one normally, two during a rotation) | **the rotation job** | created by the job, never in git |
 | The gateway `Certificate` (names from `providers`), its Secret `angband-mitm` | ArgoCD (the Secret: cert-manager) | Angband chart, `templates/certificate.yaml` |
-| The `Bundle` `angband-ca` → ConfigMap `angband-ca` in the agents' namespaces | ArgoCD (the ConfigMaps: trust-manager) | Angband chart, `templates/bundle.yaml` |
+| The `Bundle` `angband-ca`: `angband-ca-trust` → ConfigMap `angband-ca` in the agents' namespaces | ArgoCD (the ConfigMaps: trust-manager) | Angband chart, `templates/bundle.yaml` |
 | The real-values Secret | manual | phase 3 |
+
+**Why the rotation touches no git file:** the chart names only fixed objects, the `ClusterIssuer` `angband-ca` and the ConfigMap `angband-ca-trust`. A rotation changes what they point to and contain. You own both, so the cron job and ArgoCD never edit the same thing.
 
 The AppProject `angband` gains two kinds:
 - `cert-manager.io/Certificate`, namespaced;
 - `trust.cert-manager.io/Bundle`, cluster-scoped.
 
-It doesn't gain `ClusterIssuer`. The chart refers to the issuer by name (`pki.issuer`), it doesn't create one.
+It doesn't gain `ClusterIssuer`.
 
 ## Steps
 
 Each step is a commit.
 
-### 1. The cert-manager prerequisite
+### 1. The cert-manager prerequisite, and your install instructions
 
 - `deploy/cert-manager/`:
-  - the two values files:
-    - cert-manager: `crds.enabled: true`;
-    - trust-manager: `app.trust.namespace: cert-manager`, `app.targetNamespaces`, `secretTargets.enabled: false`;
-  - `pki.yaml`: the bootstrap and CA issuers, and the CA `Certificate`:
-    - ECDSA P-256;
-    - `isCA: true`;
-    - `CN=Angband CA`;
-    - 1 year, renewed 3 months before expiry;
-    - `rotationPolicy: Never`;
-  - `README.md`: install, upgrade, and why it isn't managed by ArgoCD.
-- **The prerequisite check** grows into `cmd/angband-check-prereqs` (`scripts/check-prereqs.sh`), with `check-istio.sh` kept as a wrapper of its Istio part. The new checks:
+  - `cert-manager.values.yaml`: `crds.enabled: true`;
+  - `trust-manager.values.yaml`: `app.trust.namespace: cert-manager`, `app.targetNamespaces: [<agents' namespaces>]`, `secretTargets.enabled: false`;
+  - `pki.yaml`: the self-signed bootstrap `ClusterIssuer`, and the CA `ClusterIssuer` `angband-ca`;
+  - **`README.md`: your instructions.** The exact commands, in order, each followed by what to check:
+    1. `helm install cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 -n cert-manager --create-namespace -f deploy/cert-manager/cert-manager.values.yaml`;
+    2. `helm install trust-manager oci://quay.io/jetstack/charts/trust-manager --version v0.26.0 -n cert-manager -f deploy/cert-manager/trust-manager.values.yaml`;
+    3. `kubectl apply -f deploy/cert-manager/pki.yaml`, then `angband-rotate-ca init` (the first CA and the trust ConfigMap);
+    4. `scripts/check-prereqs.sh`.
+
+    It also covers upgrades (`helm upgrade`, after reading the release notes) and adding an agents' namespace.
+- **The prerequisite check** grows into `cmd/angband-check-prereqs` (`scripts/check-prereqs.sh`). `check-istio.sh` stays, as a wrapper of its Istio part. The new checks:
   - cert-manager's and trust-manager's Deployments are ready, and their versions;
-  - the `ClusterIssuer` named in the values is `Ready`;
-  - trust-manager's target namespaces include the chart's agents' namespace.
-- **Check:** passes on OrbStack after the install; fails, naming the cause, with the issuer missing.
+  - the `ClusterIssuer` `angband-ca` is `Ready`;
+  - `angband-ca-trust` exists and contains the issuer's CA;
+  - trust-manager's target namespaces include the chart's agents' namespace;
+  - **the current CA key is younger than 200 days**, i.e. the rotation job is running.
+- **Check:** passes on OrbStack after the install; fails for each missing piece, naming it.
 
 ### 2. The chart: the gateway certificate and the bundle
 
 - `templates/certificate.yaml`: a `Certificate` in the egress namespace:
   - `secretName: {{ gateway.tlsSecret }}`;
   - `dnsNames` from `providers` (the same list that generates the gateway servers);
-  - `issuerRef` from `pki.issuer`;
+  - `issuerRef: {kind: ClusterIssuer, name: {{ pki.issuer }}}`;
   - ECDSA P-256, 30 days, renewed 10 days before expiry, `rotationPolicy: Always`.
 - `templates/bundle.yaml`: the `Bundle` `angband-ca`:
-  - source: the CA Secret's `tls.crt` in the trust namespace;
+  - source: the ConfigMap `angband-ca-trust`, key `ca.crt`, in the trust namespace;
   - target: ConfigMap key `ca.crt`, in namespaces labelled `angband.io/agents: "true"` (the chart adds the label to the agents' namespace).
 - `pki.enabled` (default `true`). `false` keeps phase 1's manual Secret and ConfigMap, for a cluster without cert-manager.
-- The CA bundle's extra sources (`pki.extraTrust`, a list of ConfigMaps) exist for the key replacement in step 5.
 - **Check:**
   - CI renders both values files;
   - `kubeconform` validates the two new kinds against the CRDs catalog;
@@ -94,14 +100,14 @@ Each step is a commit.
 
 Running agents trust only the spike CA. The new CA must reach them **before** the gateway serves a certificate signed by it. The order:
 
-1. **You** install cert-manager, trust-manager and `pki.yaml` (step 1), and run the check.
-2. **You** load the spike CA's **certificate** (public, no key) as the ConfigMap `angband-ca-spike` in the trust namespace. `orbstack.yaml` lists it in `pki.extraTrust`.
+1. **You** follow `deploy/cert-manager/README.md` (step 1), and run the check.
+2. **You** add the spike CA's **certificate** (public, no key) to `angband-ca-trust`: `angband-rotate-ca trust-add spike/secret-injection/ca/angband-ca.crt`.
 3. Merge, and let ArgoCD sync. The `Bundle` takes over the ConfigMap `angband-ca`, which now holds **both** CAs. The `Certificate` replaces the Secret `angband-mitm` with a leaf signed by the new CA, and istiod pushes it to the gateway, with no restart.
-4. Check both from an agent pod:
+4. Check from an agent pod:
    - the new chain is served (issuer `CN=Angband CA`);
    - requests succeed;
-   - a loop of requests running during steps 3–4 saw no failure.
-5. Remove `angband-ca-spike` from `pki.extraTrust` through git. The bundle now holds only the new CA.
+   - a loop of requests running through steps 3–5 sees no failure.
+5. `angband-rotate-ca trust-remove <the spike CA>`. The bundle now holds only the new CA.
 
 **Checks:**
 - the spike suite **109/109** (through the copy: the Deployment name, and T1b's CA name);
@@ -115,25 +121,52 @@ Running agents trust only the spike CA. The new CA must reach them **before** th
   - **zero failed requests**;
   - the served certificate's serial number changes;
   - the gateway pod wasn't restarted.
-- Then a short-lived run: the certificate's `duration` set to 1 hour and `renewBefore` to 50 minutes through a test values override. cert-manager then renews it on its own every ~10 minutes; watch 3 renewals under the loop. The override is reverted.
+- Then a short-lived run: the certificate's `duration` set to 1 hour and `renewBefore` to 50 minutes through a test values override. cert-manager then renews it on its own every ~10 minutes; watch 3 renewals under the loop. Revert the override afterwards.
 
-### 5. Replacing the CA's key
+### 5. The CA key rotation, by cron
 
-This is the procedure for a suspected key compromise, or a planned replacement. It's documented in `deploy/cert-manager/README.md` and tested:
-1. Create a second CA (`angband-ca-2`, a new key) next to the first.
-2. Add its certificate to the bundle (`pki.extraTrust`). Wait until every agents' namespace's ConfigMap holds both: the kubelet refreshes mounted files within about a minute.
-3. Point the gateway `Certificate`'s issuer at `angband-ca-2`. It's reissued at once.
-4. Remove the old CA from the bundle, then delete it.
+**`cmd/angband-rotate-ca`** (Go, like the checks; `scripts/rotate-ca.sh` wraps it). Each run looks at the current state and **advances at most one stage**, so it's safe to run often, and to run again after a failure:
 
-**Checks:**
-- the request loop sees **zero failures** across all four steps;
-- after step 4, a certificate signed by the old CA is refused by an agent (`curl` against a test listener, exit 60);
-- **long-running processes:** Node (`claude`) reads its CA file at start-up. A session started before step 2 and still running after step 4 shows whether it needs a restart. The result goes in the procedure.
+| Stage | When | What the run does |
+|---|---|---|
+| **steady** → **overlap** | the current CA key is older than `--max-age` (180 days) | creates a new CA `Certificate` `angband-ca-<date>` (a new key), and adds its certificate to `angband-ca-trust`. Agents now trust both |
+| **overlap** → **switched** | the new CA is in **every** agents' namespace's `angband-ca` ConfigMap, and `--overlap` (2 days) has passed | points the `ClusterIssuer` `angband-ca` at the new CA's Secret, and renews the gateway `Certificate` (the same call as `cmctl renew`). The gateway serves a leaf from the new CA |
+| **switched** → **steady** | the served leaf is signed by the new CA, and `--hold` (1 day) has passed | removes the old CA's certificate from `angband-ca-trust`, then deletes the old CA `Certificate` and Secret |
+
+- The stage and its start time are annotations on `angband-ca-trust`. `angband-rotate-ca status` prints them; `--dry-run` says what the next run would do.
+- **The overlap and hold periods are for long-running processes.** The kubelet refreshes mounted files within about a minute, but a process that read its CA file at start-up keeps the old list. With two days of overlap, an agent session started before the rotation keeps working through it, unless it runs longer than that.
+- **It runs with its own narrow rights,** not your admin kubeconfig:
+  - `Certificate`s and `ConfigMap`s in `cert-manager`;
+  - the `ClusterIssuer` `angband-ca`;
+  - the gateway `Certificate`'s status.
+
+  The README sets up a ServiceAccount bound to that role, and a kubeconfig with its token, for the cron job.
+- **Unit tests:** the stage machine (each transition, each "not yet" condition, a run after a partial failure), against a fake client.
+
+**Your crontab instructions** (in `deploy/cert-manager/README.md`):
+```
+go build -o ~/bin/angband-rotate-ca ./cmd/angband-rotate-ca     # once, and after each update
+crontab -e
+# every day at 03:17: advance the CA rotation by at most one stage
+17 3 * * * KUBECONFIG=$HOME/.kube/angband-rotate-ca ~/bin/angband-rotate-ca run >> $HOME/.angband/rotate-ca.log 2>&1
+```
+The README also covers:
+- how to read the log;
+- how to check that it runs (`angband-rotate-ca status`, and the prerequisite check's age test);
+- how to force a rotation now (`--max-age 0`).
+
+**Checks**, with short periods (`--max-age 0 --overlap 2m --hold 2m`) and the request loop running:
+- a complete rotation in three runs: **zero failed requests**; the gateway's leaf issued by the new CA; one CA in `angband-ca-trust` at the end;
+- **a run that comes too early does nothing** (before the overlap is over, before the new CA has reached every namespace);
+- **a run interrupted** (killed) after creating the new CA is completed by the next run;
+- afterwards, a certificate signed by the old CA is refused by an agent (`curl` against a test listener, exit 60);
+- **long-running processes:** a `claude` session started before the rotation, still running after it. Does it need a restart? The result goes in the README;
+- the cron line itself, run once by `cron` on the laptop (with the short periods).
 
 ### 6. A fresh cluster
 
 - kind, as in phase 1:
-  - the prerequisites, Istio, cert-manager and trust-manager;
+  - the prerequisites: Istio, then cert-manager and trust-manager by the README;
   - ArgoCD and `render-argocd.sh kind`;
   - **only the real-values Secret loaded by hand**.
 - **Checks:**
@@ -142,28 +175,35 @@ This is the procedure for a suspected key compromise, or a planned replacement. 
 
 ## Done when
 
-- [ ] The prerequisite check passes with cert-manager, trust-manager and the CA `ClusterIssuer`, and names a missing piece.
+- [ ] `deploy/cert-manager/README.md`: you installed from it, on OrbStack and kind, without other help.
+- [ ] The prerequisite check passes, and names each missing piece, including an overdue rotation.
 - [ ] CI renders and validates both values files with the new kinds; every provider host is in the certificate.
 - [ ] OrbStack: taken over with no failed request; the suite 109/109; no `load-ca.sh`.
 - [ ] A forced renewal and three automatic short-lived renewals: zero failed requests, no gateway restart.
-- [ ] CA key replacement with overlap: zero failed requests; the old CA refused afterwards; the long-running process result recorded.
+- [ ] The CA rotation:
+  - a complete rotation with zero failed requests, and the old CA refused afterwards;
+  - early runs do nothing, and an interrupted run is recovered;
+  - the long-running process result recorded;
+  - the cron line runs.
 - [ ] kind: from git plus the prerequisites and the real-values Secret only; the suite passes except federation.
 - [ ] Docs:
   - `docs/guide/02-istio-egress-gateway.md` (the gateway certificate) and `06-agents.md` (the CA bundle) updated for cert-manager and trust-manager;
-  - `09-operations.md` setup order and routine tasks (renewal, key replacement, adding a host);
+  - `09-operations.md` setup order and routine tasks (renewal, the rotation job, adding a host);
   - lessons in `docs/learnings.md`.
 
 ## Not in phase 2
 
 - The secret store and the real-values Secret (phase 3);
-- `approver-policy`, to stop other namespaces requesting certificates from the Angband `ClusterIssuer` (see risks); revisit with multi-tenancy;
+- `approver-policy`, to stop other namespaces requesting certificates from the `ClusterIssuer` (see risks); revisit with multi-tenancy;
 - certificates for the agents themselves (they're identified by pod IP);
+- the rotation as an in-cluster `CronJob` rather than your crontab: possible later, but it gives a pod the right to repoint the issuer;
 - cert-manager and trust-manager managed by ArgoCD (later platform work, with Istio).
 
 ## Risks
 
-- **Istio and cert-manager's `ca.crt`.** cert-manager adds `ca.crt` to the Secret. Istio reads `ca.crt` in a `credentialName` Secret as the client CA for **mutual** TLS. In `SIMPLE` mode it should ignore it. Step 3 checks that agents aren't asked for a client certificate. If Istio does use it, set the Certificate's `secretTemplate` and use a separate Secret without `ca.crt`, through a small copy, or Istio's `-cacert` naming convention.
-- **The served chain changes.** The spike served leaf + CA. cert-manager's CA issuer puts leaf + CA in `tls.crt` too, but a self-signed root may be left out. The agents trust the root directly either way. T69, which reads the leaf's issuer, is the check.
+- **Istio and cert-manager's `ca.crt`.** cert-manager adds `ca.crt` to the Secret, and Istio reads `ca.crt` in a `credentialName` Secret as the client CA for **mutual** TLS. In `SIMPLE` mode it should ignore it. Step 3 checks that agents aren't asked for a client certificate. If Istio does use it, the chart's `Certificate` writes to a Secret without `ca.crt` (through `secretTemplate` and a separate name).
+- **The served chain changes.** The spike served leaf + CA. cert-manager's CA issuer may leave a self-signed root out of `tls.crt`. The agents trust the root directly either way. T69, which reads the leaf's issuer, is the check.
 - **trust-manager takes over the existing ConfigMap `angband-ca`.** If it refuses an object it didn't create, delete the manual one just before the sync. Mounted files keep their last content while the ConfigMap is briefly missing; pods starting in that window wait.
-- **A `ClusterIssuer` signs for any namespace** whose users can create `Certificate`s. Only Angband's agents trust this CA, and they can only reach the gateway, so a stray certificate is of little use. `approver-policy` closes it later.
+- **A `ClusterIssuer` signs for any namespace** whose users can create `Certificate`s. Only Angband's agents trust this CA, and they can only reach the gateway, so a stray certificate is of little use. `approver-policy` closes this later.
+- **The cron job stops** (the laptop is off, or its token expired). Nothing breaks: cert-manager renews the CA certificate with the same key, and the prerequisite check reports the overdue rotation. Rotations just stop happening.
 - **Renewal while a connection is open.** Envoy keeps existing TLS connections on the old certificate and uses the new one for new connections. Long downloads (T21b streaming) during a renewal are the check.
