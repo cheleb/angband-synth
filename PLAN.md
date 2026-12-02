@@ -73,7 +73,9 @@ Detailed plan: [`plans/phase-1-gitops-base.md`](plans/phase-1-gitops-base.md).
 
 ### Phase 2: certificates
 
-- **cert-manager:** a CA `Issuer` for the agent-facing CA, and the gateway `Certificate` whose names are the provider hosts, generated from the chart's host list.
+Detailed plan: [`plans/phase-2-certificates.md`](plans/phase-2-certificates.md).
+
+- **cert-manager:** a CA `ClusterIssuer` for the agent-facing CA (its key outside the egress namespace), and the gateway `Certificate` whose names are the provider hosts, generated from the chart's host list.
 - **trust-manager:** a `Bundle` that writes the CA into each agents' namespace, replacing `load-ca.sh`.
 - Rotation: renewing the gateway certificate must not break running agents. Test a CA rotation too (old and new CA both in the bundle during the switch).
 - **Done when:** the spike's phase 1 tests pass with cert-manager's certificates, and a forced renewal causes no failed requests.
