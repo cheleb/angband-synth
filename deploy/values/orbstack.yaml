@@ -21,3 +21,7 @@ catalog:
 secretStore:
   env: orbstack
   externalSecret: false               # TEMPORARY: phase 3 takeover, the store connection first
+
+# TEMPORARY (phase 3 branch): the locally built angband-authz with the value reload; reverted before merge.
+authz:
+  image: {tag: phase3-dev, pullPolicy: Never}
