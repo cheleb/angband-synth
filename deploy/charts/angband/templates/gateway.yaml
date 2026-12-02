@@ -1,0 +1,98 @@
+# The egress gateway: a plain Deployment using Istio's gateway injection. istiod injects the proxy (image: auto)
+# at the installed version, so the gateway follows Istio upgrades after a restart.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.gateway.serviceAccount }}
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+---
+# istiod serves a Gateway's credentialName only if the gateway's service account may read Secrets in its namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Values.gateway.serviceAccount }}-sds
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [secrets], verbs: [get, watch, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Values.gateway.serviceAccount }}-sds
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Values.gateway.serviceAccount }}-sds}
+subjects:
+- {kind: ServiceAccount, name: {{ .Values.gateway.serviceAccount }}, namespace: {{ .Values.namespaces.egress }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.gateway.deployment }}
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.gateway.replicas }}
+  selector:
+    matchLabels:
+      app: {{ .Values.gateway.deployment }}
+      istio: {{ .Values.gateway.selector }}
+  template:
+    metadata:
+      annotations:
+        inject.istio.io/templates: gateway
+      labels:
+        app: {{ .Values.gateway.deployment }}
+        istio: {{ .Values.gateway.selector }}
+        sidecar.istio.io/inject: "true"
+        app.kubernetes.io/part-of: angband
+    spec:
+      serviceAccountName: {{ .Values.gateway.serviceAccount }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1337
+        runAsGroup: 1337
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: istio-proxy
+        image: auto                    # replaced by the injector
+        ports:
+        - {containerPort: 8443, protocol: TCP}   # agents (decrypted, ext_authz)
+        - {containerPort: 8444, protocol: TCP}   # angband-authz's token traffic (pass-through by SNI)
+        resources: {{- toYaml .Values.gateway.resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+---
+# The Service agents reach. Gateway server ports (443, 8444) are Service ports; istiod maps them to these targets.
+# Port 80 is kept as the istioctl install had it: no Gateway listens there and NetworkPolicy blocks it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.gateway.service }}
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    istio: {{ .Values.gateway.selector }}
+  ports:
+  - {name: http2, port: 80, protocol: TCP, targetPort: 8080}
+  - {name: https, port: 443, protocol: TCP, targetPort: 8443}
+---
+# The address angband-authz dials for its token traffic (the gateway's pass-through listener).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.gateway.internalService }}
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    istio: {{ .Values.gateway.selector }}
+  ports:
+  - {name: tls-tokens, port: 8444, targetPort: 8444, protocol: TCP}

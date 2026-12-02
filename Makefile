@@ -3,7 +3,7 @@ TOOL := go tool -modfile=tools/go.mod
 IMAGE ?= ghcr.io/cheleb/angband-authz
 TAG ?= dev
 
-.PHONY: all generate test lint vuln secrets verify image
+.PHONY: all generate test lint vuln secrets verify image chart
 
 all: generate lint test
 
@@ -34,6 +34,22 @@ verify: generate
 	git diff --exit-code -- api deploy/crds
 	go mod tidy -diff
 	go -C tools mod tidy -diff
+
+# The Angband chart: lint and render with every values file, then validate against the Kubernetes and Istio
+# schemas (Istio's from the CRDs catalog). Strict: unknown fields fail.
+CHART := deploy/charts/angband
+KUBE_VERSION ?= 1.36.0
+KUBECONFORM := $(TOOL) kubeconform -strict -summary -kubernetes-version $(KUBE_VERSION) \
+	-schema-location default \
+	-schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+
+chart:
+	@set -e; for v in deploy/values/*.yaml; do \
+	  echo "== $$v"; \
+	  helm lint --quiet $(CHART) -f $$v; \
+	  helm template angband $(CHART) -f $$v | $(KUBECONFORM) -; \
+	done
+# (The CRD itself is checked by a real API server in the envtest tests.)
 
 image:
 	docker build -f images/angband-authz/Dockerfile -t $(IMAGE):$(TAG) .

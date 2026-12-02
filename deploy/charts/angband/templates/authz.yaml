@@ -1,0 +1,105 @@
+{{- $ns := .Values.namespaces.egress -}}
+# angband-authz: the ext_authz gRPC service, the only workload that holds real secrets. Outside the mesh: the
+# gateway calls it over plaintext gRPC inside the cluster.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.authz.name }}
+  namespace: {{ $ns }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.authz.name }}
+  namespace: {{ $ns }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: {{ .Values.authz.name }}}}
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.authz.name }}
+        app.kubernetes.io/part-of: angband
+    spec:
+      serviceAccountName: {{ .Values.authz.name }}
+      automountServiceAccountToken: true   # watches pods, AgentGrants and the catalog
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: authz
+        image: {{ include "angband.authzImage" . }}
+        imagePullPolicy: {{ .Values.authz.image.pullPolicy }}
+        ports: [{name: grpc, containerPort: 9000}]
+        env:
+        - {name: ANGBAND_AGENT_NAMESPACE, value: {{ .Values.namespaces.agents }}}
+        - {name: ANGBAND_GRANTS_CONFIGMAP, value: {{ .Values.authz.catalogConfigMap }}}
+        - name: ANGBAND_GRANTS_NAMESPACE
+          valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+        - name: ANGBAND_SELF_SERVICE_ACCOUNT   # TokenRequest for this ServiceAccount (federation)
+          valueFrom: {fieldRef: {fieldPath: spec.serviceAccountName}}
+        - name: ANGBAND_TOKEN_EGRESS           # token traffic through the gateway (no direct internet)
+          value: {{ .Values.gateway.internalService }}.{{ $ns }}.svc.cluster.local:8444
+        {{- with .Values.authz.extraTokenHosts }}
+        - {name: ANGBAND_EXTRA_TOKEN_HOSTS, value: {{ join "," . | quote }}}
+        {{- end }}
+        {{- with .Values.authz.maxTokenCache }}
+        - {name: ANGBAND_MAX_TOKEN_CACHE, value: {{ . | quote }}}
+        {{- end }}
+        readinessProbe:
+          grpc: {port: 9000}
+          periodSeconds: 5
+        resources: {{- toYaml .Values.authz.resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        volumeMounts:
+        - {name: secrets, mountPath: /var/run/angband/secrets, readOnly: true}
+      volumes:
+      - name: secrets
+        secret: {secretName: {{ .Values.authz.realSecrets }}, defaultMode: 0440}   # group-readable; the group is fsGroup
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.authz.name }}
+  namespace: {{ $ns }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+spec:
+  selector: {app: {{ .Values.authz.name }}}
+  ports:
+  - {name: grpc, port: 9000, targetPort: grpc, appProtocol: grpc}
+---
+# Every request on the agents' listener (8443) is checked by angband-authz (the mesh's ext_authz provider of the
+# same name; deploy/istio). Unreachable → denied. Not 8444: angband-authz's own token traffic would loop.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ .Values.authz.name }}
+  namespace: {{ $ns }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {istio: {{ .Values.gateway.selector }}}
+  action: CUSTOM
+  provider: {name: {{ .Values.authz.name }}}
+  rules:
+  - to: [{operation: {ports: ["8443"]}}]
+{{- if .Values.catalog.create }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.authz.catalogConfigMap }}
+  namespace: {{ $ns }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+data:
+  grants.yaml: |
+    {{- dict "secrets" .Values.catalog.secrets | toYaml | nindent 4 }}
+{{- end }}

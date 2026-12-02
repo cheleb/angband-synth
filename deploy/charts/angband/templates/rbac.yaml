@@ -1,0 +1,72 @@
+{{- $labels := include "angband.labels" . -}}
+# angband-authz reads pods (pod IP → agent) and AgentGrants in the agents' namespace, and writes only the grants'
+# status. It reads the catalog ConfigMap in its own namespace, and mints tokens for its own ServiceAccount.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-authz-pods
+  namespace: {{ .Values.namespaces.agents }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+- {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch]}
+- {apiGroups: [angband.io], resources: [agentgrants/status], verbs: [update]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-authz-pods
+  namespace: {{ .Values.namespaces.agents }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-pods}
+subjects:
+- {kind: ServiceAccount, name: {{ .Values.authz.name }}, namespace: {{ .Values.namespaces.egress }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-authz-grants
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-authz-grants
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-grants}
+subjects:
+- {kind: ServiceAccount, name: {{ .Values.authz.name }}, namespace: {{ .Values.namespaces.egress }}}
+---
+# Federation: fresh tokens for its OWN ServiceAccount, one per exchange (a JWT with a jti is accepted only once).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-authz-wif
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [serviceaccounts/token], resourceNames: [{{ .Values.authz.name }}], verbs: [create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-authz-wif
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-wif}
+subjects:
+- {kind: ServiceAccount, name: {{ .Values.authz.name }}, namespace: {{ .Values.namespaces.egress }}}
+---
+# What the control plane (the CLI for now) needs to manage agents' grants. Bound to nobody here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agentgrant-admin
+  namespace: {{ .Values.namespaces.agents }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
