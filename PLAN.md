@@ -36,7 +36,7 @@ cmd/angband/             the CLI (if Go: see "The CLI's language")
 internal/authz/          identity, substitution, sources, grants, egress (from the spike)
 deploy/
   charts/angband/        Helm chart: angband-authz, CRD, catalog, policies, Istio resources
-  argocd/                app-of-apps: Istio, cert-manager, trust-manager, secret store, angband
+  argocd/                AppProject and Applications (Angband now; cert-manager, trust-manager, secret store later)
   values/                orbstack.yaml, production.yaml
 test/e2e/                Go end-to-end tests (the spike's test cases as the specification)
 images/agent/            the agent image (harnesses, CA trust settings)
@@ -64,11 +64,12 @@ Detailed plan: [`plans/phase-0-repo-and-ci.md`](plans/phase-0-repo-and-ci.md).
 
 Detailed plan: [`plans/phase-1-gitops-base.md`](plans/phase-1-gitops-base.md).
 
-- The ArgoCD bootstrap (installed by the cluster admin, once), then an app-of-apps in `deploy/argocd/`.
-- **Istio** from its Helm charts (`base`, `istiod`, `gateway`), version-pinned. The spike found the `gateway` chart lagging behind `istiod`, so recheck it first. If it still lags, commit the gateway's manifests rendered by `istioctl` instead.
-- The mesh settings from `istio/mesh-overlay.yaml` (the ext_authz provider and the access log) in `istiod`'s values.
-- The namespaces with their PSA labels, and NetworkPolicies for both namespaces. The API server endpoint becomes a value, since it's per cluster.
-- **Done when:** a fresh OrbStack cluster reaches the spike's state from git alone, with zero drift in ArgoCD.
+**Done (2026-12-02).**
+
+- ArgoCD (installed by the cluster admin, once) deploys Angband from `deploy/argocd/`: an AppProject limited to this repo and the Angband namespaces, and two Applications (the CRD and the Angband chart). No app-of-apps.
+- **Istio stays outside ArgoCD:** a prerequisite installed with `istioctl` from `deploy/istio/overlay.yaml` (istiod and the mesh settings), checked by `scripts/check-istio.sh`. The egress gateway is in the Angband chart, using Istio's gateway injection.
+- The namespaces with their PSA labels, and NetworkPolicies for both namespaces. The API server endpoint is a value, since it's per cluster.
+- **Result:** on OrbStack, the spike suite passes 109/109 against the ArgoCD-managed stack, with no drift after an hour. A fresh kind cluster reaches the same state from git plus `istioctl` and the manual Secrets.
 
 ### Phase 2: certificates
 
@@ -144,8 +145,8 @@ Zig's advantages, a small binary and fast start-up, matter little for a command 
 |---|----------|----------|------------|
 | 1 | The CLI's language | Go now; Zig possible for a thin client later | phase 6 |
 | 2 | Packaging | One Helm chart for Angband, upstream charts for the rest | phase 1 |
-| 3 | Istio gateway install | The Helm chart if it has caught up, else committed `istioctl` output | phase 1 |
+| 3 | Istio gateway install | **Decided:** in the Angband chart, through gateway injection; istiod via `istioctl`, outside ArgoCD | phase 1 |
 | 4 | Secret store | External Secrets Operator + Vault or a cloud secret manager | phase 3 |
-| 5 | CI cluster | kind with a network plugin that enforces policies, or k3d | phase 5 |
+| 5 | CI cluster | kind (its default kindnet enforces NetworkPolicy, checked in phase 1), or k3d | phase 5 |
 | 6 | Image registry | GHCR | phase 0 |
 | 7 | Production target | Which cloud and network plugin; this decides the perimeter layer | before phase 7 |

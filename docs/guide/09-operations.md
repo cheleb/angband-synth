@@ -2,22 +2,36 @@
 
 ## Setup order
 
-The spike's step-by-step setup is in `spike/secret-injection/README.md`. The order matters:
+Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bootstrap and the secrets. (The spike's fully manual order is in `spike/secret-injection/README.md`.)
 
 | # | Step | Who |
 |---|------|-----|
-| 1 | Create the egress namespace; `istioctl install -f istio/mesh-overlay.yaml` (gateway + ext_authz provider + access log) | cluster admin |
-| 2 | Create the agents' namespace (PSA `restricted`, no injection); install the AgentGrant CRD | cluster admin |
-| 3 | Check that NetworkPolicy is enforced (`scripts/netpol-probe.sh`) | — |
-| 4 | Make the CA and the gateway certificate (`ca/make-ca.sh`); load them (`scripts/load-ca.sh`: the TLS Secret in the egress namespace, the CA ConfigMap in the agents' namespace) | operator |
-| 5 | Gateway routing: ServiceEntries, Gateways, VirtualServices, DestinationRules, the internal Service (`manifests/10`–`13`) | operator |
-| 6 | Real values: `scripts/load-secrets.sh` (from local files, `--from-file`); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
-| 7 | angband-authz: image, Deployment, ext_authz policy, RBAC (`manifests/40`–`42`) | operator |
-| 8 | The catalog (`scripts/render-grants.sh \| kubectl apply -f -`) | credential owner |
-| 9 | NetworkPolicies: agents' namespace (`30`), egress namespace (`scripts/render-egress-netpol.sh`) | operator |
-| 10 | Agents: grants and workloads (`scripts/agent.sh up <repo>`) | control plane |
+| 1 | Check that NetworkPolicy is enforced (`spike/secret-injection/scripts/netpol-probe.sh`) | — |
+| 2 | Istio: `istioctl install -f deploy/istio/overlay.yaml`, then `scripts/check-istio.sh` ([`deploy/istio/README.md`](../../deploy/istio/README.md)) | cluster admin |
+| 3 | ArgoCD, once per cluster (it may be shared with other workloads) | cluster admin |
+| 4 | `deploy/values/<env>.yaml`: namespaces, API server endpoint, provider hosts, image | operator, through git |
+| 5 | `scripts/render-argocd.sh <env> \| kubectl apply -f -`: the AppProject `angband` and two Applications, the CRD and the chart. ArgoCD then creates the namespaces, the gateway, the routes, angband-authz and the policies | cluster admin |
+| 6 | The CA and the gateway certificate: `ca/make-ca.sh`, `scripts/load-ca.sh` (until phase 2) | operator |
+| 7 | Real values: `scripts/load-secrets.sh` (from local files, `--from-file`), then restart angband-authz (until phase 3); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
+| 8 | The catalog: `scripts/render-grants.sh \| kubectl apply -f -`. It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
+| 9 | Agents: grants and workloads (`scripts/agent.sh up <repo>`) | control plane |
 
-`scripts/check-prereqs.sh` checks steps 1–3 and 6 (key names only, never values).
+Steps 6–8 need the namespaces, so they come after step 5. Until they're done, the gateway pod waits for its TLS Secret and angband-authz denies everything.
+
+### What is in git, what is manual
+
+| Piece | Owner | Defined in |
+|---|---|---|
+| istiod, the mesh settings (access log, the `angband-authz` provider) | cluster admin, `istioctl` | `deploy/istio/overlay.yaml` |
+| The egress gateway (Deployment, Services; gateway injection) | ArgoCD | `deploy/charts/angband` |
+| Gateways, ServiceEntries, routes, DestinationRules | ArgoCD | the chart, generated from `providers` in the values |
+| angband-authz, its RBAC and AuthorizationPolicy | ArgoCD | the chart |
+| Namespaces (PSA labels), NetworkPolicies | ArgoCD | the chart |
+| The AgentGrant CRD | ArgoCD | `deploy/crds/` |
+| The gateway TLS Secret, the CA ConfigMap, the real-values Secret, the catalog | manual | phases 2 and 3 replace the first three |
+| Agents (StatefulSets, AgentGrants) | the control plane | never ArgoCD |
+
+ArgoCD doesn't track the manual objects, so it never prunes them.
 
 ## Routine tasks
 
@@ -28,7 +42,9 @@ The spike's step-by-step setup is in `spike/secret-injection/README.md`. The ord
 | Rotate a static secret | update the local file → `scripts/load-secrets.sh` (it restarts angband-authz) |
 | Rotate the GitHub App key | generate a second key on GitHub (two can be active) → load it → restart → delete the old one on GitHub |
 | The cluster's signing key rotated | `scripts/wif-rotate-jwks.sh` (re-uploads the inline JWKS to Anthropic) |
-| Add a provider host | a ServiceEntry, a route and a DestinationRule; add it to the gateway certificate's names; add it to the catalog secret's `hosts` and to the agents' `hostAliases` |
+| Add a provider host | add it to `providers` in `deploy/values/<env>.yaml` (`tokenEndpoint: true` if angband-authz mints tokens there); ArgoCD creates the ServiceEntry, route, DestinationRule and gateway server. Still by hand: the gateway certificate's names (until phase 2), the catalog secret's `hosts`, the agents' `hostAliases` |
+| Run tests that change managed objects | pause auto-sync first (`kubectl -n argocd patch application angband --type=merge -p '{"spec":{"syncPolicy":{"automated":null}}}'`), or self-heal undoes the changes mid-run. Afterwards, re-apply `scripts/render-argocd.sh <env>`: ArgoCD restores everything |
+| Upgrade Istio | [`deploy/istio/README.md`](../../deploy/istio/README.md), then restart the gateway so it gets the new proxy |
 | Stop federation entirely | delete the federation rule in Anthropic's Console or Admin API; federated secrets become unavailable |
 
 ## Troubleshooting
@@ -69,7 +85,7 @@ The design carries over unchanged; most of the spike's tooling doesn't:
 
 | Spike | Production |
 |-------|------------|
-| `kubectl apply` by hand; `istioctl install` | **ArgoCD**, Helm or Kustomize; Istio through its charts or operator, version-pinned |
+| `kubectl apply` by hand; `istioctl install` | **Done in phase 1:** ArgoCD and a Helm chart for Angband. Istio stays an `istioctl` prerequisite; managing it with ArgoCD is later platform work |
 | A CA made with `openssl`, keys on a laptop | **cert-manager + trust-manager** (the CA bundle distributed to agent namespaces) |
 | Real values loaded from laptop files | A secret store (Vault, a cloud KMS); the GitHub App key in a KMS signer |
 | angband-authz: one replica, in-memory caches, logs only | Several replicas (each caches its own tokens), metrics, alerts on leaks and denials, a PodDisruptionBudget |

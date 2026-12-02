@@ -11,3 +11,6 @@
 /angband-authz
 *.env
 !*.env.example
+
+# Local working files (logs, test output)
+/.scratch/

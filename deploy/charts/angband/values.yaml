@@ -1,0 +1,58 @@
+# Defaults are production-shaped; environments override them (deploy/values/<env>.yaml).
+
+namespaces:
+  agents: angband-agents      # agent pods and their AgentGrants
+  egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets
+  create: true                # Namespace objects (never deleted by ArgoCD: Delete=false)
+
+cluster:
+  # The API server's endpoint (the kubernetes EndpointSlice), not the Service: NetworkPolicy is checked after
+  # Service translation. Required.
+  apiServer: {ip: "", port: 443}
+  dns: {namespace: kube-system, podLabels: {k8s-app: kube-dns}}
+  istiod: {namespace: istio-system, podLabels: {app: istiod}}
+  # "Public" for the gateway's upstream traffic: everything except private, shared and link-local ranges.
+  nonPublicCIDRs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+
+# Hosts agents can reach (decrypted, checked by angband-authz). tokenEndpoint: angband-authz may also reach the host
+# for its own token traffic, passed through the gateway by SNI (port 8444).
+providers:
+- {host: github.com}
+- {host: api.github.com, tokenEndpoint: true}
+- {host: api.anthropic.com, tokenEndpoint: true}
+
+gateway:
+  service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
+  internalService: angband-egress-internal
+  deployment: angband-egress-gateway
+  serviceAccount: angband-egress-gateway
+  selector: angband-egress              # pod label istio=<selector>: Gateways, policies and NetworkPolicies use it
+  tlsSecret: angband-mitm               # the decrypting certificate (manual until phase 2)
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: "2", memory: 1Gi}
+
+authz:
+  name: angband-authz
+  image:
+    repository: ghcr.io/cheleb/angband-authz
+    tag: master
+    digest: ""                          # set it to pin: repository@digest wins over the tag
+    pullPolicy: IfNotPresent
+  realSecrets: angband-real-secrets     # the Secret with real values (manual until phase 3)
+  catalogConfigMap: angband-grants
+  extraTokenHosts: []                   # token-endpoint hosts beyond the built-in ones (tests only)
+  maxTokenCache: ""                     # cap on cached minted tokens, e.g. 60s (tests only)
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+# The secret catalog (ConfigMap angband-grants). It can hold account IDs (federation rule, organization, GitHub App
+# installation): keep create=false and manage it outside git where those must stay private.
+catalog:
+  create: false
+  secrets: {}
+
+networkPolicies:
+  enabled: true

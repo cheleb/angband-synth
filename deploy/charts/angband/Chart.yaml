@@ -1,0 +1,6 @@
+apiVersion: v2
+name: angband
+description: "Angband's egress path: the egress gateway, its routes, angband-authz, and the network policies. Istio itself is a prerequisite (deploy/istio)."
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

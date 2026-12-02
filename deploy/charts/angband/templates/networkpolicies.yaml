@@ -1,0 +1,113 @@
+{{- if .Values.networkPolicies.enabled }}
+{{- if not .Values.cluster.apiServer.ip }}{{ fail "cluster.apiServer.ip is required (the kubernetes EndpointSlice address)" }}{{ end }}
+{{- $labels := include "angband.labels" . -}}
+{{- $gw := .Values.gateway.selector -}}
+{{- $authz := .Values.authz.name -}}
+{{- $dns := .Values.cluster.dns -}}
+# Policies are checked after a Service address is translated to the pod (or, for the API server, to its
+# endpoint), so rules name pod labels and pod ports, not Service ports.
+# --- Agents: default deny; only the gateway's 8443 and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{ .Values.namespaces.agents }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-egress-gateway-and-dns
+  namespace: {{ .Values.namespaces.agents }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.egress }}}}
+      podSelector: {matchLabels: {istio: {{ $gw }}}}
+    ports:
+    - {protocol: TCP, port: 8443}
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
+      podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
+    ports:
+    - {protocol: UDP, port: 53}
+    - {protocol: TCP, port: 53}
+---
+# --- Egress namespace: default deny, then one allow policy per pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Gateway: agents in (8443), angband-authz in (8444); DNS, istiod, angband-authz and public HTTPS out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {istio: {{ $gw }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.agents }}}}
+    ports: [{protocol: TCP, port: 8443}]
+  - from:
+    - podSelector: {matchLabels: {app: {{ $authz }}}}
+    ports: [{protocol: TCP, port: 8444}]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
+      podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.cluster.istiod.namespace }}}}
+      podSelector: {matchLabels: {{ toJson .Values.cluster.istiod.podLabels }}}
+    ports: [{protocol: TCP, port: 15012}]
+  - to:
+    - podSelector: {matchLabels: {app: {{ $authz }}}}
+    ports: [{protocol: TCP, port: 9000}]
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except: {{ toJson .Values.cluster.nonPublicCIDRs }}
+    ports: [{protocol: TCP, port: 443}]
+---
+# angband-authz: the gateway in; DNS, the API server and the gateway's pass-through listener out. No internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $authz }}
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app: {{ $authz }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {istio: {{ $gw }}}}
+    ports: [{protocol: TCP, port: 9000}]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
+      podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to:
+    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+    ports: [{protocol: TCP, port: {{ .Values.cluster.apiServer.port }}}]
+  - to:
+    - podSelector: {matchLabels: {istio: {{ $gw }}}}
+    ports: [{protocol: TCP, port: 8444}]
+{{- end }}

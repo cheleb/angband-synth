@@ -1,0 +1,30 @@
+# The AppProject for Angband. Applied by a cluster admin (scripts/render-argocd.sh). It limits what Angband's
+# Applications can touch: this repo only, the Angband namespaces only, and of cluster-scoped kinds only
+# Namespaces and CRDs. Istio (istio-system) is out of reach: it's a prerequisite (deploy/istio).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: angband
+  namespace: argocd
+spec:
+  description: Angband's egress path (gateway, routing, angband-authz, policies) and its CRD
+  sourceRepos:
+  - https://github.com/cheleb/angband-synth.git
+  destinations:
+  - {server: https://kubernetes.default.svc, namespace: "angband-*"}
+  clusterResourceWhitelist:
+  - {group: "", kind: Namespace}
+  - {group: apiextensions.k8s.io, kind: CustomResourceDefinition}
+  namespaceResourceWhitelist:
+  - {group: "", kind: ServiceAccount}
+  - {group: "", kind: Service}
+  - {group: "", kind: ConfigMap}
+  - {group: apps, kind: Deployment}
+  - {group: rbac.authorization.k8s.io, kind: Role}
+  - {group: rbac.authorization.k8s.io, kind: RoleBinding}
+  - {group: networking.k8s.io, kind: NetworkPolicy}
+  - {group: networking.istio.io, kind: Gateway}
+  - {group: networking.istio.io, kind: VirtualService}
+  - {group: networking.istio.io, kind: DestinationRule}
+  - {group: networking.istio.io, kind: ServiceEntry}
+  - {group: security.istio.io, kind: AuthorizationPolicy}
