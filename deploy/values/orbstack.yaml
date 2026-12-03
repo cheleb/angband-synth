@@ -21,6 +21,6 @@ catalog:
 secretStore:
   env: orbstack
 
-# TEMPORARY (phase 3 branch): the locally built angband-authz with the value reload; reverted before merge.
+# The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 authz:
-  image: {tag: phase3-dev, pullPolicy: Never}
+  image: {pullPolicy: Always}
