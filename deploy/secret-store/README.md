@@ -85,9 +85,11 @@ From the files you keep them in, one key at a time:
 ```sh
 scripts/store.sh put --env orbstack GITHUB_TOKEN          ~/.config/angband-spike/github-token
 scripts/store.sh put --env orbstack ANTHROPIC_API_KEY     ~/.config/angband-spike/anthropic-api-key
-scripts/store.sh put --env orbstack GITHUB_APP_PRIVATE_KEY ~/.config/angband-spike/github-app.pem
+scripts/store.sh import-app-key --env orbstack ~/.config/angband-spike/github-app.pem    # into Transit
 ```
-Each prints the key and its new version. Check: `scripts/store.sh status --env orbstack` lists the three key names.
+Each prints the key and its new version; the import also prints the App key's fingerprint. Check: `scripts/store.sh status --env orbstack` lists the two key names. Then delete the `.pem` once angband-authz has minted an App token with it ([below](#the-github-apps-key-in-transit): the chart's `secretStore.transit`, the catalog's `signer`).
+
+(The older way, the App key as a value in KV and a file in angband-authz's Secret: `put … GITHUB_APP_PRIVATE_KEY`, the key in `secretStore.keys`, `privateKey:` in the catalog.)
 
 **8. Check everything**
 

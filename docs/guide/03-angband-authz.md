@@ -96,8 +96,27 @@ JSON on stdout. The fields to grep for:
 | `status writer: leading` / `not leading` / `another replica leads` | `lease`, `identity`, `leader` |
 | `stopping: not ready, still serving while the gateways update` / `stopped` | `drain` |
 | `secret unavailable` | `secret`, `err` |
+| `secret store: Transit signing` (start-up) | `addr`, `role`, `mount`: the GitHub App's key is in the store ([page 4](04-credential-sources.md)) |
+| `metrics: pushing OTLP` (start-up) / `metrics export failed` | `endpoint`, `interval` / `err` |
 
 **Parse them as JSON.** `grep -o '"detail":"[^"]*"'` stops at the first escaped quote ([page 8](08-testing.md)).
+
+## Metrics
+
+angband-authz pushes OpenTelemetry metrics over OTLP/gRPC every 15 s to `metrics.otlpEndpoint` (env `ANGBAND_OTLP_ENDPOINT`; empty: none). Any OTLP receiver will do; the included one is the collector of [`deploy/monitoring/`](../../deploy/monitoring/README.md), which forwards to Prometheus. Each series carries `service.instance.id` = the pod (Prometheus: `instance`). A collector that's down or missing never stops angband-authz: it logs `metrics export failed` and carries on.
+
+| Metric (OTel name; in Prometheus) | Kind | Attributes |
+|---|---|---|
+| `angband.authz.decisions` (`angband_authz_decisions_total`) | counter | `decision` (allow, deny), `reason`: a fixed code (`no_grant`, `host_not_allowed`, `credential_unavailable`, …) |
+| `angband.authz.leaks` (`…_leaks_total`) | counter | `secret` (the catalog's name), `reason`: a placeholder sent where it mustn't go |
+| `angband.authz.mints` (`…_mints_total`) | counter | `source` (`anthropic-wif`, `github-app`), `result` (ok, error) |
+| `angband.authz.mint.duration` (`…_mint_duration_seconds`) | histogram | the same |
+| `angband.authz.token_cache` (`…_token_cache_total`) | counter | `source`, `result` (hit, miss) |
+| `angband.authz.catalog.loads` (`…_catalog_loads_total`) / `values.reloads` | counter | `result` / none |
+| `angband.authz.grants` (`…_grants`) | gauge | `state` (accepted, rejected, expired) |
+| `angband.authz.up` (`…_up`) | gauge | 1 serving, 0 draining |
+
+**No secret, host or agent name is ever an attribute**: only fixed codes and catalog names, so the series stay few and safe to export. The leak and mint counters start at 0 for every secret when the catalog loads, so the first event shows as an increase. The alerts built on them: [page 9](09-operations.md#alerts).
 
 ## Deployment details
 

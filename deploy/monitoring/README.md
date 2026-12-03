@@ -106,9 +106,9 @@ kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090    
 kubectl -n monitoring port-forward svc/kube-prometheus-stack-alertmanager 9093  # http://localhost:9093
 ```
 
-Until angband-authz sends metrics (phase 4, step 2), a query for `angband_authz_decisions_total` returns nothing, and until the chart ships its rules (step 3), **Alerts** lists none: that's expected. Afterwards, the `angband-authz` rule group is listed and the metrics have one series per replica.
+Once Angband is deployed with `metrics.otlpEndpoint` set, `angband_authz_up` has one series per replica, and **Alerts** lists the `angband-authz` rule group. The metrics: [docs/guide/03-angband-authz.md](../../docs/guide/03-angband-authz.md#metrics).
 
-Then tell me it's installed: the ArgoCD project needs the `PrometheusRule` kind, and `check-prereqs` will check the collector and Prometheus.
+**5. Check:** `scripts/check-prereqs.sh …` ends with a monitoring section: the collector and the operator ready, a Prometheus and an Alertmanager `Available`. With another backend, `--monitoring=false`.
 
 ## Day to day
 

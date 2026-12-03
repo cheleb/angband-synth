@@ -68,7 +68,7 @@ secretStore:
   # The ExternalSecret that writes authz.realSecrets. false only during a takeover: the store connection first.
   externalSecret: true
   refreshInterval: 1m
-  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, GITHUB_APP_PRIVATE_KEY]
+  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, GITHUB_APP_PRIVATE_KEY]   # without GITHUB_APP_PRIVATE_KEY once it is in Transit
   # The GitHub App's key in the store's Transit engine (scripts/store.sh import-app-key): the store signs the App's
   # JWTs and angband-authz never holds the key. The catalog then says signer: {transit: {key: github-app-<env>}}.
   transit:

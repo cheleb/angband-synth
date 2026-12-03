@@ -10,9 +10,10 @@ Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bo
 | 2 | Istio: `istioctl install -f deploy/istio/overlay.yaml`, then `scripts/check-istio.sh` ([`deploy/istio/README.md`](../../deploy/istio/README.md)) | cluster admin |
 | 3 | cert-manager and trust-manager (helm), then the CA: `scripts/rotate-ca.sh init`, then `scripts/check-prereqs.sh`; the rotation cron job ([`deploy/cert-manager/README.md`](../../deploy/cert-manager/README.md)) | cluster admin |
 | 3b | ArgoCD, once per cluster (it may be shared with other workloads) | cluster admin |
+| 3c | The monitoring: the OpenTelemetry Collector and kube-prometheus-stack (helm, [`deploy/monitoring/README.md`](../../deploy/monitoring/README.md)), or your own OTLP backend | cluster admin |
 | 4 | `deploy/values/<env>.yaml`: namespaces, API server endpoint, provider hosts, image | operator, through git |
 | 5 | `scripts/render-argocd.sh <env> \| kubectl apply -f -`: the AppProject `angband` and two Applications, the CRD and the chart. ArgoCD then creates the namespaces, the gateway, the routes, angband-authz and the policies | cluster admin |
-| 6 | The secret store and External Secrets, then the values: `scripts/store.sh init`, `setup`, `put` ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
+| 6 | The secret store and External Secrets, then the values: `scripts/store.sh init`, `setup`, `put`, and the GitHub App's key into Transit with `import-app-key` ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
 | 7 | The catalog: `scripts/render-grants.sh \| kubectl apply -f -`. It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
 | 8 | Agents: grants and workloads (`scripts/agent.sh up <repo>`) | control plane |
 
