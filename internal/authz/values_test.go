@@ -153,7 +153,13 @@ func TestWatchValuesPlainDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := startWatch(t, dir)
-	if err := os.WriteFile(filepath.Join(dir, "GITHUB_TOKEN"), []byte("two"), 0o600); err != nil {
+	// Replaced atomically (a new file renamed over the old). os.WriteFile truncates then writes: a tick in between
+	// would see an empty value, a real (if brief) change, and report the key twice.
+	tmp := filepath.Join(dir, ".GITHUB_TOKEN.tmp")
+	if err := os.WriteFile(tmp, []byte("two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(dir, "GITHUB_TOKEN")); err != nil {
 		t.Fatal(err)
 	}
 	settle()
