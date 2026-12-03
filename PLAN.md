@@ -9,7 +9,7 @@
 - The secret-injection design from the spike, deployed by **ArgoCD** from this repo, with no manual `kubectl apply` except bootstrapping.
 - Certificates from **cert-manager**, with the CA bundle distributed by **trust-manager**.
 - Real credentials from a **secret store**, never from laptop files.
-- **angband-authz** ready for production: several replicas, metrics, alerts.
+- **angband-authz** ready for production: several replicas, metrics (OpenTelemetry), alerts.
 - **End-to-end tests in Go**, run in CI on a disposable cluster.
 - A **CLI** to manage long-lived agents (one per repo), replacing `agent.sh`.
 - The same manifests on OrbStack and on a production cluster. Only values differ.
@@ -101,7 +101,7 @@ Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-product
 
 - At least 2 replicas, a PodDisruptionBudget, and resource requests and limits.
 - **Status writes behind leader election** (a `Lease`): with several replicas, only one writes `AgentGrant` status. Decisions stay on every replica.
-- Prometheus metrics:
+- Metrics emitted with OpenTelemetry (OTLP to a collector). Prometheus and Alertmanager are included, but the backend is replaceable (Datadog, …):
   - decisions by reason;
   - leaks;
   - mint latency and failures by source;
