@@ -15,6 +15,7 @@ GH_APP_CLIENT_ID=__GH_APP_CLIENT_ID__; GH_APP_INSTALLATION_ID=__GH_APP_INSTALLAT
 # Overrides for tests (T36 uses a wrong organization ID: well-formed, so Anthropic must evaluate and refuse it).
 WIF_RULE_ID=${OVERRIDE_WIF_RULE_ID:-$WIF_RULE_ID}
 WIF_ORG_ID=${OVERRIDE_WIF_ORG_ID:-$WIF_ORG_ID}
+GH_APP_SIGNER=${OVERRIDE_GH_APP_SIGNER-$GH_APP_SIGNER}   # set and empty: the key-file form (the spike's own parser)
 GH_APP_INSTALLATION_ID=${OVERRIDE_GH_APP_INSTALLATION_ID:-$GH_APP_INSTALLATION_ID}   # T47: an installation the App doesn't have
 signer=()
 case $GH_APP_SIGNER in

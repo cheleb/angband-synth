@@ -114,6 +114,8 @@ Each step is a commit.
 - **the proof:** `GITHUB_APP_PRIVATE_KEY` out of the synced keys (gone from the Secret), angband-authz restarted with a cold cache: App tokens still minted, same fingerprint. Then the store's KV copy and the `.pem` deleted;
 - **a rotation:** a new key on GitHub, `import-app-key` (version 2), a cold restart: tokens minted with the new fingerprint (`b77bfed8…`); the old key deleted on GitHub.
 
+**OrbStack suite (2026-12-03): 108/108.** One fewer than phase 3: the leak check of the App key's file has nothing to check now. Three suite fixes first: phase 8 and 8b restore the objects that were live (not the spike's manifests, which lacked the store egress); T40 reads where the App key is (`GH_APP_SIGNER`); T1b accepts the platform CA's name.
+
 ### 5. A fresh cluster
 
 kind: the prerequisites (now with the collector and kube-prometheus-stack), the store with the App key imported into Transit, ArgoCD. The suite without 6b: expected 92/99 as before; the metrics and the alerts' rules loaded.
