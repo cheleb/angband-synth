@@ -303,6 +303,7 @@ func Run(ctx context.Context, c Config) error {
 			}
 		}
 		srv.policy.Store(p)
+		initSeries(p)
 		log.Info("secret catalog loaded", "secrets", len(p.Secrets), "resourceVersion", cm.ResourceVersion)
 		resyncStatus() // acceptance depends on the catalog (known secrets, ceilings)
 	}

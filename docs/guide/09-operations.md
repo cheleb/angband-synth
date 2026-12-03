@@ -57,6 +57,24 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | Upgrade Istio | [`deploy/istio/README.md`](../../deploy/istio/README.md), then restart the gateway so it gets the new proxy |
 | Stop federation entirely | delete the federation rule in Anthropic's Console or Admin API; federated secrets become unavailable |
 
+## Alerts
+
+angband-authz pushes its metrics with OpenTelemetry. With the included backend ([`deploy/monitoring/`](../../deploy/monitoring/README.md)), the chart's `PrometheusRule` holds these four alerts, unit-tested with promtool (`make rules`). With another backend (Datadog, …), set `metrics.prometheusRule: false` and recreate them from this table: it doesn't depend on Prometheus.
+
+Metric names below are as OpenTelemetry emits them; Prometheus shows them with `_` and a `_total` suffix on counters (`angband.authz.leaks` → `angband_authz_leaks_total`). Every counter is cumulative, per replica (`service.instance.id`, the pod name).
+
+| Alert | Severity | Condition | What to do |
+|---|---|---|---|
+| **AngbandLeak** | critical | `angband.authz.leaks` increased in the last 5 minutes, per `secret` and `reason`. Fire at once | An agent sent a placeholder to a host, header or caller it isn't for; it was denied and nothing was forwarded. Find the agent in angband-authz's log (`"msg":"deny"`, `"leak":true`) and look at what it was doing |
+| **AngbandDenyRateHigh** | warning | The share of `angband.authz.decisions` with `decision=deny` over 10 minutes is above 50 %, higher than the same share an hour before, with at least 0.05 checks/s; for 10 minutes | Break the denials down by `reason`: `no_grant` / `grant_expired` (a grant missing or expired), `grant_not_accepted` (a catalog change made grants invalid), `host_not_allowed` (an agent probing hosts) |
+| **AngbandMintFailures** | warning | `angband.authz.mints` with `result=error` increased in each 5-minute window, per `source`; for 5 minutes | Requests using those secrets are denied ("credential unavailable"). The log's `token exchange` / `installation token` errors say why: a revoked or rotated key, a wrong installation, the provider down |
+| **AngbandAuthzDown** | critical | No replica reported `angband.authz.up` = 1 in the last 2 minutes; for 1 minute | If no replica is serving, every agent request is denied. It also fires when metrics stop arriving (the collector or the backend down): check the pods first |
+
+Details that matter when recreating them:
+- angband-authz creates the leak and mint-failure series at **zero** when it loads the catalog, so the first leak is an increase. A backend that only sees a series from its first non-zero value would miss it otherwise.
+- `angband.authz.up` is 0 while a replica drains: during a rollout one replica reports 0 and the other 1, and the alert stays quiet.
+- A restarted replica's counters start again from zero under a new `service.instance.id`: compare increases, not raw values.
+
 ## Troubleshooting
 
 | Symptom | Likely cause |

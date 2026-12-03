@@ -19,6 +19,7 @@ import (
 type Secret struct {
 	Name        string           // e.g. GITHUB_TOKEN
 	Placeholder string           // e.g. ANGBAND_PH_GITHUB_TOKEN (may carry a prefix such as ghp_)
+	Kind        string           // the source type: file, anthropic-wif, github-app
 	Value       string           // real value; never logged
 	Hosts       []string         // allowed destination hosts (path.Match patterns, e.g. "*.github.com")
 	Surfaces    []string         // allowed request headers (lowercase), e.g. ["authorization"]

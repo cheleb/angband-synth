@@ -100,6 +100,7 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 		if spec.Source != nil && spec.Source.Type != "" {
 			typ = spec.Source.Type
 		}
+		sec.Kind = typ
 		hasWIF := spec.Source != nil && spec.Source.WIFConfig != (WIFConfig{})
 		hasApp := spec.Source != nil && !spec.Source.GitHubAppConfig.isZero()
 		if (hasWIF && typ != "anthropic-wif") || (hasApp && typ != "github-app") {

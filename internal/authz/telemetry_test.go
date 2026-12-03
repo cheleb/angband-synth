@@ -246,3 +246,49 @@ func TestGauges(t *testing.T) {
 		t.Errorf("up = %v while stopping, want 0", got)
 	}
 }
+
+// The series the alerts watch exist at zero as soon as the catalog loads, so the first leak or failure is an increase.
+func TestInitSeries(t *testing.T) {
+	r, _ := useTestMeter(t)
+	f, err := parseFixture(grantsYAML, values, Sources{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.p.Secrets = append(f.p.Secrets, &Secret{Name: "APP", Kind: "github-app"})
+	initSeries(f.p)
+	m := collect(t, r)
+	for _, sec := range []string{"GITHUB_TOKEN", "APP"} {
+		for _, code := range leakCodes {
+			if !hasPoint(m["angband.authz.leaks"], map[string]string{"secret": sec, "reason": code}) {
+				t.Errorf("no zero series for leaks{%s,%s}", sec, code)
+			}
+		}
+	}
+	if !hasPoint(m["angband.authz.leaks"], map[string]string{"secret": "unknown", "reason": DenyUnknownPlaceholder}) {
+		t.Error("no zero series for unknown placeholders")
+	}
+	for _, res := range []string{"ok", "error"} {
+		if !hasPoint(m["angband.authz.mints"], map[string]string{"source": "github-app", "result": res}) {
+			t.Errorf("no zero series for mints{github-app,%s}", res)
+		}
+	}
+	if hasPoint(m["angband.authz.mints"], map[string]string{"source": "file", "result": "ok"}) {
+		t.Error("file secrets don't mint: no series for them")
+	}
+	for name, pts := range m {
+		for _, p := range pts {
+			if p.value != 0 {
+				t.Errorf("%s%v = %v, want 0", name, p.attrs, p.value)
+			}
+		}
+	}
+}
+
+func hasPoint(pts []point, want map[string]string) bool {
+	for _, p := range pts {
+		if fmt.Sprint(p.attrs) == fmt.Sprint(want) {
+			return true
+		}
+	}
+	return false
+}

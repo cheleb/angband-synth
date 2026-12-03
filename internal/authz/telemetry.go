@@ -96,6 +96,35 @@ func recordTokenCache(ctx context.Context, source string, hit bool) {
 	inst().tokenCache.Add(ctx, 1, metric.WithAttributes(attribute.String("source", source), attribute.String("result", r)))
 }
 
+// leakCodes are the deny codes that are leaks of a known secret.
+var leakCodes = []string{DenySecretNotGranted, DenySecretWrongHost, DenySecretWrongHeader}
+
+// initSeries creates, at zero, the series the alerts watch: every leak of every catalog secret, and the mints of
+// every minting source type. With push, a counter's series otherwise appears only at its first increment, already
+// at 1, and `increase()` (Prometheus) reads that first leak or failure as no increase at all.
+func initSeries(p *Policy) {
+	if p == nil {
+		return
+	}
+	ctx, i := context.Background(), inst()
+	i.leaks.Add(ctx, 0, metric.WithAttributes(attribute.String("secret", "unknown"), attribute.String("reason", DenyUnknownPlaceholder)))
+	kinds := map[string]bool{}
+	for _, s := range p.Secrets {
+		for _, code := range leakCodes {
+			i.leaks.Add(ctx, 0, metric.WithAttributes(attribute.String("secret", s.Name), attribute.String("reason", code)))
+		}
+		if s.Kind != "" && s.Kind != "file" {
+			kinds[s.Kind] = true
+		}
+	}
+	for k := range kinds {
+		for _, r := range []string{"ok", "error"} {
+			i.mints.Add(ctx, 0, metric.WithAttributes(attribute.String("source", k), attribute.String("result", r)))
+		}
+	}
+	i.decisions.Add(ctx, 0, metric.WithAttributes(attribute.String("decision", "allow"), attribute.String("reason", "")))
+}
+
 func recordCatalogLoad(err error) {
 	inst().catalogLoads.Add(context.Background(), 1, metric.WithAttributes(attribute.String("result", result(err))))
 }

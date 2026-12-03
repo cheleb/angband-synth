@@ -3,7 +3,7 @@ TOOL := go tool -modfile=tools/go.mod
 IMAGE ?= ghcr.io/cheleb/angband-authz
 TAG ?= dev
 
-.PHONY: all generate test lint vuln secrets verify image chart
+.PHONY: all generate test lint vuln secrets verify image chart rules
 
 all: generate lint test
 
@@ -52,7 +52,15 @@ chart:
 	  helm template angband $(CHART) -f $$v | $(KUBECONFORM) -; \
 	done
 	CHART_TEST=1 go test ./test/chart/
+	$(MAKE) rules
 # (The CRD itself is checked by a real API server in the envtest tests.)
 
 image:
 	docker build -f images/angband-authz/Dockerfile -t $(IMAGE):$(TAG) .
+
+# The chart's alerts: extracted from the rendered PrometheusRule, checked, and unit-tested with promtool against
+# sample series (test/rules/angband-authz.test.yaml).
+rules:
+	helm template angband $(CHART) -f deploy/values/orbstack.yaml | $(TOOL) yq 'select(.kind == "PrometheusRule") | .spec' > test/rules/rendered.rules.yaml
+	$(TOOL) promtool check rules test/rules/rendered.rules.yaml
+	$(TOOL) promtool test rules test/rules/angband-authz.test.yaml

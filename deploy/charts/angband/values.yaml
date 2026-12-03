@@ -100,3 +100,7 @@ metrics:
     namespace: monitoring
     podLabels: {app.kubernetes.io/name: opentelemetry-collector}
     port: 4317
+  prometheusRule: true # the alerts as a PrometheusRule (needs the Prometheus Operator); false with another backend
+  alerts:
+    denyRatio: 0.5 # AngbandDenyRateHigh: more than this share of checks denied over 10 minutes…
+    minCheckRate: 0.05 # …with at least this many checks per second (no alert on a handful of requests)
