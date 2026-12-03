@@ -36,6 +36,11 @@ func main() {
 		ListenAddr:         env("ANGBAND_LISTEN", ":9000"),
 		PodName:            os.Getenv("POD_NAME"),
 		OTLPEndpoint:       os.Getenv("ANGBAND_OTLP_ENDPOINT"),
+		StoreAddr:          os.Getenv("ANGBAND_STORE_ADDR"),
+		StoreCAFile:        env("ANGBAND_STORE_CA", "/var/run/angband/store-ca/ca.crt"),
+		StoreRole:          os.Getenv("ANGBAND_STORE_ROLE"),
+		StoreAudience:      os.Getenv("ANGBAND_STORE_AUDIENCE"),
+		TransitMount:       os.Getenv("ANGBAND_TRANSIT_MOUNT"),
 		Log:                log,
 	}
 	if v := os.Getenv("ANGBAND_DRAIN"); v != "" {

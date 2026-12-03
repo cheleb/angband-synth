@@ -2,10 +2,12 @@ package authz
 
 import (
 	"context"
-	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +22,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health"
+
+	"github.com/cheleb/angband-synth/internal/store"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	authnv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -119,6 +123,11 @@ type Config struct {
 	PodName            string        // this replica, for leader election ("" = the host name)
 	StatusLease        string        // the Lease electing the AgentGrant status writer ("" = angband-authz-status)
 	OTLPEndpoint       string        // metrics pushed here over OTLP/gRPC ("" = not exported)
+	StoreAddr          string        // the secret store (OpenBao), for Transit signing ("" = none)
+	StoreCAFile        string        // the store CA (PEM), to verify StoreAddr
+	StoreRole          string        // the store's Kubernetes auth role for angband-authz
+	StoreAudience      string        // the audience of the ServiceAccount token sent to the store ("" = openbao)
+	TransitMount       string        // the Transit engine's mount ("" = transit)
 	MetricsInterval    time.Duration // push period (0 = 15 s)
 	Log                *slog.Logger
 }
@@ -203,21 +212,30 @@ func Run(ctx context.Context, c Config) error {
 	// GitHub App: one source per (secret, settings incl. scope, key), so a rotated key or a new scope gets its own
 	// cache, and agents with the same scope share a token. The family is the secret; Scoped() picks the per-scope source.
 	appSources := map[string]*GitHubAppSource{}
-	getApp := func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource {
+	getApp := func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource {
 		wifMu.Lock()
 		defer wifMu.Unlock()
-		k := name + "|" + cfg.key() + "|" + keyID(key)
+		k := name + "|" + cfg.key() + "|" + signer.ID()
 		if s, ok := appSources[k]; ok {
 			return s
 		}
-		s := NewGitHubAppSource(name, cfg, key, tokenClient, log, maxCache)
+		s := NewGitHubAppSource(name, cfg, signer, tokenClient, log, maxCache)
 		appSources[k] = s
 		return s
 	}
-	newGitHubApp := func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource {
-		return &GitHubAppFamily{Name: name, Cfg: cfg, Key: key, Get: getApp}
+	newGitHubApp := func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource {
+		return &GitHubAppFamily{Name: name, Cfg: cfg, Signer: signer, Get: getApp}
 	}
 	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp, ExtraTokenHosts: c.ExtraTokenHosts}
+	// The secret store's Transit engine: the GitHub App's key stays in the store, which signs the App's JWTs.
+	if c.StoreAddr != "" {
+		sc, err := newStoreClient(c, mint)
+		if err != nil {
+			return err
+		}
+		sources.Transit = func(key string) AppSigner { return &TransitSigner{Client: sc, Key: key} }
+		log.Info("secret store: Transit signing", "addr", c.StoreAddr, "role", c.StoreRole, "mount", sc.Mount)
+	}
 
 	// Pods in the agent namespace → identity.
 	podFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(agentNS))
@@ -393,4 +411,33 @@ func Run(ctx context.Context, c Config) error {
 		return *e
 	}
 	return nil
+}
+
+// newStoreClient is the Transit client: direct to the store inside the cluster (not through the gateway), over TLS
+// verified against the store CA, logging in with a fresh token of our own ServiceAccount.
+func newStoreClient(c Config, mint func(ctx context.Context, audience string) (string, error)) (*store.Client, error) {
+	pemData, err := os.ReadFile(c.StoreCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("store CA: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemData) {
+		return nil, fmt.Errorf("store CA %s: no certificate", c.StoreCAFile)
+	}
+	aud, mount := c.StoreAudience, c.TransitMount
+	if aud == "" {
+		aud = "openbao"
+	}
+	if mount == "" {
+		mount = "transit"
+	}
+	if c.StoreRole == "" {
+		return nil, fmt.Errorf("store: no role (ANGBAND_STORE_ROLE)")
+	}
+	return &store.Client{
+		Addr: c.StoreAddr, Mount: mount, Role: c.StoreRole, Audience: aud, JWT: mint,
+		HTTP: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13},
+		}},
+	}, nil
 }

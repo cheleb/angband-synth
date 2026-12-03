@@ -2,7 +2,6 @@ package authz
 
 import (
 	"context"
-	"crypto/rsa"
 	"crypto/x509"
 	"strings"
 	"sync/atomic"
@@ -32,7 +31,7 @@ func scopedCatalog(t *testing.T) (*Policy, *atomic.Int32, map[string]string) {
 	t.Helper()
 	var sources atomic.Int32
 	byScope := map[string]string{}
-	get := func(name string, cfg GitHubAppConfig, _ *rsa.PrivateKey) CredentialSource {
+	get := func(name string, cfg GitHubAppConfig, _ AppSigner) CredentialSource {
 		k := strings.Join(cfg.Repositories, ",")
 		if _, ok := byScope[k]; !ok {
 			byScope[k] = "ghs_" + strings.ReplaceAll(k, ",", "_")
@@ -41,8 +40,8 @@ func scopedCatalog(t *testing.T) (*Policy, *atomic.Int32, map[string]string) {
 		return &staticSource{v: byScope[k]}
 	}
 	keyPEM := pemOf(t, "RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(appKey(t)))
-	src := Sources{GitHubApp: func(n string, cfg GitHubAppConfig, k *rsa.PrivateKey) CredentialSource {
-		return &GitHubAppFamily{Name: n, Cfg: cfg, Key: k, Get: get}
+	src := Sources{GitHubApp: func(n string, cfg GitHubAppConfig, signer AppSigner) CredentialSource {
+		return &GitHubAppFamily{Name: n, Cfg: cfg, Signer: signer, Get: get}
 	}}
 	p, err := ParseGrants([]byte(catalogYAML), func(n string) (string, error) {
 		if n == "K" {

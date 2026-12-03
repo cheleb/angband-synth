@@ -120,4 +120,13 @@ spec:
     ports: [{protocol: TCP, port: {{ .receiver.port }}}]
   {{- end }}
   {{- end }}
+  {{- if include "angband.transit" . }}
+  {{- with .Values.secretStore.transit }}
+  # The secret store, which signs with the GitHub App's key (Transit).
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .namespace }}}}
+      podSelector: {matchLabels: {{ toJson .podLabels }}}
+    ports: [{protocol: TCP, port: {{ .port }}}]
+  {{- end }}
+  {{- end }}
 {{- end }}

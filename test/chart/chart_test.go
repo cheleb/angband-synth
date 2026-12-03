@@ -176,9 +176,10 @@ func TestExternalSecretFeedsAuthz(t *testing.T) {
 	}
 }
 
-func renderRaw(t *testing.T, values string) []map[string]any {
+func renderRaw(t *testing.T, values string, extra ...string) []map[string]any {
 	t.Helper()
-	out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", values).Output()
+	args := append([]string{"template", "angband", "../../deploy/charts/angband", "-f", values}, extra...)
+	out, err := exec.Command("helm", args...).Output()
 	if err != nil {
 		t.Fatalf("helm template -f %s: %v", values, err)
 	}
@@ -276,5 +277,116 @@ func TestAuthzReplicas(t *testing.T) {
 			}
 			t.Logf("%v replicas, minAvailable %v, drain %v, grace %vs", replicas, minAvail, drain, grace)
 		})
+	}
+}
+
+// With the App key in Transit, angband-authz can reach the store and verify it: the store's address and role, the
+// store CA mounted where ANGBAND_STORE_CA points (from the Bundle's ConfigMap), egress to the store's pods, and the
+// store's own policy (deploy/secret-store/openbao.values.yaml) admits angband-authz's pods.
+func TestAuthzTransit(t *testing.T) {
+	if os.Getenv("CHART_TEST") == "" {
+		t.Skip("CHART_TEST not set (run through make chart)")
+	}
+	objs := renderRaw(t, "../../deploy/values/orbstack.yaml", "--set", "secretStore.transit.enabled=true")
+	var dep, np, bundle, ns map[string]any
+	for _, o := range objs {
+		name := dig(o, "metadata", "name")
+		switch {
+		case o["kind"] == "Deployment" && name == "angband-authz":
+			dep = o
+		case o["kind"] == "NetworkPolicy" && name == "angband-authz":
+			np = o
+		case o["kind"] == "Bundle":
+			bundle = o
+		case o["kind"] == "Namespace" && name == "angband-spike-egress":
+			ns = o
+		}
+	}
+	if dep == nil || np == nil || bundle == nil || ns == nil {
+		t.Fatal("missing the Deployment, NetworkPolicy, Bundle or egress Namespace")
+	}
+	env := map[string]string{}
+	envs, _ := dig(dep, "spec", "template", "spec", "containers", 0, "env").([]any)
+	for _, e := range envs {
+		if v, ok := dig(e, "value").(string); ok {
+			env[dig(e, "name").(string)] = v
+		}
+	}
+	if env["ANGBAND_STORE_ADDR"] != "https://openbao.openbao.svc:8200" || env["ANGBAND_STORE_ROLE"] != "angband-orbstack-authz" ||
+		env["ANGBAND_STORE_AUDIENCE"] != "openbao" || env["ANGBAND_TRANSIT_MOUNT"] != "transit" {
+		t.Errorf("store env %v", env)
+	}
+	mountPath := ""
+	mounts, _ := dig(dep, "spec", "template", "spec", "containers", 0, "volumeMounts").([]any)
+	for _, m := range mounts {
+		if dig(m, "name") == "store-ca" {
+			mountPath, _ = dig(m, "mountPath").(string)
+		}
+	}
+	if mountPath == "" || filepath.Dir(env["ANGBAND_STORE_CA"]) != mountPath {
+		t.Errorf("ANGBAND_STORE_CA %q isn't under the store-ca mount %q", env["ANGBAND_STORE_CA"], mountPath)
+	}
+	vols, _ := dig(dep, "spec", "template", "spec", "volumes").([]any)
+	for _, v := range vols {
+		if dig(v, "name") == "store-ca" {
+			if dig(v, "configMap", "name") != dig(bundle, "metadata", "name") || filepath.Base(env["ANGBAND_STORE_CA"]) != dig(bundle, "spec", "target", "configMap", "key") {
+				t.Errorf("store-ca volume %v vs the Bundle's ConfigMap %v", v, dig(bundle, "spec", "target"))
+			}
+		}
+	}
+	found := false
+	egress, _ := dig(np, "spec", "egress").([]any)
+	for _, e := range egress {
+		if dig(e, "to", 0, "namespaceSelector", "matchLabels", "kubernetes.io/metadata.name") == "openbao" &&
+			dig(e, "ports", 0, "port") == float64(8200) {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("no egress from angband-authz to the store")
+	}
+
+	// The store's side: its ingress admits the authz pods' labels in the egress namespace's labels.
+	raw, err := os.ReadFile("../../deploy/secret-store/openbao.values.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bao map[string]any
+	if err := yaml.Unmarshal(raw, &bao); err != nil {
+		t.Fatal(err)
+	}
+	podLabels, _ := dig(dep, "spec", "template", "metadata", "labels").(map[string]any)
+	nsLabels, _ := dig(ns, "metadata", "labels").(map[string]any)
+	admitted := false
+	rules, _ := dig(bao, "server", "networkPolicy", "ingress").([]any)
+	for _, r := range rules {
+		from, _ := dig(r, "from").([]any)
+		for _, f := range from {
+			nsSel, _ := dig(f, "namespaceSelector", "matchLabels").(map[string]any)
+			podSel, _ := dig(f, "podSelector", "matchLabels").(map[string]any)
+			if len(podSel) == 0 {
+				continue
+			}
+			ok := true
+			for k, v := range nsSel {
+				ok = ok && nsLabels[k] == v
+			}
+			for k, v := range podSel {
+				ok = ok && podLabels[k] == v
+			}
+			admitted = admitted || ok
+		}
+	}
+	if !admitted {
+		t.Errorf("the store's NetworkPolicy doesn't admit angband-authz (pod labels %v, namespace labels %v)", podLabels, nsLabels)
+	}
+
+	// Off by default: no store env.
+	for _, o := range renderRaw(t, "../../deploy/values/orbstack.yaml") {
+		if o["kind"] == "Deployment" && dig(o, "metadata", "name") == "angband-authz" {
+			if b, _ := yaml.Marshal(o); bytes.Contains(b, []byte("ANGBAND_STORE_ADDR")) {
+				t.Error("Transit env without secretStore.transit.enabled")
+			}
+		}
 	}
 }

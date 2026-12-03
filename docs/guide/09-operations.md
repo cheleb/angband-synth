@@ -47,7 +47,7 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | Revoke an agent at once | `kubectl delete agentgrant <agent>` (0.1 s) |
 | Extend an agent's session | `scripts/agent.sh extend <repo>` (patches `expiresAt`) |
 | Rotate a static secret | `scripts/store.sh put --env <env> <KEY> <file>`: in use within about 2 minutes, no restart |
-| Rotate the GitHub App key | generate a second key on GitHub (two can be active) → `store.sh put … GITHUB_APP_PRIVATE_KEY` → wait for `github app token minted` with the new `key` fingerprint in angband-authz's log → delete the old key on GitHub |
+| Rotate the GitHub App key | generate a second key on GitHub (two can be active) → `store.sh import-app-key …` (in Transit; or `store.sh put … GITHUB_APP_PRIVATE_KEY` while it's a file) → wait for `github app token minted` with the new `key` fingerprint in angband-authz's log → delete the old key on GitHub, and the new `.pem` |
 | The store's pod restarted | it comes back sealed: `scripts/store.sh unseal`. Agents keep working meanwhile |
 | The cluster's signing key rotated | `scripts/wif-rotate-jwks.sh` (re-uploads the inline JWKS to Anthropic) |
 | Add a provider host | add it to `providers` in `deploy/values/<env>.yaml` (`tokenEndpoint: true` if angband-authz mints tokens there); ArgoCD creates the ServiceEntry, route, DestinationRule and gateway server, and adds the host to the gateway certificate (measured: served about 4 minutes after the push). Still by hand: the catalog secret's `hosts`, the agents' `hostAliases` |

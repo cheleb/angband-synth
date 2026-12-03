@@ -76,10 +76,17 @@ The agent's placeholder is sent as `Authorization: Bearer` (`ANTHROPIC_AUTH_TOKE
 
 ## `github-app`: installation tokens
 
-As far as we know, GitHub doesn't accept tokens from another identity provider. A **GitHub App** is the way to short-lived GitHub credentials. Its private key is the one stored secret: egress namespace only, never granted to an agent, later a KMS signer.
+As far as we know, GitHub doesn't accept tokens from another identity provider. A **GitHub App** is the way to short-lived GitHub credentials. Its private key is the one stored secret, never granted to an agent, and in one of two places:
+
+| Catalog | Where the key is | Who signs |
+|---|---|---|
+| `privateKey: GITHUB_APP_PRIVATE_KEY` | a file in angband-authz's Secret | angband-authz |
+| `signer: {transit: {key: github-app-<env>}}` | the secret store's Transit engine, not exportable | the store: angband-authz sends the JWT's header and claims, gets the signature back |
+
+With Transit, angband-authz logs in to the store with a short ServiceAccount token (audience `openbao`, role `angband-<env>-authz`) and keeps the store token until shortly before it expires. If the store is unreachable or sealed, no new App token can be minted: cached ones keep working until they expire, then App requests are denied (`credential_unavailable`), and `AngbandMintFailures` fires. The `key` in `github app token minted` is the same fingerprint either way, so a switch or a rotation shows in the log. How to switch: [deploy/secret-store/README.md](../../deploy/secret-store/README.md#the-github-apps-key-in-transit).
 
 **The exchange:**
-1. **An App JWT**, signed RS256 with the standard library:
+1. **An App JWT**, signed RS256 (by angband-authz or by Transit):
    - `iss` = the client ID;
    - `iat` backdated 60 s for clock skew;
    - `exp` at most 10 min later;

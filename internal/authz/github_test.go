@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -13,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,6 +22,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cheleb/angband-synth/internal/store"
 )
 
 var (
@@ -122,7 +126,7 @@ func appCfg(url string) GitHubAppConfig {
 }
 
 func newApp(t *testing.T, cfg GitHubAppConfig, clk *clockT, maxCache time.Duration) *GitHubAppSource {
-	s := NewGitHubAppSource("GITHUB_APP_RO", cfg, appKey(t), nil, quiet(), maxCache)
+	s := NewGitHubAppSource("GITHUB_APP_RO", cfg, &LocalSigner{Key: appKey(t)}, nil, quiet(), maxCache)
 	s.now = clk.now
 	return s
 }
@@ -227,7 +231,7 @@ func TestGitHubAppFailsClosed(t *testing.T) {
 	// Signed with another key: GitHub refuses it.
 	f.pastExp.Store(false)
 	other, _ := rsa.GenerateKey(rand.Reader, 2048)
-	bad := NewGitHubAppSource("S", appCfg(srv.URL), other, nil, quiet(), 0)
+	bad := NewGitHubAppSource("S", appCfg(srv.URL), &LocalSigner{Key: other}, nil, quiet(), 0)
 	if _, err := bad.Value(context.Background()); err == nil || !strings.Contains(err.Error(), "HTTP 401") {
 		t.Fatalf("wrong key: %v", err)
 	}
@@ -271,12 +275,99 @@ func TestGitHubAppConfigValidate(t *testing.T) {
 		"no installation":           func(c *GitHubAppConfig) { c.InstallationID = "" },
 		"no key":                    func(c *GitHubAppConfig) { c.PrivateKey = "" },
 		"bad level":                 func(c *GitHubAppConfig) { c.Permissions = map[string]string{"contents": "rw"} },
+		"key and transit": func(c *GitHubAppConfig) {
+			c.Signer = &SignerConfig{Transit: &TransitSignerConfig{Key: "github-app-test"}}
+		},
+		"empty signer": func(c *GitHubAppConfig) { c.PrivateKey, c.Signer = "", &SignerConfig{} },
+		"transit without a key name": func(c *GitHubAppConfig) {
+			c.PrivateKey, c.Signer = "", &SignerConfig{Transit: &TransitSignerConfig{}}
+		},
 	} {
 		c := appCfg("")
 		mut(&c)
 		if c.validate() == nil {
 			t.Errorf("%s: expected an error", name)
 		}
+	}
+}
+
+// The App key in the store: the catalog names a Transit key, the store signs, GitHub accepts the JWT (the fake
+// checks the signature against the App's key), and the mint log carries the same fingerprint as the key file.
+func TestGitHubAppTransitSigner(t *testing.T) {
+	f, srv, clk := newFakeGitHub(t)
+	bao := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/auth/kubernetes/login":
+			fmt.Fprint(w, `{"auth":{"client_token":"t","lease_duration":600}}`)
+		case "/v1/transit/sign/github-app-test/sha2-256":
+			var in map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			data, _ := base64.StdEncoding.DecodeString(in["input"])
+			sum := sha256.Sum256(data)
+			sig, _ := rsa.SignPKCS1v15(rand.Reader, appKey(t), crypto.SHA256, sum[:])
+			fmt.Fprintf(w, `{"data":{"signature":"vault:v1:%s"}}`, base64.StdEncoding.EncodeToString(sig))
+		case "/v1/transit/keys/github-app-test":
+			der, _ := x509.MarshalPKIXPublicKey(&appKey(t).PublicKey)
+			b, _ := json.Marshal(map[string]any{"data": map[string]any{"keys": map[string]any{
+				"1": map[string]string{"public_key": pemOf(t, "PUBLIC KEY", der)}}}})
+			_, _ = w.Write(b)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(bao.Close)
+	client := &store.Client{Addr: bao.URL, Mount: "transit", Role: "r", Audience: "openbao", HTTP: bao.Client(),
+		JWT: func(context.Context, string) (string, error) { return "sa", nil }}
+
+	var logs bytes.Buffer
+	cfg := appCfg(srv.URL)
+	cfg.PrivateKey, cfg.Signer = "", &SignerConfig{Transit: &TransitSignerConfig{Key: "github-app-test"}}
+	s := NewGitHubAppSource("GITHUB_APP_RO", cfg, &TransitSigner{Client: client, Key: "github-app-test"}, nil,
+		slog.New(slog.NewJSONHandler(&logs, nil)), 0)
+	s.now = clk.now
+	if v, err := s.Value(context.Background()); err != nil || v == "" {
+		t.Fatalf("mint through Transit: %v", err)
+	}
+	if f.mints.Load() != 1 {
+		t.Fatalf("mints=%d", f.mints.Load())
+	}
+	if want := `"key":"` + store.KeyID(&appKey(t).PublicKey) + `"`; !strings.Contains(logs.String(), want) {
+		t.Fatalf("mint log lacks %s: %s", want, logs.String())
+	}
+
+	// The store refusing (a wrong role, a sealed store): an error, so the request is denied; never a crash.
+	bad := NewGitHubAppSource("S", cfg, &TransitSigner{Client: &store.Client{Addr: bao.URL + "/nope", Mount: "transit",
+		HTTP: bao.Client(), JWT: client.JWT}, Key: "github-app-test"}, nil, quiet(), 0)
+	if _, err := bad.Value(context.Background()); err == nil {
+		t.Fatal("a store error must fail the mint")
+	}
+}
+
+// The catalog: signer.transit uses the store when one is configured, and is unavailable (not an error for the
+// whole catalog) when none is.
+func TestCatalogTransitSigner(t *testing.T) {
+	y := `
+secrets:
+  GITHUB_APP_RO: {placeholder: ANGBAND_PH_GITHUB_APP_RO, hosts: [api.github.com], surfaces: [authorization],
+    source: {type: github-app, clientId: Iv23liTESTCLIENT, installationId: "1", signer: {transit: {key: github-app-test}}}}
+`
+	var got AppSigner
+	newApp := func(_ string, _ GitHubAppConfig, s AppSigner) CredentialSource { got = s; return &staticSource{v: "x"} }
+	noFiles := func(string) (string, error) { return "", errors.New("no file") }
+	p, err := ParseGrants([]byte(y), noFiles, Sources{GitHubApp: newApp,
+		Transit: func(k string) AppSigner { return &TransitSigner{Key: k} }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ts, ok := got.(*TransitSigner); !ok || ts.Key != "github-app-test" || p.Secrets[0].Unavailable != "" {
+		t.Fatalf("signer %T %+v, unavailable %q", got, got, p.Secrets[0].Unavailable)
+	}
+	p, err = ParseGrants([]byte(y), noFiles, Sources{GitHubApp: newApp})
+	if err != nil {
+		t.Fatalf("no store must not reject the catalog: %v", err)
+	}
+	if !strings.Contains(p.Secrets[0].Unavailable, "no secret store configured") {
+		t.Fatalf("unavailable = %q", p.Secrets[0].Unavailable)
 	}
 }
 
@@ -321,10 +412,10 @@ runs:
 		return "", errors.New("no file")
 	}
 	var gotCfg GitHubAppConfig
-	var gotKey *rsa.PrivateKey
-	newApp := func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource {
+	var gotSigner AppSigner
+	newApp := func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource {
 		if name == "GITHUB_APP_RO" {
-			gotCfg, gotKey = cfg, key
+			gotCfg, gotSigner = cfg, signer
 		}
 		return &staticSource{v: "ghs_MINTED"}
 	}
@@ -332,8 +423,9 @@ runs:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotCfg.InstallationID != "123" || gotCfg.Permissions["contents"] != "read" || gotKey == nil || !gotKey.Equal(appKey(t)) {
-		t.Fatalf("source built with cfg=%+v key=%v", gotCfg, gotKey != nil)
+	ls, _ := gotSigner.(*LocalSigner)
+	if gotCfg.InstallationID != "123" || gotCfg.Permissions["contents"] != "read" || ls == nil || !ls.Key.Equal(appKey(t)) {
+		t.Fatalf("source built with cfg=%+v signer=%T", gotCfg, gotSigner)
 	}
 	unavailable := map[string]string{}
 	for _, s := range f.p.Secrets {
@@ -425,7 +517,7 @@ secrets:
 	built := map[string]bool{}
 	src := Sources{
 		WIF: func(n string, _ WIFConfig) CredentialSource { built[n] = true; return &staticSource{v: "x"} },
-		GitHubApp: func(n string, _ GitHubAppConfig, _ *rsa.PrivateKey) CredentialSource {
+		GitHubApp: func(n string, _ GitHubAppConfig, _ AppSigner) CredentialSource {
 			built[n] = true
 			return &staticSource{v: "x"}
 		},
