@@ -36,7 +36,7 @@ config:
     zipkin: null
     prometheus: null
   exporters:
-    otlphttp/prometheus:
+    otlp_http/prometheus:
       endpoint: http://kube-prometheus-stack-prometheus.monitoring.svc:9090/api/v1/otlp   # + /v1/metrics
       tls: {insecure: true}            # in-cluster, same namespace; Prometheus serves plain HTTP
   service:
@@ -44,7 +44,7 @@ config:
       metrics:
         receivers: [otlp]
         processors: [memory_limiter, batch]
-        exporters: [otlphttp/prometheus]
+        exporters: [otlp_http/prometheus]
       # Traces and logs: phase 4b, if taken up.
       traces: null
       logs: null

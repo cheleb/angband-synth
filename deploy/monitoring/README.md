@@ -118,7 +118,7 @@ Then tell me it's installed: the ArgoCD project needs the `PrometheusRule` kind,
 | Page someone | Add a receiver to `alertmanager.config` in the kube-prometheus-stack values (Slack, e-mail, PagerDuty…) and route `severity: critical` to it; then `helm upgrade` as below. Keep its credentials out of git: Alertmanager can read them from a Secret (`alertmanager.alertmanagerSpec.secrets`) |
 | Silence an alert during maintenance | Alertmanager's UI, **New Silence** |
 | More history | `prometheus.prometheusSpec.retention` (2 days here; data is lost when the pod restarts, as there's no volume) |
-| No metrics arrive | the collector's log (export errors: Prometheus down?), then angband-authz's log (OTLP errors: the collector down, or the NetworkPolicy) |
+| No metrics arrive | the collector's log (export errors: Prometheus down?), then angband-authz's log (`metrics export failed`: the collector down, or the NetworkPolicy). Installed after angband-authz started? Its gRPC client retries the collector's name with a backoff: allow up to 2 minutes |
 
 ## Another backend
 

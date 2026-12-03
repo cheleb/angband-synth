@@ -74,6 +74,11 @@ Each step is a commit.
 - Unit tests drive decisions through the existing test server and read an in-memory exporter (the OTel SDK's `ManualReader`); one test scans every exported attribute for the test secrets.
 - **Check:** with the collector and Prometheus installed, the series appear in Prometheus and move as the suite runs; with the collector stopped, angband-authz keeps serving (export errors are logged, never fatal).
 
+**Result (2026-12-03, OrbStack):**
+- with no collector yet, each replica logged `metrics export failed` every 15 s and kept serving (requests 200);
+- after the collector was installed, angband-authz's gRPC client took about a minute to resolve the new name (its retry backoff), then every series arrived, one per replica (`instance` = the pod);
+- the series follow the traffic: allows, `no_grant` denials from the control agent, a GitHub App mint (0.52 s, a cache miss then a hit), a leak (`GITHUB_TOKEN`, `secret_wrong_host`); the label values Prometheus holds are only codes and catalog names.
+
 ### 3. Alerts
 
 - `deploy/monitoring/` (written with this plan): the collector's and kube-prometheus-stack's values, and your install instructions. The collector accepts OTLP only from the egress namespace; Prometheus accepts connections only from the collector; the operator watches only `monitoring` and the egress namespace; Prometheus loads only rules labelled `angband.io/monitoring: "true"` in namespaces labelled `angband.io/egress: "true"`.
