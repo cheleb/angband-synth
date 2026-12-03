@@ -23,10 +23,6 @@ secretStore:
   transit: {enabled: true}   # the GitHub App's key in Transit (deploy/secret-store/README.md)
   keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY]   # no GITHUB_APP_PRIVATE_KEY: it's in Transit
 
-# TEMPORARY (phase 4 branch): the locally built angband-authz (kind load docker-image); reverted before merge.
-authz:
-  image: {tag: phase4-dev, pullPolicy: Never}
-
 # Metrics to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
 metrics:
   otlpEndpoint: otel-collector-opentelemetry-collector.monitoring.svc:4317

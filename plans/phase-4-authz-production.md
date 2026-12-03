@@ -1,6 +1,6 @@
 # Phase 4: angband-authz for production
 
-**Status: decided (2026-12-03).** Part of [`PLAN.md`](../PLAN.md).
+**Status: done (2026-12-03), pending review.** Part of [`PLAN.md`](../PLAN.md).
 
 ## Goal
 
@@ -124,13 +124,13 @@ kind: the prerequisites (now with the collector and kube-prometheus-stack), the 
 **Result (2026-12-03, kind `angband-p4`, from scratch): 91/98**, the same 7 federation failures as phase 3 (kind isn't registered with Anthropic); one test fewer: the App key file's leak check. The prerequisites, kube-prometheus-stack and the collector included, from a script that can run again; a new App key for kind imported straight into Transit (never in the store's KV or a Secret); the series from both replicas in Prometheus, the 5 rules loaded, nothing firing. As on OrbStack, the suite needs auto-sync paused (it removes policies and scales angband-authz to 0: self-heal puts them back) and `agent-spike-1` created first.
 ## Done when
 
-- [ ] Deleting or evicting either replica under load fails no request; a SIGKILL's effect is measured and recorded.
-- [ ] Only the leader writes AgentGrant status; a new leader takes over when it goes.
-- [ ] The metrics above arrive in Prometheus through the collector, carry no secret, and move as the suite runs; angband-authz is unaffected when the collector is down.
-- [ ] AngbandLeak, AngbandMintFailures and AngbandAuthzDown fire on OrbStack; `promtool test rules` passes in CI; the alerts are described backend-neutrally in the guide.
-- [ ] GitHub App tokens are signed by Transit; no App private key in the cluster's Secrets, in the store's KV, or on the laptop.
-- [ ] OrbStack: suite 109/109. kind: from scratch, 92/99 (federation only).
-- [ ] Docs: `docs/guide/03-angband-authz.md` (replicas, leader, metrics), `04-credential-sources.md` (Transit), `09-operations.md` (the alerts, backend-neutral; the key rotation; the monitoring prerequisite and how to use another backend); lessons in `docs/learnings.md`.
+- [x] Deleting or evicting either replica under load fails no request; a SIGKILL's effect is measured and recorded.
+- [x] Only the leader writes AgentGrant status; a new leader takes over when it goes.
+- [x] The metrics above arrive in Prometheus through the collector, carry no secret, and move as the suite runs; angband-authz is unaffected when the collector is down.
+- [x] AngbandLeak, AngbandMintFailures and AngbandAuthzDown fire on OrbStack; `promtool test rules` passes in CI; the alerts are described backend-neutrally in the guide.
+- [x] GitHub App tokens are signed by Transit; no App private key in the cluster's Secrets, in the store's KV, or on the laptop.
+- [x] OrbStack: suite 108/108. kind: from scratch, 91/98 (federation only). One test fewer than planned: the App key file's leak check has nothing to check.
+- [x] Docs: `docs/guide/03-angband-authz.md` (replicas, leader, metrics), `04-credential-sources.md` (Transit), `09-operations.md` (the alerts, backend-neutral; the key rotation; the monitoring prerequisite and how to use another backend); lessons in `docs/learnings.md`.
 
 ## Not in phase 4
 
