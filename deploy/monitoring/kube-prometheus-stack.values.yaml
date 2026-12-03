@@ -1,0 +1,94 @@
+# kube-prometheus-stack for Angband: Prometheus, Alertmanager and the Prometheus Operator, nothing else.
+# It's the included backend: angband-authz sends OTLP to the OpenTelemetry Collector, which forwards here. Another
+# backend (Datadog, …) replaces this whole file (README.md, "Another backend").
+# Installed by the cluster admin with helm (README.md), release `kube-prometheus-stack` in namespace `monitoring`.
+#
+# Prometheus picks up only the ServiceMonitors and PrometheusRules labelled angband.io/monitoring=true (the
+# Angband chart's), so other workloads' monitoring objects don't change what it scrapes or alerts on.
+
+crds:
+  enabled: true                   # ServiceMonitor, PrometheusRule, …; kept on uninstall (helm never deletes CRDs)
+
+# Off: dashboards, cluster-wide exporters and Kubernetes' own rules. Angband's alerts need none of them.
+grafana:
+  enabled: false
+kubeStateMetrics:
+  enabled: false
+nodeExporter:
+  enabled: false
+kubernetesServiceMonitors:
+  enabled: false
+defaultRules:
+  create: false
+
+prometheusOperator:
+  # Watch only its own namespace and Angband's egress namespace (where the ServiceMonitor and PrometheusRule live).
+  # Another egress namespace name: --set "prometheusOperator.namespaces.additional={<name>}".
+  namespaces:
+    releaseNamespace: true
+    additional: [angband-spike-egress]
+  admissionWebhooks:
+    certManager:
+      enabled: true               # its webhook certificate from cert-manager, not a patch Job
+  serviceMonitor:
+    selfMonitor: false
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+prometheus:
+  serviceMonitor:
+    selfMonitor: false
+  serviceAccount:
+    createTokenSecret: false      # a never-expiring token, only for scraping the control plane: not done here
+  # Only the OpenTelemetry Collector may reach Prometheus (it pushes metrics to its OTLP receiver). You still reach
+  # the UI through `kubectl port-forward`, which a NetworkPolicy doesn't block.
+  networkPolicy:
+    enabled: true
+    flavor: kubernetes
+    ingress:
+    - from:
+      - podSelector:
+          matchLabels: {app.kubernetes.io/name: opentelemetry-collector}
+      ports:
+      - {port: 9090, protocol: TCP}
+    egress:                       # the chart's policy also covers egress: keep it open (Alertmanager, the API server)
+    - {}
+  prometheusSpec:
+    # angband-authz's metrics arrive by OTLP, through the collector (opentelemetry-collector.values.yaml).
+    enableOTLPReceiver: true
+    retention: 2d
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}
+    # Only Angband's objects.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    # Scrape and load rules only in the egress namespace (labelled by the Angband chart).
+    serviceMonitorNamespaceSelector:
+      matchLabels: {angband.io/egress: "true"}
+    ruleNamespaceSelector:
+      matchLabels: {angband.io/egress: "true"}
+    serviceMonitorSelector:
+      matchLabels: {angband.io/monitoring: "true"}
+    ruleSelectorNilUsesHelmValues: false
+    ruleSelector:
+      matchLabels: {angband.io/monitoring: "true"}
+    podMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelector:
+      matchLabels: {angband.io/monitoring: "true"}
+    probeSelectorNilUsesHelmValues: false
+    probeSelector:
+      matchLabels: {angband.io/monitoring: "true"}
+    scrapeConfigSelectorNilUsesHelmValues: false
+    scrapeConfigSelector:
+      matchLabels: {angband.io/monitoring: "true"}
+
+alertmanager:
+  serviceMonitor:
+    selfMonitor: false
+  alertmanagerSpec:
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 128Mi}
+  # The chart's default routing sends everything to the receiver "null": alerts are visible in Alertmanager, nobody
+  # is paged. Add your receiver (README.md, "Paging someone") when you want one.

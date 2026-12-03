@@ -1,0 +1,50 @@
+# The OpenTelemetry Collector for Angband: angband-authz sends OTLP here; the collector forwards to the backend.
+# Installed by the cluster admin with helm (README.md), release `otel-collector` in namespace `monitoring`.
+#
+# This is the one place that knows the backend. Battery included: Prometheus (kube-prometheus-stack's, through its
+# OTLP receiver). To send elsewhere (Datadog, a cloud provider, another OTLP backend), change `exporters` and the
+# pipeline below; angband-authz and the Angband chart don't change (README.md, "Another backend").
+
+mode: deployment
+replicaCount: 1
+
+image:
+  repository: otel/opentelemetry-collector-k8s   # the upstream "k8s" distribution: OTLP in and out, no vendor exporters
+command:
+  name: otelcol-k8s
+
+resources:
+  requests: {cpu: 20m, memory: 64Mi}
+  limits: {memory: 256Mi}              # memory_limiter works from this (80%)
+
+ports:                                 # OTLP only (gRPC 4317, HTTP 4318)
+  jaeger-compact: {enabled: false}
+  jaeger-thrift: {enabled: false}
+  jaeger-grpc: {enabled: false}
+  zipkin: {enabled: false}
+
+# Only Angband's egress namespace may send (the Angband chart labels it).
+networkPolicy:
+  enabled: true
+  allowIngressFrom:
+  - namespaceSelector:
+      matchLabels: {angband.io/egress: "true"}
+
+config:
+  receivers:
+    jaeger: null
+    zipkin: null
+    prometheus: null
+  exporters:
+    otlphttp/prometheus:
+      endpoint: http://kube-prometheus-stack-prometheus.monitoring.svc:9090/api/v1/otlp   # + /v1/metrics
+      tls: {insecure: true}            # in-cluster, same namespace; Prometheus serves plain HTTP
+  service:
+    pipelines:
+      metrics:
+        receivers: [otlp]
+        processors: [memory_limiter, batch]
+        exporters: [otlphttp/prometheus]
+      # Traces and logs: phase 4b, if taken up.
+      traces: null
+      logs: null

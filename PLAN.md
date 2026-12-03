@@ -9,7 +9,7 @@
 - The secret-injection design from the spike, deployed by **ArgoCD** from this repo, with no manual `kubectl apply` except bootstrapping.
 - Certificates from **cert-manager**, with the CA bundle distributed by **trust-manager**.
 - Real credentials from a **secret store**, never from laptop files.
-- **angband-authz** ready for production: several replicas, metrics, alerts.
+- **angband-authz** ready for production: several replicas, metrics (OpenTelemetry), alerts.
 - **End-to-end tests in Go**, run in CI on a disposable cluster.
 - A **CLI** to manage long-lived agents (one per repo), replacing `agent.sh`.
 - The same manifests on OrbStack and on a production cluster. Only values differ.
@@ -97,17 +97,35 @@ Detailed plan: [`plans/phase-3-secret-store.md`](plans/phase-3-secret-store.md).
 
 ### Phase 4: angband-authz for production
 
+Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-production.md).
+
 - At least 2 replicas, a PodDisruptionBudget, and resource requests and limits.
 - **Status writes behind leader election** (a `Lease`): with several replicas, only one writes `AgentGrant` status. Decisions stay on every replica.
-- Prometheus metrics:
+- Metrics emitted with OpenTelemetry (OTLP to a collector). Prometheus and Alertmanager are included, but the backend is replaceable (Datadog, …):
   - decisions by reason;
   - leaks;
   - mint latency and failures by source;
   - cache hits;
   - grants by state.
 - Alerts on leaks, on a rising deny rate, and on mint failures.
-- Reload the catalog when its ConfigMap changes, instead of restarting.
+- ~~Reload the catalog when its ConfigMap changes~~: already done since the spike (and changed values since phase 3).
+- The GitHub App key imported into OpenBao's Transit engine, which signs the App's JWTs (moved from phase 3).
 - **Done when:** killing one replica during a load test fails no request, and the metrics show it.
+
+### Phase 4b: observability (optional, needs more design)
+
+**Optional:** none of the later phases depend on it. **Not designed yet:** this lists the pieces and the open questions; a plan is written only if we take it up. It's numbered 4b so the later phases keep their numbers.
+
+- **Grafana:** turned back on in kube-prometheus-stack (`grafana.enabled`), with an angband-authz dashboard in the chart (a ConfigMap its sidecar loads), built on phase 4's metrics. The small part.
+- **Logs (Loki, with Grafana Alloy collecting):** angband-authz's JSON logs queryable by agent, grant and reason; the gateway's access logs.
+- **Traces (Tempo):** Istio's spans through a tracing provider in the mesh settings and the `Telemetry` API, and angband-authz's own spans (OpenTelemetry: the check, the token mint). Envoy passes the trace context to ext_authz, so one request would show gateway → check → mint → upstream. The agents emit no traces: they start at the gateway.
+- **Open questions:**
+  - whether traces are worth it, or metrics and logs are enough;
+  - where Loki and Tempo store data (a volume on a laptop; object storage in production) and for how long;
+  - **no secret in logs or traces:** what the agents' output and the access logs may contain once stored; spans must never carry header values. The suite's leak checks would have to cover Loki and Tempo, like the "no secret in metrics" test;
+  - installed by you with `helm` like kube-prometheus-stack, or managed by ArgoCD;
+  - the weight on a laptop cluster.
+- **Done when:** to be defined with the plan.
 
 ### Phase 5: end-to-end tests in Go
 
@@ -160,3 +178,4 @@ Zig's advantages, a small binary and fast start-up, matter little for a command 
 | 5 | CI cluster | kind (its default kindnet enforces NetworkPolicy, checked in phase 1), or k3d | phase 5 |
 | 6 | Image registry | GHCR | phase 0 |
 | 7 | Production target | Which cloud and network plugin; this decides the perimeter layer | before phase 7 |
+| 8 | Observability beyond metrics | Optional: Grafana first; Loki and Tempo only if their storage and secret-safety questions are answered | phase 4b, if taken up |
