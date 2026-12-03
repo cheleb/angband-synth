@@ -17,3 +17,10 @@ providers:
 catalog:
   create: false
 
+# The real values from the secret store (deploy/secret-store/README.md): angband/orbstack/<KEY>.
+secretStore:
+  env: orbstack
+
+# The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
+authz:
+  image: {pullPolicy: Always}

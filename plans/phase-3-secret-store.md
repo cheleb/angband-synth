@@ -1,6 +1,6 @@
 # Phase 3: secret store
 
-**Status: decided (2026-12-02).** Part of [`PLAN.md`](../PLAN.md).
+**Status: done (2026-12-03).** Part of [`PLAN.md`](../PLAN.md).
 
 ## Goal
 
@@ -114,17 +114,43 @@ kind, from scratch: the prerequisites from the README (Istio, cert-manager, the 
 
 ## Done when
 
-- [ ] `deploy/secret-store/README.md`: you installed from it, on OrbStack and kind, without other help.
-- [ ] The prerequisite check passes, and names each missing piece, including a sealed store and a missing key.
-- [ ] angband-authz reloads changed values with no restart; unit tests cover the kubelet's directory swap.
-- [ ] CI renders and validates both values files with the new kinds.
-- [ ] OrbStack: taken over with no `secret unavailable` and no failed request; the suite 109/109; no `load-secrets.sh`.
-- [ ] A static value and the App key rotated in the store under load: zero failed requests, no restart.
-- [ ] The store down, then ESO down: agents unaffected; both reported; both recover.
-- [ ] kind: from git plus the prerequisites and `store-put.sh` only; the suite passes except federation.
-- [ ] Docs:
+- [x] `deploy/secret-store/README.md`: you installed from it, on OrbStack and kind, without other help.
+- [x] The prerequisite check passes, and names each missing piece, including a sealed store and a missing key.
+- [x] angband-authz reloads changed values with no restart; unit tests cover the kubelet's directory swap.
+- [x] CI renders and validates both values files with the new kinds.
+- [x] OrbStack: taken over with no `secret unavailable` and no failed request; the suite 109/109; no `load-secrets.sh`.
+- [x] A static value and the App key rotated in the store under load: zero failed requests, no restart.
+- [x] The store down, then ESO down: agents unaffected; both reported; both recover.
+- [x] kind: from git plus the prerequisites and `store-put.sh` only; the suite passes except federation.
+- [x] Docs:
   - `docs/guide/04-credential-sources.md` (where values come from) and `09-operations.md` (setup order, rotating a value, unsealing, backups);
   - lessons in `docs/learnings.md`.
+
+## Changed during implementation
+
+- **One store entry per value** (`angband/<env>/<KEY>`, field `value`) instead of one `real-values` entry with three keys: each value has its own versions, and key names can be listed without reading values.
+- **One script, `scripts/store.sh`** (`init`, `unseal`, `setup`, `put`, `status`), instead of four. It uses the store's HTTP API through a port-forward, so no `bao` CLI is needed on the laptop.
+- **The store's TLS:** its own CA (`angband-store-ca`, cert-manager), copied into the egress namespace by a second trust-manager `Bundle`. trust-manager's namespaces grew to include the egress namespace (ConfigMaps only).
+- **External Secrets without its cert controller** (it reads every Secret in the cluster) and scoped to the egress namespace; cert-manager makes its webhook certificate.
+- **`creationPolicy: Orphan`, not `Owner`:** with `Owner`, deleting the ExternalSecret deleted the Secret despite `deletionPolicy: Retain` (tested on a probe). `Orphan` still adopts the existing Secret, so the takeover was one commit.
+- **The prerequisite check doesn't talk to the store:** OpenBao's readiness means unsealed; the ExternalSecret's refresh time (stale after 5 minutes) and the Secret's key names cover the rest.
+- **The suite needed no change:** the two tests that remove a key (T37b, T48) are opt-in.
+- **angband-authz logs the App key's fingerprint** on each mint, to see a key rotation.
+
+## Results (2026-12-03)
+
+| Check | Result |
+|---|---|
+| Install from the README | OrbStack and kind; `check-prereqs` all OK on both (kind: 18 OK lines) |
+| External Secrets' rights | Secrets in the egress namespace only; none cluster-wide; no ClusterSecretStore |
+| Unit tests | the watcher with kubelet-style swaps (identical swap ignored, half-written directory ignored, removed and added keys); the prerequisite checks (sealed, stale, missing key, unscoped, cert controller present); the chart (the ExternalSecret writes the Secret angband-authz mounts) |
+| Reload without restart (step 2, before the store) | change noticed in 67 s; 1,248 requests, 0 failures |
+| OrbStack takeover | one commit; identical bytes, so angband-authz saw no change; 1,646 requests, 0 failures; suite **109/109** |
+| `GITHUB_TOKEN` rotated in the store, and back | used by requests ~70 s and ~40 s after `put`; 1,250 requests, 0 failures, no restart |
+| GitHub App key rotated | new key (by fingerprint) in use ~110 s after `put`; old key deleted on GitHub; a cold restart minted with the new key; 2,254 requests, 0 failures |
+| Store restarted (sealed) | agents unaffected; ExternalSecret and `check-prereqs` reported it; recovered alone after `store.sh unseal` |
+| External Secrets' controller stopped | agents unaffected; `check-prereqs` reported it (and now a stale refresh too) |
+| kind, fresh | from git plus the prerequisites and `store.sh` only; suite **92/99**, the same 7 federation tests as phases 1 and 2 |
 
 ## Not in phase 3
 

@@ -20,6 +20,7 @@ metadata:
   name: {{ .Values.namespaces.egress }}
   labels:
     {{- include "angband.labels" . | nindent 4 }}
+    angband.io/egress: "true"           # trust-manager writes the store CA here (secretStore)
   annotations:
     argocd.argoproj.io/sync-options: Delete=false
     argocd.argoproj.io/sync-wave: "-1"

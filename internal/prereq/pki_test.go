@@ -50,6 +50,7 @@ func dynClient(objs ...runtime.Object) *dynfake.FakeDynamicClient {
 		pki.CertificateGVR:        "CertificateList",
 		pki.ClusterIssuerGVR:      "ClusterIssuerList",
 		pki.CertificateRequestGVR: "CertificateRequestList",
+		ExternalSecretGVR:         "ExternalSecretList",
 	}, objs...)
 }
 

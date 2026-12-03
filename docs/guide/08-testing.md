@@ -30,7 +30,7 @@ Most of the bugs found during the spike were **in the tests**. A security test t
 - Read tokens from files. Pass admin tokens to curl in a header file (`-H @file`, mode 600).
 - PEM keys span lines: match their base64 lines, not the whole file.
 - **An empty pattern matches every line.** The detector refuses to run with one.
-- **One script owns the real-secrets Secret** (`scripts/load-secrets.sh`). A restore step that rebuilt the Secret from a hard-coded key list would have silently deleted a key added later.
+- **One script owns the real-secrets Secret** (`scripts/load-secrets.sh`). A restore step that rebuilt the Secret from a hard-coded key list would have silently deleted a key added later. Since phase 3 that owner is External Secrets: a test that removes a key must remove it **in the store** (and put it back from the local file), or External Secrets restores it within a minute. The two such tests (T37b, T48) are opt-in.
 
 ## Order, state and timing
 

@@ -40,7 +40,7 @@ authz:
     tag: master
     digest: ""                          # set it to pin: repository@digest wins over the tag
     pullPolicy: IfNotPresent
-  realSecrets: angband-real-secrets     # the Secret with real values (manual until phase 3)
+  realSecrets: angband-real-secrets     # the Secret with real values (from the store: secretStore)
   catalogConfigMap: angband-grants
   extraTokenHosts: []                   # token-endpoint hosts beyond the built-in ones (tests only)
   maxTokenCache: ""                     # cap on cached minted tokens, e.g. 60s (tests only)
@@ -53,6 +53,20 @@ authz:
 catalog:
   create: false
   secrets: {}
+
+# The real values from the secret store (deploy/secret-store/README.md). enabled=false keeps a manual Secret
+# (authz.realSecrets).
+secretStore:
+  enabled: true
+  env: ""                               # required: values at angband/<env>/<KEY>, store role angband-<env>
+  server: https://openbao.openbao.svc:8200
+  mount: angband
+  serviceAccount: angband-secrets       # the store role is bound to it (scripts/store.sh setup)
+  audience: openbao
+  # The ExternalSecret that writes authz.realSecrets. false only during a takeover: the store connection first.
+  externalSecret: true
+  refreshInterval: 1m
+  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, GITHUB_APP_PRIVATE_KEY]
 
 # Certificates (deploy/cert-manager/README.md): the gateway's from cert-manager, the CA bundle to the agents'
 # namespaces by trust-manager. enabled=false keeps a manual Secret (gateway.tlsSecret) and ConfigMap angband-ca.

@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# The secret store (OpenBao) for Angband's real values: deploy/secret-store/README.md.
+#
+#   scripts/store.sh init                    once: initialise and unseal; the unseal key and root token go to files
+#   scripts/store.sh unseal                  after the store's pod restarted
+#   scripts/store.sh setup --env E --egress-namespace NS
+#                                            once per environment, idempotent: the KV engine, Kubernetes auth,
+#                                            ESO's read-only role, and a writer token for `put`
+#   scripts/store.sh put --env E KEY FILE    store FILE's content as KEY (GITHUB_TOKEN, ANTHROPIC_API_KEY, ...)
+#   scripts/store.sh status [--env E]        sealed or not, and the key names stored (never the values)
+#
+# The store is reached through `kubectl port-forward`, over TLS verified against the store CA (read from its
+# CertificateRequest: the CA's Secret, which holds its key, is never read). Secrets never appear on a command line
+# or in the output: keys and tokens go to files under ~/.config/angband-store/<kube context>/ (mode 600), values go
+# from your file to the store through a pipe.
+set -euo pipefail
+umask 077
+
+NS=${STORE_NAMESPACE:-openbao}
+SVC=${STORE_SERVICE:-openbao}
+MOUNT=angband
+ROLE_SA=angband-secrets           # the ServiceAccount the chart's SecretStore uses
+AUDIENCE=openbao                  # ESO asks for tokens with this audience only
+
+die() { echo "store: $*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null || die "needs $1"; }
+need kubectl; need curl; need jq
+
+ctx=$(kubectl config current-context) || die "no current kube context"
+DIR=${STORE_DIR:-$HOME/.config/angband-store/$ctx}
+UNSEAL=$DIR/unseal-key
+ROOT=$DIR/root-token.header       # a curl header file: "X-Vault-Token: …"
+work=$(mktemp -d); pf=
+cleanup() { [[ -n $pf ]] && kill "$pf" 2>/dev/null; rm -rf "$work"; }
+trap cleanup EXIT
+
+writer() { echo "$DIR/writer-$1.header"; }
+
+# The store CA, from the newest CertificateRequest of the Certificate angband-store-ca.
+store_ca() {
+  kubectl get certificaterequests -n cert-manager -o json | jq -r '
+    [.items[] | select(.metadata.annotations["cert-manager.io/certificate-name"] == "angband-store-ca")
+     | {rev: (.metadata.annotations["cert-manager.io/certificate-revision"] | tonumber), crt: .status.certificate}
+     | select(.crt != null)] | max_by(.rev) | .crt // empty' | base64 -d > "$work/ca.crt"
+  [[ -s $work/ca.crt ]] || die "no store CA yet: apply deploy/secret-store/store-tls.yaml (README.md)"
+}
+
+# A port-forward to the store; sets URL.
+connect() {
+  store_ca
+  kubectl -n "$NS" port-forward "svc/$SVC" 0:8200 > "$work/pf.log" 2>&1 & pf=$!
+  local port=
+  for _ in $(seq 1 50); do
+    port=$(sed -n 's/^Forwarding from 127.0.0.1:\([0-9]*\).*/\1/p' "$work/pf.log" | head -1)
+    [[ -n $port ]] && break; sleep 0.1
+  done
+  [[ -n $port ]] || die "port-forward to $NS/$SVC failed: $(cat "$work/pf.log")"
+  URL=https://127.0.0.1:$port
+}
+
+# api METHOD PATH [HEADER-FILE]: the body (if any) on stdin; the response on stdout. Fails on HTTP errors.
+api() {
+  local args=(-sS --fail-with-body --cacert "$work/ca.crt" -X "$1" "$URL/v1/$2")
+  [[ -n ${3:-} ]] && args+=(-H "@$3")
+  [[ $1 == GET || $1 == LIST ]] || args+=(-H 'Content-Type: application/json' --data-binary @-)
+  curl "${args[@]}"
+}
+
+health() { curl -sS --cacert "$work/ca.crt" "$URL/v1/sys/health?sealedcode=200&uninitcode=200"; }
+
+env_args() {
+  ENV= EGRESS=
+  while (($#)); do
+    case $1 in
+      --env) ENV=$2; shift 2 ;;
+      --egress-namespace) EGRESS=$2; shift 2 ;;
+      *) REST+=("$1"); shift ;;
+    esac
+  done
+}
+
+cmd=${1:-}; shift || true
+REST=()
+env_args "$@"
+set -- "${REST[@]+"${REST[@]}"}"
+
+case $cmd in
+init)
+  connect
+  [[ $(health | jq -r .initialized) == false ]] || die "already initialised (keys in $DIR?)"
+  [[ ! -e $UNSEAL ]] || die "$UNSEAL exists: refusing to overwrite it"
+  mkdir -p "$DIR"
+  echo '{"secret_shares":1,"secret_threshold":1}' | api PUT sys/init > "$work/init.json"
+  jq -j '.keys_base64[0]' "$work/init.json" > "$UNSEAL"
+  printf 'X-Vault-Token: %s\n' "$(jq -r .root_token "$work/init.json")" > "$ROOT"
+  rm -f "$work/init.json"
+  echo "initialised; unseal key: $UNSEAL, root token: $ROOT (mode 600, not printed). Back them up."
+  "$0" unseal
+  ;;
+unseal)
+  [[ -s $UNSEAL ]] || die "no unseal key at $UNSEAL"
+  connect
+  [[ $(health | jq -r .sealed) == true ]] || { echo "already unsealed"; exit 0; }
+  jq -n --rawfile k "$UNSEAL" '{key: $k}' | api PUT sys/unseal | jq -r 'if .sealed then "still sealed" else "unsealed" end'
+  ;;
+setup)
+  [[ -n $ENV && -n $EGRESS ]] || die "usage: setup --env E --egress-namespace NS"
+  [[ $ENV =~ ^[a-z0-9-]+$ ]] || die "--env: lowercase letters, digits and dashes only"
+  [[ -s $ROOT ]] || die "no root token at $ROOT"
+  connect
+  mounts=$(api GET sys/mounts "$ROOT")
+  if [[ $(jq -r --arg m "$MOUNT/" '.data[$m] // empty | .type' <<<"$mounts") == "" ]]; then
+    echo '{"type":"kv","options":{"version":"2"}}' | api POST "sys/mounts/$MOUNT" "$ROOT" >/dev/null
+    echo "enabled the KV engine at $MOUNT/"
+  fi
+  if [[ $(api GET sys/auth "$ROOT" | jq -r '.data["kubernetes/"] // empty | .type') == "" ]]; then
+    echo '{"type":"kubernetes"}' | api POST sys/auth/kubernetes "$ROOT" >/dev/null
+    echo "enabled the Kubernetes auth method"
+  fi
+  # In the cluster, the store checks tokens with its own ServiceAccount and CA (server.authDelegator).
+  echo '{"kubernetes_host":"https://kubernetes.default.svc"}' | api POST auth/kubernetes/config "$ROOT" >/dev/null
+  jq -n --arg p "path \"$MOUNT/data/$ENV/*\" { capabilities = [\"read\"] }" '{policy: $p}' \
+    | api PUT "sys/policies/acl/angband-$ENV-read" "$ROOT" >/dev/null
+  jq -n --arg p "path \"$MOUNT/data/$ENV/*\" { capabilities = [\"create\", \"update\"] }
+path \"$MOUNT/metadata/$ENV/*\" { capabilities = [\"list\"] }
+path \"$MOUNT/metadata/$ENV\" { capabilities = [\"list\"] }" '{policy: $p}' \
+    | api PUT "sys/policies/acl/angband-$ENV-write" "$ROOT" >/dev/null
+  jq -n --arg sa "$ROLE_SA" --arg ns "$EGRESS" --arg pol "angband-$ENV-read" --arg aud "$AUDIENCE" \
+    '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
+      token_policies: [$pol], token_ttl: "10m", token_max_ttl: "10m"}' \
+    | api POST "auth/kubernetes/role/angband-$ENV" "$ROOT" >/dev/null
+  echo "policies angband-$ENV-read and -write; role angband-$ENV: $EGRESS/$ROLE_SA, audience $AUDIENCE, read-only"
+  # A writer token for `put` (renewed by each use; 31 days without use and it expires: run setup again).
+  w=$(writer "$ENV")
+  if [[ ! -s $w ]] || ! api GET auth/token/lookup-self "$w" >/dev/null 2>&1; then
+    jq -n --arg pol "angband-$ENV-write" '{policies: [$pol], period: "744h", no_parent: true, display_name: "angband-writer"}' \
+      | api POST auth/token/create-orphan "$ROOT" | jq -r '"X-Vault-Token: " + .auth.client_token' > "$w"
+    echo "writer token: $w (mode 600, not printed)"
+  fi
+  ;;
+put)
+  [[ -n $ENV && $# == 2 ]] || die "usage: put --env E KEY FILE"
+  key=$1 file=$2
+  [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die "KEY: upper case, digits and _ only"
+  [[ -s $file ]] || die "$file is empty or missing"
+  w=$(writer "$ENV"); [[ -s $w ]] || die "no writer token for $ENV: run setup"
+  connect
+  v=$(jq -n --rawfile v "$file" '{data: {value: $v}}' | api POST "$MOUNT/data/$ENV/$key" "$w" | jq -r .data.version)
+  echo '{}' | api POST auth/token/renew-self "$w" >/dev/null
+  echo "$ENV/$key: version $v"
+  ;;
+status)
+  connect
+  health | jq -r '"initialized \(.initialized), sealed \(.sealed), version \(.version)"'
+  if [[ -n $ENV ]]; then
+    w=$(writer "$ENV"); [[ -s $w ]] || die "no writer token for $ENV: run setup"
+    echo "keys in $MOUNT/$ENV/: $(api LIST "$MOUNT/metadata/$ENV" "$w" 2>/dev/null | jq -r '.data.keys | join(" ")' || echo none)"
+  fi
+  ;;
+*) sed -n '2,13p' "$0" >&2; exit 2 ;;
+esac

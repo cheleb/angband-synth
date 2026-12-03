@@ -1,0 +1,46 @@
+# OpenBao for Angband's real values: one server, data on a volume (Raft), sealed, TLS from cert-manager.
+# Installed by the cluster admin with helm (README.md). The release name must be `openbao`, in namespace `openbao`.
+global:
+  tlsDisable: false            # the listener serves TLS (the Secret openbao-tls, from store-tls.yaml)
+injector:
+  enabled: false               # Angband doesn't use the agent injector
+ui:
+  enabled: false
+server:
+  authDelegator:
+    enabled: true              # lets the store check ServiceAccount tokens (the Kubernetes auth method)
+  dataStorage:
+    enabled: true
+    size: 1Gi
+  volumes:
+  - name: tls
+    secret: {secretName: openbao-tls, defaultMode: 0440}
+  volumeMounts:
+  - {name: tls, mountPath: /openbao/tls, readOnly: true}
+  extraEnvironmentVars:
+    BAO_CACERT: /openbao/tls/ca.crt      # the bao CLI inside the pod verifies the listener
+  networkPolicy:
+    enabled: true
+    ingress:                   # only External Secrets reaches the API; port-forward and probes don't go through the network
+    - from:
+      - namespaceSelector:
+          matchLabels: {kubernetes.io/metadata.name: external-secrets}
+      ports:
+      - {port: 8200, protocol: TCP}
+  standalone:
+    enabled: true
+    config: |
+      ui = false
+      disable_mlock = true
+
+      listener "tcp" {
+        address         = "[::]:8200"
+        cluster_address = "[::]:8201"
+        tls_cert_file   = "/openbao/tls/tls.crt"
+        tls_key_file    = "/openbao/tls/tls.key"
+        tls_min_version = "tls13"
+      }
+
+      storage "raft" {
+        path = "/openbao/data"
+      }

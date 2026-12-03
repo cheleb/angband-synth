@@ -1,0 +1,169 @@
+package prereq
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/cheleb/angband-synth/internal/pki"
+)
+
+// StoreExpect is what Angband needs from the secret store and External Secrets (deploy/secret-store/README.md).
+type StoreExpect struct {
+	StoreNamespace  string // OpenBao's namespace; its StatefulSet and Service are both called "openbao"
+	ESONamespace    string // External Secrets' namespace
+	EgressNamespace string // ESO must be scoped to it, and trust-manager must write the store CA there
+	CertNamespace   string // cert-manager's namespace: the store CA's Certificate, trust-manager
+	RealSecrets     string // the Secret angband-authz reads, written by the ExternalSecret of the same name
+	Keys            []string
+	MaxStale        time.Duration // the ExternalSecret's last refresh must be younger (its controller is running)
+	Now             time.Time
+}
+
+// ExternalSecretGVR is External Secrets' ExternalSecret.
+var ExternalSecretGVR = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "externalsecrets"}
+
+// The store CA and the listener certificate (deploy/secret-store/store-tls.yaml).
+const (
+	StoreCA        = "angband-store-ca"
+	StoreTLS       = "openbao-tls"
+	StoreName      = "openbao"
+	esoController  = "external-secrets"
+	esoWebhook     = "external-secrets-webhook"
+	esoCertControl = "external-secrets-cert-controller"
+)
+
+// CheckStore checks OpenBao (ready means initialised and unsealed: its readiness probe fails while sealed),
+// its certificates, and External Secrets with its scope, without changing anything or talking to the store.
+func CheckStore(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interface, e StoreExpect) Report {
+	var r Report
+	ss, err := kc.AppsV1().StatefulSets(e.StoreNamespace).Get(ctx, StoreName, metav1.GetOptions{})
+	switch {
+	case err != nil:
+		r.fail("OpenBao: %v", err)
+	case ss.Status.ReadyReplicas < 1:
+		r.fail("OpenBao not ready: sealed or not initialised (`scripts/store.sh status`, then `init` or `unseal`)")
+	default:
+		r.ok("OpenBao ready (initialised, unsealed), version %s", strings.TrimPrefix(tagOf(ss.Spec.Template.Spec.Containers[0].Image), "v"))
+	}
+	for _, c := range []struct{ ns, name string }{{e.CertNamespace, StoreCA}, {e.StoreNamespace, StoreTLS}} {
+		o, err := dyn.Resource(pki.CertificateGVR).Namespace(c.ns).Get(ctx, c.name, metav1.GetOptions{})
+		if err != nil {
+			r.fail("Certificate %s/%s: %v (apply deploy/secret-store/store-tls.yaml)", c.ns, c.name, err)
+			continue
+		}
+		if ok, note := pki.ReadyCondition(o); !ok {
+			r.fail("Certificate %s/%s not Ready: %s", c.ns, c.name, note)
+			continue
+		}
+		na, _, _ := unstructured.NestedString(o.Object, "status", "notAfter")
+		r.ok("Certificate %s/%s Ready, until %s", c.ns, c.name, na)
+	}
+
+	for _, name := range []string{esoController, esoWebhook} {
+		d, err := kc.AppsV1().Deployments(e.ESONamespace).Get(ctx, name, metav1.GetOptions{})
+		switch {
+		case err != nil:
+			r.fail("%s: %v", name, err)
+		case d.Status.ReadyReplicas < 1:
+			r.fail("%s: %d ready replicas", name, d.Status.ReadyReplicas)
+		default:
+			r.ok("%s ready, version %s", name, imageTag(d))
+		}
+		if name == esoController && err == nil {
+			checkESOScope(&r, d, e.EgressNamespace)
+		}
+	}
+	if _, err := kc.AppsV1().Deployments(e.ESONamespace).Get(ctx, esoCertControl, metav1.GetOptions{}); err == nil {
+		r.fail("%s exists: it may read every Secret in the cluster (certController.create: false)", esoCertControl)
+	}
+
+	if d, err := kc.AppsV1().Deployments(e.CertNamespace).Get(ctx, "trust-manager", metav1.GetOptions{}); err == nil {
+		if targets, ok := argValue(d, "--target-namespaces="); ok && !slices.Contains(strings.Split(targets, ","), e.EgressNamespace) {
+			r.fail("trust-manager can't write in %s: the store CA won't reach ESO (README step 1)", e.EgressNamespace)
+		} else {
+			r.ok("trust-manager may write the store CA in %s", e.EgressNamespace)
+		}
+	}
+	if e.RealSecrets != "" {
+		checkRealSecrets(ctx, &r, kc, dyn, e)
+	}
+	return r
+}
+
+// checkRealSecrets checks the ExternalSecret is syncing, and the Secret has every key (names only: values are
+// never decoded).
+func checkRealSecrets(ctx context.Context, r *Report, kc kubernetes.Interface, dyn dynamic.Interface, e StoreExpect) {
+	es, err := dyn.Resource(ExternalSecretGVR).Namespace(e.EgressNamespace).Get(ctx, e.RealSecrets, metav1.GetOptions{})
+	switch {
+	case err != nil:
+		r.fail("ExternalSecret %s/%s: %v (the Angband chart's secretStore)", e.EgressNamespace, e.RealSecrets, err)
+	default:
+		if ok, note := pki.ReadyCondition(es); !ok {
+			r.fail("ExternalSecret %s not syncing: %s (agents keep the last values meanwhile)", e.RealSecrets, note)
+		} else {
+			// Ready stays True when nobody updates it (the controller stopped): the refresh time tells.
+			s, _, _ := unstructured.NestedString(es.Object, "status", "refreshTime")
+			t, err := time.Parse(time.RFC3339, s)
+			switch age := e.Now.Sub(t); {
+			case err != nil:
+				r.fail("ExternalSecret %s: no refresh time (%q)", e.RealSecrets, s)
+			case e.MaxStale > 0 && age > e.MaxStale:
+				r.fail("ExternalSecret %s last refreshed %s ago (%s): is External Secrets' controller running?",
+					e.RealSecrets, age.Round(time.Second), s)
+			default:
+				r.ok("ExternalSecret %s syncing, last refresh %s ago", e.RealSecrets, age.Round(time.Second))
+			}
+		}
+	}
+	sec, err := kc.CoreV1().Secrets(e.EgressNamespace).Get(ctx, e.RealSecrets, metav1.GetOptions{})
+	if err != nil {
+		r.fail("Secret %s/%s: %v", e.EgressNamespace, e.RealSecrets, err)
+		return
+	}
+	var missing []string
+	for _, k := range e.Keys {
+		if len(sec.Data[k]) == 0 {
+			missing = append(missing, k)
+		}
+	}
+	if len(missing) > 0 {
+		r.fail("Secret %s lacks %v: `scripts/store.sh put` them", e.RealSecrets, missing)
+		return
+	}
+	r.ok("Secret %s has %v", e.RealSecrets, e.Keys)
+}
+
+func checkESOScope(r *Report, d *appsv1.Deployment, egress string) {
+	ns, _ := argValue(d, "--namespace=")
+	switch {
+	case ns == "":
+		r.fail("External Secrets isn't scoped: it may write Secrets in every namespace (scopedNamespace, scopedRBAC)")
+	case ns != egress:
+		r.fail("External Secrets is scoped to %s, want %s", ns, egress)
+	default:
+		r.ok("External Secrets scoped to %s, no cluster-wide stores", ns)
+	}
+	for _, a := range d.Spec.Template.Spec.Containers[0].Args {
+		if a == "--enable-cluster-store-reconciler=true" {
+			r.fail("External Secrets reconciles ClusterSecretStores (processClusterStore: false)")
+		}
+	}
+}
+
+func argValue(d *appsv1.Deployment, prefix string) (string, bool) {
+	for _, a := range d.Spec.Template.Spec.Containers[0].Args {
+		if v, ok := strings.CutPrefix(a, prefix); ok {
+			return v, true
+		}
+	}
+	return "", false
+}

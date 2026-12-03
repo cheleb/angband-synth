@@ -16,3 +16,7 @@ providers:
 # The catalog stays manual here (spike/secret-injection/scripts/render-grants.sh): it holds private account IDs.
 catalog:
   create: false
+
+# The real values from the secret store (deploy/secret-store/README.md): angband/kind/<KEY>.
+secretStore:
+  env: kind
