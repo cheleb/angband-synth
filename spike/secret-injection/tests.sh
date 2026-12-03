@@ -438,8 +438,14 @@ phase7() {
     && PASS T39 "unit tests: App JWT (signature, claims), request, narrowing, cache and renewal, one exchange at a time, fails closed, key parsing, both sources" \
     || FAIL T39 "GitHub App unit tests failed"
   [[ -f "$here/github-app.env" ]] || { FAIL T40 "github-app.env missing (see PLAN.md phase 7 prerequisites)"; return; }
-  [[ $(kubectl get secret angband-real-secrets -n "$EGRESS_NS" -o go-template='{{if index .data "GITHUB_APP_PRIVATE_KEY"}}y{{end}}') == y ]] \
-    || { FAIL T40 "angband-real-secrets has no GITHUB_APP_PRIVATE_KEY: run scripts/load-secrets.sh"; return; }
+  # The App key: a file in angband-real-secrets, or (GH_APP_SIGNER=transit:… in github-app.env) in the store's Transit.
+  if grep -q '^GH_APP_SIGNER=transit:' "$here/github-app.env"; then
+    authz_logs | grep -q '"msg":"secret store: Transit signing"' \
+      || { FAIL T40 "GH_APP_SIGNER is Transit, but angband-authz has no secret store (secretStore.transit.enabled)"; return; }
+  else
+    [[ $(kubectl get secret angband-real-secrets -n "$EGRESS_NS" -o go-template='{{if index .data "GITHUB_APP_PRIVATE_KEY"}}y{{end}}') == y ]] \
+      || { FAIL T40 "angband-real-secrets has no GITHUB_APP_PRIVATE_KEY: run scripts/load-secrets.sh"; return; }
+  fi
 
   apply_grants
   kubectl rollout restart deploy/angband-authz -n "$EGRESS_NS" >/dev/null   # cold cache: T40 sees a real mint
