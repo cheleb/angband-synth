@@ -114,6 +114,9 @@ type Config struct {
 	TokenEgress        string        // host:port token traffic is dialled through ("" = direct)
 	ExtraTokenHosts    []string      // token-endpoint hosts allowed beyond the defaults
 	ListenAddr         string        // gRPC (ext_authz + health)
+	Drain              time.Duration // after SIGTERM: not ready, still serving, for this long (0 = DefaultDrain)
+	PodName            string        // this replica, for leader election ("" = the host name)
+	StatusLease        string        // the Lease electing the AgentGrant status writer ("" = angband-authz-status)
 	Log                *slog.Logger
 }
 
@@ -131,8 +134,15 @@ func Run(ctx context.Context, c Config) error {
 		return fmt.Errorf("kubernetes client: %w", err)
 	}
 
+	// ctx ends at SIGTERM; run ends after the drain, when the server has stopped. The informers and the value
+	// watcher follow run, so a draining replica still decides with fresh grants, pods and values.
+	run, stopRun := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopRun()
+
 	srv := &server{identity: NewIdentity(log), grants: NewGrantStore(), log: log}
 	resyncStatus := func() {} // set once the AgentGrant informer exists
+	// Only the elected replica writes AgentGrant status; every replica decides.
+	var leading atomic.Bool
 	readValue := func(name string) (string, error) {
 		b, err := os.ReadFile(filepath.Join(secretsDir, filepath.Base(name)))
 		return string(b), err
@@ -227,7 +237,9 @@ func Run(ctx context.Context, c Config) error {
 				log.Info("agentgrant loaded", "grant", g.Namespace+"/"+g.Name, "generation", g.Generation, "secrets", g.Spec.Secrets, "hosts", g.Spec.Hosts)
 			}
 		}
-		status.Sync(u)
+		if leading.Load() {
+			status.Sync(u)
+		}
 	}
 	grantInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    upsertGrant,
@@ -243,7 +255,7 @@ func Run(ctx context.Context, c Config) error {
 		},
 	})
 	resyncStatus = func() {
-		if !grantInf.HasSynced() {
+		if !leading.Load() || !grantInf.HasSynced() {
 			return
 		}
 		for _, o := range grantInf.GetStore().List() {
@@ -301,20 +313,20 @@ func Run(ctx context.Context, c Config) error {
 	if poll <= 0 {
 		poll = 10 * time.Second
 	}
-	go WatchValues(ctx, secretsDir, poll, log, func(changed []string) {
+	go WatchValues(run, secretsDir, poll, log, func(changed []string) {
 		log.Info("secret values changed", "keys", changed)
 		if cm := lastCM.Load(); cm != nil {
 			load(cm)
 		}
 	})
 
-	stop := ctx.Done()
+	stop := run.Done()
 	podFactory.Start(stop)
 	cmFactory.Start(stop)
 	grantFactory.Start(stop)
 	var syncErr atomic.Pointer[error]
 	go func() {
-		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		ctx, cancel := context.WithTimeout(run, 60*time.Second)
 		defer cancel()
 		if !cache.WaitForCacheSync(ctx.Done(), podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced) {
 			err := fmt.Errorf("cache sync (is the AgentGrant CRD installed?): %w", ctx.Err())
@@ -327,7 +339,25 @@ func Run(ctx context.Context, c Config) error {
 		log.Info("caches synced, serving")
 	}()
 
-	go func() { <-ctx.Done(); g.GracefulStop() }()
+	// Status writer election. It ends with ctx (SIGTERM), releasing the Lease: the other replica takes over while
+	// this one drains.
+	id := c.PodName
+	if id == "" {
+		id, _ = os.Hostname()
+	}
+	lease := c.StatusLease
+	if lease == "" {
+		lease = StatusLeaseName
+	}
+	go RunLeaderElection(ctx, LeaderConfig{Client: client, Namespace: grantsNS, Name: lease, Identity: id, Log: log},
+		func() { leading.Store(true); resyncStatus() },
+		func() { leading.Store(false) })
+
+	drain := c.Drain
+	if drain <= 0 {
+		drain = DefaultDrain
+	}
+	go drainThenStop(ctx, drain, hs, g, log)
 
 	log.Info("listening", "addr", c.ListenAddr, "agentNamespace", agentNS, "catalog", grantsNS+"/"+grantsCM)
 	if err := g.Serve(lis); err != nil {

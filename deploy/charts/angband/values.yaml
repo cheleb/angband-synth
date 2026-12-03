@@ -35,6 +35,8 @@ gateway:
 
 authz:
   name: angband-authz
+  replicas: 2 # with a PodDisruptionBudget (at least 1 available); one writes AgentGrant status (a Lease)
+  drainSeconds: 10 # after SIGTERM: not ready but still serving, while the gateways drop the endpoint
   image:
     repository: ghcr.io/cheleb/angband-authz
     tag: master

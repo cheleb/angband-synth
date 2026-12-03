@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/cheleb/angband-synth/internal/authz"
 	"sigs.k8s.io/yaml"
 )
 
@@ -170,6 +172,109 @@ func TestExternalSecretFeedsAuthz(t *testing.T) {
 				t.Error("the ExternalSecret has no keys")
 			}
 			t.Logf("%s ← %d keys", e.Spec.Target.Name, len(seen))
+		})
+	}
+}
+
+func renderRaw(t *testing.T, values string) []map[string]any {
+	t.Helper()
+	out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", values).Output()
+	if err != nil {
+		t.Fatalf("helm template -f %s: %v", values, err)
+	}
+	var objs []map[string]any
+	for _, doc := range bytes.Split(out, []byte("\n---")) {
+		var o map[string]any
+		if err := yaml.Unmarshal(doc, &o); err != nil {
+			t.Fatalf("%s: %v", values, err)
+		}
+		if o["kind"] != nil {
+			objs = append(objs, o)
+		}
+	}
+	return objs
+}
+
+// dig walks nested maps and lists: dig(o, "spec", "template", "spec", "containers", 0, "env").
+func dig(v any, path ...any) any {
+	for _, p := range path {
+		switch k := p.(type) {
+		case string:
+			m, _ := v.(map[string]any)
+			v = m[k]
+		case int:
+			l, _ := v.([]any)
+			if k >= len(l) {
+				return nil
+			}
+			v = l[k]
+		}
+	}
+	return v
+}
+
+// angband-authz's replicas survive disruptions together: the PDB selects its pods and still allows an eviction, the
+// Role names the Lease the code elects with, and the grace period covers the drain.
+func TestAuthzReplicas(t *testing.T) {
+	if os.Getenv("CHART_TEST") == "" {
+		t.Skip("CHART_TEST not set (run through make chart)")
+	}
+	files, _ := filepath.Glob("../../deploy/values/*.yaml")
+	for _, f := range files {
+		t.Run(filepath.Base(f), func(t *testing.T) {
+			var dep, pdb map[string]any
+			var leaseNames []any
+			for _, o := range renderRaw(t, f) {
+				switch {
+				case o["kind"] == "Deployment" && dig(o, "metadata", "name") == "angband-authz":
+					dep = o
+				case o["kind"] == "PodDisruptionBudget" && dig(o, "metadata", "name") == "angband-authz":
+					pdb = o
+				case o["kind"] == "Role" && dig(o, "metadata", "name") == "angband-authz-leader":
+					rules, _ := dig(o, "rules").([]any)
+					for _, r := range rules {
+						if names, ok := dig(r, "resourceNames").([]any); ok {
+							leaseNames = append(leaseNames, names...)
+						}
+					}
+				}
+			}
+			if dep == nil || pdb == nil {
+				t.Fatalf("Deployment %v, PodDisruptionBudget %v: want both", dep != nil, pdb != nil)
+			}
+			replicas, _ := dig(dep, "spec", "replicas").(float64)
+			minAvail, _ := dig(pdb, "spec", "minAvailable").(float64)
+			if replicas < 2 || minAvail < 1 || minAvail >= replicas {
+				t.Errorf("replicas %v, minAvailable %v: want replicas ≥ 2 and 1 ≤ minAvailable < replicas (else no eviction ever succeeds)", replicas, minAvail)
+			}
+			labels, _ := dig(dep, "spec", "template", "metadata", "labels").(map[string]any)
+			sel, _ := dig(pdb, "spec", "selector", "matchLabels").(map[string]any)
+			for k, v := range sel {
+				if labels[k] != v {
+					t.Errorf("the PDB selects %s=%v, the pods have %v", k, v, labels[k])
+				}
+			}
+			if len(sel) == 0 {
+				t.Error("the PDB selects nothing")
+			}
+			if !slices.Contains(leaseNames, any(authz.StatusLeaseName)) {
+				t.Errorf("the leader Role names leases %v, the code elects with %q", leaseNames, authz.StatusLeaseName)
+			}
+			grace, _ := dig(dep, "spec", "template", "spec", "terminationGracePeriodSeconds").(float64)
+			var drain time.Duration
+			env, _ := dig(dep, "spec", "template", "spec", "containers", 0, "env").([]any)
+			for _, e := range env {
+				if dig(e, "name") == "ANGBAND_DRAIN" {
+					drain, _ = time.ParseDuration(dig(e, "value").(string))
+				}
+				if dig(e, "name") == "POD_NAME" && dig(e, "valueFrom", "fieldRef", "fieldPath") != "metadata.name" {
+					t.Error("POD_NAME isn't the pod's name: the election identities would collide")
+				}
+			}
+			if drain <= 0 || time.Duration(grace)*time.Second < drain+10*time.Second {
+				t.Errorf("drain %v, grace period %vs: want the grace period ≥ the drain + 10 s", drain, grace)
+			}
+			t.Logf("%v replicas, minAvailable %v, drain %v, grace %vs", replicas, minAvail, drain, grace)
 		})
 	}
 }

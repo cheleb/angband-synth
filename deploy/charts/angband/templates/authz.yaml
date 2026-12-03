@@ -15,7 +15,7 @@ metadata:
   namespace: {{ $ns }}
   labels: {{- include "angband.labels" . | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.authz.replicas }}
   selector: {matchLabels: {app: {{ .Values.authz.name }}}}
   template:
     metadata:
@@ -25,6 +25,15 @@ spec:
     spec:
       serviceAccountName: {{ .Values.authz.name }}
       automountServiceAccountToken: true   # watches pods, AgentGrants and the catalog
+      # After SIGTERM: not ready, still serving for the drain, then a graceful stop. Room for both.
+      terminationGracePeriodSeconds: {{ add (.Values.authz.drainSeconds | int) 20 }}
+      affinity:
+        podAntiAffinity:                   # replicas on different nodes when there are several (a preference)
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector: {matchLabels: {app: {{ .Values.authz.name }}}}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -38,6 +47,9 @@ spec:
         ports: [{name: grpc, containerPort: 9000}]
         env:
         - {name: ANGBAND_AGENT_NAMESPACE, value: {{ .Values.namespaces.agents }}}
+        - name: POD_NAME                       # this replica's identity in the status-writer election
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        - {name: ANGBAND_DRAIN, value: "{{ .Values.authz.drainSeconds }}s"}
         - {name: ANGBAND_GRANTS_CONFIGMAP, value: {{ .Values.authz.catalogConfigMap }}}
         - name: ANGBAND_GRANTS_NAMESPACE
           valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
@@ -64,6 +76,17 @@ spec:
       volumes:
       - name: secrets
         secret: {secretName: {{ .Values.authz.realSecrets }}, defaultMode: 0440}   # group-readable; the group is fsGroup
+---
+# Voluntary disruptions (node drains, evictions) leave at least one replica serving.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Values.authz.name }}
+  namespace: {{ $ns }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: {{ .Values.authz.name }}}}
 ---
 apiVersion: v1
 kind: Service

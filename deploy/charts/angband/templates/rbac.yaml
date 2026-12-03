@@ -61,6 +61,29 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-w
 subjects:
 - {kind: ServiceAccount, name: {{ .Values.authz.name }}, namespace: {{ .Values.namespaces.egress }}}
 ---
+# One replica writes AgentGrant status: elected with a Lease. `create` can't be limited to a name (the name isn't known
+# before the object exists); reading and renewing are limited to this Lease. Not in the chart itself: ArgoCD would
+# undo the holder written by the election.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-authz-leader
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create]}
+- {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [angband-authz-status], verbs: [get, update]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-authz-leader
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-leader}
+subjects:
+- {kind: ServiceAccount, name: {{ .Values.authz.name }}, namespace: {{ .Values.namespaces.egress }}}
+---
 # What the control plane (the CLI for now) needs to manage agents' grants. Bound to nobody here.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

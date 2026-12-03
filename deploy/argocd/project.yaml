@@ -22,6 +22,7 @@ spec:
   - {group: "", kind: Service}
   - {group: "", kind: ConfigMap}
   - {group: apps, kind: Deployment}
+  - {group: policy, kind: PodDisruptionBudget}       # angband-authz: at least one replica through evictions
   - {group: rbac.authorization.k8s.io, kind: Role}
   - {group: rbac.authorization.k8s.io, kind: RoleBinding}
   - {group: networking.k8s.io, kind: NetworkPolicy}
