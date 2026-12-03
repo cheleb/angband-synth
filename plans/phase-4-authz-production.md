@@ -54,6 +54,11 @@ Each step is a commit.
 - Unit tests: the drain order (not serving first, then stop); only the leader writes status (fake clients, two electors).
 - **Check:** on OrbStack, the loop running: delete one replica, then the other; drain an eviction through the PDB (`kubectl drain` is not possible on one node: an eviction call instead). **Zero failed requests.** Then a SIGKILL (`kubectl delete pod --grace-period=0 --force`): failures counted and recorded. AgentGrant status: written by one replica only (its log), and taken over when the leader is deleted.
 
+**Result (2026-12-03, OrbStack):**
+- light run (~10 checks/s, three agents): the leader deleted, the other deleted, the leader evicted through the PDB, a SIGKILL: every allowed request succeeded (507), every denied one stayed denied (no grant, host not allowed);
+- heavy run (~60 checks/s, 10 parallel streams): 2 deletions, an eviction, 3 SIGKILLs. **22,125 requests, none refused by angband-authz** (no `UAEX` in the gateway's log). The only errors came from upstream: 8,907 × 429 from github.com (rate limit: my mistake to hammer it), 1 × 503 from httpbin, 14 s before the first disruption;
+- the Lease changed hands at each loss of the leader; a probe AgentGrant was loaded by both replicas and its status written by the leader only.
+
 ### 2. Metrics, with OpenTelemetry
 
 - angband-authz uses the OpenTelemetry Go SDK (metrics) and pushes OTLP/gRPC every 15 s to `metrics.otlpEndpoint` (by default the collector in `monitoring`). No endpoint set: no metrics, nothing else changes. The chart's NetworkPolicy allows that egress.

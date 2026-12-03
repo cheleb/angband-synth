@@ -73,6 +73,8 @@ secrets:
 |-----------|-----------|
 | angband-authz down | The gateway denies everything (T14) |
 | Starting up | gRPC health stays `NOT_SERVING` until the pod, catalog and grant caches are synced: an empty policy would mean deny |
+| Stopping (SIGTERM: a rollout, a deletion, an eviction) | Health turns `NOT_SERVING` at once, the replica **keeps answering for the drain** (`authz.drainSeconds`, 10 s) while the gateways drop its endpoint, then stops gracefully. Its caches stay live meanwhile. Stopping at once would deny the checks still on their way (Envoy fails closed) |
+| One replica crashes (SIGKILL, a node lost) | The other keeps serving. Checks in flight on the crashed one are denied; Envoy doesn't retry ext_authz. Measured on OrbStack: 3 SIGKILLs at ~60 checks/s denied nothing (a check lasts about a millisecond), but that's luck, not a promise |
 | A secret's value is missing, or its source isn't configured | **Only that secret is unavailable**: requests using it get `credential unavailable for secret X`, everything else works. (At first, one missing value rejected the whole catalog, and after a restart *every* request was denied.) |
 | A minting source fails (Anthropic 401, GitHub 404) | That request is denied, never forwarded (`UAEX`), and the next request retries (T36, T47) |
 | Configuration left as a placeholder (`fdrl_...`, `__WIF_RULE_ID__`) | Treated as "not configured", never sent upstream. IDs are checked as `<prefix><letters and digits>`. |
@@ -91,16 +93,22 @@ JSON on stdout. The fields to grep for:
 | `federated token minted` / `github app token minted` | `secret`, `expires_in_s`, `renew_in_s`, `took_ms`, and for GitHub `repositories`, `permissions` |
 | `agentgrant loaded` / `agentgrant status` / `agentgrant removed` | `grant`, `generation`, `accepted`, `reason`, `message` |
 | `pod mapped` / `pod removed` | `ip`, `pod`, `agent` |
+| `status writer: leading` / `not leading` / `another replica leads` | `lease`, `identity`, `leader` |
+| `stopping: not ready, still serving while the gateways update` / `stopped` | `drain` |
 | `secret unavailable` | `secret`, `err` |
 
 **Parse them as JSON.** `grep -o '"detail":"[^"]*"'` stops at the first escaped quote ([page 8](08-testing.md)).
 
 ## Deployment details
 
+- **Two replicas** (`authz.replicas`), a PodDisruptionBudget keeping one available, and a preferred spread across nodes. Each replica watches everything and decides on its own; each caches its own minted tokens (twice the mints, far below the providers' limits).
+- **One replica writes AgentGrant status**: the holder of the Lease `angband-authz-status` in the egress namespace. It releases the Lease when it stops, so the other replica takes over at once. Without this, two replicas would race to write the same status.
+
 - **Distroless image, non-root.** It reads the Secret volume through `fsGroup` plus `defaultMode: 0440`. With `0400` the files are root-owned and unreadable (it crashed in phase 3).
 - **Its ServiceAccount may:**
   - read pods and AgentGrants in the agents' namespace;
   - update **only** `agentgrants/status`;
   - read the catalog ConfigMap;
-  - create tokens for **itself only** (`serviceaccounts/token`, `resourceNames: [angband-authz]`).
+  - create tokens for **itself only** (`serviceaccounts/token`, `resourceNames: [angband-authz]`);
+  - create Leases, and read and renew **only** `angband-authz-status`, in the egress namespace.
 - Its own ServiceAccount name comes from the downward API (`fieldRef: spec.serviceAccountName`).

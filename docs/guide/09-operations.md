@@ -98,7 +98,7 @@ The design carries over unchanged; most of the spike's tooling doesn't:
 | `kubectl apply` by hand; `istioctl install` | **Done in phase 1:** ArgoCD and a Helm chart for Angband. Istio stays an `istioctl` prerequisite; managing it with ArgoCD is later platform work |
 | A CA made with `openssl`, keys on a laptop | **Done in phase 2:** cert-manager + trust-manager, the CA rotated by a cron job. Later: the CA key in Vault PKI or a KMS |
 | Real values loaded from laptop files | **Done in phase 3:** OpenBao and External Secrets. Later: the GitHub App key in the store's Transit signer (phase 4); a highly available store with cloud auto-unseal |
-| angband-authz: one replica, in-memory caches, logs only | Several replicas (each caches its own tokens), metrics, alerts on leaks and denials, a PodDisruptionBudget |
+| angband-authz: one replica, in-memory caches, logs only | **Done in phase 4:** two replicas, a PodDisruptionBudget, a drained shutdown, one status writer. Metrics and alerts: phase 4, steps 2–3 |
 | `tests.sh` in bash, against real accounts | Go end-to-end tests in CI on a disposable cluster; real accounts only in a separate stage |
 | `agent.sh` in bash | A CLI and a control-plane service using the same AgentGrant API; later Orca |
 | OrbStack facts (API server endpoint, probes through default-deny, `local-path` storage, no source NAT) | Rechecked on the target cluster and network plugin |
