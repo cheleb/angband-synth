@@ -108,6 +108,12 @@ Each step is a commit.
 - Unit tests: the Transit signer against a fake OpenBao (the JWT verifies with the public key; a 403 means "credential unavailable", never a crash).
 - **Check, on OrbStack, the loop running:** import the key; switch the catalog; App tokens are minted through Transit (log); then `GITHUB_APP_PRIVATE_KEY` is removed from the store and the Secret, and you delete the `.pem`. A key rotation: a new key on GitHub, `import-app-key` again, the old key deleted on GitHub. Zero failed requests throughout.
 
+**Result (2026-12-03, OrbStack, the loops running: 9,109 requests, all 200, 543 of them GitHub App calls):**
+- tests: the key wrap against RFC 5649's vectors; the import ciphertext unwraps to the key; the Transit client against a fake store (token cached, renewed on expiry and after a 403) and against a real OpenBao 2.7.3 (an imported key signs, verifies with the original, isn't exportable; `import_version` and Transit signs with the newest); `store.sh` against a dev OpenBao (setup idempotent; the sign policy can sign and read its key only: no export, import, other key, other hash or KV);
+- **the switch:** OpenBao's NetworkPolicy (helm upgrade, no restart), `setup`, `import-app-key` printed the fingerprint angband-authz was logging (`d434501e…`); the chart's `secretStore.transit.enabled`; the catalog's `signer.transit`: both replicas minted a new token within 22 s of the reload;
+- **the proof:** `GITHUB_APP_PRIVATE_KEY` out of the synced keys (gone from the Secret), angband-authz restarted with a cold cache: App tokens still minted, same fingerprint. Then the store's KV copy and the `.pem` deleted;
+- **a rotation:** a new key on GitHub, `import-app-key` (version 2), a cold restart: tokens minted with the new fingerprint (`b77bfed8…`); the old key deleted on GitHub.
+
 ### 5. A fresh cluster
 
 kind: the prerequisites (now with the collector and kube-prometheus-stack), the store with the App key imported into Transit, ArgoCD. The suite without 6b: expected 92/99 as before; the metrics and the alerts' rules loaded.
