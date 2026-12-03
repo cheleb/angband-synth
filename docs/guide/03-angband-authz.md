@@ -64,7 +64,7 @@ secrets:
 ```
 
 - **Who may get each secret is not here.** That's the AgentGrant ([page 5](05-grants.md)).
-- Static values come from files named after the secret, in the mounted Secret `angband-real-secrets`.
+- Static values come from files named after the secret, in the mounted Secret `angband-real-secrets` (written by External Secrets from the store). When the kubelet swaps in new files, angband-authz reloads them within 10 s, with no restart.
 - **A bad catalog is rejected as a whole and the previous one is kept.** Strict parsing: unknown fields, a missing placeholder, hosts or surfaces, or settings of another source type are all errors.
 
 ## Failure behaviour

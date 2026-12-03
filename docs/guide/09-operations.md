@@ -12,7 +12,7 @@ Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bo
 | 3b | ArgoCD, once per cluster (it may be shared with other workloads) | cluster admin |
 | 4 | `deploy/values/<env>.yaml`: namespaces, API server endpoint, provider hosts, image | operator, through git |
 | 5 | `scripts/render-argocd.sh <env> \| kubectl apply -f -`: the AppProject `angband` and two Applications, the CRD and the chart. ArgoCD then creates the namespaces, the gateway, the routes, angband-authz and the policies | cluster admin |
-| 6 | Real values: `scripts/load-secrets.sh` (from local files, `--from-file`), then restart angband-authz (until phase 3); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
+| 6 | The secret store and External Secrets, then the values: `scripts/store.sh init`, `setup`, `put` ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
 | 7 | The catalog: `scripts/render-grants.sh \| kubectl apply -f -`. It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
 | 8 | Agents: grants and workloads (`scripts/agent.sh up <repo>`) | control plane |
 
@@ -31,7 +31,11 @@ Steps 6–7 need the namespaces, so they come after step 5. Until they're done, 
 | The CA generations, the ClusterIssuer `angband-ca` | the rotation job (cron) | `angband-rotate-ca`, never git |
 | The gateway Certificate, the CA Bundle, the rotation job's namespaced rights | ArgoCD | the chart (`pki` in the values) |
 | The AgentGrant CRD | ArgoCD | `deploy/crds/` |
-| The real-values Secret, the catalog | manual | phase 3 replaces the first |
+| OpenBao, External Secrets, the store's TLS | cluster admin, `helm` | `deploy/secret-store/` |
+| The values in the store | the credential owner: `scripts/store.sh put` | the store only |
+| The SecretStore, the ExternalSecret, the store-CA Bundle | ArgoCD | the chart (`secretStore` in the values) |
+| The real-values Secret | External Secrets | never by hand |
+| The catalog | manual | |
 | Agents (StatefulSets, AgentGrants) | the control plane | never ArgoCD |
 
 ArgoCD doesn't track the manual objects, so it never prunes them.
@@ -42,10 +46,11 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 |------|-----|
 | Revoke an agent at once | `kubectl delete agentgrant <agent>` (0.1 s) |
 | Extend an agent's session | `scripts/agent.sh extend <repo>` (patches `expiresAt`) |
-| Rotate a static secret | update the local file → `scripts/load-secrets.sh` (it restarts angband-authz) |
-| Rotate the GitHub App key | generate a second key on GitHub (two can be active) → load it → restart → delete the old one on GitHub |
+| Rotate a static secret | `scripts/store.sh put --env <env> <KEY> <file>`: in use within about 2 minutes, no restart |
+| Rotate the GitHub App key | generate a second key on GitHub (two can be active) → `store.sh put … GITHUB_APP_PRIVATE_KEY` → wait for `github app token minted` with the new `key` fingerprint in angband-authz's log → delete the old key on GitHub |
+| The store's pod restarted | it comes back sealed: `scripts/store.sh unseal`. Agents keep working meanwhile |
 | The cluster's signing key rotated | `scripts/wif-rotate-jwks.sh` (re-uploads the inline JWKS to Anthropic) |
-| Add a provider host | add it to `providers` in `deploy/values/<env>.yaml` (`tokenEndpoint: true` if angband-authz mints tokens there); ArgoCD creates the ServiceEntry, route, DestinationRule and gateway server. and adds the host to the gateway certificate (measured: served about 4 minutes after the push). Still by hand: the catalog secret's `hosts`, the agents' `hostAliases` |
+| Add a provider host | add it to `providers` in `deploy/values/<env>.yaml` (`tokenEndpoint: true` if angband-authz mints tokens there); ArgoCD creates the ServiceEntry, route, DestinationRule and gateway server, and adds the host to the gateway certificate (measured: served about 4 minutes after the push). Still by hand: the catalog secret's `hosts`, the agents' `hostAliases` |
 | Run tests that change managed objects | pause auto-sync first (`kubectl -n argocd patch application angband --type=merge -p '{"spec":{"syncPolicy":{"automated":null}}}'`), or self-heal undoes the changes mid-run. Afterwards, re-apply `scripts/render-argocd.sh <env>`: ArgoCD restores everything |
 | Rotate the CA | automatic, by cron: `angband-rotate-ca run` every night does one step when due (every 180 days: a new CA, 2 days of overlap, the switch, then the old CA removed a day later). Check with `angband-rotate-ca status`; [`deploy/cert-manager/README.md`](../../deploy/cert-manager/README.md) |
 | Renew the gateway certificate | automatic (cert-manager: 30 days, renewed 10 days before, a new key each time). Force one with `cmctl renew -n <egress ns> angband-mitm`; istiod serves it with no gateway restart |
@@ -92,7 +97,7 @@ The design carries over unchanged; most of the spike's tooling doesn't:
 |-------|------------|
 | `kubectl apply` by hand; `istioctl install` | **Done in phase 1:** ArgoCD and a Helm chart for Angband. Istio stays an `istioctl` prerequisite; managing it with ArgoCD is later platform work |
 | A CA made with `openssl`, keys on a laptop | **Done in phase 2:** cert-manager + trust-manager, the CA rotated by a cron job. Later: the CA key in Vault PKI or a KMS |
-| Real values loaded from laptop files | A secret store (Vault, a cloud KMS); the GitHub App key in a KMS signer |
+| Real values loaded from laptop files | **Done in phase 3:** OpenBao and External Secrets. Later: the GitHub App key in the store's Transit signer (phase 4); a highly available store with cloud auto-unseal |
 | angband-authz: one replica, in-memory caches, logs only | Several replicas (each caches its own tokens), metrics, alerts on leaks and denials, a PodDisruptionBudget |
 | `tests.sh` in bash, against real accounts | Go end-to-end tests in CI on a disposable cluster; real accounts only in a separate stage |
 | `agent.sh` in bash | A CLI and a control-plane service using the same AgentGrant API; later Orca |

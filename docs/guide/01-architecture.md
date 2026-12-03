@@ -78,7 +78,7 @@ The second goal follows from the first: **each agent can use only the credential
 | Egress gateway `angband-egress` | egress namespace | The only path out: decrypts agent traffic (8443), passes authz's token traffic through (8444) |
 | `angband-authz` | egress namespace | ext_authz decisions, placeholder swap, credential minting, grant status |
 | Secret catalog (`angband-grants` ConfigMap) | egress namespace | What each secret is |
-| Real values (`angband-real-secrets` Secret) | egress namespace | Static secrets and the GitHub App's private key; readable by angband-authz only |
+| Real values (`angband-real-secrets` Secret) | egress namespace | Static secrets and the GitHub App's private key, copied from the store (OpenBao) by External Secrets; readable by angband-authz only |
 | `AgentGrant` CRD | cluster (definition), agents' namespace (objects) | Who gets what |
 | Agent pods / StatefulSets | agents' namespace | The harnesses, with placeholders and our CA |
 | Our CA | the gateway's TLS Secret, a ConfigMap in the agents' namespace | Lets the gateway decrypt agent traffic |

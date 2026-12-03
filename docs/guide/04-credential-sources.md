@@ -18,9 +18,11 @@ The cache is in memory, so after a restart the first request waits for one excha
 
 ## `file`: static secrets
 
-- The value is read when the catalog loads. Whitespace and a UTF-8 BOM are stripped, a common cause of 401s.
-- **Rotating:** update the Secret, then restart angband-authz.
-- **Loading:** `scripts/load-secrets.sh` builds `angband-real-secrets` from whichever local files exist (`--from-file`, so values never reach a command line), and prints key names only. Never use `--from-literal`, never print a value, never paste one anywhere.
+- The value is read when the catalog loads, and again whenever the mounted files change: angband-authz checks every 10 s, and parses the catalog again with the new values (no restart; unchanged token sources keep their caches). Whitespace and a UTF-8 BOM are stripped, a common cause of 401s.
+- **Where values live (since phase 3):** in OpenBao, at `angband/<env>/<KEY>`. External Secrets copies them into `angband-real-secrets` every minute ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)).
+- **Loading and rotating:** `scripts/store.sh put --env <env> <KEY> <file>`. The value goes from your file to the store through a pipe: never on a command line, never printed. Measured: a new value reaches requests in 40–110 s (External Secrets' refresh, the kubelet's file update, angband-authz's check), with no failed request.
+- If the store or External Secrets is down, the Secret keeps its last values and agents keep working; `scripts/check-prereqs.sh` reports it.
+- The spike's `scripts/load-secrets.sh` (local files straight into the Secret) is retired: External Secrets would overwrite its changes within a minute.
 
 ## `anthropic-wif`: workload identity federation
 
