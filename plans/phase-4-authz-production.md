@@ -120,6 +120,8 @@ Each step is a commit.
 
 kind: the prerequisites (now with the collector and kube-prometheus-stack), the store with the App key imported into Transit, ArgoCD. The suite without 6b: expected 92/99 as before; the metrics and the alerts' rules loaded.
 
+
+**Result (2026-12-03, kind `angband-p4`, from scratch): 91/98**, the same 7 federation failures as phase 3 (kind isn't registered with Anthropic); one test fewer: the App key file's leak check. The prerequisites, kube-prometheus-stack and the collector included, from a script that can run again; a new App key for kind imported straight into Transit (never in the store's KV or a Secret); the series from both replicas in Prometheus, the 5 rules loaded, nothing firing. As on OrbStack, the suite needs auto-sync paused (it removes policies and scales angband-authz to 0: self-heal puts them back) and `agent-spike-1` created first.
 ## Done when
 
 - [ ] Deleting or evicting either replica under load fails no request; a SIGKILL's effect is measured and recorded.
