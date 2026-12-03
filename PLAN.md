@@ -112,6 +112,21 @@ Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-product
 - The GitHub App key imported into OpenBao's Transit engine, which signs the App's JWTs (moved from phase 3).
 - **Done when:** killing one replica during a load test fails no request, and the metrics show it.
 
+### Phase 4b: observability (optional, needs more design)
+
+**Optional:** none of the later phases depend on it. **Not designed yet:** this lists the pieces and the open questions; a plan is written only if we take it up. It's numbered 4b so the later phases keep their numbers.
+
+- **Grafana:** turned back on in kube-prometheus-stack (`grafana.enabled`), with an angband-authz dashboard in the chart (a ConfigMap its sidecar loads), built on phase 4's metrics. The small part.
+- **Logs (Loki, with Grafana Alloy collecting):** angband-authz's JSON logs queryable by agent, grant and reason; the gateway's access logs.
+- **Traces (Tempo):** Istio's spans through a tracing provider in the mesh settings and the `Telemetry` API, and angband-authz's own spans (OpenTelemetry: the check, the token mint). Envoy passes the trace context to ext_authz, so one request would show gateway → check → mint → upstream. The agents emit no traces: they start at the gateway.
+- **Open questions:**
+  - whether traces are worth it, or metrics and logs are enough;
+  - where Loki and Tempo store data (a volume on a laptop; object storage in production) and for how long;
+  - **no secret in logs or traces:** what the agents' output and the access logs may contain once stored; spans must never carry header values. The suite's leak checks would have to cover Loki and Tempo, like the "no secret in metrics" test;
+  - installed by you with `helm` like kube-prometheus-stack, or managed by ArgoCD;
+  - the weight on a laptop cluster.
+- **Done when:** to be defined with the plan.
+
 ### Phase 5: end-to-end tests in Go
 
 - Port the spike's test cases (`tests.sh`, about 110 checks) to Go in `test/e2e/`, keeping the rules from [`docs/guide/08-testing.md`](docs/guide/08-testing.md): a before/after control, the denial reason checked, non-empty evidence.
@@ -163,3 +178,4 @@ Zig's advantages, a small binary and fast start-up, matter little for a command 
 | 5 | CI cluster | kind (its default kindnet enforces NetworkPolicy, checked in phase 1), or k3d | phase 5 |
 | 6 | Image registry | GHCR | phase 0 |
 | 7 | Production target | Which cloud and network plugin; this decides the perimeter layer | before phase 7 |
+| 8 | Observability beyond metrics | Optional: Grafana first; Loki and Tempo only if their storage and secret-safety questions are answered | phase 4b, if taken up |
