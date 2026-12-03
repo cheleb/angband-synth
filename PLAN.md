@@ -97,6 +97,8 @@ Detailed plan: [`plans/phase-3-secret-store.md`](plans/phase-3-secret-store.md).
 
 ### Phase 4: angband-authz for production
 
+Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-production.md).
+
 - At least 2 replicas, a PodDisruptionBudget, and resource requests and limits.
 - **Status writes behind leader election** (a `Lease`): with several replicas, only one writes `AgentGrant` status. Decisions stay on every replica.
 - Prometheus metrics:
@@ -106,7 +108,8 @@ Detailed plan: [`plans/phase-3-secret-store.md`](plans/phase-3-secret-store.md).
   - cache hits;
   - grants by state.
 - Alerts on leaks, on a rising deny rate, and on mint failures.
-- Reload the catalog when its ConfigMap changes, instead of restarting.
+- ~~Reload the catalog when its ConfigMap changes~~: already done since the spike (and changed values since phase 3).
+- The GitHub App key imported into OpenBao's Transit engine, which signs the App's JWTs (moved from phase 3).
 - **Done when:** killing one replica during a load test fails no request, and the metrics show it.
 
 ### Phase 5: end-to-end tests in Go
