@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -20,6 +19,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/cheleb/angband-synth/internal/store"
 )
 
 // GitHubAppConfig is the github-app source configuration (from the grants file).
@@ -28,6 +29,7 @@ type GitHubAppConfig struct {
 	ClientID       string            `json:"clientId,omitempty"`       // the App's client ID (Iv23…), or its numeric App ID
 	InstallationID string            `json:"installationId,omitempty"` // the installation on the account
 	PrivateKey     string            `json:"privateKey,omitempty"`     // key name of the App's PEM key in the secrets directory
+	Signer         *SignerConfig     `json:"signer,omitempty"`         // or: the key is in the secret store, which signs
 	Repositories   []string          `json:"repositories,omitempty"`   // repo names (without owner); empty = all of the installation's
 	Permissions    map[string]string `json:"permissions,omitempty"`    // e.g. {contents: read}; empty = all of the App's
 	APIURL         string            `json:"apiUrl,omitempty"`         // default https://api.github.com
@@ -35,9 +37,59 @@ type GitHubAppConfig struct {
 
 const defaultGitHubAPI = "https://api.github.com"
 
+// SignerConfig says where the App's key is when it isn't a file: in the store's Transit engine, which signs the App's
+// JWTs itself. angband-authz never holds the key.
+type SignerConfig struct {
+	Transit *TransitSignerConfig `json:"transit,omitempty"`
+}
+
+// TransitSignerConfig names the Transit key (github-app-<env>); the store's address and role are angband-authz's
+// own settings, not the catalog's.
+type TransitSignerConfig struct {
+	Key string `json:"key"`
+}
+
+// AppSigner signs the GitHub App's JWTs (RS256). ID identifies the key for token caching; keyID, returned with each
+// signature, is the fingerprint of the key that signed (logged with each token).
+type AppSigner interface {
+	ID() string
+	SignRS256(ctx context.Context, signingInput []byte) (sig []byte, keyID string, err error)
+}
+
+// LocalSigner signs with a private key held in memory (from the mounted secrets).
+type LocalSigner struct{ Key *rsa.PrivateKey }
+
+func (l *LocalSigner) ID() string { return "file:" + store.KeyID(&l.Key.PublicKey) }
+
+func (l *LocalSigner) SignRS256(_ context.Context, in []byte) ([]byte, string, error) {
+	sum := sha256.Sum256(in)
+	sig, err := rsa.SignPKCS1v15(rand.Reader, l.Key, crypto.SHA256, sum[:])
+	return sig, store.KeyID(&l.Key.PublicKey), err
+}
+
+// TransitSigner asks the store to sign with a Transit key (its newest version).
+type TransitSigner struct {
+	Client *store.Client
+	Key    string
+}
+
+func (t *TransitSigner) ID() string { return "transit:" + t.Key }
+
+func (t *TransitSigner) SignRS256(ctx context.Context, in []byte) ([]byte, string, error) {
+	sig, v, err := t.Client.SignPKCS1v15SHA256(ctx, t.Key, in)
+	if err != nil {
+		return nil, "", err
+	}
+	id := fmt.Sprintf("%s@v%d", t.Key, v)
+	if pub, err := t.Client.PublicKey(ctx, t.Key, v); err == nil {
+		id = store.KeyID(pub) // the same fingerprint as the key file it was imported from
+	}
+	return sig, id, nil
+}
+
 func (c GitHubAppConfig) isZero() bool {
-	return c.ClientID == "" && c.InstallationID == "" && c.PrivateKey == "" && len(c.Repositories) == 0 &&
-		len(c.Permissions) == 0 && c.APIURL == ""
+	return c.ClientID == "" && c.InstallationID == "" && c.PrivateKey == "" && c.Signer == nil &&
+		len(c.Repositories) == 0 && len(c.Permissions) == 0 && c.APIURL == ""
 }
 
 func (c GitHubAppConfig) validate() error {
@@ -47,8 +99,16 @@ func (c GitHubAppConfig) validate() error {
 	if c.InstallationID == "" || strings.Trim(c.InstallationID, "0123456789") != "" {
 		return fmt.Errorf("installationId must be a number (not configured?)")
 	}
-	if c.PrivateKey == "" {
-		return fmt.Errorf("privateKey (the name of the App's key file) is required")
+	transit := c.Signer != nil && c.Signer.Transit != nil
+	switch {
+	case c.PrivateKey == "" && !transit:
+		return fmt.Errorf("privateKey (the name of the App's key file) or signer.transit is required")
+	case c.PrivateKey != "" && transit:
+		return fmt.Errorf("privateKey and signer.transit: one or the other")
+	case c.Signer != nil && !transit:
+		return fmt.Errorf("signer: only transit is supported")
+	case transit && c.Signer.Transit.Key == "":
+		return fmt.Errorf("signer.transit.key is required")
 	}
 	for p, lvl := range c.Permissions {
 		if lvl != "read" && lvl != "write" && lvl != "admin" {
@@ -83,12 +143,6 @@ func ParseGitHubAppKey(pemData string) (*rsa.PrivateKey, error) {
 	return rk, nil
 }
 
-// keyID is a short fingerprint of the public key: a rotated key gets a new source (and a new cache).
-func keyID(k *rsa.PrivateKey) string {
-	sum := sha256.Sum256(x509.MarshalPKCS1PublicKey(&k.PublicKey))
-	return hex.EncodeToString(sum[:8])
-}
-
 // ScopedSource is a source that can be narrowed per agent (github-app: to some repositories).
 type ScopedSource interface {
 	CredentialSource
@@ -98,57 +152,56 @@ type ScopedSource interface {
 // GitHubAppFamily is a github-app secret: its own source (the ceiling), and one source per scope, each with its
 // own token cache. get returns the (memoized) source for a configuration.
 type GitHubAppFamily struct {
-	Name string
-	Cfg  GitHubAppConfig
-	Key  *rsa.PrivateKey
-	Get  func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource
+	Name   string
+	Cfg    GitHubAppConfig
+	Signer AppSigner
+	Get    func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource
 }
 
 func (f *GitHubAppFamily) Value(ctx context.Context) (string, error) {
-	return f.Get(f.Name, f.Cfg, f.Key).Value(ctx)
+	return f.Get(f.Name, f.Cfg, f.Signer).Value(ctx)
 }
 
 func (f *GitHubAppFamily) Scoped(repositories []string) CredentialSource {
 	c := f.Cfg
 	c.Repositories = slices.Sorted(slices.Values(repositories)) // same scope → same key → shared token
-	return f.Get(f.Name, c, f.Key)
+	return f.Get(f.Name, c, f.Signer)
 }
 
-// GitHubAppSource mints GitHub App installation tokens: it signs a short JWT with the App's key and exchanges it
+// GitHubAppSource mints GitHub App installation tokens: it has a short JWT signed with the App's key and exchanges it
 // at POST /app/installations/{id}/access_tokens. Tokens are cached and renewed like federated ones.
 type GitHubAppSource struct {
 	tokenCache
 	cfg    GitHubAppConfig
-	key    *rsa.PrivateKey
+	signer AppSigner
 	client *http.Client
 }
 
-func NewGitHubAppSource(name string, cfg GitHubAppConfig, key *rsa.PrivateKey, client *http.Client, log *slog.Logger, maxCache time.Duration) *GitHubAppSource {
+func NewGitHubAppSource(name string, cfg GitHubAppConfig, signer AppSigner, client *http.Client, log *slog.Logger, maxCache time.Duration) *GitHubAppSource {
 	if cfg.APIURL == "" {
 		cfg.APIURL = defaultGitHubAPI
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
-	g := &GitHubAppSource{cfg: cfg, key: key, client: client}
-	g.tokenCache = tokenCache{name: name, msg: "github app token minted", log: log, maxCache: maxCache, now: time.Now, fetch: g.exchange}
+	g := &GitHubAppSource{cfg: cfg, signer: signer, client: client}
+	g.tokenCache = tokenCache{name: name, kind: "github-app", msg: "github app token minted", log: log, maxCache: maxCache, now: time.Now, fetch: g.exchange}
 	return g
 }
 
 // appJWT is the App's own credential: RS256, iss = client ID, iat backdated 60 s for clock skew, exp 9 min later
-// (GitHub's maximum is 10 min). A new one for each exchange.
-func (g *GitHubAppSource) appJWT() (string, error) {
+// (GitHub's maximum is 10 min). A new one for each exchange. It returns the fingerprint of the key that signed.
+func (g *GitHubAppSource) appJWT(ctx context.Context) (jwt, keyID string, err error) {
 	now := g.now()
 	enc := base64.RawURLEncoding
 	header := enc.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
 	claims, _ := json.Marshal(map[string]any{"iat": now.Add(-60 * time.Second).Unix(), "exp": now.Add(9 * time.Minute).Unix(), "iss": g.cfg.ClientID})
 	signing := header + "." + enc.EncodeToString(claims)
-	sum := sha256.Sum256([]byte(signing))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, g.key, crypto.SHA256, sum[:])
+	sig, keyID, err := g.signer.SignRS256(ctx, []byte(signing))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return signing + "." + enc.EncodeToString(sig), nil
+	return signing + "." + enc.EncodeToString(sig), keyID, nil
 }
 
 type installationToken struct {
@@ -162,7 +215,7 @@ type installationToken struct {
 }
 
 func (g *GitHubAppSource) exchange(ctx context.Context) (string, time.Duration, []any, error) {
-	jwt, err := g.appJWT()
+	jwt, keyID, err := g.appJWT(ctx)
 	if err != nil {
 		return "", 0, nil, fmt.Errorf("signing the App JWT: %w", err)
 	}
@@ -220,5 +273,5 @@ func (g *GitHubAppSource) exchange(ctx context.Context) (string, time.Duration, 
 		perms = append(perms, p+":"+l)
 	}
 	sort.Strings(perms)
-	return t.Token, ttl, []any{"key", keyID(g.key), "repository_selection", t.RepositorySelection, "repositories", repos, "permissions", perms}, nil
+	return t.Token, ttl, []any{"key", keyID, "repository_selection", t.RepositorySelection, "repositories", repos, "permissions", perms}, nil
 }

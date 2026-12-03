@@ -34,7 +34,21 @@ func main() {
 		TokenEgress:        os.Getenv("ANGBAND_TOKEN_EGRESS"),
 		ExtraTokenHosts:    strings.Fields(strings.ReplaceAll(os.Getenv("ANGBAND_EXTRA_TOKEN_HOSTS"), ",", " ")),
 		ListenAddr:         env("ANGBAND_LISTEN", ":9000"),
+		PodName:            os.Getenv("POD_NAME"),
+		OTLPEndpoint:       os.Getenv("ANGBAND_OTLP_ENDPOINT"),
+		StoreAddr:          os.Getenv("ANGBAND_STORE_ADDR"),
+		StoreCAFile:        env("ANGBAND_STORE_CA", "/var/run/angband/store-ca/ca.crt"),
+		StoreRole:          os.Getenv("ANGBAND_STORE_ROLE"),
+		StoreAudience:      os.Getenv("ANGBAND_STORE_AUDIENCE"),
+		TransitMount:       os.Getenv("ANGBAND_TRANSIT_MOUNT"),
 		Log:                log,
+	}
+	if v := os.Getenv("ANGBAND_DRAIN"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			fatal("ANGBAND_DRAIN", err)
+		}
+		c.Drain = d
 	}
 	// Cap on how long minted tokens are cached (tests force refreshes with it). ANGBAND_WIF_MAX_CACHE is the older name.
 	for _, name := range []string{"ANGBAND_MAX_TOKEN_CACHE", "ANGBAND_WIF_MAX_CACHE"} {

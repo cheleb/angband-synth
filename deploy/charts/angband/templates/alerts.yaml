@@ -1,0 +1,73 @@
+{{- if and .Values.metrics.otlpEndpoint .Values.metrics.prometheusRule }}
+{{- $a := .Values.metrics.alerts -}}
+# angband-authz's alerts, for Prometheus (the backend included in deploy/monitoring/). The same alerts are described
+# without Prometheus in docs/guide/09-operations.md, to recreate them in another backend (metrics.prometheusRule:
+# false there). The metrics arrive by OTLP: a counter's name gains _total, a histogram's unit _seconds.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: angband-authz
+  namespace: {{ .Values.namespaces.egress }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+    angband.io/monitoring: "true"   # the label Prometheus selects rules by (deploy/monitoring/)
+spec:
+  groups:
+  - name: angband-authz
+    rules:
+    # The share of checks denied, over 10 minutes (recorded: the alert compares it with an hour before).
+    - record: angband_authz:deny_ratio:rate10m
+      expr: |
+        sum(rate(angband_authz_decisions_total{decision="deny"}[10m]))
+          / sum(rate(angband_authz_decisions_total[10m]))
+
+    - alert: AngbandLeak
+      expr: sum by (secret, reason) (increase(angband_authz_leaks_total[5m])) > 0
+      labels: {severity: critical}
+      annotations:
+        summary: "A placeholder of {{`{{ $labels.secret }}`}} was sent where it may not go ({{`{{ $labels.reason }}`}})"
+        description: >-
+          angband-authz denied {{`{{ $value | humanize }}`}} request(s) in 5 minutes carrying a placeholder of
+          {{`{{ $labels.secret }}`}} to a host, header or caller it isn't for. Nothing was forwarded. Find the agent in
+          angband-authz's log ("deny" with "leak":true): a confused or misbehaving agent.
+        runbook: docs/guide/09-operations.md#alerts
+
+    - alert: AngbandDenyRateHigh
+      expr: |
+        angband_authz:deny_ratio:rate10m > {{ $a.denyRatio }}
+          and on() angband_authz:deny_ratio:rate10m > (angband_authz:deny_ratio:rate10m offset 1h or on() vector(0))
+          and on() sum(rate(angband_authz_decisions_total[10m])) > {{ $a.minCheckRate }}
+      for: 10m
+      labels: {severity: warning}
+      annotations:
+        summary: "{{`{{ $value | humanizePercentage }}`}} of checks denied, more than an hour ago"
+        description: >-
+          Over 10 minutes, more than {{ mulf $a.denyRatio 100 }}% of angband-authz's checks were denied, and the share
+          is higher than an hour before. A grant expired or rejected, a catalog change, or an agent probing hosts.
+          Break it down by reason: sum by (reason) (rate(angband_authz_decisions_total{decision="deny"}[10m])).
+        runbook: docs/guide/09-operations.md#alerts
+
+    - alert: AngbandMintFailures
+      expr: sum by (source) (increase(angband_authz_mints_total{result="error"}[5m])) > 0
+      for: 5m
+      labels: {severity: warning}
+      annotations:
+        summary: "{{`{{ $labels.source }}`}} tokens fail to mint"
+        description: >-
+          angband-authz has failed to mint {{`{{ $labels.source }}`}} tokens for 5 minutes. Requests using those secrets
+          are denied ("credential unavailable"). Look for "token exchange" or "installation token" errors in its log:
+          a revoked key, a wrong installation, the provider down, or the store sealed.
+        runbook: docs/guide/09-operations.md#alerts
+
+    - alert: AngbandAuthzDown
+      expr: (sum(last_over_time(angband_authz_up[2m])) or on() vector(0)) < 1
+      for: 1m
+      labels: {severity: critical}
+      annotations:
+        summary: No angband-authz replica is serving
+        description: >-
+          No replica has reported angband_authz_up = 1 for 1 minute: all stopping (they report 0), or silent for 2 minutes more (crashed). If none is serving, the gateway denies every
+          agent request. It also fires when metrics stop arriving (the collector or Prometheus down): check
+          kubectl -n {{ .Values.namespaces.egress }} get pods -l app={{ .Values.authz.name }} first.
+        runbook: docs/guide/09-operations.md#alerts
+{{- end }}

@@ -15,7 +15,7 @@ metadata:
   namespace: {{ $ns }}
   labels: {{- include "angband.labels" . | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.authz.replicas }}
   selector: {matchLabels: {app: {{ .Values.authz.name }}}}
   template:
     metadata:
@@ -25,6 +25,15 @@ spec:
     spec:
       serviceAccountName: {{ .Values.authz.name }}
       automountServiceAccountToken: true   # watches pods, AgentGrants and the catalog
+      # After SIGTERM: not ready, still serving for the drain, then a graceful stop. Room for both.
+      terminationGracePeriodSeconds: {{ add (.Values.authz.drainSeconds | int) 20 }}
+      affinity:
+        podAntiAffinity:                   # replicas on different nodes when there are several (a preference)
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector: {matchLabels: {app: {{ .Values.authz.name }}}}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -38,6 +47,12 @@ spec:
         ports: [{name: grpc, containerPort: 9000}]
         env:
         - {name: ANGBAND_AGENT_NAMESPACE, value: {{ .Values.namespaces.agents }}}
+        - name: POD_NAME                       # this replica's identity in the status-writer election
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        - {name: ANGBAND_DRAIN, value: "{{ .Values.authz.drainSeconds }}s"}
+        {{- with .Values.metrics.otlpEndpoint }}
+        - {name: ANGBAND_OTLP_ENDPOINT, value: {{ . | quote }}}   # metrics, pushed over OTLP/gRPC
+        {{- end }}
         - {name: ANGBAND_GRANTS_CONFIGMAP, value: {{ .Values.authz.catalogConfigMap }}}
         - name: ANGBAND_GRANTS_NAMESPACE
           valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
@@ -51,6 +66,15 @@ spec:
         {{- with .Values.authz.maxTokenCache }}
         - {name: ANGBAND_MAX_TOKEN_CACHE, value: {{ . | quote }}}
         {{- end }}
+        {{- if include "angband.transit" . }}
+        {{- $s := .Values.secretStore }}
+        # The App key stays in the store: Transit signs (logged in as this ServiceAccount, audience {{ $s.audience }}).
+        - {name: ANGBAND_STORE_ADDR, value: {{ $s.server | quote }}}
+        - {name: ANGBAND_STORE_ROLE, value: {{ $s.transit.role | default (printf "angband-%s-authz" $s.env) | quote }}}
+        - {name: ANGBAND_STORE_AUDIENCE, value: {{ $s.audience | quote }}}
+        - {name: ANGBAND_TRANSIT_MOUNT, value: {{ $s.transit.mount | quote }}}
+        - {name: ANGBAND_STORE_CA, value: /var/run/angband/store-ca/ca.crt}
+        {{- end }}
         readinessProbe:
           grpc: {port: 9000}
           periodSeconds: 5
@@ -61,9 +85,27 @@ spec:
           capabilities: {drop: ["ALL"]}
         volumeMounts:
         - {name: secrets, mountPath: /var/run/angband/secrets, readOnly: true}
+        {{- if include "angband.transit" . }}
+        - {name: store-ca, mountPath: /var/run/angband/store-ca, readOnly: true}
+        {{- end }}
       volumes:
       - name: secrets
         secret: {secretName: {{ .Values.authz.realSecrets }}, defaultMode: 0440}   # group-readable; the group is fsGroup
+      {{- if include "angband.transit" . }}
+      - name: store-ca                     # the store CA (trust-manager's Bundle angband-store-ca)
+        configMap: {name: angband-store-ca}
+      {{- end }}
+---
+# Voluntary disruptions (node drains, evictions) leave at least one replica serving.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Values.authz.name }}
+  namespace: {{ $ns }}
+  labels: {{- include "angband.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: {{ .Values.authz.name }}}}
 ---
 apiVersion: v1
 kind: Service

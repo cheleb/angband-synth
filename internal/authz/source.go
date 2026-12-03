@@ -79,6 +79,7 @@ func (c WIFConfig) key() string {
 // Shared by every source that mints tokens (anthropic-wif, github-app).
 type tokenCache struct {
 	name     string // the secret's name, for the log
+	kind     string // the source type (anthropic-wif, github-app), for metrics
 	msg      string // log message on each mint, e.g. "federated token minted"
 	log      *slog.Logger
 	maxCache time.Duration
@@ -96,14 +97,17 @@ func (c *tokenCache) Value(ctx context.Context) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.token != "" && c.now().Before(c.renewAt) {
+		recordTokenCache(ctx, c.kind, true)
 		return c.token, nil
 	}
+	recordTokenCache(ctx, c.kind, false)
 	start := time.Now()
 	tok, ttl, attrs, err := c.fetch(ctx)
+	took := time.Since(start)
+	recordMint(ctx, c.kind, took, err)
 	if err != nil {
 		return "", err
 	}
-	took := time.Since(start)
 	margin := ttl / 5
 	if margin < 30*time.Second {
 		margin = 30 * time.Second
@@ -141,7 +145,7 @@ func NewWIFSource(name string, cfg WIFConfig, mint TokenMinter, client *http.Cli
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
 	w := &WIFSource{cfg: cfg, mint: mint, client: client}
-	w.tokenCache = tokenCache{name: name, msg: "federated token minted", log: log, maxCache: maxCache, now: time.Now,
+	w.tokenCache = tokenCache{name: name, kind: "anthropic-wif", msg: "federated token minted", log: log, maxCache: maxCache, now: time.Now,
 		fetch: func(ctx context.Context) (string, time.Duration, []any, error) {
 			tok, ttl, err := w.exchange(ctx)
 			return tok, ttl, nil, err

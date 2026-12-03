@@ -7,6 +7,10 @@
 #                                            once per environment, idempotent: the KV engine, Kubernetes auth,
 #                                            ESO's read-only role, and a writer token for `put`
 #   scripts/store.sh put --env E KEY FILE    store FILE's content as KEY (GITHUB_TOKEN, ANTHROPIC_API_KEY, ...)
+#   scripts/store.sh delete --env E KEY      remove KEY and all its versions (a value no longer used)
+#   scripts/store.sh import-app-key --env E FILE
+#                                            the GitHub App's private key (PEM) into Transit as github-app-E: a new
+#                                            key, or a new version of it (a rotation). Not exportable; only signs.
 #   scripts/store.sh status [--env E]        sealed or not, and the key names stored (never the values)
 #
 # The store is reached through `kubectl port-forward`, over TLS verified against the store CA (read from its
@@ -20,6 +24,8 @@ NS=${STORE_NAMESPACE:-openbao}
 SVC=${STORE_SERVICE:-openbao}
 MOUNT=angband
 ROLE_SA=angband-secrets           # the ServiceAccount the chart's SecretStore uses
+AUTHZ_SA=angband-authz            # angband-authz's ServiceAccount: signs with the App key (Transit)
+TRANSIT=transit                   # the Transit engine's mount
 AUDIENCE=openbao                  # ESO asks for tokens with this audience only
 
 die() { echo "store: $*" >&2; exit 1; }
@@ -62,7 +68,7 @@ connect() {
 api() {
   local args=(-sS --fail-with-body --cacert "$work/ca.crt" -X "$1" "$URL/v1/$2")
   [[ -n ${3:-} ]] && args+=(-H "@$3")
-  [[ $1 == GET || $1 == LIST ]] || args+=(-H 'Content-Type: application/json' --data-binary @-)
+  [[ $1 == GET || $1 == LIST || $1 == DELETE ]] || args+=(-H 'Content-Type: application/json' --data-binary @-)
   curl "${args[@]}"
 }
 
@@ -117,19 +123,36 @@ setup)
     echo '{"type":"kubernetes"}' | api POST sys/auth/kubernetes "$ROOT" >/dev/null
     echo "enabled the Kubernetes auth method"
   fi
+  if [[ $(jq -r --arg m "$TRANSIT/" '.data[$m] // empty | .type' <<<"$mounts") == "" ]]; then
+    echo '{"type":"transit"}' | api POST "sys/mounts/$TRANSIT" "$ROOT" >/dev/null
+    echo "enabled the Transit engine at $TRANSIT/"
+  fi
   # In the cluster, the store checks tokens with its own ServiceAccount and CA (server.authDelegator).
   echo '{"kubernetes_host":"https://kubernetes.default.svc"}' | api POST auth/kubernetes/config "$ROOT" >/dev/null
   jq -n --arg p "path \"$MOUNT/data/$ENV/*\" { capabilities = [\"read\"] }" '{policy: $p}' \
     | api PUT "sys/policies/acl/angband-$ENV-read" "$ROOT" >/dev/null
   jq -n --arg p "path \"$MOUNT/data/$ENV/*\" { capabilities = [\"create\", \"update\"] }
-path \"$MOUNT/metadata/$ENV/*\" { capabilities = [\"list\"] }
-path \"$MOUNT/metadata/$ENV\" { capabilities = [\"list\"] }" '{policy: $p}' \
+path \"$MOUNT/metadata/$ENV/*\" { capabilities = [\"list\", \"delete\"] }
+path \"$MOUNT/metadata/$ENV\" { capabilities = [\"list\"] }
+path \"$TRANSIT/wrapping_key\" { capabilities = [\"read\"] }
+path \"$TRANSIT/keys/github-app-$ENV\" { capabilities = [\"read\"] }
+path \"$TRANSIT/keys/github-app-$ENV/import\" { capabilities = [\"update\"] }
+path \"$TRANSIT/keys/github-app-$ENV/import_version\" { capabilities = [\"update\"] }" '{policy: $p}' \
     | api PUT "sys/policies/acl/angband-$ENV-write" "$ROOT" >/dev/null
+  # angband-authz signs with the App key and reads its public half (the fingerprint it logs); nothing else.
+  jq -n --arg p "path \"$TRANSIT/sign/github-app-$ENV/sha2-256\" { capabilities = [\"update\"] }
+path \"$TRANSIT/keys/github-app-$ENV\" { capabilities = [\"read\"] }" '{policy: $p}' \
+    | api PUT "sys/policies/acl/angband-$ENV-sign" "$ROOT" >/dev/null
+  jq -n --arg sa "$AUTHZ_SA" --arg ns "$EGRESS" --arg pol "angband-$ENV-sign" --arg aud "$AUDIENCE" \
+    '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
+      token_policies: [$pol], token_ttl: "10m", token_max_ttl: "10m"}' \
+    | api POST "auth/kubernetes/role/angband-$ENV-authz" "$ROOT" >/dev/null
   jq -n --arg sa "$ROLE_SA" --arg ns "$EGRESS" --arg pol "angband-$ENV-read" --arg aud "$AUDIENCE" \
     '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
       token_policies: [$pol], token_ttl: "10m", token_max_ttl: "10m"}' \
     | api POST "auth/kubernetes/role/angband-$ENV" "$ROOT" >/dev/null
-  echo "policies angband-$ENV-read and -write; role angband-$ENV: $EGRESS/$ROLE_SA, audience $AUDIENCE, read-only"
+  echo "policies angband-$ENV-read, -write and -sign; role angband-$ENV: $EGRESS/$ROLE_SA, read-only;" \
+    "role angband-$ENV-authz: $EGRESS/$AUTHZ_SA, signs with $TRANSIT/keys/github-app-$ENV; audience $AUDIENCE"
   # A writer token for `put` (renewed by each use; 31 days without use and it expires: run setup again).
   w=$(writer "$ENV")
   if [[ ! -s $w ]] || ! api GET auth/token/lookup-self "$w" >/dev/null 2>&1; then
@@ -149,6 +172,47 @@ put)
   echo '{}' | api POST auth/token/renew-self "$w" >/dev/null
   echo "$ENV/$key: version $v"
   ;;
+delete)
+  [[ -n $ENV && $# == 1 ]] || die "usage: delete --env E KEY"
+  key=$1
+  [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die "KEY: upper case, digits and _ only"
+  w=$(writer "$ENV"); [[ -s $w ]] || die "no writer token for $ENV: run setup"
+  connect
+  api LIST "$MOUNT/metadata/$ENV" "$w" 2>/dev/null | jq -e --arg k "$key" '.data.keys | index($k)' >/dev/null \
+    || die "$ENV/$key: not found"
+  api DELETE "$MOUNT/metadata/$ENV/$key" "$w" >/dev/null
+  echo '{}' | api POST auth/token/renew-self "$w" >/dev/null
+  echo "$ENV/$key: deleted, with all its versions"
+  ;;
+import-app-key)
+  [[ -n $ENV && $# == 1 ]] || die "usage: import-app-key --env E FILE"
+  file=$1
+  [[ -s $file ]] || die "$file is empty or missing"
+  need go
+  w=$(writer "$ENV"); [[ -s $w ]] || die "no writer token for $ENV: run setup"
+  key=github-app-$ENV
+  connect
+  api GET "$TRANSIT/wrapping_key" "$w" | jq -r .data.public_key > "$work/wrapping.pem"
+  # The key is wrapped here, in memory, for the store only: the ciphertext goes to the store through a pipe.
+  abs=$(realpath "$file")
+  (cd "$(dirname "$0")/.." && go run ./cmd/angband-transit-wrap "$work/wrapping.pem" "$abs") \
+    > "$work/ct" 2> "$work/info" || die "wrapping failed: $(cat "$work/info")"
+  read -r type fp < "$work/info"
+  if existing=$(api GET "$TRANSIT/keys/$key" "$w" 2>/dev/null); then
+    [[ $(jq -r .data.type <<<"$existing") == "$type" ]] || die "$key is $(jq -r .data.type <<<"$existing"), this key is $type"
+    jq -n --rawfile c "$work/ct" '{ciphertext: $c}' | api POST "$TRANSIT/keys/$key/import_version" "$w" >/dev/null
+    what="a new version"
+  else
+    jq -n --rawfile c "$work/ct" --arg t "$type" \
+      '{ciphertext: $c, type: $t, hash_function: "SHA256", exportable: false, allow_plaintext_backup: false}' \
+      | api POST "$TRANSIT/keys/$key/import" "$w" >/dev/null
+    what="a new key"
+  fi
+  rm -f "$work/ct"
+  v=$(api GET "$TRANSIT/keys/$key" "$w" | jq -r .data.latest_version)
+  echo '{}' | api POST auth/token/renew-self "$w" >/dev/null
+  echo "$TRANSIT/keys/$key: $what, version $v ($type, fingerprint $fp: angband-authz logs it as \"key\" with each App token)"
+  ;;
 status)
   connect
   health | jq -r '"initialized \(.initialized), sealed \(.sealed), version \(.version)"'
@@ -157,5 +221,5 @@ status)
     echo "keys in $MOUNT/$ENV/: $(api LIST "$MOUNT/metadata/$ENV" "$w" 2>/dev/null | jq -r '.data.keys | join(" ")' || echo none)"
   fi
   ;;
-*) sed -n '2,13p' "$0" >&2; exit 2 ;;
+*) sed -n '2,17p' "$0" >&2; exit 2 ;;
 esac

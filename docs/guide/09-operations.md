@@ -10,9 +10,10 @@ Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bo
 | 2 | Istio: `istioctl install -f deploy/istio/overlay.yaml`, then `scripts/check-istio.sh` ([`deploy/istio/README.md`](../../deploy/istio/README.md)) | cluster admin |
 | 3 | cert-manager and trust-manager (helm), then the CA: `scripts/rotate-ca.sh init`, then `scripts/check-prereqs.sh`; the rotation cron job ([`deploy/cert-manager/README.md`](../../deploy/cert-manager/README.md)) | cluster admin |
 | 3b | ArgoCD, once per cluster (it may be shared with other workloads) | cluster admin |
+| 3c | The monitoring: the OpenTelemetry Collector and kube-prometheus-stack (helm, [`deploy/monitoring/README.md`](../../deploy/monitoring/README.md)), or your own OTLP backend | cluster admin |
 | 4 | `deploy/values/<env>.yaml`: namespaces, API server endpoint, provider hosts, image | operator, through git |
 | 5 | `scripts/render-argocd.sh <env> \| kubectl apply -f -`: the AppProject `angband` and two Applications, the CRD and the chart. ArgoCD then creates the namespaces, the gateway, the routes, angband-authz and the policies | cluster admin |
-| 6 | The secret store and External Secrets, then the values: `scripts/store.sh init`, `setup`, `put` ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
+| 6 | The secret store and External Secrets, then the values: `scripts/store.sh init`, `setup`, `put`, and the GitHub App's key into Transit with `import-app-key` ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
 | 7 | The catalog: `scripts/render-grants.sh \| kubectl apply -f -`. It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
 | 8 | Agents: grants and workloads (`scripts/agent.sh up <repo>`) | control plane |
 
@@ -47,7 +48,7 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | Revoke an agent at once | `kubectl delete agentgrant <agent>` (0.1 s) |
 | Extend an agent's session | `scripts/agent.sh extend <repo>` (patches `expiresAt`) |
 | Rotate a static secret | `scripts/store.sh put --env <env> <KEY> <file>`: in use within about 2 minutes, no restart |
-| Rotate the GitHub App key | generate a second key on GitHub (two can be active) → `store.sh put … GITHUB_APP_PRIVATE_KEY` → wait for `github app token minted` with the new `key` fingerprint in angband-authz's log → delete the old key on GitHub |
+| Rotate the GitHub App key | generate a second key on GitHub (two can be active) → `store.sh import-app-key …` (in Transit; or `store.sh put … GITHUB_APP_PRIVATE_KEY` while it's a file) → wait for `github app token minted` with the new `key` fingerprint in angband-authz's log → delete the old key on GitHub, and the new `.pem` |
 | The store's pod restarted | it comes back sealed: `scripts/store.sh unseal`. Agents keep working meanwhile |
 | The cluster's signing key rotated | `scripts/wif-rotate-jwks.sh` (re-uploads the inline JWKS to Anthropic) |
 | Add a provider host | add it to `providers` in `deploy/values/<env>.yaml` (`tokenEndpoint: true` if angband-authz mints tokens there); ArgoCD creates the ServiceEntry, route, DestinationRule and gateway server, and adds the host to the gateway certificate (measured: served about 4 minutes after the push). Still by hand: the catalog secret's `hosts`, the agents' `hostAliases` |
@@ -56,6 +57,24 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | Renew the gateway certificate | automatic (cert-manager: 30 days, renewed 10 days before, a new key each time). Force one with `cmctl renew -n <egress ns> angband-mitm`; istiod serves it with no gateway restart |
 | Upgrade Istio | [`deploy/istio/README.md`](../../deploy/istio/README.md), then restart the gateway so it gets the new proxy |
 | Stop federation entirely | delete the federation rule in Anthropic's Console or Admin API; federated secrets become unavailable |
+
+## Alerts
+
+angband-authz pushes its metrics with OpenTelemetry. With the included backend ([`deploy/monitoring/`](../../deploy/monitoring/README.md)), the chart's `PrometheusRule` holds these four alerts, unit-tested with promtool (`make rules`). With another backend (Datadog, …), set `metrics.prometheusRule: false` and recreate them from this table: it doesn't depend on Prometheus.
+
+Metric names below are as OpenTelemetry emits them; Prometheus shows them with `_` and a `_total` suffix on counters (`angband.authz.leaks` → `angband_authz_leaks_total`). Every counter is cumulative, per replica (`service.instance.id`, the pod name).
+
+| Alert | Severity | Condition | What to do |
+|---|---|---|---|
+| **AngbandLeak** | critical | `angband.authz.leaks` increased in the last 5 minutes, per `secret` and `reason`. Fire at once | An agent sent a placeholder to a host, header or caller it isn't for; it was denied and nothing was forwarded. Find the agent in angband-authz's log (`"msg":"deny"`, `"leak":true`) and look at what it was doing |
+| **AngbandDenyRateHigh** | warning | The share of `angband.authz.decisions` with `decision=deny` over 10 minutes is above 50 %, higher than the same share an hour before, with at least 0.05 checks/s; for 10 minutes | Break the denials down by `reason`: `no_grant` / `grant_expired` (a grant missing or expired), `grant_not_accepted` (a catalog change made grants invalid), `host_not_allowed` (an agent probing hosts) |
+| **AngbandMintFailures** | warning | `angband.authz.mints` with `result=error` increased in each 5-minute window, per `source`; for 5 minutes | Requests using those secrets are denied ("credential unavailable"). The log's `token exchange` / `installation token` errors say why: a revoked or rotated key, a wrong installation, the provider down |
+| **AngbandAuthzDown** | critical | No replica reported `angband.authz.up` = 1 in the last 2 minutes; for 1 minute. Replicas stopping cleanly report 0, so it fires after about 1.5 minutes when they're all stopped; after about 3 when they crashed | If no replica is serving, every agent request is denied. It also fires when metrics stop arriving (the collector or the backend down): check the pods first |
+
+Details that matter when recreating them:
+- angband-authz creates the leak and mint-failure series at **zero** when it loads the catalog, so the first leak is an increase. A backend that only sees a series from its first non-zero value would miss it otherwise.
+- `angband.authz.up` is 0 while a replica drains: during a rollout one replica reports 0 and the other 1, and the alert stays quiet.
+- A restarted replica's counters start again from zero under a new `service.instance.id`: compare increases, not raw values.
 
 ## Troubleshooting
 
@@ -98,7 +117,7 @@ The design carries over unchanged; most of the spike's tooling doesn't:
 | `kubectl apply` by hand; `istioctl install` | **Done in phase 1:** ArgoCD and a Helm chart for Angband. Istio stays an `istioctl` prerequisite; managing it with ArgoCD is later platform work |
 | A CA made with `openssl`, keys on a laptop | **Done in phase 2:** cert-manager + trust-manager, the CA rotated by a cron job. Later: the CA key in Vault PKI or a KMS |
 | Real values loaded from laptop files | **Done in phase 3:** OpenBao and External Secrets. Later: the GitHub App key in the store's Transit signer (phase 4); a highly available store with cloud auto-unseal |
-| angband-authz: one replica, in-memory caches, logs only | Several replicas (each caches its own tokens), metrics, alerts on leaks and denials, a PodDisruptionBudget |
+| angband-authz: one replica, in-memory caches, logs only | **Done in phase 4:** two replicas, a PodDisruptionBudget, a drained shutdown, one status writer. Metrics and alerts: phase 4, steps 2–3 |
 | `tests.sh` in bash, against real accounts | Go end-to-end tests in CI on a disposable cluster; real accounts only in a separate stage |
 | `agent.sh` in bash | A CLI and a control-plane service using the same AgentGrant API; later Orca |
 | OrbStack facts (API server endpoint, probes through default-deny, `local-path` storage, no source NAT) | Rechecked on the target cluster and network plugin |

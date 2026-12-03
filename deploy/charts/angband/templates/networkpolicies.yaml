@@ -85,7 +85,8 @@ spec:
         except: {{ toJson .Values.cluster.nonPublicCIDRs }}
     ports: [{protocol: TCP, port: 443}]
 ---
-# angband-authz: the gateway in; DNS, the API server and the gateway's pass-through listener out. No internet.
+# angband-authz: the gateway in; DNS, the API server, the gateway's pass-through listener and (if set) the metrics
+# receiver out. No internet.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -110,4 +111,22 @@ spec:
   - to:
     - podSelector: {matchLabels: {istio: {{ $gw }}}}
     ports: [{protocol: TCP, port: 8444}]
+  {{- with .Values.metrics }}
+  {{- if .otlpEndpoint }}
+  # Metrics: OTLP to the collector (or whatever receives it: metrics.receiver).
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .receiver.namespace }}}}
+      podSelector: {matchLabels: {{ toJson .receiver.podLabels }}}
+    ports: [{protocol: TCP, port: {{ .receiver.port }}}]
+  {{- end }}
+  {{- end }}
+  {{- if include "angband.transit" . }}
+  {{- with .Values.secretStore.transit }}
+  # The secret store, which signs with the GitHub App's key (Transit).
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .namespace }}}}
+      podSelector: {matchLabels: {{ toJson .podLabels }}}
+    ports: [{protocol: TCP, port: {{ .port }}}]
+  {{- end }}
+  {{- end }}
 {{- end }}

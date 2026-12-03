@@ -22,3 +22,8 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- range .Values.providers }}{{ if .tokenEndpoint }}{{ $out = append $out .host }}{{ end }}{{ end -}}
 {{ toJson $out }}
 {{- end }}
+
+{{/* "true" when angband-authz signs the GitHub App's JWTs with the store's Transit engine. */}}
+{{- define "angband.transit" -}}
+{{- if and .Values.secretStore.enabled .Values.secretStore.transit.enabled }}true{{ end }}
+{{- end -}}

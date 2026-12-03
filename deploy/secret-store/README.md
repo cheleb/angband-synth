@@ -85,9 +85,11 @@ From the files you keep them in, one key at a time:
 ```sh
 scripts/store.sh put --env orbstack GITHUB_TOKEN          ~/.config/angband-spike/github-token
 scripts/store.sh put --env orbstack ANTHROPIC_API_KEY     ~/.config/angband-spike/anthropic-api-key
-scripts/store.sh put --env orbstack GITHUB_APP_PRIVATE_KEY ~/.config/angband-spike/github-app.pem
+scripts/store.sh import-app-key --env orbstack ~/.config/angband-spike/github-app.pem    # into Transit
 ```
-Each prints the key and its new version. Check: `scripts/store.sh status --env orbstack` lists the three key names.
+Each prints the key and its new version; the import also prints the App key's fingerprint. Check: `scripts/store.sh status --env orbstack` lists the two key names. Then delete the `.pem` once angband-authz has minted an App token with it ([below](#the-github-apps-key-in-transit): the chart's `secretStore.transit`, the catalog's `signer`).
+
+(The older way, the App key as a value in KV and a file in angband-authz's Secret: `put … GITHUB_APP_PRIVATE_KEY`, the key in `secretStore.keys`, `privateKey:` in the catalog.)
 
 **8. Check everything**
 
@@ -95,6 +97,40 @@ Each prints the key and its new version. Check: `scripts/store.sh status --env o
 scripts/check-prereqs.sh --egress-namespace angband-spike-egress --agents-namespaces angband-spike   # OrbStack
 ```
 Every line must start with `OK`.
+
+## The GitHub App's key in Transit
+
+The App's private key can leave the KV engine for OpenBao's **Transit** engine. There it is **not exportable**: OpenBao signs the App's JWTs, and angband-authz sends only the text to sign. The key is then in no Kubernetes Secret, no file in angband-authz's pod and, once you delete the `.pem`, nowhere else.
+
+**What `setup` makes for it** (from this phase on; run it again on an existing store):
+- the Transit engine at `transit/`;
+- the policy `angband-<env>-sign`: sign with `transit/keys/github-app-<env>` (SHA-256 only) and read its public half. Not export, not import, no other key, nothing in the KV engine;
+- the role `angband-<env>-authz`: angband-authz's ServiceAccount in the egress namespace, audience `openbao`, tokens of 10 min;
+- the writer token may also import into `github-app-<env>` (and read its public half).
+
+**Switching an environment over:**
+
+1. **Let angband-authz reach the store.** The store's NetworkPolicy admits it from this version of `openbao.values.yaml` on:
+   ```sh
+   helm upgrade openbao openbao/openbao --version 0.30.8 -n openbao -f deploy/secret-store/openbao.values.yaml
+   ```
+   Only the NetworkPolicy changes: the pod isn't restarted. If it is, unseal it.
+2. **Setup again**, for the Transit engine and the role: `scripts/store.sh setup --env orbstack --egress-namespace angband-spike-egress`.
+3. **Import the key:**
+   ```sh
+   scripts/store.sh import-app-key --env orbstack ~/.config/angband-spike/github-app.pem
+   ```
+   It wraps the key on your machine for the store only (RSA-OAEP and AES key wrap: [`cmd/angband-transit-wrap`](../../cmd/angband-transit-wrap/main.go)) and prints the version and the key's fingerprint. Check: the fingerprint equals the `key` that angband-authz logs today with `github app token minted`.
+4. **Turn it on in the chart**: `secretStore.transit.enabled: true` in the environment's values. angband-authz gets the store's address, its role and the store CA, and logs `secret store: Transit signing` at start-up.
+5. **Change the catalog**: in the App's source, `privateKey: GITHUB_APP_PRIVATE_KEY` becomes `signer: {transit: {key: github-app-orbstack}}`. angband-authz reloads it. Check: the next `github app token minted` has the same `key` fingerprint.
+6. **Remove the old copies**: `GITHUB_APP_PRIVATE_KEY` out of `secretStore.keys` (ESO then drops it from the Secret), `scripts/store.sh delete --env orbstack GITHUB_APP_PRIVATE_KEY`, and delete the `.pem`.
+
+There is no backup of a key that can't be exported. If the store is lost, generate a new key on GitHub and import it: the App and its installations don't change.
+
+**Rotating the key:**
+1. Generate a second key on the App's GitHub page (two can be active).
+2. `scripts/store.sh import-app-key --env <env> <new.pem>`: a new version; Transit signs with it from then on.
+3. Wait for `github app token minted` with the new fingerprint, then delete the old key on GitHub, and the new `.pem`.
 
 ## Day to day
 

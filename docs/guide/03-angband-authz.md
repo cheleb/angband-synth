@@ -73,6 +73,8 @@ secrets:
 |-----------|-----------|
 | angband-authz down | The gateway denies everything (T14) |
 | Starting up | gRPC health stays `NOT_SERVING` until the pod, catalog and grant caches are synced: an empty policy would mean deny |
+| Stopping (SIGTERM: a rollout, a deletion, an eviction) | Health turns `NOT_SERVING` at once, the replica **keeps answering for the drain** (`authz.drainSeconds`, 10 s) while the gateways drop its endpoint, then stops gracefully. Its caches stay live meanwhile. Stopping at once would deny the checks still on their way (Envoy fails closed) |
+| One replica crashes (SIGKILL, a node lost) | The other keeps serving. Checks in flight on the crashed one are denied; Envoy doesn't retry ext_authz. Measured on OrbStack: 3 SIGKILLs at ~60 checks/s denied nothing (a check lasts about a millisecond), but that's luck, not a promise |
 | A secret's value is missing, or its source isn't configured | **Only that secret is unavailable**: requests using it get `credential unavailable for secret X`, everything else works. (At first, one missing value rejected the whole catalog, and after a restart *every* request was denied.) |
 | A minting source fails (Anthropic 401, GitHub 404) | That request is denied, never forwarded (`UAEX`), and the next request retries (T36, T47) |
 | Configuration left as a placeholder (`fdrl_...`, `__WIF_RULE_ID__`) | Treated as "not configured", never sent upstream. IDs are checked as `<prefix><letters and digits>`. |
@@ -91,16 +93,41 @@ JSON on stdout. The fields to grep for:
 | `federated token minted` / `github app token minted` | `secret`, `expires_in_s`, `renew_in_s`, `took_ms`, and for GitHub `repositories`, `permissions` |
 | `agentgrant loaded` / `agentgrant status` / `agentgrant removed` | `grant`, `generation`, `accepted`, `reason`, `message` |
 | `pod mapped` / `pod removed` | `ip`, `pod`, `agent` |
+| `status writer: leading` / `not leading` / `another replica leads` | `lease`, `identity`, `leader` |
+| `stopping: not ready, still serving while the gateways update` / `stopped` | `drain` |
 | `secret unavailable` | `secret`, `err` |
+| `secret store: Transit signing` (start-up) | `addr`, `role`, `mount`: the GitHub App's key is in the store ([page 4](04-credential-sources.md)) |
+| `metrics: pushing OTLP` (start-up) / `metrics export failed` | `endpoint`, `interval` / `err` |
 
 **Parse them as JSON.** `grep -o '"detail":"[^"]*"'` stops at the first escaped quote ([page 8](08-testing.md)).
 
+## Metrics
+
+angband-authz pushes OpenTelemetry metrics over OTLP/gRPC every 15 s to `metrics.otlpEndpoint` (env `ANGBAND_OTLP_ENDPOINT`; empty: none). Any OTLP receiver will do; the included one is the collector of [`deploy/monitoring/`](../../deploy/monitoring/README.md), which forwards to Prometheus. Each series carries `service.instance.id` = the pod (Prometheus: `instance`). A collector that's down or missing never stops angband-authz: it logs `metrics export failed` and carries on.
+
+| Metric (OTel name; in Prometheus) | Kind | Attributes |
+|---|---|---|
+| `angband.authz.decisions` (`angband_authz_decisions_total`) | counter | `decision` (allow, deny), `reason`: a fixed code (`no_grant`, `host_not_allowed`, `credential_unavailable`, …) |
+| `angband.authz.leaks` (`…_leaks_total`) | counter | `secret` (the catalog's name), `reason`: a placeholder sent where it mustn't go |
+| `angband.authz.mints` (`…_mints_total`) | counter | `source` (`anthropic-wif`, `github-app`), `result` (ok, error) |
+| `angband.authz.mint.duration` (`…_mint_duration_seconds`) | histogram | the same |
+| `angband.authz.token_cache` (`…_token_cache_total`) | counter | `source`, `result` (hit, miss) |
+| `angband.authz.catalog.loads` (`…_catalog_loads_total`) / `values.reloads` | counter | `result` / none |
+| `angband.authz.grants` (`…_grants`) | gauge | `state` (accepted, rejected, expired) |
+| `angband.authz.up` (`…_up`) | gauge | 1 serving, 0 draining |
+
+**No secret, host or agent name is ever an attribute**: only fixed codes and catalog names, so the series stay few and safe to export. The leak and mint counters start at 0 for every secret when the catalog loads, so the first event shows as an increase. The alerts built on them: [page 9](09-operations.md#alerts).
+
 ## Deployment details
+
+- **Two replicas** (`authz.replicas`), a PodDisruptionBudget keeping one available, and a preferred spread across nodes. Each replica watches everything and decides on its own; each caches its own minted tokens (twice the mints, far below the providers' limits).
+- **One replica writes AgentGrant status**: the holder of the Lease `angband-authz-status` in the egress namespace. It releases the Lease when it stops, so the other replica takes over at once. Without this, two replicas would race to write the same status.
 
 - **Distroless image, non-root.** It reads the Secret volume through `fsGroup` plus `defaultMode: 0440`. With `0400` the files are root-owned and unreadable (it crashed in phase 3).
 - **Its ServiceAccount may:**
   - read pods and AgentGrants in the agents' namespace;
   - update **only** `agentgrants/status`;
   - read the catalog ConfigMap;
-  - create tokens for **itself only** (`serviceaccounts/token`, `resourceNames: [angband-authz]`).
+  - create tokens for **itself only** (`serviceaccounts/token`, `resourceNames: [angband-authz]`);
+  - create Leases, and read and renew **only** `angband-authz-status`, in the egress namespace.
 - Its own ServiceAccount name comes from the downward API (`fieldRef: spec.serviceAccountName`).

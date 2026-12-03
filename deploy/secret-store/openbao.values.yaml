@@ -21,10 +21,17 @@ server:
     BAO_CACERT: /openbao/tls/ca.crt      # the bao CLI inside the pod verifies the listener
   networkPolicy:
     enabled: true
-    ingress:                   # only External Secrets reaches the API; port-forward and probes don't go through the network
+    ingress:                   # External Secrets and angband-authz only; port-forward and probes don't go through the network
     - from:
       - namespaceSelector:
           matchLabels: {kubernetes.io/metadata.name: external-secrets}
+      ports:
+      - {port: 8200, protocol: TCP}
+    - from:                    # angband-authz signs with the GitHub App's key (Transit)
+      - namespaceSelector:
+          matchLabels: {angband.io/egress: "true"}
+        podSelector:
+          matchLabels: {app: angband-authz}
       ports:
       - {port: 8200, protocol: TCP}
   standalone:

@@ -1,0 +1,148 @@
+# Unit tests for the chart's PrometheusRule (make rules: the chart is rendered, its rules extracted to
+# rendered.rules.yaml, then `promtool test rules` runs this file). Series as they arrive by OTLP.
+rule_files: [rendered.rules.yaml]
+evaluation_interval: 1m
+
+tests:
+# A leak: the series exists at zero (angband-authz creates it on catalog load), then one leak.
+- interval: 1m
+  input_series:
+  - series: 'angband_authz_leaks_total{secret="GITHUB_TOKEN", reason="secret_wrong_host", instance="a"}'
+    values: '0x5 1x10'
+  - series: 'angband_authz_leaks_total{secret="ANTHROPIC_API_KEY", reason="secret_wrong_host", instance="a"}'
+    values: '0x15'
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: AngbandLeak
+    exp_alerts: []
+  - eval_time: 7m
+    alertname: AngbandLeak
+    exp_alerts:
+    - exp_labels: {severity: critical, secret: GITHUB_TOKEN, reason: secret_wrong_host}
+      exp_annotations:
+        summary: "A placeholder of GITHUB_TOKEN was sent where it may not go (secret_wrong_host)"
+        description: "angband-authz denied 1 request(s) in 5 minutes carrying a placeholder of GITHUB_TOKEN to a host, header or caller it isn't for. Nothing was forwarded. Find the agent in angband-authz's log (\"deny\" with \"leak\":true): a confused or misbehaving agent."
+        runbook: docs/guide/09-operations.md#alerts
+  - eval_time: 15m        # 5 minutes without a new leak: resolved
+    alertname: AngbandLeak
+    exp_alerts: []
+
+# A replica restarting: its counters start again at zero. Not a leak.
+- interval: 1m
+  input_series:
+  - series: 'angband_authz_leaks_total{secret="GITHUB_TOKEN", reason="secret_not_granted", instance="old"}'
+    values: '3x5'
+  - series: 'angband_authz_leaks_total{secret="GITHUB_TOKEN", reason="secret_not_granted", instance="new"}'
+    values: '_x5 0x10'
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: AngbandLeak
+    exp_alerts: []
+
+# Mint failures: once is not enough, 5 minutes of them is.
+- interval: 1m
+  input_series:
+  - series: 'angband_authz_mints_total{source="github-app", result="error", instance="a"}'
+    values: '0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+  - series: 'angband_authz_mints_total{source="anthropic-wif", result="error", instance="a"}'
+    values: '0+1x20'
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: AngbandMintFailures
+    exp_alerts: []
+  - eval_time: 12m
+    alertname: AngbandMintFailures
+    exp_alerts:
+    - exp_labels: {severity: warning, source: anthropic-wif}
+      exp_annotations:
+        summary: "anthropic-wif tokens fail to mint"
+        description: "angband-authz has failed to mint anthropic-wif tokens for 5 minutes. Requests using those secrets are denied (\"credential unavailable\"). Look for \"token exchange\" or \"installation token\" errors in its log: a revoked key, a wrong installation, the provider down, or the store sealed."
+        runbook: docs/guide/09-operations.md#alerts
+
+# Down: both replicas report, one stops (deleted or crashed), then the other.
+- interval: 1m
+  input_series:
+  - series: 'angband_authz_up{instance="a"}'
+    values: '1x5'
+  - series: 'angband_authz_up{instance="b"}'
+    values: '1x10'
+  alert_rule_test:
+  - eval_time: 9m        # a gone, b still up
+    alertname: AngbandAuthzDown
+    exp_alerts: []
+  - eval_time: 12m       # b's last report at 10m: still within 2 minutes
+    alertname: AngbandAuthzDown
+    exp_alerts: []
+  - eval_time: 15m       # nothing for over 2 minutes, then 1 minute more
+    alertname: AngbandAuthzDown
+    exp_alerts:
+    - exp_labels: {severity: critical}
+      exp_annotations:
+        summary: "No angband-authz replica is serving"
+        description: "No replica has reported angband_authz_up = 1 for 1 minute: all stopping (they report 0), or silent for 2 minutes more (crashed). If none is serving, the gateway denies every agent request. It also fires when metrics stop arriving (the collector or Prometheus down): check kubectl -n angband-spike-egress get pods -l app=angband-authz first."
+        runbook: docs/guide/09-operations.md#alerts
+
+# Down: a draining replica reports 0; the other's 1 keeps it quiet.
+- interval: 1m
+  input_series:
+  - series: 'angband_authz_up{instance="a"}'
+    values: '1x3 0x10'
+  - series: 'angband_authz_up{instance="b"}'
+    values: '1x13'
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: AngbandAuthzDown
+    exp_alerts: []
+
+# Deny rate: denials jump from 10% to 80% of 1 check/s, for over 10 minutes.
+- interval: 1m
+  input_series:
+  - series: 'angband_authz_decisions_total{decision="allow", reason="", instance="a"}'
+    values: '0+54x90 4860+12x40'
+  - series: 'angband_authz_decisions_total{decision="deny", reason="no_grant", instance="a"}'
+    values: '0+6x90 540+48x40'
+  alert_rule_test:
+  - eval_time: 85m        # 10% denied: quiet
+    alertname: AngbandDenyRateHigh
+    exp_alerts: []
+  - eval_time: 115m       # 80% for over 10 minutes, up from 10% an hour ago
+    alertname: AngbandDenyRateHigh
+    exp_alerts:
+    - exp_labels: {severity: warning}
+      exp_annotations:
+        summary: "80% of checks denied, more than an hour ago"
+        description: "Over 10 minutes, more than 50% of angband-authz's checks were denied, and the share is higher than an hour before. A grant expired or rejected, a catalog change, or an agent probing hosts. Break it down by reason: sum by (reason) (rate(angband_authz_decisions_total{decision=\"deny\"}[10m]))."
+        runbook: docs/guide/09-operations.md#alerts
+
+# Deny rate: high but steady (a known misconfigured agent for hours) is not "rising": quiet.
+- interval: 1m
+  input_series:
+  - series: 'angband_authz_decisions_total{decision="allow", reason="", instance="a"}'
+    values: '0+12x130'
+  - series: 'angband_authz_decisions_total{decision="deny", reason="no_grant", instance="a"}'
+    values: '0+48x130'
+  alert_rule_test:
+  - eval_time: 125m
+    alertname: AngbandDenyRateHigh
+    exp_alerts: []
+
+# Deny rate: a handful of requests, all denied, is below the minimum rate: quiet.
+- interval: 1m
+  input_series:
+  - series: 'angband_authz_decisions_total{decision="deny", reason="no_grant", instance="a"}'
+    values: '0+1x30'
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: AngbandDenyRateHigh
+    exp_alerts: []
+
+# Why angband-authz creates the leak series at zero: a series that first appears at 1 has no increase to
+# Prometheus, so a first leak without the zero series raises nothing. (Documents the limit; the code avoids it.)
+- interval: 1m
+  input_series:
+  - series: 'angband_authz_leaks_total{secret="GITHUB_TOKEN", reason="secret_wrong_host", instance="a"}'
+    values: '_x5 1x10'
+  alert_rule_test:
+  - eval_time: 7m
+    alertname: AngbandLeak
+    exp_alerts: []

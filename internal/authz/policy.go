@@ -1,7 +1,6 @@
 package authz
 
 import (
-	"crypto/rsa"
 	"fmt"
 	"net/url"
 	"sort"
@@ -36,7 +35,8 @@ type SourceSpec struct {
 // Sources builds (or reuses) the sources of minted secrets. A nil field makes that type unavailable.
 type Sources struct {
 	WIF       func(name string, cfg WIFConfig) CredentialSource
-	GitHubApp func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource
+	GitHubApp func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource
+	Transit   func(key string) AppSigner // nil: no secret store configured in this process
 	// ExtraTokenHosts adds hosts that token endpoints may use (from the Deployment, never from the grants).
 	ExtraTokenHosts []string
 }
@@ -100,6 +100,7 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 		if spec.Source != nil && spec.Source.Type != "" {
 			typ = spec.Source.Type
 		}
+		sec.Kind = typ
 		hasWIF := spec.Source != nil && spec.Source.WIFConfig != (WIFConfig{})
 		hasApp := spec.Source != nil && !spec.Source.GitHubAppConfig.isZero()
 		if (hasWIF && typ != "anthropic-wif") || (hasApp && typ != "github-app") {
@@ -131,12 +132,19 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 				sec.Unavailable = "github-app: " + err.Error()
 			} else if src.GitHubApp == nil {
 				sec.Unavailable = "github-app: not available in this process"
+			} else if cfg.Signer != nil {
+				if src.Transit == nil {
+					sec.Unavailable = "github-app: signer.transit, but no secret store configured (ANGBAND_STORE_ADDR)"
+				} else {
+					sec.Source = src.GitHubApp(n, cfg, src.Transit(cfg.Signer.Transit.Key))
+					sec.Scopable, sec.Ceiling = true, cfg.Repositories
+				}
 			} else if pemData, err := readValue(cfg.PrivateKey); err != nil {
 				sec.Unavailable = "github-app: private key " + cfg.PrivateKey + ": " + err.Error()
 			} else if key, err := ParseGitHubAppKey(pemData); err != nil {
 				sec.Unavailable = "github-app: private key " + cfg.PrivateKey + ": " + err.Error()
 			} else {
-				sec.Source = src.GitHubApp(n, cfg, key)
+				sec.Source = src.GitHubApp(n, cfg, &LocalSigner{Key: key})
 				sec.Scopable, sec.Ceiling = true, cfg.Repositories
 			}
 		default:

@@ -1,6 +1,6 @@
 # Phase 4: angband-authz for production
 
-**Status: decided (2026-12-03).** Part of [`PLAN.md`](../PLAN.md).
+**Status: done (2026-12-03), pending review.** Part of [`PLAN.md`](../PLAN.md).
 
 ## Goal
 
@@ -54,6 +54,11 @@ Each step is a commit.
 - Unit tests: the drain order (not serving first, then stop); only the leader writes status (fake clients, two electors).
 - **Check:** on OrbStack, the loop running: delete one replica, then the other; drain an eviction through the PDB (`kubectl drain` is not possible on one node: an eviction call instead). **Zero failed requests.** Then a SIGKILL (`kubectl delete pod --grace-period=0 --force`): failures counted and recorded. AgentGrant status: written by one replica only (its log), and taken over when the leader is deleted.
 
+**Result (2026-12-03, OrbStack):**
+- light run (~10 checks/s, three agents): the leader deleted, the other deleted, the leader evicted through the PDB, a SIGKILL: every allowed request succeeded (507), every denied one stayed denied (no grant, host not allowed);
+- heavy run (~60 checks/s, 10 parallel streams): 2 deletions, an eviction, 3 SIGKILLs. **22,125 requests, none refused by angband-authz** (no `UAEX` in the gateway's log). The only errors came from upstream: 8,907 × 429 from github.com (rate limit: my mistake to hammer it), 1 × 503 from httpbin, 14 s before the first disruption;
+- the Lease changed hands at each loss of the leader; a probe AgentGrant was loaded by both replicas and its status written by the leader only.
+
 ### 2. Metrics, with OpenTelemetry
 
 - angband-authz uses the OpenTelemetry Go SDK (metrics) and pushes OTLP/gRPC every 15 s to `metrics.otlpEndpoint` (by default the collector in `monitoring`). No endpoint set: no metrics, nothing else changes. The chart's NetworkPolicy allows that egress.
@@ -69,6 +74,11 @@ Each step is a commit.
 - Unit tests drive decisions through the existing test server and read an in-memory exporter (the OTel SDK's `ManualReader`); one test scans every exported attribute for the test secrets.
 - **Check:** with the collector and Prometheus installed, the series appear in Prometheus and move as the suite runs; with the collector stopped, angband-authz keeps serving (export errors are logged, never fatal).
 
+**Result (2026-12-03, OrbStack):**
+- with no collector yet, each replica logged `metrics export failed` every 15 s and kept serving (requests 200);
+- after the collector was installed, angband-authz's gRPC client took about a minute to resolve the new name (its retry backoff), then every series arrived, one per replica (`instance` = the pod);
+- the series follow the traffic: allows, `no_grant` denials from the control agent, a GitHub App mint (0.52 s, a cache miss then a hit), a leak (`GITHUB_TOKEN`, `secret_wrong_host`); the label values Prometheus holds are only codes and catalog names.
+
 ### 3. Alerts
 
 - `deploy/monitoring/` (written with this plan): the collector's and kube-prometheus-stack's values, and your install instructions. The collector accepts OTLP only from the egress namespace; Prometheus accepts connections only from the collector; the operator watches only `monitoring` and the egress namespace; Prometheus loads only rules labelled `angband.io/monitoring: "true"` in namespaces labelled `angband.io/egress: "true"`.
@@ -81,6 +91,13 @@ Each step is a commit.
 - CI: `promtool check rules` and `promtool test rules` with sample series.
 - **Check:** on OrbStack, a leak test (T11) makes AngbandLeak fire in Prometheus and reach Alertmanager; a wrong App installation makes AngbandMintFailures fire; both replicas scaled to 0 makes AngbandAuthzDown fire.
 
+**Result (2026-12-03, OrbStack):**
+- `promtool test rules`: 9 cases (a leak, a restarted replica, steady and rising deny rates, mint failures, a draining replica, a crash); a mutation (the "rising" clause removed) is caught. Part of `make chart`, so CI;
+- **AngbandLeak**: one leak (a placeholder to the wrong host) → firing in Prometheus and active in Alertmanager **34 s** later;
+- **AngbandMintFailures**: the App's installation ID set wrong in the catalog → pending at the first failure, firing at **5.5 min**; App requests denied meanwhile, 200 again after the restore;
+- **AngbandAuthzDown**: both replicas scaled to 0 → requests denied (fail closed) from 15 s, firing at **91 s** (stopping replicas report `up` = 0), resolved 30 s after the replicas were back;
+- AngbandDenyRateHigh needs an hour of history: covered by the promtool tests only.
+
 ### 4. The App key in Transit
 
 - `scripts/store.sh`:
@@ -91,19 +108,29 @@ Each step is a commit.
 - Unit tests: the Transit signer against a fake OpenBao (the JWT verifies with the public key; a 403 means "credential unavailable", never a crash).
 - **Check, on OrbStack, the loop running:** import the key; switch the catalog; App tokens are minted through Transit (log); then `GITHUB_APP_PRIVATE_KEY` is removed from the store and the Secret, and you delete the `.pem`. A key rotation: a new key on GitHub, `import-app-key` again, the old key deleted on GitHub. Zero failed requests throughout.
 
+**Result (2026-12-03, OrbStack, the loops running: 9,109 requests, all 200, 543 of them GitHub App calls):**
+- tests: the key wrap against RFC 5649's vectors; the import ciphertext unwraps to the key; the Transit client against a fake store (token cached, renewed on expiry and after a 403) and against a real OpenBao 2.7.3 (an imported key signs, verifies with the original, isn't exportable; `import_version` and Transit signs with the newest); `store.sh` against a dev OpenBao (setup idempotent; the sign policy can sign and read its key only: no export, import, other key, other hash or KV);
+- **the switch:** OpenBao's NetworkPolicy (helm upgrade, no restart), `setup`, `import-app-key` printed the fingerprint angband-authz was logging (`d434501e…`); the chart's `secretStore.transit.enabled`; the catalog's `signer.transit`: both replicas minted a new token within 22 s of the reload;
+- **the proof:** `GITHUB_APP_PRIVATE_KEY` out of the synced keys (gone from the Secret), angband-authz restarted with a cold cache: App tokens still minted, same fingerprint. Then the store's KV copy and the `.pem` deleted;
+- **a rotation:** a new key on GitHub, `import-app-key` (version 2), a cold restart: tokens minted with the new fingerprint (`b77bfed8…`); the old key deleted on GitHub.
+
+**OrbStack suite (2026-12-03): 108/108.** One fewer than phase 3: the leak check of the App key's file has nothing to check now. Three suite fixes first: phase 8 and 8b restore the objects that were live (not the spike's manifests, which lacked the store egress); T40 reads where the App key is (`GH_APP_SIGNER`); T1b accepts the platform CA's name.
+
 ### 5. A fresh cluster
 
 kind: the prerequisites (now with the collector and kube-prometheus-stack), the store with the App key imported into Transit, ArgoCD. The suite without 6b: expected 92/99 as before; the metrics and the alerts' rules loaded.
 
+
+**Result (2026-12-03, kind `angband-p4`, from scratch): 91/98**, the same 7 federation failures as phase 3 (kind isn't registered with Anthropic); one test fewer: the App key file's leak check. The prerequisites, kube-prometheus-stack and the collector included, from a script that can run again; a new App key for kind imported straight into Transit (never in the store's KV or a Secret); the series from both replicas in Prometheus, the 5 rules loaded, nothing firing. As on OrbStack, the suite needs auto-sync paused (it removes policies and scales angband-authz to 0: self-heal puts them back) and `agent-spike-1` created first.
 ## Done when
 
-- [ ] Deleting or evicting either replica under load fails no request; a SIGKILL's effect is measured and recorded.
-- [ ] Only the leader writes AgentGrant status; a new leader takes over when it goes.
-- [ ] The metrics above arrive in Prometheus through the collector, carry no secret, and move as the suite runs; angband-authz is unaffected when the collector is down.
-- [ ] AngbandLeak, AngbandMintFailures and AngbandAuthzDown fire on OrbStack; `promtool test rules` passes in CI; the alerts are described backend-neutrally in the guide.
-- [ ] GitHub App tokens are signed by Transit; no App private key in the cluster's Secrets, in the store's KV, or on the laptop.
-- [ ] OrbStack: suite 109/109. kind: from scratch, 92/99 (federation only).
-- [ ] Docs: `docs/guide/03-angband-authz.md` (replicas, leader, metrics), `04-credential-sources.md` (Transit), `09-operations.md` (the alerts, backend-neutral; the key rotation; the monitoring prerequisite and how to use another backend); lessons in `docs/learnings.md`.
+- [x] Deleting or evicting either replica under load fails no request; a SIGKILL's effect is measured and recorded.
+- [x] Only the leader writes AgentGrant status; a new leader takes over when it goes.
+- [x] The metrics above arrive in Prometheus through the collector, carry no secret, and move as the suite runs; angband-authz is unaffected when the collector is down.
+- [x] AngbandLeak, AngbandMintFailures and AngbandAuthzDown fire on OrbStack; `promtool test rules` passes in CI; the alerts are described backend-neutrally in the guide.
+- [x] GitHub App tokens are signed by Transit; no App private key in the cluster's Secrets, in the store's KV, or on the laptop.
+- [x] OrbStack: suite 108/108. kind: from scratch, 91/98 (federation only). One test fewer than planned: the App key file's leak check has nothing to check.
+- [x] Docs: `docs/guide/03-angband-authz.md` (replicas, leader, metrics), `04-credential-sources.md` (Transit), `09-operations.md` (the alerts, backend-neutral; the key rotation; the monitoring prerequisite and how to use another backend); lessons in `docs/learnings.md`.
 
 ## Not in phase 4
 

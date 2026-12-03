@@ -20,7 +20,13 @@ catalog:
 # The real values from the secret store (deploy/secret-store/README.md): angband/orbstack/<KEY>.
 secretStore:
   env: orbstack
+  transit: {enabled: true}   # the GitHub App's key in Transit (deploy/secret-store/README.md)
+  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY]   # no GITHUB_APP_PRIVATE_KEY: it's in Transit
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 authz:
   image: {pullPolicy: Always}
+
+# Metrics to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
+metrics:
+  otlpEndpoint: otel-collector-opentelemetry-collector.monitoring.svc:4317

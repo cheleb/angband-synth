@@ -2,10 +2,12 @@ package authz
 
 import (
 	"context"
-	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +22,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health"
+
+	"github.com/cheleb/angband-synth/internal/store"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	authnv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -58,7 +62,7 @@ func headersOf(h *authv3.AttributeContext_HttpRequest) map[string]string {
 	return out
 }
 
-func (s *server) Check(_ context.Context, req *authv3.CheckRequest) (*authv3.CheckResponse, error) {
+func (s *server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.CheckResponse, error) {
 	httpReq := req.GetAttributes().GetRequest().GetHttp()
 	headers := headersOf(httpReq)
 	host := StripPort(httpReq.GetHost())
@@ -75,6 +79,7 @@ func (s *server) Check(_ context.Context, req *authv3.CheckRequest) (*authv3.Che
 		grant = s.grants.Get(podInfo.Namespace, agent)
 	}
 	d := Authorize(s.policy.Load(), grant, time.Now(), agent, host, headers)
+	recordDecision(ctx, d)
 
 	attrs := []any{"source", source, "pod", podInfo.Name, "agent", agent, "host", host, "method", httpReq.GetMethod(), "path", httpReq.GetPath()}
 	if !d.Allow {
@@ -114,6 +119,16 @@ type Config struct {
 	TokenEgress        string        // host:port token traffic is dialled through ("" = direct)
 	ExtraTokenHosts    []string      // token-endpoint hosts allowed beyond the defaults
 	ListenAddr         string        // gRPC (ext_authz + health)
+	Drain              time.Duration // after SIGTERM: not ready, still serving, for this long (0 = DefaultDrain)
+	PodName            string        // this replica, for leader election ("" = the host name)
+	StatusLease        string        // the Lease electing the AgentGrant status writer ("" = angband-authz-status)
+	OTLPEndpoint       string        // metrics pushed here over OTLP/gRPC ("" = not exported)
+	StoreAddr          string        // the secret store (OpenBao), for Transit signing ("" = none)
+	StoreCAFile        string        // the store CA (PEM), to verify StoreAddr
+	StoreRole          string        // the store's Kubernetes auth role for angband-authz
+	StoreAudience      string        // the audience of the ServiceAccount token sent to the store ("" = openbao)
+	TransitMount       string        // the Transit engine's mount ("" = transit)
+	MetricsInterval    time.Duration // push period (0 = 15 s)
 	Log                *slog.Logger
 }
 
@@ -131,8 +146,33 @@ func Run(ctx context.Context, c Config) error {
 		return fmt.Errorf("kubernetes client: %w", err)
 	}
 
+	// ctx ends at SIGTERM; run ends after the drain, when the server has stopped. The informers and the value
+	// watcher follow run, so a draining replica still decides with fresh grants, pods and values.
+	run, stopRun := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopRun()
+
+	// Metrics: pushed over OTLP until the server has stopped (flushed then, so the last counts arrive).
+	meter, stopMetrics, err := SetupTelemetry(ctx, TelemetryConfig{Endpoint: c.OTLPEndpoint, Interval: c.MetricsInterval, Replica: c.PodName, Log: log})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := stopMetrics(fctx); err != nil {
+			log.Warn("metrics: final flush failed", "err", err)
+		}
+	}()
+
 	srv := &server{identity: NewIdentity(log), grants: NewGrantStore(), log: log}
+	var serving atomic.Bool // the heartbeat: synced, and not stopping
+	if err := registerGauges(meter, func() GrantCounts { return countGrants(srv.policy.Load(), srv.grants.All(), time.Now()) }, serving.Load); err != nil {
+		return fmt.Errorf("metrics: %w", err)
+	}
+	go func() { <-ctx.Done(); serving.Store(false) }()
 	resyncStatus := func() {} // set once the AgentGrant informer exists
+	// Only the elected replica writes AgentGrant status; every replica decides.
+	var leading atomic.Bool
 	readValue := func(name string) (string, error) {
 		b, err := os.ReadFile(filepath.Join(secretsDir, filepath.Base(name)))
 		return string(b), err
@@ -172,21 +212,30 @@ func Run(ctx context.Context, c Config) error {
 	// GitHub App: one source per (secret, settings incl. scope, key), so a rotated key or a new scope gets its own
 	// cache, and agents with the same scope share a token. The family is the secret; Scoped() picks the per-scope source.
 	appSources := map[string]*GitHubAppSource{}
-	getApp := func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource {
+	getApp := func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource {
 		wifMu.Lock()
 		defer wifMu.Unlock()
-		k := name + "|" + cfg.key() + "|" + keyID(key)
+		k := name + "|" + cfg.key() + "|" + signer.ID()
 		if s, ok := appSources[k]; ok {
 			return s
 		}
-		s := NewGitHubAppSource(name, cfg, key, tokenClient, log, maxCache)
+		s := NewGitHubAppSource(name, cfg, signer, tokenClient, log, maxCache)
 		appSources[k] = s
 		return s
 	}
-	newGitHubApp := func(name string, cfg GitHubAppConfig, key *rsa.PrivateKey) CredentialSource {
-		return &GitHubAppFamily{Name: name, Cfg: cfg, Key: key, Get: getApp}
+	newGitHubApp := func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource {
+		return &GitHubAppFamily{Name: name, Cfg: cfg, Signer: signer, Get: getApp}
 	}
 	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp, ExtraTokenHosts: c.ExtraTokenHosts}
+	// The secret store's Transit engine: the GitHub App's key stays in the store, which signs the App's JWTs.
+	if c.StoreAddr != "" {
+		sc, err := newStoreClient(c, mint)
+		if err != nil {
+			return err
+		}
+		sources.Transit = func(key string) AppSigner { return &TransitSigner{Client: sc, Key: key} }
+		log.Info("secret store: Transit signing", "addr", c.StoreAddr, "role", c.StoreRole, "mount", sc.Mount)
+	}
 
 	// Pods in the agent namespace → identity.
 	podFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(agentNS))
@@ -227,7 +276,9 @@ func Run(ctx context.Context, c Config) error {
 				log.Info("agentgrant loaded", "grant", g.Namespace+"/"+g.Name, "generation", g.Generation, "secrets", g.Spec.Secrets, "hosts", g.Spec.Hosts)
 			}
 		}
-		status.Sync(u)
+		if leading.Load() {
+			status.Sync(u)
+		}
 	}
 	grantInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    upsertGrant,
@@ -243,7 +294,7 @@ func Run(ctx context.Context, c Config) error {
 		},
 	})
 	resyncStatus = func() {
-		if !grantInf.HasSynced() {
+		if !leading.Load() || !grantInf.HasSynced() {
 			return
 		}
 		for _, o := range grantInf.GetStore().List() {
@@ -259,6 +310,7 @@ func Run(ctx context.Context, c Config) error {
 		cm := o.(*corev1.ConfigMap)
 		lastCM.Store(cm)
 		p, err := ParseGrants([]byte(cm.Data["grants.yaml"]), readValue, sources)
+		recordCatalogLoad(err)
 		if err != nil {
 			log.Error("grants rejected, keeping previous policy", "err", err, "resourceVersion", cm.ResourceVersion)
 			return
@@ -269,6 +321,7 @@ func Run(ctx context.Context, c Config) error {
 			}
 		}
 		srv.policy.Store(p)
+		initSeries(p)
 		log.Info("secret catalog loaded", "secrets", len(p.Secrets), "resourceVersion", cm.ResourceVersion)
 		resyncStatus() // acceptance depends on the catalog (known secrets, ceilings)
 	}
@@ -301,20 +354,22 @@ func Run(ctx context.Context, c Config) error {
 	if poll <= 0 {
 		poll = 10 * time.Second
 	}
-	go WatchValues(ctx, secretsDir, poll, log, func(changed []string) {
+	go WatchValues(run, secretsDir, poll, log, func(changed []string) {
 		log.Info("secret values changed", "keys", changed)
+		recordValuesReload()
 		if cm := lastCM.Load(); cm != nil {
 			load(cm)
 		}
 	})
 
-	stop := ctx.Done()
+	stop := run.Done()
 	podFactory.Start(stop)
 	cmFactory.Start(stop)
 	grantFactory.Start(stop)
 	var syncErr atomic.Pointer[error]
+	sigterm := ctx
 	go func() {
-		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		ctx, cancel := context.WithTimeout(run, 60*time.Second)
 		defer cancel()
 		if !cache.WaitForCacheSync(ctx.Done(), podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced) {
 			err := fmt.Errorf("cache sync (is the AgentGrant CRD installed?): %w", ctx.Err())
@@ -324,10 +379,29 @@ func Run(ctx context.Context, c Config) error {
 		}
 		resyncStatus()
 		hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+		serving.Store(sigterm.Err() == nil) // not if SIGTERM came first
 		log.Info("caches synced, serving")
 	}()
 
-	go func() { <-ctx.Done(); g.GracefulStop() }()
+	// Status writer election. It ends with ctx (SIGTERM), releasing the Lease: the other replica takes over while
+	// this one drains.
+	id := c.PodName
+	if id == "" {
+		id, _ = os.Hostname()
+	}
+	lease := c.StatusLease
+	if lease == "" {
+		lease = StatusLeaseName
+	}
+	go RunLeaderElection(ctx, LeaderConfig{Client: client, Namespace: grantsNS, Name: lease, Identity: id, Log: log},
+		func() { leading.Store(true); resyncStatus() },
+		func() { leading.Store(false) })
+
+	drain := c.Drain
+	if drain <= 0 {
+		drain = DefaultDrain
+	}
+	go drainThenStop(ctx, drain, hs, g, log)
 
 	log.Info("listening", "addr", c.ListenAddr, "agentNamespace", agentNS, "catalog", grantsNS+"/"+grantsCM)
 	if err := g.Serve(lis); err != nil {
@@ -337,4 +411,33 @@ func Run(ctx context.Context, c Config) error {
 		return *e
 	}
 	return nil
+}
+
+// newStoreClient is the Transit client: direct to the store inside the cluster (not through the gateway), over TLS
+// verified against the store CA, logging in with a fresh token of our own ServiceAccount.
+func newStoreClient(c Config, mint func(ctx context.Context, audience string) (string, error)) (*store.Client, error) {
+	pemData, err := os.ReadFile(c.StoreCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("store CA: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemData) {
+		return nil, fmt.Errorf("store CA %s: no certificate", c.StoreCAFile)
+	}
+	aud, mount := c.StoreAudience, c.TransitMount
+	if aud == "" {
+		aud = "openbao"
+	}
+	if mount == "" {
+		mount = "transit"
+	}
+	if c.StoreRole == "" {
+		return nil, fmt.Errorf("store: no role (ANGBAND_STORE_ROLE)")
+	}
+	return &store.Client{
+		Addr: c.StoreAddr, Mount: mount, Role: c.StoreRole, Audience: aud, JWT: mint,
+		HTTP: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13},
+		}},
+	}, nil
 }

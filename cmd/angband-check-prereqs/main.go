@@ -1,6 +1,8 @@
 // Command angband-check-prereqs checks everything Angband needs from the cluster but doesn't install, without
 // changing anything: Istio (deploy/istio/README.md), then cert-manager, trust-manager and the CA
-// (deploy/cert-manager/README.md), then the secret store and External Secrets (deploy/secret-store/README.md). Exit status 1 if anything is missing. Run it through scripts/check-prereqs.sh.
+// (deploy/cert-manager/README.md), then the secret store and External Secrets (deploy/secret-store/README.md), then
+// the included monitoring (deploy/monitoring/README.md; -monitoring=false with another backend). Exit status 1 if
+// anything is missing. Run it through scripts/check-prereqs.sh.
 package main
 
 import (
@@ -29,7 +31,9 @@ func main() {
 	esoNS := flag.String("eso-namespace", "external-secrets", "External Secrets' namespace")
 	realSecrets := flag.String("real-secrets", "angband-real-secrets", "the Secret angband-authz reads, and its ExternalSecret")
 	maxStale := flag.Duration("max-refresh-age", 5*time.Minute, "the ExternalSecret's last refresh must be younger (it refreshes every minute)")
-	keys := flag.String("keys", "GITHUB_TOKEN,ANTHROPIC_API_KEY,GITHUB_APP_PRIVATE_KEY", "the keys it must have")
+	keys := flag.String("keys", "GITHUB_TOKEN,ANTHROPIC_API_KEY", "the keys it must have (add GITHUB_APP_PRIVATE_KEY while the App key is a file, not in Transit)")
+	monitoring := flag.Bool("monitoring", true, "check the included monitoring (false: another backend receives the metrics)")
+	monNS := flag.String("monitoring-namespace", "monitoring", "the collector's and kube-prometheus-stack's namespace")
 	flag.Parse()
 
 	kc, dyn, err := kube.Clients()
@@ -55,7 +59,15 @@ func main() {
 		RealSecrets: *realSecrets, Keys: strings.Split(*keys, ","), MaxStale: *maxStale, Now: time.Now(),
 	})
 	rs.Print()
-	if len(ri.Problems)+len(rp.Problems)+len(rs.Problems) > 0 {
+	problems := len(ri.Problems) + len(rp.Problems) + len(rs.Problems)
+	if *monitoring {
+		fmt.Println("== monitoring: the OpenTelemetry Collector, kube-prometheus-stack")
+		rm := prereq.CheckMonitoring(ctx, kc, dyn, prereq.MonitoringExpect{Namespace: *monNS,
+			CollectorLabel: "opentelemetry-collector", OperatorLabel: "kube-prometheus-stack-prometheus-operator"})
+		rm.Print()
+		problems += len(rm.Problems)
+	}
+	if problems > 0 {
 		os.Exit(1)
 	}
 }
