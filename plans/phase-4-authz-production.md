@@ -1,6 +1,6 @@
 # Phase 4: angband-authz for production
 
-**Status: proposed (2026-12-03).** Part of [`PLAN.md`](../PLAN.md).
+**Status: decided (2026-12-03).** Part of [`PLAN.md`](../PLAN.md).
 
 ## Goal
 
@@ -25,10 +25,10 @@ angband-authz runs like a production service:
 
 | # | Question | Proposal |
 |---|----------|----------|
-| 1 | **Where metrics go** | **kube-prometheus-stack, installed by you with `helm`** (namespace `monitoring`): Prometheus, Alertmanager and the Operator, Grafana off. The chart then ships a `ServiceMonitor` and a `PrometheusRule` (gated by `metrics.serviceMonitor` and `metrics.rules`), the usual interfaces in production. On OrbStack, alerts are checked firing in Prometheus and Alertmanager (no receiver: nobody is paged). Rejected: metrics with no Prometheus, which would leave the alerts untested. |
-| 2 | **What "killing a replica fails no request" covers** | **A normal pod deletion or eviction** (SIGTERM: drained, then stopped): **zero failed requests**, the "done when". **A crash** (SIGKILL, a node gone) is measured and documented, not promised: checks in flight on that replica fail closed (denied), and Envoy has no retry for ext_authz. |
-| 3 | **The App key in Transit** | **Imported once, not exportable**, at `transit/keys/github-app-<env>`. angband-authz logs in to OpenBao with its own ServiceAccount (Kubernetes auth, audience `openbao`) and may only call `transit/sign/github-app-<env>`. **The `.pem` file is deleted from the laptop and `GITHUB_APP_PRIVATE_KEY` from the store** once a token is minted through Transit: the key then exists only inside OpenBao (and its backups). A key rotation imports a new key version; Transit signs with the newest. |
-| 4 | **Replicas** | **2 by default, with a PodDisruptionBudget (`minAvailable: 1`)** and a preferred spread across nodes. One node on OrbStack and kind, so the spread is a preference, not a rule. |
+| 1 | **Where metrics go** | **Decided:** **kube-prometheus-stack, installed by you with `helm`** (namespace `monitoring`): Prometheus, Alertmanager and the Operator, Grafana off; install instructions in [`deploy/monitoring/README.md`](../deploy/monitoring/README.md). The chart then ships a `ServiceMonitor` and a `PrometheusRule` (gated by `metrics.serviceMonitor` and `metrics.rules`), the usual interfaces in production. On OrbStack, alerts are checked firing in Prometheus and Alertmanager (no receiver: nobody is paged). Rejected: metrics with no Prometheus, which would leave the alerts untested. |
+| 2 | **What "killing a replica fails no request" covers** | **Decided:** **A normal pod deletion or eviction** (SIGTERM: drained, then stopped): **zero failed requests**, the "done when". **A crash** (SIGKILL, a node gone) is measured and documented, not promised: checks in flight on that replica fail closed (denied), and Envoy has no retry for ext_authz. |
+| 3 | **The App key in Transit** | **Decided:** **Imported once, not exportable**, at `transit/keys/github-app-<env>`. angband-authz logs in to OpenBao with its own ServiceAccount (Kubernetes auth, audience `openbao`) and may only call `transit/sign/github-app-<env>`. **The `.pem` file is deleted from the laptop and `GITHUB_APP_PRIVATE_KEY` from the store** once a token is minted through Transit: the key then exists only inside OpenBao (and its backups). A key rotation imports a new key version; Transit signs with the newest. |
+| 4 | **Replicas** | **Decided:** **2 by default, with a PodDisruptionBudget (`minAvailable: 1`)** and a preferred spread across nodes. One node on OrbStack and kind, so the spread is a preference, not a rule. |
 
 ## What is where
 
@@ -69,7 +69,7 @@ Each step is a commit.
 
 ### 3. Prometheus, alerts
 
-- `deploy/monitoring/`: values (Prometheus, Alertmanager, Operator; Grafana, node-exporter and kube-state-metrics off unless needed) and your install instructions.
+- `deploy/monitoring/` (written with this plan): the values and your install instructions. The operator watches only `monitoring` and the egress namespace; Prometheus loads only objects labelled `angband.io/monitoring: "true"` in namespaces labelled `angband.io/egress: "true"`.
 - Chart: a `ServiceMonitor` and a `PrometheusRule`:
   - **AngbandLeak:** any increase of `angband_authz_leaks_total` (critical, immediately);
   - **AngbandDenyRateHigh:** the deny ratio over 10 minutes above a threshold, and rising (warning);
