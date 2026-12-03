@@ -21,6 +21,7 @@ catalog:
 secretStore:
   env: orbstack
   transit: {enabled: true}   # the GitHub App's key in Transit (deploy/secret-store/README.md)
+  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY]   # no GITHUB_APP_PRIVATE_KEY: it's in Transit
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # TEMPORARY (phase 4 branch): the locally built angband-authz; reverted before merge.
