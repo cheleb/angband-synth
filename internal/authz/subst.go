@@ -47,16 +47,39 @@ type Decision struct {
 	Allow  bool
 	Set    map[string]string // headers to overwrite (lowercase name → value)
 	Used   []string          // names of secrets substituted, for the log
-	Reason string            // why it was denied (or "" when allowed)
+	Reason string            // why it was denied (or "" when allowed), for the caller and the log
+	Code   string            // the same as a fixed code (Deny*), for metrics: no host, agent or value in it
 	Leak   bool              // the deny is a placeholder leak (as opposed to e.g. an unknown caller)
+	Secret string            // for a leak: the catalog secret whose placeholder leaked ("" if unknown)
 	Detail string            // internal detail for the log only (never sent to the caller)
 }
 
 // anyPlaceholder matches the core of every placeholder, known or not.
 var anyPlaceholder = regexp.MustCompile(`ANGBAND_PH_[A-Z0-9_]+`)
 
-func deny(leak bool, format string, a ...any) Decision {
-	return Decision{Allow: false, Leak: leak, Reason: fmt.Sprintf(format, a...)}
+// Deny codes: why a request was denied, as a fixed set (metric attributes must not carry hosts, agents or values).
+const (
+	DenyNoPolicy              = "no_policy"
+	DenyUnknownCaller         = "unknown_caller"
+	DenyNoGrant               = "no_grant"
+	DenyGrantNotAccepted      = "grant_not_accepted"
+	DenyGrantExpired          = "grant_expired"
+	DenyHostNotAllowed        = "host_not_allowed"
+	DenySecretNotGranted      = "secret_not_granted"
+	DenySecretWrongHost       = "secret_wrong_host"
+	DenySecretWrongHeader     = "secret_wrong_header"
+	DenyUnknownPlaceholder    = "unknown_placeholder"
+	DenyCredentialUnavailable = "credential_unavailable"
+)
+
+func deny(code string, leak bool, format string, a ...any) Decision {
+	return Decision{Allow: false, Code: code, Leak: leak, Reason: fmt.Sprintf(format, a...)}
+}
+
+func leakOf(code, secret, format string, a ...any) Decision {
+	d := deny(code, true, format, a...)
+	d.Secret = secret
+	return d
 }
 
 // NormalizeValue strips whitespace and a UTF-8 BOM (common cause of 401s, as in Sandcat).
@@ -126,15 +149,15 @@ func Decide(headers map[string]string, host string, known []*Secret, granted map
 			}
 			switch {
 			case !granted[s.Name]:
-				return deny(true, "secret %s not granted to this caller", s.Name)
+				return leakOf(DenySecretNotGranted, s.Name, "secret %s not granted to this caller", s.Name)
 			case !hostAllowed(host, s.Hosts):
-				return deny(true, "secret %s not allowed for host %s", s.Name, host)
+				return leakOf(DenySecretWrongHost, s.Name, "secret %s not allowed for host %s", s.Name, host)
 			case !contains(s.Surfaces, name):
-				return deny(true, "secret %s not allowed in header %s", s.Name, name)
+				return leakOf(DenySecretWrongHeader, s.Name, "secret %s not allowed in header %s", s.Name, name)
 			}
 			v, err := s.resolve()
 			if err != nil {
-				d := deny(false, "credential unavailable for secret %s", s.Name)
+				d := deny(DenyCredentialUnavailable, false, "credential unavailable for secret %s", s.Name)
 				d.Detail = err.Error()
 				return d
 			}
@@ -142,7 +165,7 @@ func Decide(headers map[string]string, host string, known []*Secret, granted map
 			used[s.Name] = true
 		}
 		if anyPlaceholder.MatchString(replaced) {
-			return deny(true, "unknown placeholder %s in header %s", anyPlaceholder.FindString(replaced), name)
+			return deny(DenyUnknownPlaceholder, true, "unknown placeholder %s in header %s", anyPlaceholder.FindString(replaced), name)
 		}
 		if basic {
 			replaced = value[:6] + base64.StdEncoding.EncodeToString([]byte(replaced))

@@ -131,7 +131,7 @@ func NewGitHubAppSource(name string, cfg GitHubAppConfig, key *rsa.PrivateKey, c
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
 	g := &GitHubAppSource{cfg: cfg, key: key, client: client}
-	g.tokenCache = tokenCache{name: name, msg: "github app token minted", log: log, maxCache: maxCache, now: time.Now, fetch: g.exchange}
+	g.tokenCache = tokenCache{name: name, kind: "github-app", msg: "github app token minted", log: log, maxCache: maxCache, now: time.Now, fetch: g.exchange}
 	return g
 }
 

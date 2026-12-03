@@ -25,3 +25,7 @@ secretStore:
 # TEMPORARY (phase 4 branch): the locally built angband-authz; reverted before merge.
 authz:
   image: {tag: phase4-dev, pullPolicy: Never}
+
+# Metrics to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
+metrics:
+  otlpEndpoint: otel-collector-opentelemetry-collector.monitoring.svc:4317

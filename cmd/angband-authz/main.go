@@ -35,6 +35,7 @@ func main() {
 		ExtraTokenHosts:    strings.Fields(strings.ReplaceAll(os.Getenv("ANGBAND_EXTRA_TOKEN_HOSTS"), ",", " ")),
 		ListenAddr:         env("ANGBAND_LISTEN", ":9000"),
 		PodName:            os.Getenv("POD_NAME"),
+		OTLPEndpoint:       os.Getenv("ANGBAND_OTLP_ENDPOINT"),
 		Log:                log,
 	}
 	if v := os.Getenv("ANGBAND_DRAIN"); v != "" {

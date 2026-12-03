@@ -20,3 +20,7 @@ catalog:
 # The real values from the secret store (deploy/secret-store/README.md): angband/kind/<KEY>.
 secretStore:
   env: kind
+
+# Metrics to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
+metrics:
+  otlpEndpoint: otel-collector-opentelemetry-collector.monitoring.svc:4317

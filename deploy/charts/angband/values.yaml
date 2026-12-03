@@ -90,3 +90,13 @@ pki:
 
 networkPolicies:
   enabled: true
+
+# angband-authz's metrics, pushed with OpenTelemetry (OTLP/gRPC) to a receiver: by default the collector of
+# deploy/monitoring/ (which forwards to Prometheus). Another backend: point otlpEndpoint and receiver elsewhere
+# (a Datadog Agent, …). Empty: no metrics.
+metrics:
+  otlpEndpoint: "" # host:port, e.g. otel-collector-opentelemetry-collector.monitoring.svc:4317
+  receiver: # who angband-authz may send to (its NetworkPolicy)
+    namespace: monitoring
+    podLabels: {app.kubernetes.io/name: opentelemetry-collector}
+    port: 4317

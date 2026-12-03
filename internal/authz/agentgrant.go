@@ -78,24 +78,24 @@ func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 // agent is "" when the caller isn't a known pod with an agent label; g is nil when that agent has no grant.
 func Authorize(p *Policy, g *AgentGrant, now time.Time, agent, host string, headers map[string]string) Decision {
 	if p == nil {
-		return deny(false, "no policy loaded")
+		return deny(DenyNoPolicy, false, "no policy loaded")
 	}
 	if agent == "" {
-		return deny(false, "unknown caller")
+		return deny(DenyUnknownCaller, false, "unknown caller")
 	}
 	if g == nil {
-		return deny(false, "no grant for agent %s", agent)
+		return deny(DenyNoGrant, false, "no grant for agent %s", agent)
 	}
 	if ok, reason, msg := CheckGrant(p, g); !ok {
-		d := deny(false, "grant for agent %s not accepted (%s)", agent, reason)
+		d := deny(DenyGrantNotAccepted, false, "grant for agent %s not accepted (%s)", agent, reason)
 		d.Detail = msg
 		return d
 	}
 	if g.Spec.ExpiresAt != nil && !now.Before(*g.Spec.ExpiresAt) {
-		return deny(false, "grant for agent %s expired", agent)
+		return deny(DenyGrantExpired, false, "grant for agent %s expired", agent)
 	}
 	if !hostAllowed(host, g.Spec.Hosts) {
-		return deny(false, "host %s not allowed for agent %s", host, agent)
+		return deny(DenyHostNotAllowed, false, "host %s not allowed for agent %s", host, agent)
 	}
 	granted := map[string]bool{}
 	for _, s := range g.Spec.Secrets {

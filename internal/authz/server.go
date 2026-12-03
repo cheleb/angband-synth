@@ -58,7 +58,7 @@ func headersOf(h *authv3.AttributeContext_HttpRequest) map[string]string {
 	return out
 }
 
-func (s *server) Check(_ context.Context, req *authv3.CheckRequest) (*authv3.CheckResponse, error) {
+func (s *server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.CheckResponse, error) {
 	httpReq := req.GetAttributes().GetRequest().GetHttp()
 	headers := headersOf(httpReq)
 	host := StripPort(httpReq.GetHost())
@@ -75,6 +75,7 @@ func (s *server) Check(_ context.Context, req *authv3.CheckRequest) (*authv3.Che
 		grant = s.grants.Get(podInfo.Namespace, agent)
 	}
 	d := Authorize(s.policy.Load(), grant, time.Now(), agent, host, headers)
+	recordDecision(ctx, d)
 
 	attrs := []any{"source", source, "pod", podInfo.Name, "agent", agent, "host", host, "method", httpReq.GetMethod(), "path", httpReq.GetPath()}
 	if !d.Allow {
@@ -117,6 +118,8 @@ type Config struct {
 	Drain              time.Duration // after SIGTERM: not ready, still serving, for this long (0 = DefaultDrain)
 	PodName            string        // this replica, for leader election ("" = the host name)
 	StatusLease        string        // the Lease electing the AgentGrant status writer ("" = angband-authz-status)
+	OTLPEndpoint       string        // metrics pushed here over OTLP/gRPC ("" = not exported)
+	MetricsInterval    time.Duration // push period (0 = 15 s)
 	Log                *slog.Logger
 }
 
@@ -139,7 +142,25 @@ func Run(ctx context.Context, c Config) error {
 	run, stopRun := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopRun()
 
+	// Metrics: pushed over OTLP until the server has stopped (flushed then, so the last counts arrive).
+	meter, stopMetrics, err := SetupTelemetry(ctx, TelemetryConfig{Endpoint: c.OTLPEndpoint, Interval: c.MetricsInterval, Replica: c.PodName, Log: log})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := stopMetrics(fctx); err != nil {
+			log.Warn("metrics: final flush failed", "err", err)
+		}
+	}()
+
 	srv := &server{identity: NewIdentity(log), grants: NewGrantStore(), log: log}
+	var serving atomic.Bool // the heartbeat: synced, and not stopping
+	if err := registerGauges(meter, func() GrantCounts { return countGrants(srv.policy.Load(), srv.grants.All(), time.Now()) }, serving.Load); err != nil {
+		return fmt.Errorf("metrics: %w", err)
+	}
+	go func() { <-ctx.Done(); serving.Store(false) }()
 	resyncStatus := func() {} // set once the AgentGrant informer exists
 	// Only the elected replica writes AgentGrant status; every replica decides.
 	var leading atomic.Bool
@@ -271,6 +292,7 @@ func Run(ctx context.Context, c Config) error {
 		cm := o.(*corev1.ConfigMap)
 		lastCM.Store(cm)
 		p, err := ParseGrants([]byte(cm.Data["grants.yaml"]), readValue, sources)
+		recordCatalogLoad(err)
 		if err != nil {
 			log.Error("grants rejected, keeping previous policy", "err", err, "resourceVersion", cm.ResourceVersion)
 			return
@@ -315,6 +337,7 @@ func Run(ctx context.Context, c Config) error {
 	}
 	go WatchValues(run, secretsDir, poll, log, func(changed []string) {
 		log.Info("secret values changed", "keys", changed)
+		recordValuesReload()
 		if cm := lastCM.Load(); cm != nil {
 			load(cm)
 		}
@@ -325,6 +348,7 @@ func Run(ctx context.Context, c Config) error {
 	cmFactory.Start(stop)
 	grantFactory.Start(stop)
 	var syncErr atomic.Pointer[error]
+	sigterm := ctx
 	go func() {
 		ctx, cancel := context.WithTimeout(run, 60*time.Second)
 		defer cancel()
@@ -336,6 +360,7 @@ func Run(ctx context.Context, c Config) error {
 		}
 		resyncStatus()
 		hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+		serving.Store(sigterm.Err() == nil) // not if SIGTERM came first
 		log.Info("caches synced, serving")
 	}()
 
