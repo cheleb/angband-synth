@@ -79,7 +79,7 @@ tests:
     - exp_labels: {severity: critical}
       exp_annotations:
         summary: "No angband-authz replica is serving"
-        description: "No replica has reported angband_authz_up = 1 for 3 minutes. If none is serving, the gateway denies every agent request. It also fires when metrics stop arriving (the collector or Prometheus down): check kubectl -n angband-spike-egress get pods -l app=angband-authz first."
+        description: "No replica has reported angband_authz_up = 1 for 1 minute: all stopping (they report 0), or silent for 2 minutes more (crashed). If none is serving, the gateway denies every agent request. It also fires when metrics stop arriving (the collector or Prometheus down): check kubectl -n angband-spike-egress get pods -l app=angband-authz first."
         runbook: docs/guide/09-operations.md#alerts
 
 # Down: a draining replica reports 0; the other's 1 keeps it quiet.

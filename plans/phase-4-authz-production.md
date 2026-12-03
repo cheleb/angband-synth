@@ -91,6 +91,13 @@ Each step is a commit.
 - CI: `promtool check rules` and `promtool test rules` with sample series.
 - **Check:** on OrbStack, a leak test (T11) makes AngbandLeak fire in Prometheus and reach Alertmanager; a wrong App installation makes AngbandMintFailures fire; both replicas scaled to 0 makes AngbandAuthzDown fire.
 
+**Result (2026-12-03, OrbStack):**
+- `promtool test rules`: 9 cases (a leak, a restarted replica, steady and rising deny rates, mint failures, a draining replica, a crash); a mutation (the "rising" clause removed) is caught. Part of `make chart`, so CI;
+- **AngbandLeak**: one leak (a placeholder to the wrong host) → firing in Prometheus and active in Alertmanager **34 s** later;
+- **AngbandMintFailures**: the App's installation ID set wrong in the catalog → pending at the first failure, firing at **5.5 min**; App requests denied meanwhile, 200 again after the restore;
+- **AngbandAuthzDown**: both replicas scaled to 0 → requests denied (fail closed) from 15 s, firing at **91 s** (stopping replicas report `up` = 0), resolved 30 s after the replicas were back;
+- AngbandDenyRateHigh needs an hour of history: covered by the promtool tests only.
+
 ### 4. The App key in Transit
 
 - `scripts/store.sh`:

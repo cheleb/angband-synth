@@ -66,7 +66,7 @@ spec:
       annotations:
         summary: No angband-authz replica is serving
         description: >-
-          No replica has reported angband_authz_up = 1 for 3 minutes. If none is serving, the gateway denies every
+          No replica has reported angband_authz_up = 1 for 1 minute: all stopping (they report 0), or silent for 2 minutes more (crashed). If none is serving, the gateway denies every
           agent request. It also fires when metrics stop arriving (the collector or Prometheus down): check
           kubectl -n {{ .Values.namespaces.egress }} get pods -l app={{ .Values.authz.name }} first.
         runbook: docs/guide/09-operations.md#alerts
