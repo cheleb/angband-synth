@@ -20,6 +20,7 @@ catalog:
 # The real values from the secret store (deploy/secret-store/README.md): angband/orbstack/<KEY>.
 secretStore:
   env: orbstack
+  transit: {enabled: true}   # the GitHub App's key in Transit (deploy/secret-store/README.md)
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # TEMPORARY (phase 4 branch): the locally built angband-authz; reverted before merge.
