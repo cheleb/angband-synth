@@ -15,7 +15,6 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-
 // After ctx ends: NOT_SERVING at once, still answering during the drain, then stopped.
 func TestDrainThenStop(t *testing.T) {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
