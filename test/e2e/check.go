@@ -109,6 +109,15 @@ func (d *Detector) add(name string, p []byte) {
 	d.names = append(d.names, name)
 }
 
+// Redact replaces every secret value in s with [REDACTED:<name>]: test output must never carry a value, even
+// when the test is failing because a value leaked.
+func (d *Detector) Redact(s string) string {
+	for i, p := range d.patterns {
+		s = strings.ReplaceAll(s, string(p), "[REDACTED:"+d.names[i]+"]")
+	}
+	return s
+}
+
 // Count returns how many lines of s contain any secret, and which secrets (by name, never the value).
 func (d *Detector) Count(s string) (lines int, which []string) {
 	seen := map[string]bool{}

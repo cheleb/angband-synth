@@ -21,7 +21,7 @@ func TestPhase1(t *testing.T) {
 	t.Run("T1b the pod sees Angband's CA", func(t *testing.T) {
 		r := E.sh(t, pod, "curl -sv -o /dev/null -m 15 https://api.github.com/zen 2>&1 | grep -i 'issuer:' | head -1")
 		if iss := must(t, "issuer", r.stdout); !strings.Contains(iss, "CN=Angband CA") {
-			t.Fatalf("issuer %q", iss)
+			t.Fatalf("issuer %q", trunc(iss, 200))
 		}
 	})
 
@@ -39,7 +39,7 @@ func TestPhase1(t *testing.T) {
 			time.Sleep(500 * time.Millisecond)
 		}
 		if !strings.Contains(must(t, "gateway access log", line), " "+ip+":") {
-			t.Fatalf("pod IP %s not the downstream in %q", ip, line)
+			t.Fatalf("pod IP %s not the downstream in %q", ip, trunc(line, 400))
 		}
 	})
 

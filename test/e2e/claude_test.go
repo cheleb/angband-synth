@@ -37,7 +37,7 @@ func claudeT25(t *testing.T, pod string) {
 	dir := fmt.Sprintf("/tmp/claude-t25-%d", time.Now().Unix())
 	r := E.sh(t, pod, fmt.Sprintf("mkdir -p %s && cd %s && claude -p 'Create a file named hello.txt whose entire content is the single word angband.' --model %s --allowedTools Write --permission-mode acceptEdits >/dev/null 2>&1; cat hello.txt", dir, dir, model))
 	if !strings.Contains(r.stdout, "angband") {
-		t.Fatalf("hello.txt: %q", r.stdout)
+		t.Fatalf("hello.txt: %q", trunc(r.stdout, 200))
 	}
 }
 

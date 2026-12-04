@@ -65,6 +65,9 @@ func TestDetector(t *testing.T) {
 	if n != 3 || len(which) != 3 {
 		t.Fatalf("lines %d which %v", n, which)
 	}
+	if r := d.Redact(text); strings.Contains(r, "ghp_secretvalue123") || strings.Contains(r, basic) || !strings.Contains(r, "[REDACTED:GITHUB_TOKEN]") {
+		t.Fatalf("redacted: %q", r)
+	}
 	if n, _ := d.Count("nothing here\nANGBAND_PH_GITHUB_TOKEN"); n != 0 {
 		t.Fatalf("false positive: %d", n)
 	}

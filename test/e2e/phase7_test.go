@@ -34,7 +34,7 @@ func TestPhase7(t *testing.T) {
 		}
 		b, _ := json.Marshal(l)
 		if s := string(b); !strings.Contains(s, `"repositories":["angband-spike"]`) || !strings.Contains(s, "contents:read") || strings.Contains(s, "ghs_") {
-			t.Fatalf("mint log: %s", s)
+			t.Fatalf("mint log: %s", trunc(s, 500))
 		}
 		t.Logf("expires_in_s %v, permissions %v", l["expires_in_s"], l["permissions"])
 	})

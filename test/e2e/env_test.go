@@ -36,10 +36,11 @@ import (
 )
 
 var (
-	real     = flag.Bool("real", false, "stage 2: the real GitHub and Anthropic, on a cluster with real credentials (OrbStack)")
-	wantCtx  = flag.String("context", "", "the kube context the tests must run against (default: kind-angband-e2e, or orbstack with -real)")
-	credsDir = flag.String("creds", "", "the local files with the values loaded in the cluster (default: .scratch/e2e/creds, or ~/.config/angband-spike with -real)")
-	repoFlag = flag.String("repo", "", "owner/name of the test repository (default: angband-e2e/angband-spike, or AngbandSpike/angband-spike with -real)")
+	real        = flag.Bool("real", false, "stage 2: the real GitHub and Anthropic, on a cluster with real credentials (OrbStack)")
+	wantCtx     = flag.String("context", "", "the kube context the tests must run against (default: kind-angband-e2e, or orbstack with -real)")
+	credsDir    = flag.String("creds", "", "the local files with the values loaded in the cluster (default: .scratch/e2e/creds, or ~/.config/angband-spike with -real)")
+	ignoreProbe = flag.Bool("ignore-probe", false, "run the tests even if the NetworkPolicy probe failed (mutation runs only: decision 9)")
+	repoFlag    = flag.String("repo", "", "owner/name of the test repository (default: angband-e2e/angband-spike, or AngbandSpike/angband-spike with -real)")
 )
 
 // E is the test environment, set up once by TestMain.
@@ -66,6 +67,7 @@ func TestMain(m *testing.M) {
 		os.Exit(2)
 	}
 	E = e
+	redactor, _ = NewDetector(e.detectorFiles()) // nil if no value file: then there's nothing to redact
 	os.Exit(m.Run())
 }
 
@@ -240,7 +242,7 @@ type agentOpts struct {
 // agent makes sure an agent pod exists and is ready, and returns its name.
 func (e *env) agent(t *testing.T, name, grant string, o agentOpts) string {
 	t.Helper()
-	if !probeOK {
+	if !probeOK && !*ignoreProbe {
 		t.Fatal("the NetworkPolicy probe didn't pass (TestNetworkPolicyProbe runs first; -run must include it)")
 	}
 	ctx := bg(t)
@@ -480,21 +482,33 @@ func (e *env) expectDeny(t *testing.T, h http, agent, reason string) LogLine {
 	return l
 }
 
-// detector reads the values loaded in the cluster from the local credential files.
-func (e *env) detector(t *testing.T) *Detector {
-	t.Helper()
-	d, err := NewDetector(map[string]string{
+// redactor redacts test output (trunc).
+var redactor *Detector
+
+func (e *env) detectorFiles() map[string]string {
+	return map[string]string{
 		"GITHUB_TOKEN":      filepath.Join(e.creds, "github-token"),
 		"ANTHROPIC_API_KEY": filepath.Join(e.creds, "anthropic-api-key"),
 		"GITHUB_APP_KEY":    filepath.Join(e.creds, "github-app.pem"),
-	})
+	}
+}
+
+// detector reads the values loaded in the cluster from the local credential files.
+func (e *env) detector(t *testing.T) *Detector {
+	t.Helper()
+	d, err := NewDetector(e.detectorFiles())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return d
 }
 
+// trunc shortens text for a message, after redacting every known value (stage 2: real ones): every body,
+// output or log excerpt a test prints goes through it.
 func trunc(s string, n int) string {
+	if redactor != nil {
+		s = redactor.Redact(s)
+	}
 	if len(s) > n {
 		return s[:n] + "…"
 	}

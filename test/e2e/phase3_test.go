@@ -43,7 +43,7 @@ func TestPhase3(t *testing.T) {
 			cmd = "gh repo view " + E.repo + " --json name -q .name"
 		}
 		if r := E.sh(t, pod, cmd); strings.TrimSpace(r.stdout) != "angband-spike" {
-			t.Fatalf("%q exit %d %s", r.stdout, r.exit, trunc(r.stderr, 200))
+			t.Fatalf("%q exit %d %s", trunc(r.stdout, 200), r.exit, trunc(r.stderr, 200))
 		}
 	})
 
@@ -56,7 +56,7 @@ func TestPhase3(t *testing.T) {
 		r := E.sh(t, pod, cmd)
 		issue = strings.TrimSpace(r.stdout)
 		if !strings.Contains(issue, "github.com/"+E.repo+"/issues/") {
-			t.Fatalf("%q %s", issue, trunc(r.stderr, 200))
+			t.Fatalf("%q %s", trunc(issue, 200), trunc(r.stderr, 200))
 		}
 	})
 	t.Run("T7c gh creates a pull request", func(t *testing.T) {
@@ -67,7 +67,7 @@ func TestPhase3(t *testing.T) {
 		r := E.sh(t, pod, cmd)
 		pr = strings.TrimSpace(r.stdout)
 		if !strings.Contains(pr, "/pull/") {
-			t.Fatalf("%q %s", pr, trunc(r.stderr, 200))
+			t.Fatalf("%q %s", trunc(pr, 200), trunc(r.stderr, 200))
 		}
 	})
 	// Close what was opened (through the gateway too).

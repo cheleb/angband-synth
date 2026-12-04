@@ -121,7 +121,7 @@ func TestPhase9(t *testing.T) {
 			t.Fatalf("default create, authz update, authz update status, authz list = %s (want false false true true)", got)
 		}
 		if r := E.sh(t, pod, "ls /var/run/secrets/kubernetes.io/serviceaccount"); !strings.Contains(r.stderr, "No such file") {
-			t.Fatalf("the agent pod has a service account token? %q %q", r.stdout, r.stderr)
+			t.Fatalf("the agent pod has a service account token? %q %q", trunc(r.stdout, 200), trunc(r.stderr, 200))
 		}
 	})
 
@@ -135,7 +135,7 @@ func TestPhase9(t *testing.T) {
 		}
 		a.sh(t, "echo t63-state > /workspace/t63.txt")
 		if w := a.sh(t, "cat /workspace/t63.txt"); strings.TrimSpace(w.stdout) != "t63-state" {
-			t.Fatalf("state: %q", w.stdout)
+			t.Fatalf("state: %q", trunc(w.stdout, 200))
 		}
 		if E.real {
 			a.sh(t, fmt.Sprintf(`claude -p "Remember this code word: angband-t63-kiwi. Reply with just OK." --model %s`, model))
@@ -150,7 +150,7 @@ func TestPhase9(t *testing.T) {
 		c3 := a.sh(t, fmt.Sprintf(`curl -s -o /dev/null -w "%%{http_code}" -m 20 -H "Authorization: token $GH_TOKEN" https://api.github.com/repos/%s`, E.repo))
 		p3 := a.sh(t, "git pull -q && echo pulled")
 		if strings.TrimSpace(w2.stdout) != "t63-state" || ip1 == ip2 || c3.stdout != "200" || !strings.Contains(p3.stdout, "pulled") {
-			t.Fatalf("after a restart (%s → %s): workspace %q, API %s, pull %q %s", ip1, ip2, w2.stdout, c3.stdout, p3.stdout, trunc(p3.stderr, 100))
+			t.Fatalf("after a restart (%s → %s): workspace %q, API %s, pull %q %s", ip1, ip2, trunc(w2.stdout, 100), trunc(c3.stdout, 100), trunc(p3.stdout, 100), trunc(p3.stderr, 100))
 		}
 	})
 

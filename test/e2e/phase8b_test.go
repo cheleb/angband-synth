@@ -46,7 +46,7 @@ func TestPhase8b(t *testing.T) {
 			}
 		}
 		if !strings.Contains(via, tokensService) {
-			t.Fatalf("token egress via %q", via)
+			t.Fatalf("token egress via %q", trunc(via, 200))
 		}
 	})
 
@@ -60,7 +60,7 @@ func TestPhase8b(t *testing.T) {
 		code, certs, _ := strings.Cut(r.stdout, "\n")
 		issuer := regexp.MustCompile(`(?m)^Issuer:.*$`).FindString(certs)
 		if code != "200" || issuer == "" || strings.Contains(issuer, "Angband CA") || strings.Contains(issuer, "Angband Spike CA") {
-			t.Fatalf("api.github.com via 8444: %s, %q (want 200 with the upstream's own certificate)", code, issuer)
+			t.Fatalf("api.github.com via 8444: %s, %q (want 200 with the upstream's own certificate)", trunc(code, 50), trunc(issuer, 200))
 		}
 		t.Logf("upstream certificate %s", issuer)
 		t0 := time.Now()
