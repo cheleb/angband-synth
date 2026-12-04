@@ -469,11 +469,14 @@ func denyFor(agent string) func(LogLine) bool {
 }
 
 // lastDeny is the last deny for an agent since a time (nil if none).
+// (By the records' own time: the pods' logs are read one after another, and there are two replicas.)
 func (e *env) lastDeny(t *testing.T, since time.Time, agent string) LogLine {
 	var last LogLine
+	var lastAt time.Time
 	for _, l := range e.authzLogs(t, since) {
-		if denyFor(agent)(l) {
-			last = l
+		at, _ := time.Parse(time.RFC3339Nano, l.Str("time"))
+		if denyFor(agent)(l) && !at.Before(lastAt) {
+			last, lastAt = l, at
 		}
 	}
 	return last

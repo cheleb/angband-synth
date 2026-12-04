@@ -125,7 +125,7 @@ func TestPhase8(t *testing.T) {
 		if !eventually(20*time.Second, time.Second, func() bool {
 			h = E.bearer(t, fed)
 			l = E.lastDeny(t, h.at, "spike-4")
-			return h.code == 403 && l != nil
+			return h.code == 403 && l != nil && strings.Contains(l.Str("reason"), "credential unavailable")
 		}) {
 			t.Fatalf("→ %d, deny %v", h.code, l)
 		}

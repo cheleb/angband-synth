@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -443,8 +444,18 @@ func (e *env) logs(t *testing.T, ns, selector string, since time.Time) string {
 	return all.String()
 }
 
+// authzLogs is angband-authz's records since a time. The API's sinceTime is padded (clock skew), so the records
+// are filtered again by their own time, with a small margin: a padded window once handed T36 the deny of the check
+// just before it.
 func (e *env) authzLogs(t *testing.T, since time.Time) []LogLine {
-	return ParseLogs(e.logs(t, e.egress, "app=angband-authz", since))
+	all := ParseLogs(e.logs(t, e.egress, "app=angband-authz", since))
+	if since.IsZero() {
+		return all
+	}
+	return slices.DeleteFunc(all, func(l LogLine) bool {
+		at, err := time.Parse(time.RFC3339Nano, l.Str("time"))
+		return err == nil && at.Before(since.Add(-250*time.Millisecond))
+	})
 }
 
 func (e *env) gatewayLogs(t *testing.T, since time.Time) string {

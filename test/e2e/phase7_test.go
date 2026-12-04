@@ -97,7 +97,7 @@ func TestPhase7(t *testing.T) {
 		if !eventually(20*time.Second, time.Second, func() bool {
 			h = E.ghCode(t, ro, repo)
 			l = E.lastDeny(t, h.at, "spike-5")
-			return h.code == 403 && l != nil
+			return h.code == 403 && l != nil && strings.Contains(l.Str("reason"), "credential unavailable")
 		}) {
 			t.Fatalf("→ %d, deny %v", h.code, l)
 		}
