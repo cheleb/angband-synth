@@ -196,7 +196,7 @@ func TestJWKS(t *testing.T) {
 	n := base64.RawURLEncoding.EncodeToString(clusterKey.PublicKey.N.Bytes())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer sa-token" {
-			http.Error(w, "no", 401)
+			http.Error(w, "no", http.StatusUnauthorized)
 			return
 		}
 		_, _ = io.WriteString(w, `{"keys":[{"kty":"RSA","kid":"k1","n":"`+n+`","e":"AQAB","alg":"RS256","use":"sig"}]}`)

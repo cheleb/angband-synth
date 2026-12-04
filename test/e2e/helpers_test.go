@@ -456,8 +456,6 @@ func (e *env) count(t *testing.T, since time.Time, match func(LogLine) bool) int
 	return n
 }
 
-func msg(m string) func(LogLine) bool { return func(l LogLine) bool { return l.Str("msg") == m } }
-
 func minted(secret string) func(LogLine) bool {
 	return func(l LogLine) bool {
 		return strings.HasSuffix(l.Str("msg"), "token minted") && l.Str("secret") == secret

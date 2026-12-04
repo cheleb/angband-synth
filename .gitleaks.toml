@@ -7,3 +7,10 @@ useDefault = true
 description = "Angband placeholders are not secrets"
 regexTarget = "match"
 regexes = ['''ANGBAND_PH_[A-Z0-9_]+''']
+
+[[allowlists]]
+description = "The e2e leak detector's unit test: a PEM block of repeated letters, built with strings.Repeat"
+condition = "AND"
+paths = ['''^test/e2e/check_test\.go$''']
+regexTarget = "match"
+regexes = ['''PRIVATE KEY-----\\n" \+ strings\.Repeat\(''']
