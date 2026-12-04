@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -138,6 +139,12 @@ func (f *Fake) repoAPI(w http.ResponseWriter, r *http.Request, who caller, owner
 		var in struct{ Title, Head, Base string }
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil || in.Title == "" || in.Head == "" {
 			writeJSON(w, http.StatusUnprocessableEntity, ghError("Validation Failed"))
+			return
+		}
+		// Like GitHub, the head must be a pushed branch (a branch deleted too early once passed here and failed
+		// against the real GitHub: "Head ref must be a branch").
+		if f.cfg.GitRoot != "" && !branchExists(filepath.Join(f.cfg.GitRoot, owner, repo), in.Head) {
+			writeJSON(w, http.StatusUnprocessableEntity, ghError("Validation Failed: Head ref must be a branch"))
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"number": 1, "title": in.Title, "html_url": "https://github.com/" + full + "/pull/1"})
