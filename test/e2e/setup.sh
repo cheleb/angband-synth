@@ -30,7 +30,7 @@ if [[ ${1:-} == delete ]]; then
 fi
 
 step "kind cluster $CLUSTER"
-kind get clusters 2>/dev/null | grep -qx "$CLUSTER" || kind create cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG" --wait 120s
+kind get clusters 2>/dev/null | grep -qx "$CLUSTER" || kind create cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG" --config test/e2e/kind.yaml --wait 120s
 [[ $(kubectl config current-context) == "kind-$CLUSTER" ]] || { echo "not the e2e cluster: refusing" >&2; exit 1; }
 API_IP=$(kubectl get endpointslice -n default -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].endpoints[0].addresses[0]}')
 ISSUER=$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)

@@ -136,20 +136,7 @@ func TestPhase6b(t *testing.T) {
 		}
 	})
 
-	t.Run("T34 refresh with a fresh service account token", func(t *testing.T) {
-		prev := E.authzEnv(t, map[string]string{"ANGBAND_MAX_TOKEN_CACHE": "20s"})
-		t.Cleanup(func() { E.authzEnv(t, prev) })
-		t0, fails := time.Now(), 0
-		for range 7 {
-			if E.bearer(t, fed).code != 200 {
-				fails++
-			}
-			time.Sleep(10 * time.Second)
-		}
-		if n := E.count(t, t0, minted("ANTHROPIC_FEDERATED")); n < 3 || fails > 0 {
-			t.Fatalf("%d exchanges, %d failed requests (want ≥ 3 and 0)", n, fails)
-		}
-	})
+	// T34 (refresh) is TestRenewal, with T45: one window with a short token cache for both.
 
 	t.Run("T36 a wrong organization fails closed", func(t *testing.T) {
 		restore := E.editCatalog(t, func(s map[string]any) { source(s, "ANTHROPIC_FEDERATED")["organizationId"] = uuid.NewString() })

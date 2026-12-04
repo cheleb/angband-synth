@@ -88,23 +88,7 @@ func TestPhase7(t *testing.T) {
 		}
 	})
 
-	t.Run("T45 renewal, each mint with a new App JWT", func(t *testing.T) {
-		prev := E.authzEnv(t, map[string]string{"ANGBAND_MAX_TOKEN_CACHE": "20s"})
-		t.Cleanup(func() { E.authzEnv(t, prev) })
-		t0, fails := time.Now(), 0
-		for range 7 {
-			if E.ghCode(t, ro, repo).code != 200 {
-				fails++
-			}
-			if E.sh(t, ro, "git ls-remote https://github.com/"+E.repo+" HEAD").exit != 0 {
-				fails++
-			}
-			time.Sleep(10 * time.Second)
-		}
-		if n := E.count(t, t0, minted("GITHUB_APP_RO")); n < 3 || fails > 0 {
-			t.Fatalf("%d mints, %d failed requests (want ≥ 3 and 0)", n, fails)
-		}
-	})
+	// T45 (renewal) is TestRenewal, with T34.
 
 	t.Run("T47 an unknown installation fails closed", func(t *testing.T) {
 		restore := E.editCatalog(t, func(s map[string]any) { source(s, "GITHUB_APP_RO")["installationId"] = "1" })
@@ -136,6 +120,40 @@ func TestPhase7(t *testing.T) {
 		}
 		if n, which := E.detector(t).Count(logs); n != 0 {
 			t.Errorf("%d lines with %v", n, which)
+		}
+	})
+}
+
+// TestRenewal is T34 and T45: with angband-authz's token cache capped at 20 s, a federated and an App token are
+// used every 10 s for 70 s. Each refresh is a new exchange (a fresh service account token, a new App JWT), and
+// no request fails across them.
+func TestRenewal(t *testing.T) {
+	ro, _ := appPods(t)
+	fed := fedPod(t)
+	repo := "/repos/" + E.repo
+	prev := E.authzEnv(t, map[string]string{"ANGBAND_MAX_TOKEN_CACHE": "20s"})
+	t.Cleanup(func() { E.authzEnv(t, prev) })
+	t0, fedFails, appFails := time.Now(), 0, 0
+	for range 7 {
+		if E.bearer(t, fed).code != 200 {
+			fedFails++
+		}
+		if E.ghCode(t, ro, repo).code != 200 {
+			appFails++
+		}
+		if E.sh(t, ro, "git ls-remote https://github.com/"+E.repo+" HEAD").exit != 0 {
+			appFails++
+		}
+		time.Sleep(10 * time.Second)
+	}
+	t.Run("T34 federation: refresh with a fresh service account token", func(t *testing.T) {
+		if n := E.count(t, t0, minted("ANTHROPIC_FEDERATED")); n < 3 || fedFails > 0 {
+			t.Fatalf("%d exchanges, %d failed requests (want ≥ 3 and 0)", n, fedFails)
+		}
+	})
+	t.Run("T45 the App: renewal, each mint with a new App JWT", func(t *testing.T) {
+		if n := E.count(t, t0, minted("GITHUB_APP_RO")); n < 3 || appFails > 0 {
+			t.Fatalf("%d mints, %d failed requests (want ≥ 3 and 0)", n, appFails)
 		}
 	})
 }

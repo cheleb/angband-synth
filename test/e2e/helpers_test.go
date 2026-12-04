@@ -559,3 +559,23 @@ func (e *env) waitAllAuthz(t *testing.T, since time.Time, d time.Duration, match
 		return true
 	})
 }
+
+// replacePod deletes a controller's pod and waits for its replacement (same name, new UID) to be ready.
+func (e *env) replacePod(t *testing.T, name string) {
+	t.Helper()
+	old, err := e.kc.CoreV1().Pods(e.ns).Get(bg(t), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.kc.CoreV1().Pods(e.ns).Delete(bg(t), name, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !eventually(3*time.Minute, time.Second, func() bool {
+		p, err := e.kc.CoreV1().Pods(e.ns).Get(bg(t), name, metav1.GetOptions{})
+		return err == nil && p.UID != old.UID && slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool {
+			return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
+		})
+	}) {
+		t.Fatalf("pod %s not replaced", name)
+	}
+}

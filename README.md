@@ -26,6 +26,10 @@ Secret injection is the hardest part of the swap from Sandcat to Istio. It needs
 
 The next step, turning the spike into the real platform: [PLAN.md](PLAN.md).
 
+## Tests
+
+`make test` runs the unit and CRD tests. The end-to-end tests (`test/e2e`, in Go) run in two stages: `make e2e-cluster && make e2e` on a kind cluster with the providers faked, as CI does on every pull request, and `make e2e-real` against the real GitHub and Anthropic on OrbStack. How, and the rules the helpers enforce: [docs/guide/08-testing.md](docs/guide/08-testing.md).
+
 ## What we learned
 
 - **The guide**, one page per topic: [docs/guide/](docs/guide/README.md). It covers the architecture, the Istio egress gateway, angband-authz, credential sources, grants, agents and harnesses, network lockdown, testing method, and operations and production.
