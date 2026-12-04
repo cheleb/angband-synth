@@ -28,6 +28,7 @@ const (
 	authzDeploy   = "angband-authz"
 	catalogCM     = "angband-grants"
 	tokensService = "angband-egress-internal" // the gateway's pass-through listener for angband-authz (8444)
+	gatewayDeploy = "angband-egress-gateway"
 )
 
 // otherRepo is the second test repository (the App is installed on both; grants narrow to one).
@@ -516,8 +517,14 @@ func (e *env) waitLogFor(t *testing.T, since time.Time, d time.Duration, match f
 // written after the response). It returns the line, or "".
 func (e *env) gatewayLine(t *testing.T, since time.Time, has ...string) string {
 	t.Helper()
+	return e.gatewayLineWithin(t, since, 10*time.Second, has...)
+}
+
+// gatewayLineWithin is gatewayLine with a deadline: a TCP proxy's line is written when the connection closes.
+func (e *env) gatewayLineWithin(t *testing.T, since time.Time, d time.Duration, has ...string) string {
+	t.Helper()
 	var found string
-	eventually(10*time.Second, 500*time.Millisecond, func() bool {
+	eventually(d, 500*time.Millisecond, func() bool {
 	lines:
 		for _, l := range strings.Split(e.gatewayLogs(t, since), "\n") {
 			for _, s := range has {
