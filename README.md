@@ -33,6 +33,7 @@ The next step, turning the spike into the real platform: [PLAN.md](PLAN.md).
 ## What we learned
 
 - **The guide**, one page per topic: [docs/guide/](docs/guide/README.md). It covers the architecture, the Istio egress gateway, angband-authz, credential sources, grants, agents and harnesses, network lockdown, testing method, and operations and production.
+- **The cheatsheet**, the everyday commands by topic (ArgoCD, tests, secrets, CA, agents, Istio, observability): [docs/cheatsheet.md](docs/cheatsheet.md).
 - **The raw log** of every lesson, with evidence: [docs/learnings.md](docs/learnings.md).
 
 ## License
