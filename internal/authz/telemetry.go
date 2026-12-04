@@ -13,7 +13,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/resource"
 )
 
 // angband-authz's metrics, emitted with OpenTelemetry and pushed over OTLP (deploy/monitoring/README.md). Until
@@ -207,10 +206,7 @@ func SetupTelemetry(ctx context.Context, c TelemetryConfig) (m metric.Meter, shu
 	if err != nil {
 		return nil, nil, fmt.Errorf("OTLP exporter: %w", err)
 	}
-	res, err := resource.Merge(resource.Default(), resource.NewSchemaless(
-		attribute.String("service.name", "angband-authz"),
-		attribute.String("service.instance.id", c.Replica),
-	))
+	res, err := telemetryResource(c.Replica)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -221,4 +217,10 @@ func SetupTelemetry(ctx context.Context, c TelemetryConfig) (m metric.Meter, shu
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { c.Log.Warn("metrics export failed", "err", err) }))
 	c.Log.Info("metrics: pushing OTLP", "endpoint", c.Endpoint, "interval", interval.String())
 	return m, mp.Shutdown, nil
+}
+
+var serviceName = attribute.String("service.name", "angband-authz")
+
+func serviceInstance(replica string) attribute.KeyValue {
+	return attribute.String("service.instance.id", replica)
 }

@@ -261,9 +261,12 @@ phase5() {
   local nsec; nsec=$(kubectl get secrets -n "$NS" --no-headers 2>/dev/null | wc -l | tr -d ' ')
   [[ $nsec == 0 ]] && PASS T15d "no Secret objects in $NS" || FAIL T15d "$nsec Secret(s) in $NS"
 
-  # T16: logs never contain the token; substitutions are logged as (run, host, secret).
-  hits=$( { kubectl logs -n "$EGRESS_NS" -l istio=angband-egress --tail=-1; kubectl logs -n "$EGRESS_NS" -l app=angband-authz --tail=-1; } 2>/dev/null | leaks)
-  [[ $hits == 0 ]] && PASS T16a "gateway + authz logs: no token (raw or Basic-encoded)" || FAIL T16a "token found in logs ($hits lines)"
+  # T16: logs never contain the token; substitutions are logged as (run, host, secret). The OpenTelemetry
+  # Collector's log too, if there is one: it prints what it receives over OTLP (counts only, unless its debug
+  # exporter is at "detailed", as for phase 4b's leak run).
+  hits=$( { kubectl logs -n "$EGRESS_NS" -l istio=angband-egress --tail=-1; kubectl logs -n "$EGRESS_NS" -l app=angband-authz --tail=-1
+            kubectl logs -n "${MONITORING_NS:-monitoring}" deploy/otel-collector-opentelemetry-collector --tail=-1; } 2>/dev/null | leaks)
+  [[ $hits == 0 ]] && PASS T16a "gateway + authz (+ collector) logs: no token (raw or Basic-encoded)" || FAIL T16a "token found in logs ($hits lines)"
   local n; n=$(authz_logs | grep '"msg":"allow"' | grep '"agent":"spike-1"' | grep -c '"secrets":\["GITHUB_TOKEN"\]')
   [[ $n -gt 0 ]] && PASS T16b "authz logs (run=spike-1, host, secrets=[GITHUB_TOKEN]) per substitution ($n lines)" || FAIL T16b "no attributed allow lines"
 
@@ -775,7 +778,17 @@ phase9() {
 
 # ---- Phase 8b: one exit to the internet (the gateway), limited to named hosts ----
 TOKENS_SVC=angband-egress-internal.angband-spike-egress.svc.cluster.local:8444
-restart_authz() { kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null; sleep 3; }
+# Waits for the rollout AND for the old pods to be gone: a draining replica keeps serving checks for a while
+# (phase 4), with its old settings and any connection it still holds open (T70 failed on one, 2026-12-03).
+restart_authz() {
+  kubectl rollout status deploy/angband-authz -n "$EGRESS_NS" --timeout=120s >/dev/null
+  local want i; want=$(kubectl get deploy angband-authz -n "$EGRESS_NS" -o jsonpath='{.spec.replicas}')
+  for i in $(seq 1 90); do
+    [[ $(kubectl get pods -n "$EGRESS_NS" -l app=angband-authz -o name 2>/dev/null | wc -l | tr -d ' ') == "$want" ]] && break
+    sleep 2
+  done
+  sleep 3
+}
 # The last deny detail for an agent, parsed as JSON (a grep stops at the first escaped quote inside the error).
 authz_detail() { authz_logs | grep '"msg":"deny"' | grep "\"agent\":\"$1\"" | tail -1 | python3 -c 'import sys,json
 for l in sys.stdin: print(json.loads(l).get("detail",""))'; }
@@ -807,8 +820,10 @@ phase8b() {
     && PASS T68 "cold mints through the gateway: federation 200, App 200; pass-through SNI seen: $sni; took: $took" \
     || FAIL T68 "federation=$c4 App=$c5 via=$via sni=[$sni]"
 
-  # T69: the pass-through listener only knows named hosts, and doesn't decrypt.
+  # T69: the pass-through listener only knows named hosts, and doesn't decrypt. From a current authz pod: T68's
+  # restart replaced the one probed in T67.
   local i69 c69 e69 l69
+  az=$(netprobe app=angband-authz)
   local o69 iss69; o69=$(kubectl exec -n "$EGRESS_NS" "$az" -c netprobe -- curl -s -o /dev/null -w '%{http_code}\n%{certs}' -m 15 --connect-to "api.github.com:443:$TOKENS_SVC" https://api.github.com/zen 2>/dev/null)
   i69=$(head -1 <<<"$o69"); iss69=$(grep -m1 '^Issuer:' <<<"$o69")   # the leaf's issuer
   kubectl exec -n "$EGRESS_NS" "$az" -c netprobe -- curl -s -o /dev/null -m 15 --connect-to "example.com:443:$TOKENS_SVC" https://example.com/ 2>/dev/null; e69=$?

@@ -1,4 +1,4 @@
-# kube-prometheus-stack for Angband: Prometheus, Alertmanager and the Prometheus Operator, nothing else.
+# kube-prometheus-stack for Angband: Prometheus, Alertmanager, the Prometheus Operator and Grafana, nothing else.
 # It's the included backend: angband-authz sends OTLP to the OpenTelemetry Collector, which forwards here. Another
 # backend (Datadog, …) replaces this whole file (README.md, "Another backend").
 # Installed by the cluster admin with helm (README.md), release `kube-prometheus-stack` in namespace `monitoring`.
@@ -9,9 +9,31 @@
 crds:
   enabled: true                   # ServiceMonitor, PrometheusRule, …; kept on uninstall (helm never deletes CRDs)
 
-# Off: dashboards, cluster-wide exporters and Kubernetes' own rules. Angband's alerts need none of them.
+# Grafana (phase 4b): Prometheus as its datasource, and only the dashboards of ConfigMaps labelled
+# grafana_dashboard=1 in monitoring and Angband's egress namespace (the Angband chart's, telemetry.grafanaDashboard).
+# Reached with `kubectl port-forward` only: no Ingress, no anonymous access, no sign-up. The admin password: none set
+# here, so the Grafana chart generates a random one (40 characters) into the Secret kube-prometheus-stack-grafana and
+# keeps it across upgrades; read it into a file, never on screen (README.md, "Grafana").
+# Another egress namespace name: --set "grafana.sidecar.dashboards.searchNamespace={monitoring,<name>}".
 grafana:
-  enabled: false
+  enabled: true
+  defaultDashboardsEnabled: false   # Kubernetes' own dashboards need the exporters left out below
+  adminUser: admin
+  ingress:
+    enabled: false
+  grafana.ini:
+    auth.anonymous: {enabled: false}
+    users: {allow_sign_up: false}
+    analytics: {reporting_enabled: false, check_for_updates: false, check_for_plugin_updates: false}
+  sidecar:
+    dashboards:
+      searchNamespace: [monitoring, angband-spike-egress]
+  # Grafana 13 runs its storage migrations at start-up: 256Mi was OOM-killed every time (OrbStack, 2026-12-03).
+  resources:
+    requests: {cpu: 50m, memory: 192Mi}
+    limits: {memory: 512Mi}
+
+# Off: Kubernetes' own dashboards, cluster-wide exporters and Kubernetes' own rules. Angband's alerts need none.
 kubeStateMetrics:
   enabled: false
 nodeExporter:
@@ -41,8 +63,8 @@ prometheus:
     selfMonitor: false
   serviceAccount:
     createTokenSecret: false      # a never-expiring token, only for scraping the control plane: not done here
-  # Only the OpenTelemetry Collector may reach Prometheus (it pushes metrics to its OTLP receiver). You still reach
-  # the UI through `kubectl port-forward`, which a NetworkPolicy doesn't block.
+  # Only the OpenTelemetry Collector (it pushes metrics to the OTLP receiver) and Grafana (it queries) may reach
+  # Prometheus. You still reach the UI through `kubectl port-forward`, which a NetworkPolicy doesn't block.
   networkPolicy:
     enabled: true
     flavor: kubernetes
@@ -50,6 +72,8 @@ prometheus:
     - from:
       - podSelector:
           matchLabels: {app.kubernetes.io/name: opentelemetry-collector}
+      - podSelector:
+          matchLabels: {app.kubernetes.io/name: grafana}
       ports:
       - {port: 9090, protocol: TCP}
     egress:                       # the chart's policy also covers egress: keep it open (Alertmanager, the API server)

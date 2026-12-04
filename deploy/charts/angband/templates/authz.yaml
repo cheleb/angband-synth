@@ -50,8 +50,11 @@ spec:
         - name: POD_NAME                       # this replica's identity in the status-writer election
           valueFrom: {fieldRef: {fieldPath: metadata.name}}
         - {name: ANGBAND_DRAIN, value: "{{ .Values.authz.drainSeconds }}s"}
-        {{- with .Values.metrics.otlpEndpoint }}
-        - {name: ANGBAND_OTLP_ENDPOINT, value: {{ . | quote }}}   # metrics, pushed over OTLP/gRPC
+        {{- with include "angband.otlpEndpoint" . }}
+        - {name: ANGBAND_OTLP_ENDPOINT, value: {{ . | quote }}}   # metrics (and logs), pushed over OTLP/gRPC
+        {{- if $.Values.telemetry.logs }}
+        - {name: ANGBAND_OTLP_LOGS, value: "true"}                # logs too; stdout keeps them all the same
+        {{- end }}
         {{- end }}
         - {name: ANGBAND_GRANTS_CONFIGMAP, value: {{ .Values.authz.catalogConfigMap }}}
         - name: ANGBAND_GRANTS_NAMESPACE

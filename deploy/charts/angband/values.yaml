@@ -101,11 +101,17 @@ pki:
 networkPolicies:
   enabled: true
 
-# angband-authz's metrics, pushed with OpenTelemetry (OTLP/gRPC) to a receiver: by default the collector of
-# deploy/monitoring/ (which forwards to Prometheus). Another backend: point otlpEndpoint and receiver elsewhere
-# (a Datadog Agent, …). Empty: no metrics.
-metrics:
+# OpenTelemetry: angband-authz's metrics (and logs, if telemetry.logs) pushed over OTLP/gRPC to a receiver: by
+# default the collector of deploy/monitoring/ (which forwards metrics to Prometheus). Another backend: point
+# otlpEndpoint and receiver elsewhere (a Datadog Agent, …). Empty: nothing exported.
+# (Until phase 4b this block was "metrics:"; metrics.otlpEndpoint is still read.)
+telemetry:
   otlpEndpoint: "" # host:port, e.g. otel-collector-opentelemetry-collector.monitoring.svc:4317
+  logs: false # also export angband-authz's logs over OTLP (stdout keeps them all the same)
+  # The egress gateway's access logs over OTLP too: the mesh's provider of this name (deploy/istio/overlay.yaml,
+  # envoyOtelAls) sends them to telemetry.receiver. "": stdout only.
+  accessLogProvider: ""
+  grafanaDashboard: false # angband-authz's dashboard as a ConfigMap for Grafana's sidecar (deploy/monitoring/)
   receiver: # who angband-authz may send to (its NetworkPolicy)
     namespace: monitoring
     podLabels: {app.kubernetes.io/name: opentelemetry-collector}

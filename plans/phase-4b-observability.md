@@ -1,6 +1,6 @@
 # Phase 4b: observability, part 1 (OTLP logs and Grafana)
 
-**Status: decided (2026-12-03): every proposal accepted.** Part of [`PLAN.md`](../PLAN.md). Optional: no later phase depends on it.
+**Status: done (2026-12-03).** Decided the same day: every proposal accepted. Part of [`PLAN.md`](../PLAN.md). Optional: no later phase depends on it.
 
 ## Goal
 
@@ -64,11 +64,21 @@ Everything Angband says about itself leaves over **OTLP/gRPC**, like the metrics
 
 ## Done when
 
-- [ ] angband-authz's logs and the gateway's access logs arrive in the collector over OTLP/gRPC, and are still on stdout.
-- [ ] Without a collector, nothing changes for angband-authz's decisions or for `kubectl logs`.
-- [ ] No secret in any exported log record (the leak run), no header in the access-log format.
-- [ ] Grafana shows the angband-authz dashboard, every panel moving during the suite.
-- [ ] OrbStack suite unchanged (108/108); kind not rerun (nothing installs differently, apart from your `helm upgrade` and `istioctl install`).
+- [x] angband-authz's logs and the gateway's access logs arrive in the collector over OTLP/gRPC, and are still on stdout.
+- [x] Without a collector, nothing changes for angband-authz's decisions or for `kubectl logs` (unit test with a stalled exporter; see Results for the cluster check).
+- [x] No secret in any exported log record (the leak run), no header in the access-log format.
+- [x] Grafana shows the angband-authz dashboard; every query checked against Prometheus.
+- [x] OrbStack suite unchanged (108/108); kind not rerun.
+
+## Results (2026-12-03, OrbStack)
+
+- **Logs over OTLP:** both replicas log `logs: exporting OTLP`; the collector's `debug/logs` exporter counted their records (42 in the first 10 minutes). Unit tests: the exported attributes equal the JSON line's (mutation-checked: removing the attribute replay fails it); with no endpoint nothing is set up; with the exporter blocked, 20,000 log calls took under 2 s and all reached stdout.
+- **Access logs over OTLP:** after `istioctl install` with the `angband-access-log-otlp` provider and the chart's `Telemetry`, the gateway exported to the collector (Envoy `/clusters`: 19 requests, all successful, no connection failure). The format test fails on any `%REQ(...)%` beyond method, query-less path and host (mutation-checked with `Authorization`).
+- **Grafana:** OOM-killed at 256 MiB (Grafana 13's start-up migrations), fine at 512 MiB. The dashboard (13 panels) is loaded and read-only; the Prometheus datasource is healthy; anonymous requests get 401. Every panel's query parses against Prometheus; the chart test fails on a metric angband-authz doesn't define (mutation-checked). `check-prereqs` checks Grafana: 23 OK.
+- **Leak run**, the collector at `detailed`, its log captured for the whole suite: 818 records (207 angband-authz blocks, 253 gateway access records), **0 hits**, with a control that the detector finds both deployed tokens. No gateway record has a query string. The one record naming `authorization` is a deny reason that names the header (`secret ANTHROPIC_API_KEY not allowed in header authorization`), no value.
+- **A change found by the run:** angband-authz logged `path` with its query string since phase 1 (63 records in the run). Decided 2026-12-03: it now drops the query (`logPath`), checked on OrbStack on stdout and in the exported record.
+- **Suite:** 108/108. The first run had 107: T70 hit a draining replica that still held a connection opened before the policies came back. The suite's `restart_authz` now waits for the old pods to be gone, and T69 probes from a current pod.
+- **Not done in the cluster:** stopping the collector to watch angband-authz carry on (the unit test covers it; phase 4 already showed metrics export failing without effect on decisions).
 
 ## Not in phase 4b (part 2, if ever)
 

@@ -34,6 +34,7 @@ func main() {
 	keys := flag.String("keys", "GITHUB_TOKEN,ANTHROPIC_API_KEY", "the keys it must have (add GITHUB_APP_PRIVATE_KEY while the App key is a file, not in Transit)")
 	monitoring := flag.Bool("monitoring", true, "check the included monitoring (false: another backend receives the metrics)")
 	monNS := flag.String("monitoring-namespace", "monitoring", "the collector's and kube-prometheus-stack's namespace")
+	grafana := flag.Bool("grafana", true, "with -monitoring, also check Grafana (false: kube-prometheus-stack without it)")
 	flag.Parse()
 
 	kc, dyn, err := kube.Clients()
@@ -62,8 +63,12 @@ func main() {
 	problems := len(ri.Problems) + len(rp.Problems) + len(rs.Problems)
 	if *monitoring {
 		fmt.Println("== monitoring: the OpenTelemetry Collector, kube-prometheus-stack")
-		rm := prereq.CheckMonitoring(ctx, kc, dyn, prereq.MonitoringExpect{Namespace: *monNS,
-			CollectorLabel: "opentelemetry-collector", OperatorLabel: "kube-prometheus-stack-prometheus-operator"})
+		e := prereq.MonitoringExpect{Namespace: *monNS,
+			CollectorLabel: "opentelemetry-collector", OperatorLabel: "kube-prometheus-stack-prometheus-operator"}
+		if *grafana {
+			e.GrafanaLabel = "grafana"
+		}
+		rm := prereq.CheckMonitoring(ctx, kc, dyn, e)
 		rm.Print()
 		problems += len(rm.Problems)
 	}

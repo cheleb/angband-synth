@@ -33,6 +33,17 @@ func imageTag(d *appsv1.Deployment) string {
 	return tagOf(d.Spec.Template.Spec.Containers[0].Image)
 }
 
+// containerTag is the tag of the named container's image (the first container's if none has that name): a pod
+// whose sidecars come first would otherwise report a sidecar's version.
+func containerTag(d *appsv1.Deployment, name string) string {
+	for _, c := range d.Spec.Template.Spec.Containers {
+		if c.Name == name {
+			return tagOf(c.Image)
+		}
+	}
+	return imageTag(d)
+}
+
 // tagOf is an image reference's tag.
 func tagOf(img string) string {
 	img = strings.SplitN(img, "@", 2)[0]

@@ -22,7 +22,8 @@ func env(k, def string) string {
 }
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logs := authz.NewLogHandler(slog.NewJSONHandler(os.Stdout, nil)) // stdout, and OTLP once Run turns it on
+	log := slog.New(logs)
 	fatal := func(msg string, err error) { log.Error(msg, "err", err); os.Exit(1) }
 
 	c := authz.Config{
@@ -36,6 +37,8 @@ func main() {
 		ListenAddr:         env("ANGBAND_LISTEN", ":9000"),
 		PodName:            os.Getenv("POD_NAME"),
 		OTLPEndpoint:       os.Getenv("ANGBAND_OTLP_ENDPOINT"),
+		OTLPLogs:           os.Getenv("ANGBAND_OTLP_LOGS") == "true",
+		LogHandler:         logs,
 		StoreAddr:          os.Getenv("ANGBAND_STORE_ADDR"),
 		StoreCAFile:        env("ANGBAND_STORE_CA", "/var/run/angband/store-ca/ca.crt"),
 		StoreRole:          os.Getenv("ANGBAND_STORE_ROLE"),

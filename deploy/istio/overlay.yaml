@@ -16,3 +16,30 @@ spec:
       envoyExtAuthzGrpc:
         service: angband-authz.angband-spike-egress.svc.cluster.local
         port: 9000
+    # The egress gateway's access logs over OTLP/gRPC to the collector of deploy/monitoring/ (phase 4b), enabled by
+    # the chart's Telemetry (telemetry.accessLogProvider). The stdout log stays. The format names no request header
+    # beyond the method, the path WITHOUT its query string, and the host: never Authorization or the like
+    # (test/chart checks it).
+    - name: angband-access-log-otlp
+      envoyOtelAls:
+        service: otel-collector-opentelemetry-collector.monitoring.svc.cluster.local
+        port: 4317
+        logName: angband-egress
+        logFormat:
+          text: "%REQ(:METHOD)% %REQ_WITHOUT_QUERY(:PATH)% %RESPONSE_CODE% %RESPONSE_FLAGS%"
+          labels:
+            method: "%REQ(:METHOD)%"
+            path: "%REQ_WITHOUT_QUERY(:PATH)%"
+            authority: "%REQ(:AUTHORITY)%"
+            protocol: "%PROTOCOL%"
+            response_code: "%RESPONSE_CODE%"
+            response_flags: "%RESPONSE_FLAGS%"
+            response_code_details: "%RESPONSE_CODE_DETAILS%"
+            bytes_received: "%BYTES_RECEIVED%"
+            bytes_sent: "%BYTES_SENT%"
+            duration_ms: "%DURATION%"
+            upstream_host: "%UPSTREAM_HOST%"
+            upstream_cluster: "%UPSTREAM_CLUSTER%"
+            upstream_transport_failure_reason: "%UPSTREAM_TRANSPORT_FAILURE_REASON%"
+            downstream_remote_address: "%DOWNSTREAM_REMOTE_ADDRESS%"
+            requested_server_name: "%REQUESTED_SERVER_NAME%"

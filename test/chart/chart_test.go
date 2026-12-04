@@ -4,9 +4,11 @@ package chart
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -386,6 +388,143 @@ func TestAuthzTransit(t *testing.T) {
 		if o["kind"] == "Deployment" && dig(o, "metadata", "name") == "angband-authz" {
 			if b, _ := yaml.Marshal(o); bytes.Contains(b, []byte("ANGBAND_STORE_ADDR")) {
 				t.Error("Transit env without secretStore.transit.enabled")
+			}
+		}
+	}
+}
+
+// The gateway's OTLP access logs: the provider the chart names exists in the mesh settings, its format reads no
+// request header beyond the method, the path without its query and the host (never Authorization or a placeholder
+// header), and the gateway may reach the receiver.
+func TestAccessLogOTLP(t *testing.T) {
+	if os.Getenv("CHART_TEST") == "" {
+		t.Skip("CHART_TEST not set (run through make chart)")
+	}
+	raw, err := os.ReadFile("../../deploy/istio/overlay.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var overlay map[string]any
+	if err := yaml.Unmarshal(raw, &overlay); err != nil {
+		t.Fatal(err)
+	}
+	providers := map[string]any{}
+	ps, _ := dig(overlay, "spec", "meshConfig", "extensionProviders").([]any)
+	for _, p := range ps {
+		providers[dig(p, "name").(string)] = p
+	}
+	allowed := map[string]bool{"%REQ(:METHOD)%": true, "%REQ_WITHOUT_QUERY(:PATH)%": true, "%REQ(:AUTHORITY)%": true}
+	reqOp := regexp.MustCompile(`%REQ[A-Z_]*\([^)]*\)[^%]*%`)
+	files, _ := filepath.Glob("../../deploy/values/*.yaml")
+	for _, f := range files {
+		t.Run(filepath.Base(f), func(t *testing.T) {
+			var tel, gwPolicy map[string]any
+			for _, o := range renderRaw(t, f) {
+				switch {
+				case o["kind"] == "Telemetry":
+					tel = o
+				case o["kind"] == "NetworkPolicy" && dig(o, "metadata", "name") == "gateway":
+					gwPolicy = o
+				}
+			}
+			if tel == nil {
+				t.Skip("no access-log provider in these values")
+			}
+			if dig(tel, "spec", "accessLogging", 0, "providers", 0, "name") != "envoy" {
+				t.Error(`the Telemetry must keep the stdout log (provider "envoy") first`)
+			}
+			name, _ := dig(tel, "spec", "accessLogging", 0, "providers", 1, "name").(string)
+			p, ok := providers[name]
+			if !ok {
+				t.Fatalf("provider %q isn't in deploy/istio/overlay.yaml", name)
+			}
+			format, _ := yaml.Marshal(dig(p, "envoyOtelAls", "logFormat"))
+			if len(format) < 20 {
+				t.Fatalf("provider %q has no logFormat: Envoy's default would apply", name)
+			}
+			for _, op := range reqOp.FindAllString(string(format), -1) {
+				if !allowed[op] {
+					t.Errorf("the access-log format reads a request header: %s", op)
+				}
+			}
+			if strings.Contains(strings.ToLower(string(format)), "authorization") || strings.Contains(string(format), "%REQ(:PATH)%") {
+				t.Error("the access-log format names Authorization, or the path with its query")
+			}
+			found := false
+			egress, _ := dig(gwPolicy, "spec", "egress").([]any)
+			for _, e := range egress {
+				if dig(e, "to", 0, "namespaceSelector", "matchLabels", "kubernetes.io/metadata.name") == "monitoring" &&
+					dig(e, "ports", 0, "port") == float64(4317) {
+					found = true
+				}
+			}
+			if !found {
+				t.Error("the gateway's NetworkPolicy doesn't let it reach the access-log receiver")
+			}
+		})
+	}
+}
+
+// The dashboard: valid JSON, rendered only when asked for, labelled for Grafana's sidecar, and querying only
+// metrics angband-authz defines (a renamed instrument would otherwise leave a panel silently empty).
+func TestGrafanaDashboard(t *testing.T) {
+	if os.Getenv("CHART_TEST") == "" {
+		t.Skip("CHART_TEST not set (run through make chart)")
+	}
+	defined := map[string]bool{}
+	srcs, _ := filepath.Glob("../../internal/authz/*.go")
+	inst := regexp.MustCompile(`"(angband\.authz\.[a-z_.]+)"`)
+	for _, f := range srcs {
+		b, _ := os.ReadFile(f)
+		for _, m := range inst.FindAllStringSubmatch(string(b), -1) {
+			defined[strings.ReplaceAll(m[1], ".", "_")] = true
+		}
+	}
+	if len(defined) < 5 {
+		t.Fatalf("found only %d instruments in internal/authz", len(defined))
+	}
+	for _, c := range []struct {
+		values []string
+		want   bool
+	}{{nil, true}, {[]string{"--set", "telemetry.grafanaDashboard=false"}, false}} {
+		var cm map[string]any
+		for _, o := range renderRaw(t, "../../deploy/values/orbstack.yaml", c.values...) {
+			if o["kind"] == "ConfigMap" && dig(o, "metadata", "name") == "angband-authz-dashboard" {
+				cm = o
+			}
+		}
+		if (cm != nil) != c.want {
+			t.Fatalf("values %v: dashboard rendered = %v, want %v", c.values, cm != nil, c.want)
+		}
+		if cm == nil {
+			continue
+		}
+		if dig(cm, "metadata", "labels", "grafana_dashboard") != "1" {
+			t.Error("the dashboard ConfigMap lacks grafana_dashboard=1: the sidecar won't load it")
+		}
+		raw, _ := dig(cm, "data", "angband-authz.json").(string)
+		var d map[string]any
+		if err := json.Unmarshal([]byte(raw), &d); err != nil {
+			t.Fatalf("dashboard JSON: %v", err)
+		}
+		panels, _ := d["panels"].([]any)
+		if len(panels) < 8 {
+			t.Fatalf("%d panels", len(panels))
+		}
+		used := regexp.MustCompile(`angband_authz_[a-z_]+`)
+		suffix := regexp.MustCompile(`(_seconds)?(_total|_bucket|_sum|_count)?$`)
+		for _, p := range panels {
+			ts, _ := dig(p, "targets").([]any)
+			if len(ts) == 0 {
+				t.Errorf("panel %v has no query", dig(p, "title"))
+			}
+			for _, tg := range ts {
+				expr, _ := dig(tg, "expr").(string)
+				for _, m := range used.FindAllString(expr, -1) {
+					if !defined[suffix.ReplaceAllString(m, "")] {
+						t.Errorf("panel %v queries %s, which angband-authz doesn't define", dig(p, "title"), m)
+					}
+				}
 			}
 		}
 	}

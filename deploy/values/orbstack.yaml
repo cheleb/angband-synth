@@ -27,6 +27,9 @@ secretStore:
 authz:
   image: {pullPolicy: Always}
 
-# Metrics to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
-metrics:
+# Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
+telemetry:
   otlpEndpoint: otel-collector-opentelemetry-collector.monitoring.svc:4317
+  logs: true
+  accessLogProvider: angband-access-log-otlp   # deploy/istio/overlay.yaml
+  grafanaDashboard: true

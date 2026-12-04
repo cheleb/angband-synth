@@ -35,3 +35,4 @@ spec:
   - {group: external-secrets.io, kind: SecretStore}     # namespaced only: no ClusterSecretStore
   - {group: external-secrets.io, kind: ExternalSecret}
   - {group: monitoring.coreos.com, kind: PrometheusRule}   # angband-authz's alerts (deploy/monitoring/)
+  - {group: telemetry.istio.io, kind: Telemetry}           # the gateway's access logs over OTLP (phase 4b)
