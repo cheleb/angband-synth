@@ -1,0 +1,289 @@
+package fakeupstream
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+var (
+	appKey, _     = rsa.GenerateKey(rand.Reader, 2048)
+	clusterKey, _ = rsa.GenerateKey(rand.Reader, 2048)
+	otherKey, _   = rsa.GenerateKey(rand.Reader, 2048)
+)
+
+func signJWT(t *testing.T, key *rsa.PrivateKey, kid string, c map[string]any) string {
+	t.Helper()
+	h, _ := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": kid})
+	b, _ := json.Marshal(c)
+	in := base64.RawURLEncoding.EncodeToString(h) + "." + base64.RawURLEncoding.EncodeToString(b)
+	sum := sha256.Sum256([]byte(in))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in + "." + base64.RawURLEncoding.EncodeToString(sig)
+}
+
+func testFake(t *testing.T, gitRoot string) *Fake {
+	t.Helper()
+	return New(Config{
+		PAT: "ghp_fakepat", AppClientID: "Iv1.fakeclient", AppPublicKey: &appKey.PublicKey, InstallationID: "42",
+		Owner: "angband-e2e", Repos: []string{"repo-a", "repo-b"}, GitRoot: gitRoot,
+		APIKey: "sk-ant-api03-fakekey", FederationRuleID: "fdrl_fake0001", OrganizationID: "org-fake",
+		Issuer: "https://kubernetes.default.svc.cluster.local", Subject: "system:serviceaccount:angband-egress:angband-authz",
+		JWKS: StaticKeys{"k1": &clusterKey.PublicKey},
+	})
+}
+
+func do(t *testing.T, h http.Handler, method, url, auth string, body any, hdr ...string) (int, map[string]any) {
+	t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, url, rd)
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
+}
+
+func appJWT(t *testing.T, key *rsa.PrivateKey, iss string, life time.Duration) string {
+	now := time.Now()
+	return signJWT(t, key, "", map[string]any{"iss": iss, "iat": now.Add(-60 * time.Second).Unix(), "exp": now.Add(life).Unix()})
+}
+
+func TestInstallationToken(t *testing.T) {
+	f := testFake(t, "")
+	url := "https://api.github.com/app/installations/42/access_tokens"
+	for name, c := range map[string]struct {
+		jwt  string
+		url  string
+		body any
+		want int
+	}{
+		"valid, all repos":     {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, nil, 201},
+		"valid, narrowed":      {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, map[string]any{"repositories": []string{"repo-a"}}, 201},
+		"repo outside":         {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, map[string]any{"repositories": []string{"repo-z"}}, 422},
+		"wrong key":            {appJWT(t, otherKey, "Iv1.fakeclient", 9*time.Minute), url, nil, 401},
+		"wrong issuer":         {appJWT(t, appKey, "Iv1.other", 9*time.Minute), url, nil, 401},
+		"expired":              {appJWT(t, appKey, "Iv1.fakeclient", -time.Minute), url, nil, 401},
+		"too long":             {appJWT(t, appKey, "Iv1.fakeclient", 30*time.Minute), url, nil, 401},
+		"unknown installation": {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), "https://api.github.com/app/installations/7/access_tokens", nil, 404},
+	} {
+		code, out := do(t, f, "POST", c.url, "Bearer "+c.jwt, c.body)
+		if code != c.want {
+			t.Errorf("%s: %d %v, want %d", name, code, out, c.want)
+			continue
+		}
+		if code == 201 && (!strings.HasPrefix(out["token"].(string), "ghs_") || out["expires_at"] == "") {
+			t.Errorf("%s: malformed %v", name, out)
+		}
+	}
+}
+
+func TestGitHubScopes(t *testing.T) {
+	f := testFake(t, "")
+	_, out := do(t, f, "POST", "https://api.github.com/app/installations/42/access_tokens", "Bearer "+appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute),
+		map[string]any{"repositories": []string{"repo-a"}, "permissions": map[string]string{"contents": "read", "issues": "read"}})
+	ghs := out["token"].(string)
+	for _, c := range []struct { // in order: the issue is read back after it's created
+		name, method, url, auth string
+		body                    any
+		want                    int
+	}{
+		{"zen, anonymous", "GET", "https://api.github.com/zen", "", nil, 200},
+		{"user, no token", "GET", "https://api.github.com/user", "", nil, 401},
+		{"user, PAT", "GET", "https://api.github.com/user", "token ghp_fakepat", nil, 200},
+		{"user, wrong token", "GET", "https://api.github.com/user", "token ghp_nope", nil, 401},
+		{"user, app token", "GET", "https://api.github.com/user", "token " + ghs, nil, 403},
+		{"repo in scope", "GET", "https://api.github.com/repos/angband-e2e/repo-a", "token " + ghs, nil, 200},
+		{"repo out of scope", "GET", "https://api.github.com/repos/angband-e2e/repo-b", "token " + ghs, nil, 404},
+		{"repo, PAT", "GET", "https://api.github.com/repos/angband-e2e/repo-b", "Bearer ghp_fakepat", nil, 200},
+		{"issue, read-only token", "POST", "https://api.github.com/repos/angband-e2e/repo-a/issues", "token " + ghs, map[string]string{"title": "x"}, 403},
+		{"issue, PAT", "POST", "https://api.github.com/repos/angband-e2e/repo-a/issues", "token ghp_fakepat", map[string]string{"title": "x", "body": "b"}, 201},
+		{"issue read back", "GET", "https://api.github.com/repos/angband-e2e/repo-a/issues/1", "token ghp_fakepat", nil, 200},
+	} {
+		if code, out := do(t, f, c.method, c.url, c.auth, c.body); code != c.want {
+			t.Errorf("%s: %d %v, want %d", c.name, code, out, c.want)
+		}
+	}
+}
+
+func TestFederation(t *testing.T) {
+	f := testFake(t, "")
+	now := time.Now()
+	good := map[string]any{"iss": "https://kubernetes.default.svc.cluster.local", "sub": "system:serviceaccount:angband-egress:angband-authz",
+		"aud": []string{"https://api.anthropic.com"}, "iat": now.Unix(), "exp": now.Add(10 * time.Minute).Unix()}
+	with := func(k string, v any) map[string]any {
+		m := map[string]any{}
+		for a, b := range good {
+			m[a] = b
+		}
+		m[k] = v
+		return m
+	}
+	req := func(assertion string) map[string]string {
+		return map[string]string{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion,
+			"federation_rule_id": "fdrl_fake0001", "organization_id": "org-fake"}
+	}
+	url := "https://api.anthropic.com/v1/oauth/token"
+	for name, c := range map[string]struct {
+		body any
+		want int
+	}{
+		"valid":          {req(signJWT(t, clusterKey, "k1", good)), 200},
+		"other key":      {req(signJWT(t, otherKey, "k1", good)), 401},
+		"unknown kid":    {req(signJWT(t, clusterKey, "k9", good)), 401},
+		"wrong subject":  {req(signJWT(t, clusterKey, "k1", with("sub", "system:serviceaccount:x:y"))), 401},
+		"wrong audience": {req(signJWT(t, clusterKey, "k1", with("aud", "https://example.com"))), 401},
+		"wrong issuer":   {req(signJWT(t, clusterKey, "k1", with("iss", "https://evil"))), 401},
+		"expired":        {req(signJWT(t, clusterKey, "k1", with("exp", now.Add(-time.Minute).Unix()))), 401},
+		"wrong rule": {map[string]string{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": signJWT(t, clusterKey, "k1", good),
+			"federation_rule_id": "fdrl_other001", "organization_id": "org-fake"}, 400},
+	} {
+		code, out := do(t, f, "POST", url, "", c.body)
+		if code != c.want {
+			t.Errorf("%s: %d %v, want %d", name, code, out, c.want)
+			continue
+		}
+		if code == 200 {
+			tok := out["access_token"].(string)
+			if out["token_type"] != "Bearer" || out["expires_in"].(float64) <= 0 {
+				t.Fatalf("malformed %v", out)
+			}
+			if code, _ := do(t, f, "GET", "https://api.anthropic.com/v1/models", "Bearer "+tok, nil); code != 200 {
+				t.Errorf("the federated token doesn't work: %d", code)
+			}
+		}
+	}
+	if code, _ := do(t, f, "GET", "https://api.anthropic.com/v1/models", "", nil, "x-api-key", "sk-ant-api03-fakekey"); code != 200 {
+		t.Errorf("static key: %d", code)
+	}
+	if code, _ := do(t, f, "GET", "https://api.anthropic.com/v1/models", "", nil, "x-api-key", "sk-ant-api03-wrong"); code != 401 {
+		t.Errorf("wrong static key: %d", code)
+	}
+}
+
+func TestJWKS(t *testing.T) {
+	n := base64.RawURLEncoding.EncodeToString(clusterKey.PublicKey.N.Bytes())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sa-token" {
+			http.Error(w, "no", 401)
+			return
+		}
+		_, _ = io.WriteString(w, `{"keys":[{"kty":"RSA","kid":"k1","n":"`+n+`","e":"AQAB","alg":"RS256","use":"sig"}]}`)
+	}))
+	defer srv.Close()
+	j := &JWKS{URL: srv.URL, Headers: func() map[string]string { return map[string]string{"Authorization": "Bearer sa-token"} }}
+	k, err := j.Key(t.Context(), "k1")
+	if err != nil || k.N.Cmp(clusterKey.PublicKey.N) != 0 || k.E != 65537 {
+		t.Fatalf("key %v err %v", k, err)
+	}
+	if _, err := j.Key(t.Context(), "k2"); err == nil {
+		t.Fatal("unknown kid accepted")
+	}
+}
+
+func TestEcho(t *testing.T) {
+	f := testFake(t, "")
+	code, out := do(t, f, "GET", "https://httpbin.org/anything?x=1", "token abc", nil, "X-Foo", "bar")
+	h, _ := out["headers"].(map[string]any)
+	if code != 200 || h["X-Foo"] != "bar" || h["Authorization"] != "token abc" {
+		t.Fatalf("%d %v", code, out)
+	}
+	if code, _ := do(t, f, "GET", "https://httpbin.org/status/418", "", nil); code != 418 {
+		t.Fatalf("status: %d", code)
+	}
+	if code, _ := do(t, f, "GET", "https://example.com/", "", nil); code != http.StatusMisdirectedRequest {
+		t.Fatalf("unknown host: %d", code)
+	}
+}
+
+// A real git client: clone and push with the PAT; a read-only installation token clones but can't push; no token,
+// no clone.
+func TestGit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	root := t.TempDir()
+	bare := filepath.Join(root, "angband-e2e", "repo-a")
+	run := func(dir string, args ...string) (string, error) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@e")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run(root, "init", "-q", "--bare", "-b", "main", bare); err != nil {
+		t.Fatal(out)
+	}
+	seed := t.TempDir()
+	if out, err := run(seed, "init", "-q", "-b", "main"); err != nil {
+		t.Fatal(out)
+	}
+	_ = os.WriteFile(filepath.Join(seed, "README"), []byte("hi\n"), 0o644)
+	for _, a := range [][]string{{"add", "README"}, {"commit", "-q", "-m", "seed"}, {"push", "-q", bare, "main"}} {
+		if out, err := run(seed, a...); err != nil {
+			t.Fatal(out)
+		}
+	}
+	f := testFake(t, root)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = "github.com"
+		f.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	_, out := do(t, f, "POST", "https://api.github.com/app/installations/42/access_tokens", "Bearer "+appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute),
+		map[string]any{"permissions": map[string]string{"contents": "read"}})
+	ro := out["token"].(string)
+	url := func(user string) string {
+		u := strings.Replace(srv.URL, "http://", "http://"+user+"@", 1)
+		return u + "/angband-e2e/repo-a"
+	}
+	work := t.TempDir()
+	if out, err := run(work, "clone", "-q", url("x-access-token:ghp_fakepat"), "rw"); err != nil {
+		t.Fatalf("clone with the PAT: %s", out)
+	}
+	_ = os.WriteFile(filepath.Join(work, "rw", "f"), []byte("x\n"), 0o644)
+	for _, a := range [][]string{{"add", "f"}, {"commit", "-q", "-m", "x"}, {"push", "-q", "origin", "HEAD:refs/heads/b1"}} {
+		if out, err := run(filepath.Join(work, "rw"), a...); err != nil {
+			t.Fatalf("push with the PAT: %s", out)
+		}
+	}
+	if out, err := run(work, "clone", "-q", url("x-access-token:"+ro), "ro"); err != nil {
+		t.Fatalf("clone with a read-only token: %s", out)
+	}
+	_ = os.WriteFile(filepath.Join(work, "ro", "g"), []byte("y\n"), 0o644)
+	_, _ = run(filepath.Join(work, "ro"), "add", "g")
+	_, _ = run(filepath.Join(work, "ro"), "commit", "-q", "-m", "y")
+	if out, err := run(filepath.Join(work, "ro"), "push", "-q", "origin", "HEAD:refs/heads/b2"); err == nil || !strings.Contains(out, "403") {
+		t.Fatalf("push with a read-only token should be refused (403): err=%v %s", err, out)
+	}
+	if out, err := run(work, "clone", "-q", strings.Replace(url(""), "@", "", 1), "anon"); err == nil {
+		t.Fatalf("anonymous clone should fail: %s", out)
+	}
+}
