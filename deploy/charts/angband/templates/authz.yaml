@@ -78,6 +78,9 @@ spec:
         - {name: ANGBAND_TRANSIT_MOUNT, value: {{ $s.transit.mount | quote }}}
         - {name: ANGBAND_STORE_CA, value: /var/run/angband/store-ca/ca.crt}
         {{- end }}
+        {{- if .Values.testUpstreams.enabled }}
+        - {name: ANGBAND_EXTRA_ROOTS, value: /var/run/angband/test-upstream-ca/ca.crt}   # TEST ONLY: the fake's CA
+        {{- end }}
         readinessProbe:
           grpc: {port: 9000}
           periodSeconds: 5
@@ -91,12 +94,19 @@ spec:
         {{- if include "angband.transit" . }}
         - {name: store-ca, mountPath: /var/run/angband/store-ca, readOnly: true}
         {{- end }}
+        {{- if .Values.testUpstreams.enabled }}
+        - {name: test-upstream-ca, mountPath: /var/run/angband/test-upstream-ca, readOnly: true}
+        {{- end }}
       volumes:
       - name: secrets
         secret: {secretName: {{ .Values.authz.realSecrets }}, defaultMode: 0440}   # group-readable; the group is fsGroup
       {{- if include "angband.transit" . }}
       - name: store-ca                     # the store CA (trust-manager's Bundle angband-store-ca)
         configMap: {name: angband-store-ca}
+      {{- end }}
+      {{- if .Values.testUpstreams.enabled }}
+      - name: test-upstream-ca             # TEST ONLY: the fake upstream's CA (testUpstreams)
+        configMap: {name: {{ .Values.testUpstreams.caConfigMap }}, items: [{key: ca.crt, path: ca.crt}]}
       {{- end }}
 ---
 # Voluntary disruptions (node drains, evictions) leave at least one replica serving.

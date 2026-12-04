@@ -80,6 +80,15 @@ spec:
   - to:
     - podSelector: {matchLabels: {app: {{ $authz }}}}
     ports: [{protocol: TCP, port: 9000}]
+  {{- if .Values.testUpstreams.enabled }}
+  {{- with .Values.testUpstreams }}
+  # TEST ONLY: the fake upstream (testUpstreams), in place of the public providers.
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .namespace }}}}
+      podSelector: {matchLabels: {{ toJson .podLabels }}}
+    ports: [{protocol: TCP, port: {{ .podPort }}}]
+  {{- end }}
+  {{- end }}
   {{- if .Values.telemetry.accessLogProvider }}
   {{- with .Values.telemetry.receiver }}
   # Access logs: OTLP to the collector (telemetry.accessLogProvider).

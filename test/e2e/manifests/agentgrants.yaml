@@ -1,0 +1,37 @@
+# The tests' AgentGrants (the spike's manifests/44-agentgrants.yaml): applied by TestMain before any phase.
+apiVersion: angband.io/v1alpha1
+kind: AgentGrant
+metadata: {name: spike-1, namespace: angband-spike}
+spec:
+  secrets: [GITHUB_TOKEN, ANTHROPIC_API_KEY]
+  hosts: [github.com, api.github.com, httpbin.org, expired.badssl.com, api.anthropic.com]
+---
+apiVersion: angband.io/v1alpha1
+kind: AgentGrant
+metadata: {name: spike-3, namespace: angband-spike}
+spec:
+  secrets: []
+  hosts: [api.github.com]
+---
+apiVersion: angband.io/v1alpha1
+kind: AgentGrant
+metadata: {name: spike-4, namespace: angband-spike}
+spec:
+  secrets: [ANTHROPIC_FEDERATED]
+  hosts: [api.anthropic.com]
+---
+apiVersion: angband.io/v1alpha1
+kind: AgentGrant
+metadata: {name: spike-5, namespace: angband-spike}
+spec:
+  secrets: [GITHUB_APP_RO]
+  hosts: [github.com, api.github.com]
+  scopes: {GITHUB_APP_RO: {repositories: [angband-spike]}}
+---
+apiVersion: angband.io/v1alpha1
+kind: AgentGrant
+metadata: {name: spike-6, namespace: angband-spike}
+spec:
+  secrets: [GITHUB_APP_RW]
+  hosts: [github.com, api.github.com]
+  scopes: {GITHUB_APP_RW: {repositories: [angband-spike]}}

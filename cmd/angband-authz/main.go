@@ -37,6 +37,7 @@ func main() {
 		ListenAddr:         env("ANGBAND_LISTEN", ":9000"),
 		PodName:            os.Getenv("POD_NAME"),
 		OTLPEndpoint:       os.Getenv("ANGBAND_OTLP_ENDPOINT"),
+		ExtraRootsFile:     os.Getenv("ANGBAND_EXTRA_ROOTS"),
 		OTLPLogs:           os.Getenv("ANGBAND_OTLP_LOGS") == "true",
 		LogHandler:         logs,
 		StoreAddr:          os.Getenv("ANGBAND_STORE_ADDR"),

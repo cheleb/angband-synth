@@ -1,0 +1,65 @@
+# The end-to-end tests, stage 1 (phase 5): a disposable kind cluster in CI, every provider faked
+# (cmd/angband-fake-upstream). Installed by test/e2e/setup.sh with helm, not ArgoCD. Nothing here is a real account
+# or credential: the IDs below are made up and the fake accepts exactly them.
+# The namespaces are the spike's, so the documented Istio overlay (deploy/istio/overlay.yaml) applies unchanged.
+namespaces:
+  agents: angband-spike
+  egress: angband-spike-egress
+
+cluster:
+  apiServer: {ip: 172.18.0.2, port: 6443}   # kind's usual address; setup.sh sets the real one (--set)
+
+providers:
+- {host: github.com}
+- {host: api.github.com, tokenEndpoint: true}
+- {host: httpbin.org}                 # the echo host (leak tests)
+- {host: expired.badssl.com}          # an expired certificate (upstream verification test)
+- {host: api.anthropic.com, tokenEndpoint: true}
+
+# TEST ONLY: every provider is the fake upstream, trusted through its test CA (testUpstreams in the chart's values).
+testUpstreams:
+  enabled: true
+  address: angband-fake-upstream.angband-e2e-upstream.svc.cluster.local
+
+# The catalog, as on OrbStack, with the fake's made-up IDs (the fake checks them).
+catalog:
+  create: true
+  secrets:
+    GITHUB_TOKEN: {placeholder: ANGBAND_PH_GITHUB_TOKEN, hosts: [github.com, api.github.com], surfaces: [authorization]}
+    ANTHROPIC_API_KEY: {placeholder: ANGBAND_PH_ANTHROPIC_API_KEY, hosts: [api.anthropic.com], surfaces: [x-api-key], source: {type: file}}
+    ANTHROPIC_FEDERATED:
+      placeholder: ANGBAND_PH_ANTHROPIC_FEDERATED
+      hosts: [api.anthropic.com]
+      surfaces: [authorization]
+      source: {type: anthropic-wif, federationRuleId: fdrl_e2etest0001, organizationId: e2e-org-0001, workspaceId: wrkspc_e2etest01}
+    GITHUB_APP_RO:
+      placeholder: ANGBAND_PH_GITHUB_APP_RO
+      hosts: [github.com, api.github.com]
+      surfaces: [authorization]
+      source:
+        type: github-app
+        clientId: Iv1.e2etest
+        installationId: "4242"
+        signer: {transit: {key: github-app-e2e}}
+        repositories: [angband-spike, angband-spike-other]
+        permissions: {contents: read}
+    GITHUB_APP_RW:
+      placeholder: ANGBAND_PH_GITHUB_APP_RW
+      hosts: [github.com, api.github.com]
+      surfaces: [authorization]
+      source:
+        type: github-app
+        clientId: Iv1.e2etest
+        installationId: "4242"
+        signer: {transit: {key: github-app-e2e}}
+        repositories: [angband-spike, angband-spike-other]
+        permissions: {contents: write}
+
+# The test values come from the store, as everywhere (setup.sh puts them there).
+secretStore:
+  env: e2e
+  transit: {enabled: true}
+  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY]
+
+authz:
+  image: {repository: angband-authz, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh

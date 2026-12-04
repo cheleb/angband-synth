@@ -75,6 +75,10 @@ spec:
   {{- if .tokenEndpoint }}
   - {number: 443, name: tls, protocol: TLS}
   {{- end }}
+  {{- if $.Values.testUpstreams.enabled }}
+  endpoints:                     # TEST ONLY: the fake upstream (testUpstreams)
+  - address: {{ required "testUpstreams.address" $.Values.testUpstreams.address }}
+  {{- end }}
 ---
 apiVersion: networking.istio.io/v1
 kind: VirtualService
@@ -102,5 +106,5 @@ spec:
   trafficPolicy:
     portLevelSettings:
     - port: {number: 80}
-      tls: {mode: SIMPLE, sni: {{ .host }}}
+      tls: {mode: SIMPLE, sni: {{ .host }}{{ if $.Values.testUpstreams.enabled }}, credentialName: {{ $.Values.testUpstreams.caSecret }}{{ end }}}
 {{- end }}

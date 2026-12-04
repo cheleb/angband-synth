@@ -1,0 +1,51 @@
+# The fake upstream (cmd/angband-fake-upstream) for the end-to-end tests, stage 1. Applied by test/e2e/setup.sh,
+# which creates its two Secrets first (the test CA, the made-up credentials) and fills __ISSUER__.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: angband-e2e-upstream
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: angband-fake-upstream, namespace: angband-e2e-upstream}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: angband-fake-upstream, namespace: angband-e2e-upstream}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: angband-fake-upstream}}
+  template:
+    metadata: {labels: {app: angband-fake-upstream}}
+    spec:
+      serviceAccountName: angband-fake-upstream   # its token reads the cluster's JWKS (issuer discovery)
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: fake
+        image: angband-fake-upstream:e2e
+        imagePullPolicy: Never
+        env:
+        - {name: FAKE_OWNER, value: angband-e2e}
+        - {name: FAKE_REPOS, value: "angband-spike,angband-spike-other"}
+        - {name: FAKE_APP_CLIENT_ID, value: Iv1.e2etest}           # = deploy/values/e2e.yaml
+        - {name: FAKE_INSTALLATION_ID, value: "4242"}
+        - {name: FAKE_FEDERATION_RULE_ID, value: fdrl_e2etest0001}
+        - {name: FAKE_ORGANIZATION_ID, value: e2e-org-0001}
+        - {name: FAKE_ISSUER, value: "__ISSUER__"}
+        - {name: FAKE_SUBJECT, value: "system:serviceaccount:angband-spike-egress:angband-authz"}
+        ports: [{containerPort: 8443}]
+        readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+        volumeMounts:
+        - {name: ca, mountPath: /etc/fake/ca, readOnly: true}
+        - {name: creds, mountPath: /etc/fake/secrets, readOnly: true}
+      volumes:
+      - {name: ca, secret: {secretName: angband-fake-upstream-ca}}
+      - {name: creds, secret: {secretName: angband-fake-upstream-creds}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: angband-fake-upstream, namespace: angband-e2e-upstream}
+spec:
+  selector: {app: angband-fake-upstream}
+  ports: [{name: https, port: 443, targetPort: 8443}]

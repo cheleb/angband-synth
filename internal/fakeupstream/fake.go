@@ -1,0 +1,167 @@
+// Package fakeupstream is the end-to-end tests' stand-in for GitHub, Anthropic and an echo host (phase 5, stage 1).
+// It implements only what the tests call, with the real response shapes, and checks credentials the way the real
+// services do: tokens it issued or was configured with, the GitHub App's JWT against the App's public key, and the
+// federation assertion against the cluster's JWKS. It is a test fixture: never deployed by a real values file.
+package fakeupstream
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Config is what the fake accepts. Values are test values generated per run, never real credentials.
+type Config struct {
+	// GitHub
+	PAT            string         // the static token (GITHUB_TOKEN)
+	AppClientID    string         // the App JWT's iss
+	AppPublicKey   *rsa.PublicKey // verifies the App JWT
+	InstallationID string
+	Owner          string   // the installation's account
+	Repos          []string // the installation's repositories (names, without owner)
+	GitRoot        string   // bare repositories: <GitRoot>/<owner>/<repo>.git ("" = no git)
+	// Anthropic
+	APIKey           string // the static key (ANTHROPIC_API_KEY)
+	FederationRuleID string
+	OrganizationID   string
+	Issuer           string    // the projected token's iss
+	Subject          string    // the projected token's sub (system:serviceaccount:<ns>:<sa>)
+	Audience         string    // the projected token's aud (default https://api.anthropic.com)
+	JWKS             KeySource // the cluster's signing keys
+	Now              func() time.Time
+}
+
+// Fake is the handler for every name it serves; it routes by Host.
+type Fake struct {
+	cfg    Config
+	mu     sync.Mutex
+	tokens map[string]issued // installation and federated tokens it minted
+	issues map[string][]issue
+	git    http.Handler
+}
+
+type issued struct {
+	kind    string // "github" or "anthropic"
+	repos   []string
+	perms   map[string]string
+	expires time.Time
+}
+
+type issue struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	Body   string `json:"body"`
+	URL    string `json:"html_url"`
+}
+
+// New returns the fake. cfg.Now defaults to time.Now.
+func New(cfg Config) *Fake {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Audience == "" {
+		cfg.Audience = "https://api.anthropic.com"
+	}
+	f := &Fake{cfg: cfg, tokens: map[string]issued{}, issues: map[string][]issue{}}
+	if cfg.GitRoot != "" {
+		f.git = gitHandler(cfg.GitRoot)
+	}
+	return f
+}
+
+func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	host := r.Host
+	if i := strings.LastIndexByte(host, ':'); i > 0 && !strings.Contains(host[i:], "]") {
+		host = host[:i]
+	}
+	switch host {
+	case "api.github.com":
+		f.githubAPI(w, r)
+	case "github.com":
+		f.githubWeb(w, r)
+	case "api.anthropic.com":
+		f.anthropic(w, r)
+	case "httpbin.org":
+		echo(w, r)
+	default:
+		http.Error(w, "fake upstream: unknown host "+host, http.StatusMisdirectedRequest)
+	}
+}
+
+// mint records a token the fake issued and returns it.
+func (f *Fake) mint(prefix string, t issued) string {
+	b := make([]byte, 20)
+	_, _ = rand.Read(b)
+	tok := prefix + hex.EncodeToString(b)
+	f.mu.Lock()
+	f.tokens[tok] = t
+	f.mu.Unlock()
+	return tok
+}
+
+// lookup returns a live issued token.
+func (f *Fake) lookup(tok, kind string) (issued, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.tokens[tok]
+	if !ok || t.kind != kind || !f.cfg.Now().Before(t.expires) {
+		return issued{}, false
+	}
+	return t, true
+}
+
+// credential extracts a token from Authorization: "token X", "Bearer X", or Basic with the token as password
+// (git's x-access-token:X).
+func credential(r *http.Request) string {
+	a := r.Header.Get("Authorization")
+	switch {
+	case len(a) > 6 && strings.EqualFold(a[:6], "token "):
+		return strings.TrimSpace(a[6:])
+	case len(a) > 7 && strings.EqualFold(a[:7], "bearer "):
+		return strings.TrimSpace(a[7:])
+	case len(a) > 6 && strings.EqualFold(a[:6], "basic "):
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(a[6:]))
+		if err != nil {
+			return ""
+		}
+		if _, pw, ok := strings.Cut(string(raw), ":"); ok {
+			return pw
+		}
+	}
+	return ""
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// echo answers like httpbin.org: /status/<code>, and the request (method, url, headers) as JSON for anything else.
+func echo(w http.ResponseWriter, r *http.Request) {
+	if code, ok := strings.CutPrefix(r.URL.Path, "/status/"); ok {
+		n := 0
+		for _, c := range code {
+			if c < '0' || c > '9' {
+				n = 0
+				break
+			}
+			n = n*10 + int(c-'0')
+		}
+		if n >= 100 && n <= 599 {
+			w.WriteHeader(n)
+			return
+		}
+	}
+	h := map[string]string{}
+	for k, v := range r.Header {
+		h[k] = strings.Join(v, ",")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"method": r.Method, "url": "https://" + r.Host + r.URL.RequestURI(), "headers": h})
+}
