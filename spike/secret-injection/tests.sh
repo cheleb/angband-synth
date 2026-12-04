@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# RETIRED (2026-12-04): the suite is now Go, in test/e2e (make e2e, make e2e-real; docs/guide/08-testing.md).
+# Kept as the spike's record, not run or maintained. Every check here exists there under the same ID.
 # Spike tests. Usage: ./tests.sh phase1 [phase2 ...]   (see PLAN.md for the test IDs)
 # Tests never print the real token. Any check against it reads the token file locally.
 set -uo pipefail
