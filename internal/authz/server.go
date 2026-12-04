@@ -117,6 +117,7 @@ type Config struct {
 	SelfServiceAccount string        // our ServiceAccount, for federation tokens (TokenRequest API)
 	MaxTokenCache      time.Duration // cap on how long minted tokens are cached (0 = no cap)
 	TokenEgress        string        // host:port token traffic is dialled through ("" = direct)
+	ExtraRootsFile     string        // PEM CAs trusted for token endpoints besides the system's (the e2e tests' fakes)
 	ExtraTokenHosts    []string      // token-endpoint hosts allowed beyond the defaults
 	ListenAddr         string        // gRPC (ext_authz + health)
 	Drain              time.Duration // after SIGTERM: not ready, still serving, for this long (0 = DefaultDrain)
@@ -215,7 +216,14 @@ func Run(ctx context.Context, c Config) error {
 	}
 	// Phase 8b: token traffic leaves through the gateway's pass-through listener (authz has no internet access).
 	tokenEgress := c.TokenEgress
-	tokenClient := NewTokenClient(tokenEgress, nil, 15*time.Second)
+	base, err := tokenTransport(c.ExtraRootsFile)
+	if err != nil {
+		return err
+	}
+	if c.ExtraRootsFile != "" {
+		log.Warn("token endpoints: extra trusted roots (a test setting)", "file", c.ExtraRootsFile)
+	}
+	tokenClient := NewTokenClient(tokenEgress, base, 15*time.Second)
 	log.Info("token egress", "via", map[bool]string{true: tokenEgress, false: "direct"}[tokenEgress != ""])
 	var wifMu sync.Mutex
 	wifSources := map[string]*WIFSource{}

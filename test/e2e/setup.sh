@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# The end-to-end tests' cluster, stage 1 (phase 5): a kind cluster with everything Angband needs, installed the
+# documented way (deploy/*/README.md), every provider faked (cmd/angband-fake-upstream). The same script runs in CI
+# and on a laptop, and can run again: it carries on where it stopped.
+#
+#   test/e2e/setup.sh            create (or complete) the cluster angband-e2e
+#   test/e2e/setup.sh delete     delete it
+#
+# It only ever talks to the kind cluster it created: KUBECONFIG is its own file, and every step checks the context.
+# Nothing here is a real credential: the PAT, the API key and the App key are made up per cluster (E2E_DIR/creds,
+# mode 600), and the fake accepts exactly them.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+ROOT=$PWD
+CLUSTER=${E2E_CLUSTER:-angband-e2e}
+E2E_DIR=${E2E_DIR:-$ROOT/.scratch/e2e}
+export KUBECONFIG=$E2E_DIR/kubeconfig
+CREDS=$E2E_DIR/creds
+NS=angband-spike EGRESS=angband-spike-egress FAKE_NS=angband-e2e-upstream
+# Pinned like the READMEs.
+CERT_MANAGER=v1.21.3 TRUST_MANAGER=v0.26.0 OPENBAO=0.30.8 ESO=2.15.0
+
+step() { printf '\n== %s\n' "$*"; }
+mkdir -p "$E2E_DIR"; chmod 700 "$E2E_DIR"
+
+if [[ ${1:-} == delete ]]; then
+  kind delete cluster --name "$CLUSTER"
+  rm -rf "$E2E_DIR"
+  exit 0
+fi
+
+step "kind cluster $CLUSTER"
+kind get clusters 2>/dev/null | grep -qx "$CLUSTER" || kind create cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG" --wait 120s
+[[ $(kubectl config current-context) == "kind-$CLUSTER" ]] || { echo "not the e2e cluster: refusing" >&2; exit 1; }
+API_IP=$(kubectl get endpointslice -n default -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[0].endpoints[0].addresses[0]}')
+ISSUER=$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)
+
+step "images"
+TAG=e2e
+docker build -q -f images/angband-authz/Dockerfile -t angband-authz:$TAG . >/dev/null
+docker build -q -f images/angband-fake-upstream/Dockerfile -t angband-fake-upstream:$TAG . >/dev/null
+docker build -q -f images/angband-e2e-agent/Dockerfile -t angband-e2e-agent:$TAG images/angband-e2e-agent >/dev/null
+kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG
+
+step "made-up credentials ($CREDS)"
+mkdir -p "$CREDS"; chmod 700 "$CREDS"
+rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c "$1"; }
+[[ -s $CREDS/github-token ]] || { umask 077; printf 'ghp_%s' "$(rnd 36)" > "$CREDS/github-token"; }
+[[ -s $CREDS/anthropic-api-key ]] || { umask 077; printf 'sk-ant-api03-%s' "$(rnd 64)" > "$CREDS/anthropic-api-key"; }
+if [[ ! -s $CREDS/github-app.pem ]]; then
+  (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CREDS/github-app.pem" 2>/dev/null)
+fi
+openssl pkey -in "$CREDS/github-app.pem" -pubout -out "$CREDS/github-app.pub.pem" 2>/dev/null
+if [[ ! -s $CREDS/test-ca.key ]]; then
+  (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 \
+    -keyout "$CREDS/test-ca.key" -out "$CREDS/test-ca.crt" -subj "/CN=Angband e2e test CA" 2>/dev/null)
+fi
+
+step "namespaces"
+for n in $NS $EGRESS $FAKE_NS openbao; do kubectl get ns $n >/dev/null 2>&1 || kubectl create namespace $n; done
+
+step "Istio (deploy/istio/README.md)"
+istioctl install -y -f deploy/istio/overlay.yaml
+
+step "cert-manager and trust-manager (deploy/cert-manager/README.md)"
+helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version $CERT_MANAGER \
+  --namespace cert-manager --create-namespace -f deploy/cert-manager/cert-manager.values.yaml --wait
+helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager --version $TRUST_MANAGER \
+  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$NS,$EGRESS}" --wait
+kubectl get clusterissuer angband-ca >/dev/null 2>&1 || scripts/rotate-ca.sh init
+
+step "the fake upstream"
+kubectl -n $FAKE_NS create secret tls angband-fake-upstream-ca --cert="$CREDS/test-ca.crt" --key="$CREDS/test-ca.key" \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n $FAKE_NS create secret generic angband-fake-upstream-creds --from-file=pat="$CREDS/github-token" \
+  --from-file=api-key="$CREDS/anthropic-api-key" --from-file=app-public-key.pem="$CREDS/github-app.pub.pem" \
+  --dry-run=client -o yaml | kubectl apply -f -
+sed "s|__ISSUER__|$ISSUER|" test/e2e/manifests/fake-upstream.yaml | kubectl apply -f -
+# Its CA, for the gateway (a Secret: DestinationRule credentialName) and angband-authz (a ConfigMap).
+kubectl -n $EGRESS create secret generic angband-e2e-upstream-ca --from-file=ca.crt="$CREDS/test-ca.crt" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n $EGRESS create configmap angband-e2e-upstream-ca --from-file=ca.crt="$CREDS/test-ca.crt" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n $FAKE_NS rollout status deploy/angband-fake-upstream --timeout=120s
+
+step "the secret store (deploy/secret-store/README.md)"
+helm repo add openbao https://openbao.github.io/openbao-helm >/dev/null 2>&1 || true
+helm repo add external-secrets https://charts.external-secrets.io >/dev/null 2>&1 || true
+helm repo update openbao external-secrets >/dev/null
+kubectl apply -f deploy/secret-store/store-tls.yaml
+kubectl -n openbao wait certificate openbao-tls --for=condition=Ready --timeout=120s
+helm upgrade --install openbao openbao/openbao --version $OPENBAO --namespace openbao -f deploy/secret-store/openbao.values.yaml
+until [[ $(kubectl -n openbao get pod openbao-0 -o jsonpath='{.status.phase}' 2>/dev/null) == Running ]]; do sleep 2; done
+sleep 3
+if [[ -s ~/.config/angband-store/kind-$CLUSTER/unseal-key ]]; then scripts/store.sh unseal; else scripts/store.sh init; fi
+scripts/store.sh setup --env e2e --egress-namespace $EGRESS
+helm upgrade --install external-secrets external-secrets/external-secrets --version $ESO \
+  --namespace external-secrets --create-namespace -f deploy/secret-store/external-secrets.values.yaml \
+  --set scopedNamespace=$EGRESS --wait
+scripts/store.sh put --env e2e GITHUB_TOKEN "$CREDS/github-token"
+scripts/store.sh put --env e2e ANTHROPIC_API_KEY "$CREDS/anthropic-api-key"
+scripts/store.sh import-app-key --env e2e "$CREDS/github-app.pem"
+
+step "Angband (the chart, with helm: deploy/values/e2e.yaml)"
+kubectl apply --server-side -f deploy/crds/
+# The chart owns its two namespaces (labels included); they exist already (the store and trust-manager needed them),
+# so mark them for helm to adopt, as ArgoCD does.
+for n in $NS $EGRESS; do
+  kubectl label ns $n app.kubernetes.io/managed-by=Helm --overwrite >/dev/null
+  kubectl annotate ns $n meta.helm.sh/release-name=angband meta.helm.sh/release-namespace=default --overwrite >/dev/null
+done
+helm upgrade --install angband deploy/charts/angband --namespace default -f deploy/values/e2e.yaml --set cluster.apiServer.ip="$API_IP"
+kubectl -n $EGRESS rollout status deploy/angband-authz --timeout=180s
+kubectl -n $EGRESS rollout status deploy/angband-egress-gateway --timeout=180s
+
+step "ready: KUBECONFIG=$KUBECONFIG"
