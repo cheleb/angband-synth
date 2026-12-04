@@ -37,14 +37,16 @@ ISSUER=$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)
 
 step "images"
 TAG=e2e
-docker build -q -f images/angband-authz/Dockerfile -t angband-authz:$TAG . >/dev/null
-docker build -q -f images/angband-fake-upstream/Dockerfile -t angband-fake-upstream:$TAG . >/dev/null
-docker build -q -f images/angband-e2e-agent/Dockerfile -t angband-e2e-agent:$TAG images/angband-e2e-agent >/dev/null
+# In parallel (the CI time budget: decision 10); each build's failure still stops the script.
+docker build -q -f images/angband-authz/Dockerfile -t angband-authz:$TAG . >/dev/null & b1=$!
+docker build -q -f images/angband-fake-upstream/Dockerfile -t angband-fake-upstream:$TAG . >/dev/null & b2=$!
+docker build -q -f images/angband-e2e-agent/Dockerfile -t angband-e2e-agent:$TAG images/angband-e2e-agent >/dev/null & b3=$!
+wait $b1 && wait $b2 && wait $b3
 kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG
 
 step "made-up credentials ($CREDS)"
 mkdir -p "$CREDS"; chmod 700 "$CREDS"
-rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c "$1"; }
+rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom 2>/dev/null | head -c "$1"; }
 [[ -s $CREDS/github-token ]] || { umask 077; printf 'ghp_%s' "$(rnd 36)" > "$CREDS/github-token"; }
 [[ -s $CREDS/anthropic-api-key ]] || { umask 077; printf 'sk-ant-api03-%s' "$(rnd 64)" > "$CREDS/anthropic-api-key"; }
 if [[ ! -s $CREDS/github-app.pem ]]; then

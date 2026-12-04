@@ -20,7 +20,8 @@ func TestUnits(t *testing.T) {
 		{"T68u", "token connections go to the egress address, TLS and Host keep the real name", "TokenClientEgress|TokenEndpoint"},
 	} {
 		t.Run(u.id+" "+u.what, func(t *testing.T) {
-			cmd := exec.Command("go", "test", "-count=1", "-run", u.pattern, "./internal/authz/")
+			// The CRD tests need envtest's API server (KUBEBUILDER_ASSETS): CI's test job runs them.
+			cmd := exec.Command("go", "test", "-count=1", "-run", u.pattern, "-skip", "TestCRD", "./internal/authz/")
 			cmd.Dir = "../.."
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%v\n%s", err, trunc(string(out), 2000))
