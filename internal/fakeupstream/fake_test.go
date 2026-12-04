@@ -291,6 +291,27 @@ func TestGit(t *testing.T) {
 	if out, err := run(work, "clone", "-q", strings.Replace(url(""), "@", "", 1), "anon"); err == nil {
 		t.Fatalf("anonymous clone should fail: %s", out)
 	}
+	// A pull request needs its head pushed: b1 was, b2 wasn't (refused), and b1 again once deleted.
+	pr := func(head string) int {
+		code, _ := do(t, f, "POST", "https://api.github.com/repos/angband-e2e/repo-a/pulls", "token ghp_fakepat",
+			map[string]string{"title": "t", "head": head, "base": "main"})
+		return code
+	}
+	if c := pr("b1"); c != 201 {
+		t.Errorf("pull request from a pushed branch: %d, want 201", c)
+	}
+	if c := pr("b2"); c != 422 {
+		t.Errorf("pull request from a branch never pushed: %d, want 422", c)
+	}
+	if c := pr("--upload-pack=x"); c != 422 {
+		t.Errorf("pull request from an option-like head: %d, want 422", c)
+	}
+	if out, err := run(filepath.Join(work, "rw"), "push", "-q", "origin", "--delete", "b1"); err != nil {
+		t.Fatalf("delete b1: %s", out)
+	}
+	if c := pr("b1"); c != 422 {
+		t.Errorf("pull request from a deleted branch: %d, want 422", c)
+	}
 }
 
 func TestMessages(t *testing.T) {

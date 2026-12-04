@@ -14,6 +14,7 @@ import (
 func TestPhase3(t *testing.T) {
 	pod := E.agent(t, "agent-spike-1", "spike-1", agentOpts{})
 	start := time.Now()
+	top := t // cleanups that later subtests depend on: T6's branch is T7c's pull request head
 
 	t.Run("T5 private repo with the placeholder", func(t *testing.T) {
 		if h := E.curl(t, pod, `-H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/`+E.repo); h.code != 200 {
@@ -34,7 +35,7 @@ func TestPhase3(t *testing.T) {
 		if r.exit != 0 {
 			t.Fatalf("exit %d: %s", r.exit, trunc(r.stderr, 300))
 		}
-		t.Cleanup(func() { E.sh(t, pod, "cd "+dir+" && git push -q origin --delete "+branch) })
+		top.Cleanup(func() { E.sh(top, pod, "cd "+dir+" && git push -q origin --delete "+branch) })
 	})
 
 	t.Run("T7a gh reads the repo", func(t *testing.T) {
