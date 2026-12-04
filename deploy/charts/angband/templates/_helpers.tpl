@@ -23,6 +23,11 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{ toJson $out }}
 {{- end }}
 
+{{/* The OTLP endpoint: telemetry.otlpEndpoint, or the older metrics.otlpEndpoint. */}}
+{{- define "angband.otlpEndpoint" -}}
+{{- .Values.telemetry.otlpEndpoint | default (dig "otlpEndpoint" "" (.Values.metrics | default dict)) -}}
+{{- end -}}
+
 {{/* "true" when angband-authz signs the GitHub App's JWTs with the store's Transit engine. */}}
 {{- define "angband.transit" -}}
 {{- if and .Values.secretStore.enabled .Values.secretStore.transit.enabled }}true{{ end }}

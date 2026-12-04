@@ -11,6 +11,7 @@ Angband needs Istio, but doesn't install it. Istio is cluster infrastructure, wh
 | istiod running | Angband's egress gateway is a plain Deployment using **gateway injection** (`inject.istio.io/templates: gateway`). istiod injects the proxy at the installed version. |
 | The mesh setting `accessLogFile` | The gateway's access log carries the ext_authz decision of every request. |
 | The `extensionProviders` entry `angband-authz` (`envoyExtAuthzGrpc`, `angband-authz.<egress namespace>.svc.cluster.local:9000`) | The chart's `AuthorizationPolicy` (`action: CUSTOM`) refers to it. **Without it, every request through the gateway is denied.** That's safe, but confusing. |
+| The `extensionProviders` entry `angband-access-log-otlp` (`envoyOtelAls`, the collector of [`deploy/monitoring/`](../monitoring/README.md)) | Optional: the gateway's access logs over OTLP, enabled by the chart's `Telemetry` when `telemetry.accessLogProvider` names it. Its format is fixed here and names no request header beyond the method, the path **without its query string** and the host (the chart's test checks it). Without the entry, set `telemetry.accessLogProvider: ""`. |
 
 `overlay.yaml` sets all of this. Check any cluster with:
 

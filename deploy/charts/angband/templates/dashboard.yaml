@@ -1,0 +1,15 @@
+{{- if .Values.telemetry.grafanaDashboard }}
+# angband-authz's Grafana dashboard: Grafana's sidecar loads ConfigMaps labelled grafana_dashboard=1 from the
+# namespaces it searches (deploy/monitoring/kube-prometheus-stack.values.yaml). Edit dashboards/angband-authz.json.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: angband-authz-dashboard
+  namespace: {{ .Values.namespaces.egress }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  angband-authz.json: |-
+{{ .Files.Get "dashboards/angband-authz.json" | indent 4 }}
+{{- end }}

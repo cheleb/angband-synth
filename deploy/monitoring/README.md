@@ -23,16 +23,18 @@ In the namespace `monitoring`:
 
 | Component | From | Why |
 |---|---|---|
-| The OpenTelemetry Collector (one replica) | [`opentelemetry-collector.values.yaml`](opentelemetry-collector.values.yaml) | receives OTLP from angband-authz, forwards the metrics to Prometheus. The one place that knows the backend |
+| The OpenTelemetry Collector (one replica) | [`opentelemetry-collector.values.yaml`](opentelemetry-collector.values.yaml) | receives OTLP from angband-authz (metrics, logs) and from the egress gateway (access logs); forwards the metrics to Prometheus and, until a log store exists, only counts the log records (the `debug/logs` exporter at `basic`). The one place that knows the backend |
 | Prometheus (one replica, 2 days of data, no volume) | [`kube-prometheus-stack.values.yaml`](kube-prometheus-stack.values.yaml) | stores the metrics (through its OTLP receiver) and evaluates the alerts |
 | Alertmanager (one replica) | same | receives the alerts. No receiver is configured: alerts are visible in its UI, nobody is paged |
 | The Prometheus Operator, and its CRDs (`PrometheusRule`, `Prometheus`, …) | same | loads the Angband chart's `PrometheusRule` into Prometheus. The CRDs are cluster-wide and kept if the chart is uninstalled |
+| Grafana (one replica, no volume) | same | shows the angband-authz dashboard, which the Angband chart ships as a ConfigMap (`telemetry.grafanaDashboard`); Prometheus is its datasource |
 
-Left out: Grafana, node-exporter, kube-state-metrics, the monitoring of Kubernetes itself and the chart's default rules. Angband's alerts use none of them.
+Left out: Kubernetes' own dashboards, node-exporter, kube-state-metrics, the monitoring of Kubernetes itself and the chart's default rules. Angband's alerts use none of them.
 
 **Who can reach what:**
-- the collector accepts OTLP (4317 gRPC, 4318 HTTP) only from namespaces labelled `angband.io/egress: "true"` (the Angband chart labels the egress namespace);
-- Prometheus accepts connections only from the collector. You reach its UI through `kubectl port-forward`, which a NetworkPolicy doesn't block.
+- the collector accepts OTLP (4317 gRPC, 4318 HTTP) only from namespaces labelled `angband.io/egress: "true"` (the Angband chart labels the egress namespace): angband-authz and the egress gateway;
+- Prometheus accepts connections only from the collector and Grafana. You reach the UIs through `kubectl port-forward`, which a NetworkPolicy doesn't block;
+- Grafana has no Ingress, no anonymous access and no sign-up: one admin account, whose password the Grafana chart generates (40 random characters, in the Secret `kube-prometheus-stack-grafana`, kept across upgrades).
 
 **Scoped to Angband:**
 - the operator watches only `monitoring` and the egress namespace (`--namespaces`);
@@ -106,9 +108,21 @@ kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090    
 kubectl -n monitoring port-forward svc/kube-prometheus-stack-alertmanager 9093  # http://localhost:9093
 ```
 
-Once Angband is deployed with `metrics.otlpEndpoint` set, `angband_authz_up` has one series per replica, and **Alerts** lists the `angband-authz` rule group. The metrics: [docs/guide/03-angband-authz.md](../../docs/guide/03-angband-authz.md#metrics).
+Once Angband is deployed with `telemetry.otlpEndpoint` set, `angband_authz_up` has one series per replica, and **Alerts** lists the `angband-authz` rule group. The metrics: [docs/guide/03-angband-authz.md](../../docs/guide/03-angband-authz.md#metrics).
 
-**5. Check:** `scripts/check-prereqs.sh …` ends with a monitoring section: the collector and the operator ready, a Prometheus and an Alertmanager `Available`. With another backend, `--monitoring=false`.
+**Grafana.** Read the admin password into a file (mode 600), never onto the screen, and copy it from there:
+
+```sh
+umask 077; mkdir -p ~/.config/angband-monitoring/$(kubectl config current-context)
+kubectl -n monitoring get secret kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d \
+  > ~/.config/angband-monitoring/$(kubectl config current-context)/grafana-admin-password
+pbcopy < ~/.config/angband-monitoring/$(kubectl config current-context)/grafana-admin-password   # macOS; Linux: xclip -selection clipboard
+kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80    # http://localhost:3000, user admin
+```
+
+The dashboard is **Dashboards › Angband / angband-authz** (it appears once Angband is deployed with `telemetry.grafanaDashboard: true`). It's read-only in Grafana: change `deploy/charts/angband/dashboards/angband-authz.json` (export from Grafana, then trim), and the chart's test checks it only queries metrics angband-authz defines.
+
+**5. Check:** `scripts/check-prereqs.sh …` ends with a monitoring section: the collector, the operator and Grafana ready, a Prometheus and an Alertmanager `Available`. With another backend, `--monitoring=false`; without Grafana, `--grafana=false`.
 
 ## Day to day
 
@@ -127,11 +141,13 @@ angband-authz only speaks OTLP. To use another backend, for example **Datadog in
 | | How | What you install |
 |---|---|---|
 | **A. Keep the collector, change its exporter** | Use the collector's `contrib` image (`otel/opentelemetry-collector-contrib`, which has the `datadog` exporter) and replace `otlphttp/prometheus` with a `datadog` exporter; the API key from a Secret, through an environment variable | the collector only: no kube-prometheus-stack |
-| **B. Send straight to the Datadog Agent** | Enable OTLP ingestion on the Agent (port 4317) and set the Angband chart's `metrics.otlpEndpoint` to it | nothing from this directory |
+| **B. Send straight to the Datadog Agent** | Enable OTLP ingestion on the Agent (port 4317) and set the Angband chart's `telemetry.otlpEndpoint` to it | nothing from this directory |
 
-Either way, in the Angband chart's values, set `metrics.prometheusRule: false`: the chart's alert rules are for Prometheus. Recreate them as Datadog monitors from the table of alerts in [`docs/guide/09-operations.md`](../../docs/guide/09-operations.md), which describes each one by metric, condition and severity, independently of Prometheus. The metric names are the same; Datadog shows them with dots or underscores depending on its OTLP settings.
+**Logs** follow the same path: in A, replace the `debug/logs` exporter of the `logs` pipeline (Datadog's, Loki's `otlphttp`, …); in B, the Agent receives them with the metrics. The gateway's access logs go to the collector through the mesh's `angband-access-log-otlp` provider ([`deploy/istio/overlay.yaml`](../istio/overlay.yaml)): in B, point that provider at the Agent too.
 
-The NetworkPolicies of the Angband chart allow angband-authz's egress to `metrics.otlpEndpoint`; a Datadog Agent on each node (a DaemonSet with a host port) may need its address added there.
+Either way, in the Angband chart's values, set `telemetry.prometheusRule: false`: the chart's alert rules are for Prometheus. Recreate them as Datadog monitors from the table of alerts in [`docs/guide/09-operations.md`](../../docs/guide/09-operations.md), which describes each one by metric, condition and severity, independently of Prometheus. The metric names are the same; Datadog shows them with dots or underscores depending on its OTLP settings.
+
+The NetworkPolicies of the Angband chart allow angband-authz's egress to `telemetry.otlpEndpoint`; a Datadog Agent on each node (a DaemonSet with a host port) may need its address added there.
 
 ## Upgrades
 

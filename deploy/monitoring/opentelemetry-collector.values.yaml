@@ -39,12 +39,19 @@ config:
     otlp_http/prometheus:
       endpoint: http://kube-prometheus-stack-prometheus.monitoring.svc:9090/api/v1/otlp   # + /v1/metrics
       tls: {insecure: true}            # in-cluster, same namespace; Prometheus serves plain HTTP
+    # Logs have no store yet (Loki, Datadog, …: phase 4b part 2): the debug exporter only counts them, in the
+    # collector's own log. Replace it with a real exporter later; nothing in Angband changes.
+    debug/logs:
+      verbosity: basic
   service:
     pipelines:
       metrics:
         receivers: [otlp]
         processors: [memory_limiter, batch]
         exporters: [otlp_http/prometheus]
-      # Traces and logs: phase 4b, if taken up.
+      logs:
+        receivers: [otlp]
+        processors: [memory_limiter, batch]
+        exporters: [debug/logs]
+      # Traces: phase 4b part 2, if taken up.
       traces: null
-      logs: null

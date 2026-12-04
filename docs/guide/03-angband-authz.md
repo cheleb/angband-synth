@@ -84,7 +84,11 @@ secrets:
 
 ## Logs
 
-JSON on stdout. The fields to grep for:
+JSON on stdout, always. With `telemetry.logs: true` (env `ANGBAND_OTLP_LOGS`), every record is **also** exported over OTLP/gRPC to `telemetry.otlpEndpoint`, the same endpoint as the metrics: the same record (message, level, fields, the logger's groups), plus `service.name` = `angband-authz` and `service.instance.id` = the pod. stdout stays the record of last resort: what's logged before export starts, a panic, a collector that's down. Export is batched; a full queue drops records rather than slowing a check. The exporter's own errors go to stdout only.
+
+`path` is the request's path **without its query string**, which can carry a credential (`?access_token=…`); the gateway's OTLP access log drops it the same way. (Until phase 4b the query was logged.)
+
+The fields to grep for:
 
 | `msg` | Fields |
 |-------|--------|
@@ -98,12 +102,13 @@ JSON on stdout. The fields to grep for:
 | `secret unavailable` | `secret`, `err` |
 | `secret store: Transit signing` (start-up) | `addr`, `role`, `mount`: the GitHub App's key is in the store ([page 4](04-credential-sources.md)) |
 | `metrics: pushing OTLP` (start-up) / `metrics export failed` | `endpoint`, `interval` / `err` |
+| `logs: exporting OTLP` (start-up, stdout only) / `logs: final flush failed` | `endpoint` / `err` |
 
 **Parse them as JSON.** `grep -o '"detail":"[^"]*"'` stops at the first escaped quote ([page 8](08-testing.md)).
 
 ## Metrics
 
-angband-authz pushes OpenTelemetry metrics over OTLP/gRPC every 15 s to `metrics.otlpEndpoint` (env `ANGBAND_OTLP_ENDPOINT`; empty: none). Any OTLP receiver will do; the included one is the collector of [`deploy/monitoring/`](../../deploy/monitoring/README.md), which forwards to Prometheus. Each series carries `service.instance.id` = the pod (Prometheus: `instance`). A collector that's down or missing never stops angband-authz: it logs `metrics export failed` and carries on.
+angband-authz pushes OpenTelemetry metrics over OTLP/gRPC every 15 s to `telemetry.otlpEndpoint` (env `ANGBAND_OTLP_ENDPOINT`; empty: none). Any OTLP receiver will do; the included one is the collector of [`deploy/monitoring/`](../../deploy/monitoring/README.md), which forwards to Prometheus. Each series carries `service.instance.id` = the pod (Prometheus: `instance`). A collector that's down or missing never stops angband-authz: it logs `metrics export failed` and carries on.
 
 | Metric (OTel name; in Prometheus) | Kind | Attributes |
 |---|---|---|

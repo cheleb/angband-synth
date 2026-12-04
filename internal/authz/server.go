@@ -81,7 +81,7 @@ func (s *server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 	d := Authorize(s.policy.Load(), grant, time.Now(), agent, host, headers)
 	recordDecision(ctx, d)
 
-	attrs := []any{"source", source, "pod", podInfo.Name, "agent", agent, "host", host, "method", httpReq.GetMethod(), "path", httpReq.GetPath()}
+	attrs := []any{"source", source, "pod", podInfo.Name, "agent", agent, "host", host, "method", httpReq.GetMethod(), "path", logPath(httpReq.GetPath())}
 	if !d.Allow {
 		s.log.Warn("deny", append(attrs, "leak", d.Leak, "reason", d.Reason, "detail", d.Detail)...)
 		return &authv3.CheckResponse{
@@ -122,7 +122,9 @@ type Config struct {
 	Drain              time.Duration // after SIGTERM: not ready, still serving, for this long (0 = DefaultDrain)
 	PodName            string        // this replica, for leader election ("" = the host name)
 	StatusLease        string        // the Lease electing the AgentGrant status writer ("" = angband-authz-status)
-	OTLPEndpoint       string        // metrics pushed here over OTLP/gRPC ("" = not exported)
+	OTLPEndpoint       string        // metrics (and logs, if OTLPLogs) pushed here over OTLP/gRPC ("" = not exported)
+	OTLPLogs           bool          // also export logs over OTLP (stdout keeps them all the same)
+	LogHandler         *LogHandler   // the handler behind Log, if log export may be switched on
 	StoreAddr          string        // the secret store (OpenBao), for Transit signing ("" = none)
 	StoreCAFile        string        // the store CA (PEM), to verify StoreAddr
 	StoreRole          string        // the store's Kubernetes auth role for angband-authz
@@ -152,9 +154,28 @@ func Run(ctx context.Context, c Config) error {
 	defer stopRun()
 
 	// Metrics: pushed over OTLP until the server has stopped (flushed then, so the last counts arrive).
-	meter, stopMetrics, err := SetupTelemetry(ctx, TelemetryConfig{Endpoint: c.OTLPEndpoint, Interval: c.MetricsInterval, Replica: c.PodName, Log: log})
+	// The exporters' own errors go to stdout only: exporting them would loop.
+	telLog := log
+	if c.LogHandler != nil {
+		telLog = c.LogHandler.Stdout()
+	}
+	meter, stopMetrics, err := SetupTelemetry(ctx, TelemetryConfig{Endpoint: c.OTLPEndpoint, Interval: c.MetricsInterval, Replica: c.PodName, Log: telLog})
 	if err != nil {
 		return err
+	}
+	// Logs over OTLP too, until the end (flushed then); stdout keeps every record regardless.
+	if c.OTLPLogs && c.OTLPEndpoint != "" {
+		stopLogs, err := SetupLogExport(ctx, LogExportConfig{Endpoint: c.OTLPEndpoint, Replica: c.PodName, Handler: c.LogHandler})
+		if err != nil {
+			return err
+		}
+		defer func() {
+			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := stopLogs(fctx); err != nil {
+				telLog.Warn("logs: final flush failed", "err", err)
+			}
+		}()
 	}
 	defer func() {
 		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -440,4 +461,13 @@ func newStoreClient(c Config, mint func(ctx context.Context, audience string) (s
 			TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13},
 		}},
 	}, nil
+}
+
+// logPath is the request path as logged: without its query string, which can carry a credential an agent was
+// given or found (?access_token=…). The gateway's OTLP access log drops it the same way.
+func logPath(p string) string {
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		return p[:i]
+	}
+	return p
 }

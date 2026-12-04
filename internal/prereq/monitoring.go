@@ -17,6 +17,7 @@ type MonitoringExpect struct {
 	Namespace      string // monitoring
 	CollectorLabel string // the collector Deployment's app.kubernetes.io/name
 	OperatorLabel  string // the Prometheus operator Deployment's app.kubernetes.io/name
+	GrafanaLabel   string // Grafana's Deployment's app.kubernetes.io/name ("" = Grafana isn't checked)
 }
 
 // PrometheusGVR and AlertmanagerGVR are the Prometheus operator's resources.
@@ -25,14 +26,18 @@ var (
 	AlertmanagerGVR = schema.GroupVersionResource{Group: "monitoring.coreos.com", Version: "v1", Resource: "alertmanagers"}
 )
 
-// CheckMonitoring checks the collector and the operator are ready, and a Prometheus and an Alertmanager are
-// Available, without changing anything.
+// CheckMonitoring checks the collector, the operator and (if expected) Grafana are ready, and a Prometheus and an
+// Alertmanager are Available, without changing anything.
 func CheckMonitoring(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interface, e MonitoringExpect) Report {
 	var r Report
-	for _, c := range []struct{ what, label string }{
+	deployments := []struct{ what, label string }{
 		{"the OpenTelemetry Collector", e.CollectorLabel},
 		{"the Prometheus operator", e.OperatorLabel},
-	} {
+	}
+	if e.GrafanaLabel != "" {
+		deployments = append(deployments, struct{ what, label string }{"Grafana", e.GrafanaLabel})
+	}
+	for _, c := range deployments {
 		ds, err := kc.AppsV1().Deployments(e.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=" + c.label})
 		switch {
 		case err != nil:
@@ -42,7 +47,7 @@ func CheckMonitoring(ctx context.Context, kc kubernetes.Interface, dyn dynamic.I
 		case ds.Items[0].Status.ReadyReplicas < 1:
 			r.fail("%s (%s): not ready", c.what, ds.Items[0].Name)
 		default:
-			r.ok("%s ready (%s), version %s", c.what, ds.Items[0].Name, imageTag(&ds.Items[0]))
+			r.ok("%s ready (%s), version %s", c.what, ds.Items[0].Name, containerTag(&ds.Items[0], c.label))
 		}
 	}
 	for _, c := range []struct {

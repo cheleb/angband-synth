@@ -1,7 +1,7 @@
-{{- if and .Values.metrics.otlpEndpoint .Values.metrics.prometheusRule }}
-{{- $a := .Values.metrics.alerts -}}
+{{- if and (include "angband.otlpEndpoint" .) .Values.telemetry.prometheusRule }}
+{{- $a := .Values.telemetry.alerts -}}
 # angband-authz's alerts, for Prometheus (the backend included in deploy/monitoring/). The same alerts are described
-# without Prometheus in docs/guide/09-operations.md, to recreate them in another backend (metrics.prometheusRule:
+# without Prometheus in docs/guide/09-operations.md, to recreate them in another backend (telemetry.prometheusRule:
 # false there). The metrics arrive by OTLP: a counter's name gains _total, a histogram's unit _seconds.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule

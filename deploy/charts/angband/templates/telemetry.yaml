@@ -1,0 +1,19 @@
+{{- with .Values.telemetry.accessLogProvider }}
+# The egress gateway's access logs: to stdout as always (Istio's built-in "envoy" provider, meshConfig.accessLogFile)
+# and over OTLP (the mesh's envoyOtelAls provider {{ . }}, whose format names no request header beyond the method,
+# the path without its query and the host: deploy/istio/overlay.yaml). Listing providers here replaces the mesh's
+# defaults for this workload, so "envoy" is listed too.
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: {{ $.Values.gateway.deployment }}-access-log
+  namespace: {{ $.Values.namespaces.egress }}
+  labels: {{- include "angband.labels" $ | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {istio: {{ $.Values.gateway.selector }}}
+  accessLogging:
+  - providers:
+    - name: envoy
+    - name: {{ . }}
+{{- end }}

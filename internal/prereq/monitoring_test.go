@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -46,14 +47,28 @@ func TestCheckMonitoring(t *testing.T) {
 	collector := func(ready int32) runtime.Object {
 		return labelled(deploy("otel-collector-opentelemetry-collector", "otel/opentelemetry-collector-k8s:0.166.0", ready), "opentelemetry-collector")
 	}
+	grafana := func(ready int32) runtime.Object { // the dashboard sidecar first, as in the Grafana chart
+		d := labelled(deploy("kube-prometheus-stack-grafana", "quay.io/kiwigrid/k8s-sidecar:2.14.3", ready), "grafana")
+		d.Spec.Template.Spec.Containers[0].Name = "grafana-sc-dashboard"
+		d.Spec.Template.Spec.Containers = append(d.Spec.Template.Spec.Containers,
+			corev1.Container{Name: "grafana", Image: "docker.io/grafana/grafana:13.3.2-distroless"})
+		return d
+	}
 	operator := func(ready int32) runtime.Object {
 		return labelled(deploy("kube-prometheus-stack-operator", "quay.io/prometheus-operator/prometheus-operator:v0.95.2", ready), "kube-prometheus-stack-prometheus-operator")
 	}
 	for name, c := range map[string]struct {
 		kube    []runtime.Object
 		dyn     []runtime.Object
+		grafana bool
 		problem string
 	}{
+		"healthy, with grafana": {kube: []runtime.Object{collector(1), operator(1), grafana(1)}, grafana: true,
+			dyn: []runtime.Object{monCR("Prometheus", "p", true), monCR("Alertmanager", "a", true)}},
+		"grafana expected, absent": {kube: []runtime.Object{collector(1), operator(1)}, grafana: true,
+			dyn: []runtime.Object{monCR("Prometheus", "p", true), monCR("Alertmanager", "a", true)}, problem: "Grafana: no Deployment"},
+		"grafana not ready": {kube: []runtime.Object{collector(1), operator(1), grafana(0)}, grafana: true,
+			dyn: []runtime.Object{monCR("Prometheus", "p", true), monCR("Alertmanager", "a", true)}, problem: "Grafana (kube-prometheus-stack-grafana): not ready"},
 		"healthy": {kube: []runtime.Object{collector(1), operator(1)},
 			dyn: []runtime.Object{monCR("Prometheus", "p", true), monCR("Alertmanager", "a", true)}},
 		"no collector": {kube: []runtime.Object{operator(1)},
@@ -66,15 +81,22 @@ func TestCheckMonitoring(t *testing.T) {
 			dyn: []runtime.Object{monCR("Prometheus", "p", true)}, problem: "Alertmanager: none"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := CheckMonitoring(context.Background(), fake.NewSimpleClientset(c.kube...), monDyn(c.dyn...), monitoringExpect)
+			e := monitoringExpect
+			want := 4
+			if c.grafana {
+				e.GrafanaLabel, want = "grafana", 5
+			}
+			r := CheckMonitoring(context.Background(), fake.NewSimpleClientset(c.kube...), monDyn(c.dyn...), e)
 			got := strings.Join(r.Problems, "; ")
 			switch {
 			case c.problem == "" && len(r.Problems) > 0:
 				t.Fatalf("problems: %s", got)
 			case c.problem != "" && !strings.Contains(got, c.problem):
 				t.Fatalf("want a problem containing %q, got %q (ok: %v)", c.problem, got, r.OK)
-			case c.problem == "" && len(r.OK) != 4:
-				t.Fatalf("want 4 OK lines, got %v", r.OK)
+			case c.problem == "" && len(r.OK) != want:
+				t.Fatalf("want %d OK lines, got %v", want, r.OK)
+			case c.grafana && c.problem == "" && !strings.Contains(strings.Join(r.OK, "; "), "Grafana ready (kube-prometheus-stack-grafana), version 13.3.2-distroless"):
+				t.Fatalf("Grafana's version should be its own container's: %v", r.OK)
 			}
 		})
 	}

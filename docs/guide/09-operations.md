@@ -57,10 +57,12 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | Renew the gateway certificate | automatic (cert-manager: 30 days, renewed 10 days before, a new key each time). Force one with `cmctl renew -n <egress ns> angband-mitm`; istiod serves it with no gateway restart |
 | Upgrade Istio | [`deploy/istio/README.md`](../../deploy/istio/README.md), then restart the gateway so it gets the new proxy |
 | Stop federation entirely | delete the federation rule in Anthropic's Console or Admin API; federated secrets become unavailable |
+| Look at angband-authz | Grafana's **Angband / angband-authz** dashboard: log in as in [`deploy/monitoring/README.md`](../../deploy/monitoring/README.md) (step 4), the password read into a file, never onto the screen |
+| See what is exported | logs (angband-authz's and the gateway's access logs) and metrics go over OTLP to the collector. Until a log store exists (phase 4b part 2), the collector only counts log records (`debug/logs` in its log); `kubectl logs` remains where to read them. To see records' content for a while: `--set 'config.exporters.debug/logs.verbosity=detailed'` on the collector's `helm upgrade`, then back to `basic` |
 
 ## Alerts
 
-angband-authz pushes its metrics with OpenTelemetry. With the included backend ([`deploy/monitoring/`](../../deploy/monitoring/README.md)), the chart's `PrometheusRule` holds these four alerts, unit-tested with promtool (`make rules`). With another backend (Datadog, …), set `metrics.prometheusRule: false` and recreate them from this table: it doesn't depend on Prometheus.
+angband-authz pushes its metrics with OpenTelemetry. With the included backend ([`deploy/monitoring/`](../../deploy/monitoring/README.md)), the chart's `PrometheusRule` holds these four alerts, unit-tested with promtool (`make rules`). With another backend (Datadog, …), set `telemetry.prometheusRule: false` and recreate them from this table: it doesn't depend on Prometheus.
 
 Metric names below are as OpenTelemetry emits them; Prometheus shows them with `_` and a `_total` suffix on counters (`angband.authz.leaks` → `angband_authz_leaks_total`). Every counter is cumulative, per replica (`service.instance.id`, the pod name).
 
@@ -95,6 +97,8 @@ Details that matter when recreating them:
 | curl exit 60 from an agent | the pod doesn't trust our CA (check the per-client setting, [page 6](06-agents.md)) |
 | `503 … CERTIFICATE_VERIFY_FAILED` | the upstream's certificate is bad (expired, wrong name) |
 | Pods take ~30 s to stop | PID 1 ignores SIGTERM ([page 6](06-agents.md)) |
+| No log records counted in the collector | `telemetry.logs` off, or no `logs: exporting OTLP` line at angband-authz's start; the gateway's: `kubectl get telemetry -n <egress ns>`, the provider in the mesh settings, and the gateway's NetworkPolicy (egress to the collector on 4317) |
+| Grafana restarts, `OOMKilled` | its memory limit: Grafana 13 needs more than 256 MiB at start-up (512 MiB in the included values) |
 
 ## Limitations
 
