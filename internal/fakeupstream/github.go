@@ -1,0 +1,246 @@
+package fakeupstream
+
+import (
+	"crypto/rsa"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// githubAPI serves the REST calls the tests make, with GitHub's shapes: 401 without a valid token, 404 for a
+// repository the token can't see (GitHub doesn't say "forbidden" for private repositories).
+func (f *Fake) githubAPI(w http.ResponseWriter, r *http.Request) {
+	p := strings.Trim(r.URL.Path, "/")
+	seg := strings.Split(p, "/")
+	switch {
+	case r.Method == http.MethodGet && p == "zen":
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, "Keep it logically awesome.")
+		return
+	case r.Method == http.MethodGet && p == "rate_limit":
+		w.Header().Set("X-RateLimit-Remaining", "60")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(f.cfg.Now().Add(time.Hour).Unix(), 10))
+		writeJSON(w, http.StatusOK, map[string]any{"rate": map[string]int{"limit": 60, "remaining": 60}})
+		return
+	case r.Method == http.MethodPost && len(seg) == 4 && seg[0] == "app" && seg[1] == "installations" && seg[3] == "access_tokens":
+		f.installationToken(w, r, seg[2])
+		return
+	}
+	who, ok := f.githubCaller(r)
+	if !ok {
+		if credential(r) == "" && len(seg) >= 3 && seg[0] == "repos" {
+			writeJSON(w, http.StatusNotFound, ghError("Not Found")) // anonymous: private repositories don't exist
+			return
+		}
+		writeJSON(w, http.StatusUnauthorized, ghError("Bad credentials"))
+		return
+	}
+	switch {
+	case r.Method == http.MethodGet && p == "user":
+		if who.app {
+			writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by integration"))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"login": f.cfg.Owner, "type": "User"})
+	case len(seg) >= 3 && seg[0] == "repos":
+		owner, repo := seg[1], seg[2]
+		if owner != f.cfg.Owner || !slices.Contains(f.cfg.Repos, repo) || !who.sees(repo) {
+			writeJSON(w, http.StatusNotFound, ghError("Not Found"))
+			return
+		}
+		f.repoAPI(w, r, who, owner, repo, seg[3:])
+	default:
+		writeJSON(w, http.StatusNotFound, ghError("Not Found"))
+	}
+}
+
+// caller is who a GitHub request authenticates as: the PAT (every repository) or an installation token (its scope).
+type caller struct {
+	app   bool
+	repos []string
+	perms map[string]string
+}
+
+func (c caller) sees(repo string) bool { return !c.app || slices.Contains(c.repos, repo) }
+
+func (c caller) can(perm, level string) bool {
+	if !c.app {
+		return true
+	}
+	have := c.perms[perm]
+	return have == level || (level == "read" && have == "write")
+}
+
+func (f *Fake) githubCaller(r *http.Request) (caller, bool) {
+	tok := credential(r)
+	if tok == "" {
+		return caller{}, false
+	}
+	if tok == f.cfg.PAT {
+		return caller{}, true
+	}
+	if t, ok := f.lookup(tok, "github"); ok {
+		return caller{app: true, repos: t.repos, perms: t.perms}, true
+	}
+	return caller{}, false
+}
+
+func (f *Fake) repoAPI(w http.ResponseWriter, r *http.Request, who caller, owner, repo string, rest []string) {
+	full := owner + "/" + repo
+	switch {
+	case len(rest) == 0 && r.Method == http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{"full_name": full, "name": repo, "private": true, "default_branch": "main"})
+	case len(rest) == 1 && rest[0] == "issues" && r.Method == http.MethodPost:
+		if !who.can("issues", "write") {
+			writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by integration"))
+			return
+		}
+		var in struct{ Title, Body string }
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil || in.Title == "" {
+			writeJSON(w, http.StatusUnprocessableEntity, ghError("Validation Failed"))
+			return
+		}
+		f.mu.Lock()
+		n := len(f.issues[full]) + 1
+		is := issue{Number: n, Title: in.Title, Body: in.Body, URL: fmt.Sprintf("https://github.com/%s/issues/%d", full, n)}
+		f.issues[full] = append(f.issues[full], is)
+		f.mu.Unlock()
+		writeJSON(w, http.StatusCreated, is)
+	case len(rest) == 2 && rest[0] == "issues" && r.Method == http.MethodGet:
+		n, _ := strconv.Atoi(rest[1])
+		f.mu.Lock()
+		list := f.issues[full]
+		f.mu.Unlock()
+		if n < 1 || n > len(list) {
+			writeJSON(w, http.StatusNotFound, ghError("Not Found"))
+			return
+		}
+		writeJSON(w, http.StatusOK, list[n-1])
+	case len(rest) == 2 && (rest[0] == "issues" || rest[0] == "pulls") && r.Method == http.MethodPatch:
+		perm := map[string]string{"issues": "issues", "pulls": "pull_requests"}[rest[0]]
+		if !who.can(perm, "write") {
+			writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by integration"))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"number": rest[1], "state": "closed"}) // the cleanup's close
+	case len(rest) == 1 && rest[0] == "pulls" && r.Method == http.MethodPost:
+		if !who.can("pull_requests", "write") {
+			writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by integration"))
+			return
+		}
+		var in struct{ Title, Head, Base string }
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil || in.Title == "" || in.Head == "" {
+			writeJSON(w, http.StatusUnprocessableEntity, ghError("Validation Failed"))
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"number": 1, "title": in.Title, "html_url": "https://github.com/" + full + "/pull/1"})
+	default:
+		writeJSON(w, http.StatusNotFound, ghError("Not Found"))
+	}
+}
+
+// installationToken is POST /app/installations/{id}/access_tokens: the App JWT (RS256, iss = the client ID, at
+// most 10 minutes long) buys a token for some or all of the installation's repositories.
+func (f *Fake) installationToken(w http.ResponseWriter, r *http.Request, id string) {
+	c, err := verifyRS256(credential(r), func(string) (*rsa.PublicKey, error) {
+		if f.cfg.AppPublicKey == nil {
+			return nil, errors.New("no App key configured")
+		}
+		return f.cfg.AppPublicKey, nil
+	}, f.cfg.Now())
+	if err != nil || c.Iss != f.cfg.AppClientID || c.Exp-c.Iat > 600+60 {
+		writeJSON(w, http.StatusUnauthorized, ghError("A JSON web token could not be decoded"))
+		return
+	}
+	if id != f.cfg.InstallationID {
+		writeJSON(w, http.StatusNotFound, ghError("Not Found"))
+		return
+	}
+	var in struct {
+		Repositories []string          `json:"repositories"`
+		Permissions  map[string]string `json:"permissions"`
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, ghError("Problems parsing JSON"))
+			return
+		}
+	}
+	repos := f.cfg.Repos
+	if len(in.Repositories) > 0 {
+		for _, rp := range in.Repositories {
+			if !slices.Contains(f.cfg.Repos, rp) {
+				writeJSON(w, http.StatusUnprocessableEntity, ghError("There is at least one repository that does not exist or is not accessible to the parent installation."))
+				return
+			}
+		}
+		repos = in.Repositories
+	}
+	// The App's own permissions (like the real test App): no issues. A token can ask for less, never more.
+	perms := maps.Clone(AppPermissions)
+	if len(in.Permissions) > 0 {
+		for k, v := range in.Permissions {
+			if have := AppPermissions[k]; have == "" || (v == "write" && have != "write") {
+				writeJSON(w, http.StatusUnprocessableEntity, ghError("The permissions requested are not granted to this installation."))
+				return
+			}
+		}
+		perms = in.Permissions
+	}
+	exp := f.cfg.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	tok := f.mint("ghs_", issued{kind: "github", repos: slices.Clone(repos), perms: perms, expires: exp})
+	list := make([]map[string]string, 0, len(repos))
+	for _, rp := range repos {
+		list = append(list, map[string]string{"name": rp, "full_name": f.cfg.Owner + "/" + rp})
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "expires_at": exp.Format(time.RFC3339), "permissions": perms, "repositories": list})
+}
+
+// AppPermissions is what the fake App is installed with.
+var AppPermissions = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
+
+func ghError(msg string) map[string]string {
+	return map[string]string{"message": msg, "documentation_url": "https://docs.github.com/rest", "status": ""}
+}
+
+// githubWeb is github.com: git's smart HTTP (clone, fetch, push) behind the same credentials as the API.
+func (f *Fake) githubWeb(w http.ResponseWriter, r *http.Request) {
+	seg := strings.SplitN(strings.Trim(r.URL.Path, "/"), "/", 3)
+	if f.git == nil || len(seg) < 3 {
+		http.NotFound(w, r)
+		return
+	}
+	owner, repo := seg[0], strings.TrimSuffix(seg[1], ".git")
+	if owner != f.cfg.Owner || !slices.Contains(f.cfg.Repos, repo) {
+		http.NotFound(w, r)
+		return
+	}
+	who, ok := f.githubCaller(r)
+	if !ok {
+		// git retries with credentials after a 401 with a Basic challenge (as GitHub does for private repos).
+		w.Header().Set("WWW-Authenticate", `Basic realm="GitHub"`)
+		http.Error(w, "Authentication required", http.StatusUnauthorized)
+		return
+	}
+	push := r.URL.Query().Get("service") == "git-receive-pack" || strings.HasSuffix(r.URL.Path, "/git-receive-pack")
+	switch {
+	case !who.sees(repo):
+		http.NotFound(w, r)
+	case push && !who.can("contents", "write"):
+		http.Error(w, "Permission to "+owner+"/"+repo+".git denied", http.StatusForbidden)
+	case !who.can("contents", "read"):
+		http.Error(w, "Permission to "+owner+"/"+repo+".git denied", http.StatusForbidden)
+	default:
+		// Bare repositories live at <root>/<owner>/<repo>: clients ask for either "repo" or "repo.git".
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/" + owner + "/" + repo + "/" + seg[2]
+		f.git.ServeHTTP(w, r2)
+	}
+}

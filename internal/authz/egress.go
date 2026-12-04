@@ -2,10 +2,36 @@ package authz
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"time"
 )
+
+// tokenTransport is the token clients' transport: the default one, or (extraRoots set) one trusting those CAs on
+// top of the system's. Only the end-to-end tests set it, to reach their fake providers.
+func tokenTransport(extraRoots string) (*http.Transport, error) {
+	if extraRoots == "" {
+		return nil, nil
+	}
+	pem, err := os.ReadFile(extraRoots)
+	if err != nil {
+		return nil, fmt.Errorf("extra roots: %w", err)
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("extra roots: no certificate in %s", extraRoots)
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	return t, nil
+}
 
 // NewTokenClient is the HTTP client of the minting sources (anthropic-wif, github-app).
 // With egress set (host:port, phase 8b: the gateway's pass-through listener), every connection is dialed there

@@ -3,7 +3,7 @@ TOOL := go tool -modfile=tools/go.mod
 IMAGE ?= ghcr.io/cheleb/angband-authz
 TAG ?= dev
 
-.PHONY: all generate test lint vuln secrets verify image chart rules
+.PHONY: all generate test lint vuln secrets verify image chart rules e2e-cluster e2e e2e-real
 
 all: generate lint test
 
@@ -23,6 +23,8 @@ lint:
 	  if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 	go vet ./...
 	$(TOOL) staticcheck ./...
+	go vet -tags e2e ./test/e2e/
+	$(TOOL) staticcheck -tags e2e ./test/e2e/
 
 vuln:
 	$(TOOL) govulncheck ./...
@@ -64,3 +66,15 @@ rules:
 	helm template angband $(CHART) -f deploy/values/orbstack.yaml | $(TOOL) yq 'select(.kind == "PrometheusRule") | .spec' > test/rules/rendered.rules.yaml
 	$(TOOL) promtool check rules test/rules/rendered.rules.yaml
 	$(TOOL) promtool test rules test/rules/angband-authz.test.yaml
+
+# End-to-end tests (plans/phase-5-e2e.md, docs/guide/08-testing.md).
+# Stage 1: a kind cluster with every provider faked (made-up credentials only), as CI runs it.
+E2E_KUBECONFIG ?= $(CURDIR)/.scratch/e2e/kubeconfig
+e2e-cluster:
+	test/e2e/setup.sh
+e2e:
+	KUBECONFIG=$(E2E_KUBECONFIG) go test -tags e2e -count=1 -timeout 40m -v ./test/e2e/ $(E2E_ARGS)
+# Stage 2: the same tests and the claude CLI's, against the real GitHub and Anthropic, on OrbStack (your
+# credentials in ~/.config/angband-spike; ArgoCD's auto-sync paused first, as for the spike's suite).
+e2e-real:
+	go test -tags e2e -count=1 -timeout 60m -v ./test/e2e/ -args -real $(E2E_ARGS)

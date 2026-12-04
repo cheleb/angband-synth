@@ -91,3 +91,26 @@ The rules of [`docs/guide/08-testing.md`](../docs/guide/08-testing.md) become he
 | kind in CI is slower or flakier than OrbStack (shared runners) | Waits on conditions, not sleeps; the 15-minute budget measured early (step 1); not a required check until a week of green |
 | The port loses a check's meaning (a negative test that can no longer fail) | Each negative test goes through `Control`; step 2's before runs; the mutation runs |
 | Federation verified by our own fake proves only our understanding of it | Stage 2 against the real Anthropic, as today |
+
+## Results (stage 1, 2026-12-04)
+
+Steps 1–4 are done on `phase-5/e2e-impl`; step 5 (stage 2 on OrbStack) is yours to run (`make e2e-real`).
+
+**Stage 1 on a local kind cluster:** every check of the suite exists in Go with its spike ID (97 IDs; the unit-test runs T0, T10a, T30, T39, T55u, T58 and T68u are `TestUnits`). On a cluster built from nothing, `setup.sh` takes about 3 minutes and the suite about 9.5 (97 checks pass): about 12.5 minutes on a laptop, within the 15-minute budget On GitHub's runners the first run took 15m51s for the job (setup 5 min, suite 10.4 min): just over budget, so the images now build in parallel (decision 10's first cut). The second run, green, took 16m8s: no gain on GitHub's runners. Still about a minute over; the next cuts are caching kind's node image and the Go build cache for the images, to be decided before the job becomes required. The run passes with 0 failures; the three `claude` checks (T24, T25, T33) skip with their reason, and T63's `--continue` part and gh's GraphQL porcelain (T7a–c) switch on with `-real`. The CI job runs it on every pull request (not required yet: decision 10).
+
+**Deviations from the decisions, each for a reason found while building:**
+
+| Decision | Change | Why |
+|---|---|---|
+| 3 | The fake issues its own leaf certificates from a per-cluster test CA (one per host, by SNI), including the expired one for T2 | cert-manager can't issue an expired certificate |
+| 4 | `testUpstreams` gives angband-authz the CA through a **ConfigMap** (`caConfigMap`); the gateway still uses the Secret (`credentialName`, `ca.crt` only) | a chart test holds angband-authz to exactly one mounted Secret, the real values |
+| 5 | The NetworkPolicy probe adds an **allow** and checks it opens, then closes; it runs first and every test refuses to run without it (`-ignore-probe` for mutation runs only) | policies are additive: a deny-all next to the agents' allow blocks nothing |
+| 6 | T37b and T48 are one stage-1 test (`TestStoredKeysRemoved`): the ExternalSecret's refresh paused, the keys removed from the Secret, put back after | the ExternalSecret keeps a deleted key's last value (`deletionPolicy: Retain`) and restores hand edits within a minute; on OrbStack it would touch the real values, so it skips there |
+| 6 | T34 and T45 share one window with a short token cache (`TestRenewal`) | half the restarts and polling: the time budget |
+| 6 | Stage 1 creates issues and pull requests through REST (`gh api`); gh's porcelain runs in stage 2 | gh's porcelain speaks GraphQL, which the fake doesn't |
+| 9 | The leak-check mutation is a **mutant image** (built from a copy of the source with the check removed), not a test-only flag | no switch that disables a security check in the shipped binary |
+
+**The mutation runs (decision 9), 2026-12-04, on local kind:**
+
+1. **NetworkPolicies removed** (`--set networkPolicies.enabled=false`, tests with `-ignore-probe`): the probe fails ("the probe reaches the API server under the agents' policies"); phase 2's five network blocks fail (curl exit 0); T71 fails (agents reach the token listener); phase 8 and T67, T70 fail at their precondition (no policies to compare against). Policies restored.
+2. **angband-authz without the wrong-host leak check** (mutant image): T11, T26a, T26b and T26- fail; the header-surface checks (T12, T26c) still pass, as they should with that one check removed. The leaked value showed in the failure as `[REDACTED:GITHUB_TOKEN]`: every message goes through the detector first, so a real leak in stage 2 can't print a real value (0 values in the run's output). Real image restored.

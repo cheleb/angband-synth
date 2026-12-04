@@ -120,3 +120,15 @@ telemetry:
   alerts:
     denyRatio: 0.5 # AngbandDenyRateHigh: more than this share of checks denied over 10 minutes…
     minCheckRate: 0.05 # …with at least this many checks per second (no alert on a handful of requests)
+
+# TEST ONLY (phase 5, the end-to-end tests): send every provider's traffic to a fake upstream instead of the real
+# host, which keeps its name and SNI. Off in every values file but deploy/values/e2e.yaml (test/chart checks it).
+testUpstreams:
+  enabled: false
+  address: ""                    # the fake's Service, e.g. angband-fake-upstream.angband-e2e-upstream.svc.cluster.local
+  namespace: angband-e2e-upstream # where it runs (the gateway's NetworkPolicy)
+  podLabels: {app: angband-fake-upstream}
+  podPort: 8443
+  caSecret: angband-e2e-upstream-ca # in the egress namespace, key ca.crt, the fake's test CA: a Secret for the
+  caConfigMap: angband-e2e-upstream-ca # gateway (DestinationRule credentialName), a ConfigMap for angband-authz
+                                       # (which mounts exactly one Secret: the real values)

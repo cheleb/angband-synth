@@ -1,0 +1,10 @@
+# The e2e cluster (test/e2e/setup.sh). The kubelet syncs pods every 10 s instead of every minute, so a changed
+# Secret reaches angband-authz's files sooner (T37b, T48 wait for it). Nothing else differs from kind's default.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+  kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    syncFrequency: 10s

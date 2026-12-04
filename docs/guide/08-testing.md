@@ -1,6 +1,32 @@
 # 8. Testing method
 
-Most of the bugs found during the spike were **in the tests**. A security test that passes for the wrong reason is worse than none: it tells you a control works when nothing was checked. These rules come from real false passes and false failures. The suite is `spike/secret-injection/tests.sh`: about 110 checks across phases 1–9.
+Most of the bugs found during the spike were **in the tests**. A security test that passes for the wrong reason is worse than none: it tells you a control works when nothing was checked. These rules come from real false passes and false failures.
+
+## The end-to-end tests
+
+The suite is Go, in `test/e2e` (build tag `e2e`); every check keeps the spike's ID (`T5`, `T42`, …) in its name. It runs in two stages, the same tests in both:
+
+| Stage | Where | Providers | Run |
+|---|---|---|---|
+| 1 | a kind cluster built by `test/e2e/setup.sh`, in CI on every pull request and on your laptop | faked (`cmd/angband-fake-upstream`): made-up credentials only, generated per cluster | `make e2e-cluster`, then `make e2e` |
+| 2 | OrbStack, on demand | the real GitHub and Anthropic, with your credentials (`~/.config/angband-spike`) | pause ArgoCD's auto-sync, then `make e2e-real` |
+
+Stage 1 installs everything the documented way (istioctl, cert-manager, trust-manager, OpenBao, External Secrets), then the chart with `deploy/values/e2e.yaml`, whose `testUpstreams` switch points every provider host at the fake (a chart test rejects it in any other values file). Stage 2 adds what a fake can't prove: the `claude` CLI (T24, T25, T33, T63's `--continue`), gh's GraphQL porcelain, GitHub's real certificate on the pass-through listener (T69). Those are skipped in stage 1 with the reason. `make e2e E2E_ARGS='-run TestPhase7'` runs one phase (the NetworkPolicy probe always runs first, and every test needs it to have passed).
+
+The helpers encode the rules below, so a new test gets them for free:
+
+| Helper | Rule |
+|---|---|
+| `TestNetworkPolicyProbe`, first: an allow policy must open a path the agents' policies block, and its removal close it again | the lockdown tests mean nothing on a cluster that doesn't enforce NetworkPolicy |
+| `expectDeny`: a 403 whose body starts with `angband-authz:`, with the expected reason, **and** the matching deny in its log | 3, 6 |
+| `must` / `Evidence`: a capture must be non-empty | 4 |
+| `ParseLogs`: logs are JSON records, read from every pod behind a label | 5, and *Order, state and timing* |
+| `Detector`: refuses an empty value and a run with no value at all; `leakControls` first proves it finds every value deployed | 2, and *Keep secrets out of the tests* |
+| `withoutNetpols` + `verdict`: each lockdown set is checked without the policies (reachable), then with them | 1 |
+| `waitRollout`: a Deployment is rolled out **and its old pods are gone** | a draining replica keeps serving |
+| cleanups (`t.Cleanup`) put back the catalog, the grants, the policies and angband-authz's settings, also when a test fails | state leaking into the next test |
+
+`tests.sh` (`spike/secret-injection/`) stays as the spike's record; it's frozen with the spike.
 
 ## Make every pass mean something
 
@@ -30,7 +56,7 @@ Most of the bugs found during the spike were **in the tests**. A security test t
 - Read tokens from files. Pass admin tokens to curl in a header file (`-H @file`, mode 600).
 - PEM keys span lines: match their base64 lines, not the whole file.
 - **An empty pattern matches every line.** The detector refuses to run with one.
-- **One script owns the real-secrets Secret** (`scripts/load-secrets.sh`). A restore step that rebuilt the Secret from a hard-coded key list would have silently deleted a key added later. Since phase 3 that owner is External Secrets: a test that removes a key must remove it **in the store** (and put it back from the local file), or External Secrets restores it within a minute. The two such tests (T37b, T48) are opt-in.
+- **One owner for the real-secrets Secret:** External Secrets, since phase 3. A restore step that rebuilt the Secret from a hard-coded key list would have silently deleted a key added later. Deleting a key **in the store** doesn't remove it either: the ExternalSecret keeps a key's last value (`deletionPolicy: Retain`). The two tests that need a key gone (T37b, T48, `TestStoredKeysRemoved`) pause the ExternalSecret's refresh, remove the keys from the Secret, and put back exactly what they removed. Stage 1 only: on OrbStack that would be the real values.
 
 ## Order, state and timing
 
@@ -39,6 +65,11 @@ Most of the bugs found during the spike were **in the tests**. A security test t
 - **After a restart, `kubectl logs deploy/<name>` may read the old, terminating pod.** Read every pod by label (`-l app=… --max-log-requests=5`).
 - **Wait for asynchronous cleanup** instead of checking immediately. A volume is deleted only after its pod (T63b).
 - **Measure, don't assume.** Timings caught a bug the assertions missed: a 31.7 s teardown exposed PID 1 ignoring SIGTERM.
+- **Each replica sees a Secret's new files at its own time** (the kubelet syncs pods separately, up to a minute apart). With two angband-authz replicas, requests alternate between the old and the new value: wait until **every** pod has logged the reload (`waitAllAuthz`), not for one 403.
+- **A TCP proxy's access-log line is written when the connection closes,** and angband-authz keeps its token connections open for minutes. T68 checks the pass-through lines after T70 has restarted angband-authz (which closes them).
+- **A log window must not reach back into the previous check.** The logs API's `sinceTime` is padded for clock skew; on a fresh cluster T36, T47 and T62 read the deny of the check just before theirs. Records are filtered again by their own `time`, the newest is taken by time (two replicas' logs are read one after the other), and a fail-closed check waits for its expected reason, not for any deny.
+- **A controller's pod comes back under the same name.** Waiting for "not found" after deleting a StatefulSet's pod never ends; wait for a new UID (`replacePod`).
+- **A cleanup outlives only its own (sub)test.** A grant created in a subtest and registered there is deleted before the next subtest that needs it; register on the parent. And a check that finds nothing to check must fail: T63b once passed because an earlier cleanup had already removed the agents.
 
 ## External dependencies
 
@@ -53,6 +84,10 @@ Most of the bugs found during the spike were **in the tests**. A security test t
 | Trap | Fix |
 |------|-----|
 | Test phases share bash's global variables (phase 7's `REPO` overwrote phases 3–5's) | `local` variables or unique names; run the **whole suite** after adding a phase |
+| Go: `t.Context()` is cancelled **before** the cleanups run, so a cleanup's API calls fail with `context canceled` | the e2e helpers use `bg(t)` (`context.WithoutCancel`) |
+| Server-side apply on a CRD list marked `listType: set` merges items owned by other managers: re-applying a fixture didn't remove a repository a patch had added | restore by replacing the spec (`restoreGrants`) |
+| NetworkPolicies are additive: a deny-all next to an allow blocks nothing | the probe adds an **allow** and checks that it opens, then closes |
+| git on a laptop: the macOS keychain helper stored a fake test credential for `github.com:<port>` | `-c credential.helper=` for any git test against a fake; remove a stored one with `git credential reject` |
 | Editing a shell script while it runs (bash reads as it goes) | don't; wait for the run to end |
 | `kubectl exec -- sh -c '…'` quoting | expand variables inside the pod (`\$VAR`) so placeholders stay placeholders |
 | zsh: `path` is tied to `PATH`; `$CMD` isn't word-split | other names; use functions |

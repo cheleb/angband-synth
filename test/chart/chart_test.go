@@ -529,3 +529,37 @@ func TestGrafanaDashboard(t *testing.T) {
 		}
 	}
 }
+
+// testUpstreams sends every provider's traffic to a fake: only the end-to-end values may turn it on, and when on,
+// every provider's ServiceEntry points at the fake and every DestinationRule trusts only its CA secret.
+func TestTestUpstreamsOnlyInE2E(t *testing.T) {
+	if os.Getenv("CHART_TEST") == "" {
+		t.Skip("CHART_TEST not set (run through make chart)")
+	}
+	files, _ := filepath.Glob("../../deploy/values/*.yaml")
+	for _, f := range files {
+		t.Run(filepath.Base(f), func(t *testing.T) {
+			var ses, drs, fakes int
+			for _, o := range renderRaw(t, f) {
+				switch o["kind"] {
+				case "ServiceEntry":
+					ses++
+					if dig(o, "spec", "endpoints") != nil {
+						fakes++
+					}
+				case "DestinationRule":
+					if dig(o, "spec", "trafficPolicy", "portLevelSettings", 0, "tls", "credentialName") != nil {
+						drs++
+					}
+				}
+			}
+			e2e := filepath.Base(f) == "e2e.yaml"
+			switch {
+			case !e2e && (fakes > 0 || drs > 0):
+				t.Errorf("testUpstreams is on outside e2e.yaml: %d ServiceEntries with endpoints, %d DestinationRules with a CA secret", fakes, drs)
+			case e2e && (fakes != ses || drs != ses || ses == 0):
+				t.Errorf("e2e: %d of %d ServiceEntries point at the fake, %d DestinationRules trust its CA", fakes, ses, drs)
+			}
+		})
+	}
+}
