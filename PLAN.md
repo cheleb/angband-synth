@@ -114,7 +114,7 @@ Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-product
 
 ### Phase 4b: observability (optional, needs more design)
 
-**Optional:** none of the later phases depend on it. **Not designed yet:** this lists the pieces and the open questions; a plan is written only if we take it up. It's numbered 4b so the later phases keep their numbers.
+**Optional:** none of the later phases depend on it. It's numbered 4b so the later phases keep their numbers. **Part 1** (decided 2026-12-03): [`plans/phase-4b-observability.md`](plans/phase-4b-observability.md): angband-authz's logs and the gateway's access logs over OTLP/gRPC (stdout kept), and Grafana with an angband-authz dashboard. **Part 2** (postponed, not designed): Loki and Tempo, below.
 
 - **Grafana:** turned back on in kube-prometheus-stack (`grafana.enabled`), with an angband-authz dashboard in the chart (a ConfigMap its sidecar loads), built on phase 4's metrics. The small part.
 - **Logs (Loki, with Grafana Alloy collecting):** angband-authz's JSON logs queryable by agent, grant and reason; the gateway's access logs.
