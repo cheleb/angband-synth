@@ -129,6 +129,8 @@ Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-product
 
 ### Phase 5: end-to-end tests in Go
 
+**Plan:** [`plans/phase-5-e2e.md`](plans/phase-5-e2e.md) (proposed 2026-12-04).
+
 - Port the spike's test cases (`tests.sh`, about 110 checks) to Go in `test/e2e/`, keeping the rules from [`docs/guide/08-testing.md`](docs/guide/08-testing.md): a before/after control, the denial reason checked, non-empty evidence.
 - **Stage 1, in every PR:** a disposable cluster in CI, with **fake upstreams** (an in-cluster fake GitHub and Anthropic behind their own test CA), so no real accounts are needed.
   The cluster must enforce NetworkPolicy. Check it with the netpol probe before anything else; kind needs a network plugin that enforces policies.
