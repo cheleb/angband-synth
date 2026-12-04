@@ -4,26 +4,91 @@ import (
 	"context"
 	"crypto/rsa"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 )
 
-// anthropic serves /v1/models (the static key in x-api-key, or a federated token as Bearer) and the federation
-// token exchange.
+// anthropic serves /v1/models, /v1/messages/count_tokens and /v1/messages (the static key in x-api-key, or a
+// federated token as Bearer) and the federation token exchange.
 func (f *Fake) anthropic(w http.ResponseWriter, r *http.Request) {
-	switch {
-	case r.Method == http.MethodPost && r.URL.Path == "/v1/oauth/token":
+	if r.Method == http.MethodPost && r.URL.Path == "/v1/oauth/token" {
 		f.federate(w, r)
+		return
+	}
+	if !f.anthropicAuth(r) {
+		anthropicError(w, http.StatusUnauthorized, "authentication_error", "invalid x-api-key")
+		return
+	}
+	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
-		if !f.anthropicAuth(r) {
-			anthropicError(w, http.StatusUnauthorized, "authentication_error", "invalid x-api-key")
+		writeJSON(w, http.StatusOK, map[string]any{"data": []map[string]string{{"type": "model", "id": "claude-fake-1"}}, "has_more": false})
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/messages/count_tokens":
+		n, err := io.Copy(io.Discard, io.LimitReader(r.Body, 32<<20))
+		if err != nil {
+			anthropicError(w, http.StatusBadRequest, "invalid_request_error", "unreadable body")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"data": []map[string]string{{"type": "model", "id": "claude-fake-1"}}, "has_more": false})
+		writeJSON(w, http.StatusOK, map[string]int64{"input_tokens": n/4 + 1})
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/messages":
+		f.messages(w, r)
 	default:
 		anthropicError(w, http.StatusNotFound, "not_found_error", "Not found")
 	}
+}
+
+// StreamDelay is how long the fake takes per output token when streaming: max_tokens sets the stream's length,
+// so tests can ask for a short stream (800 tokens: 1.6 s) or a long one (12000: 24 s, past proxy idle timeouts).
+var StreamDelay = 2 * time.Millisecond
+
+// messages answers with "ok", streamed as server-sent events (one delta per 10 tokens) when asked.
+func (f *Fake) messages(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Model     string `json:"model"`
+		MaxTokens int    `json:"max_tokens"`
+		Stream    bool   `json:"stream"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32<<20)).Decode(&in); err != nil || in.MaxTokens <= 0 {
+		anthropicError(w, http.StatusBadRequest, "invalid_request_error", "max_tokens: required")
+		return
+	}
+	msg := map[string]any{"id": "msg_fake", "type": "message", "role": "assistant", "model": in.Model,
+		"content": []map[string]string{{"type": "text", "text": "ok"}}, "stop_reason": "end_turn"}
+	if !in.Stream {
+		writeJSON(w, http.StatusOK, msg)
+		return
+	}
+	fl, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	event := func(name string, data any) bool {
+		b, _ := json.Marshal(data)
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, b); err != nil {
+			return false
+		}
+		if fl != nil {
+			fl.Flush()
+		}
+		return true
+	}
+	event("message_start", map[string]any{"type": "message_start", "message": msg})
+	event("content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]string{"type": "text", "text": ""}})
+	for i := 0; i < in.MaxTokens; i += 10 {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(10 * StreamDelay):
+		}
+		if !event("content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]string{"type": "text_delta", "text": strconv.Itoa(i) + " "}}) {
+			return
+		}
+	}
+	event("content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
+	event("message_delta", map[string]any{"type": "message_delta", "delta": map[string]string{"stop_reason": "end_turn"}})
+	event("message_stop", map[string]string{"type": "message_stop"})
 }
 
 func (f *Fake) anthropicAuth(r *http.Request) bool {
@@ -50,8 +115,12 @@ func (f *Fake) federate(w http.ResponseWriter, r *http.Request) {
 		anthropicError(w, http.StatusBadRequest, "invalid_request_error", "unsupported grant")
 		return
 	}
-	if in.FederationRuleID != f.cfg.FederationRuleID || in.OrganizationID != f.cfg.OrganizationID {
+	if in.FederationRuleID != f.cfg.FederationRuleID {
 		anthropicError(w, http.StatusBadRequest, "invalid_request_error", "unknown federation rule")
+		return
+	}
+	if in.OrganizationID != f.cfg.OrganizationID { // Anthropic's answer to a well-formed but wrong organization
+		anthropicError(w, http.StatusUnauthorized, "authentication_error", "assertion rejected")
 		return
 	}
 	if f.cfg.JWKS == nil {

@@ -84,14 +84,16 @@ func TestInstallationToken(t *testing.T) {
 		body any
 		want int
 	}{
-		"valid, all repos":     {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, nil, 201},
-		"valid, narrowed":      {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, map[string]any{"repositories": []string{"repo-a"}}, 201},
-		"repo outside":         {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, map[string]any{"repositories": []string{"repo-z"}}, 422},
-		"wrong key":            {appJWT(t, otherKey, "Iv1.fakeclient", 9*time.Minute), url, nil, 401},
-		"wrong issuer":         {appJWT(t, appKey, "Iv1.other", 9*time.Minute), url, nil, 401},
-		"expired":              {appJWT(t, appKey, "Iv1.fakeclient", -time.Minute), url, nil, 401},
-		"too long":             {appJWT(t, appKey, "Iv1.fakeclient", 30*time.Minute), url, nil, 401},
-		"unknown installation": {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), "https://api.github.com/app/installations/7/access_tokens", nil, 404},
+		"valid, all repos":         {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, nil, 201},
+		"valid, narrowed":          {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, map[string]any{"repositories": []string{"repo-a"}}, 201},
+		"repo outside":             {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, map[string]any{"repositories": []string{"repo-z"}}, 422},
+		"wrong key":                {appJWT(t, otherKey, "Iv1.fakeclient", 9*time.Minute), url, nil, 401},
+		"wrong issuer":             {appJWT(t, appKey, "Iv1.other", 9*time.Minute), url, nil, 401},
+		"expired":                  {appJWT(t, appKey, "Iv1.fakeclient", -time.Minute), url, nil, 401},
+		"too long":                 {appJWT(t, appKey, "Iv1.fakeclient", 30*time.Minute), url, nil, 401},
+		"permission the App lacks": {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, map[string]any{"permissions": map[string]string{"issues": "write"}}, 422},
+		"contents write":           {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, map[string]any{"permissions": map[string]string{"contents": "write"}}, 201},
+		"unknown installation":     {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), "https://api.github.com/app/installations/7/access_tokens", nil, 404},
 	} {
 		code, out := do(t, f, "POST", c.url, "Bearer "+c.jwt, c.body)
 		if code != c.want {
@@ -107,7 +109,7 @@ func TestInstallationToken(t *testing.T) {
 func TestGitHubScopes(t *testing.T) {
 	f := testFake(t, "")
 	_, out := do(t, f, "POST", "https://api.github.com/app/installations/42/access_tokens", "Bearer "+appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute),
-		map[string]any{"repositories": []string{"repo-a"}, "permissions": map[string]string{"contents": "read", "issues": "read"}})
+		map[string]any{"repositories": []string{"repo-a"}, "permissions": map[string]string{"contents": "read"}})
 	ghs := out["token"].(string)
 	for _, c := range []struct { // in order: the issue is read back after it's created
 		name, method, url, auth string
@@ -121,6 +123,7 @@ func TestGitHubScopes(t *testing.T) {
 		{"user, app token", "GET", "https://api.github.com/user", "token " + ghs, nil, 403},
 		{"repo in scope", "GET", "https://api.github.com/repos/angband-e2e/repo-a", "token " + ghs, nil, 200},
 		{"repo out of scope", "GET", "https://api.github.com/repos/angband-e2e/repo-b", "token " + ghs, nil, 404},
+		{"repo, anonymous", "GET", "https://api.github.com/repos/angband-e2e/repo-a", "", nil, 404},
 		{"repo, PAT", "GET", "https://api.github.com/repos/angband-e2e/repo-b", "Bearer ghp_fakepat", nil, 200},
 		{"issue, read-only token", "POST", "https://api.github.com/repos/angband-e2e/repo-a/issues", "token " + ghs, map[string]string{"title": "x"}, 403},
 		{"issue, PAT", "POST", "https://api.github.com/repos/angband-e2e/repo-a/issues", "token ghp_fakepat", map[string]string{"title": "x", "body": "b"}, 201},
@@ -163,6 +166,8 @@ func TestFederation(t *testing.T) {
 		"expired":        {req(signJWT(t, clusterKey, "k1", with("exp", now.Add(-time.Minute).Unix()))), 401},
 		"wrong rule": {map[string]string{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": signJWT(t, clusterKey, "k1", good),
 			"federation_rule_id": "fdrl_other001", "organization_id": "org-fake"}, 400},
+		"wrong organization": {map[string]string{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": signJWT(t, clusterKey, "k1", good),
+			"federation_rule_id": "fdrl_fake0001", "organization_id": "org-other"}, 401},
 	} {
 		code, out := do(t, f, "POST", url, "", c.body)
 		if code != c.want {
@@ -285,5 +290,35 @@ func TestGit(t *testing.T) {
 	}
 	if out, err := run(work, "clone", "-q", strings.Replace(url(""), "@", "", 1), "anon"); err == nil {
 		t.Fatalf("anonymous clone should fail: %s", out)
+	}
+}
+
+func TestMessages(t *testing.T) {
+	f := testFake(t, "")
+	key := []string{"x-api-key", "sk-ant-api03-fakekey"}
+	if code, out := do(t, f, "POST", "https://api.anthropic.com/v1/messages/count_tokens", "", map[string]any{"model": "m", "messages": []any{}}, key...); code != 200 || out["input_tokens"].(float64) <= 0 {
+		t.Fatalf("count_tokens: %d %v", code, out)
+	}
+	if code, _ := do(t, f, "POST", "https://api.anthropic.com/v1/messages/count_tokens", "", map[string]any{}); code != 401 {
+		t.Fatalf("count_tokens without a key: %d", code)
+	}
+	old := StreamDelay
+	StreamDelay = time.Millisecond
+	defer func() { StreamDelay = old }()
+	b, _ := json.Marshal(map[string]any{"model": "m", "max_tokens": 200, "stream": true})
+	req := httptest.NewRequest("POST", "https://api.anthropic.com/v1/messages", bytes.NewReader(b))
+	req.Header.Set("x-api-key", "sk-ant-api03-fakekey")
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	f.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.HasPrefix(body, "event: message_start") || !strings.HasSuffix(strings.TrimSpace(body), `{"type":"message_stop"}`) {
+		t.Fatalf("stream: %d %q", rec.Code, body)
+	}
+	if d := time.Since(start); d < 200*time.Millisecond {
+		t.Fatalf("200 tokens at 1 ms each took %s", d)
+	}
+	if n := strings.Count(body, "event: content_block_delta"); n != 20 {
+		t.Fatalf("%d deltas, want 20", n)
 	}
 }

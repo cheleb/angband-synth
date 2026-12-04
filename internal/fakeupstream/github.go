@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -34,6 +35,10 @@ func (f *Fake) githubAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	who, ok := f.githubCaller(r)
 	if !ok {
+		if credential(r) == "" && len(seg) >= 3 && seg[0] == "repos" {
+			writeJSON(w, http.StatusNotFound, ghError("Not Found")) // anonymous: private repositories don't exist
+			return
+		}
 		writeJSON(w, http.StatusUnauthorized, ghError("Bad credentials"))
 		return
 	}
@@ -118,6 +123,13 @@ func (f *Fake) repoAPI(w http.ResponseWriter, r *http.Request, who caller, owner
 			return
 		}
 		writeJSON(w, http.StatusOK, list[n-1])
+	case len(rest) == 2 && (rest[0] == "issues" || rest[0] == "pulls") && r.Method == http.MethodPatch:
+		perm := map[string]string{"issues": "issues", "pulls": "pull_requests"}[rest[0]]
+		if !who.can(perm, "write") {
+			writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by integration"))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"number": rest[1], "state": "closed"}) // the cleanup's close
 	case len(rest) == 1 && rest[0] == "pulls" && r.Method == http.MethodPost:
 		if !who.can("pull_requests", "write") {
 			writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by integration"))
@@ -171,8 +183,15 @@ func (f *Fake) installationToken(w http.ResponseWriter, r *http.Request, id stri
 		}
 		repos = in.Repositories
 	}
-	perms := map[string]string{"contents": "write", "issues": "write", "pull_requests": "write", "metadata": "read"}
+	// The App's own permissions (like the real test App): no issues. A token can ask for less, never more.
+	perms := maps.Clone(AppPermissions)
 	if len(in.Permissions) > 0 {
+		for k, v := range in.Permissions {
+			if have := AppPermissions[k]; have == "" || (v == "write" && have != "write") {
+				writeJSON(w, http.StatusUnprocessableEntity, ghError("The permissions requested are not granted to this installation."))
+				return
+			}
+		}
 		perms = in.Permissions
 	}
 	exp := f.cfg.Now().Add(time.Hour).UTC().Truncate(time.Second)
@@ -183,6 +202,9 @@ func (f *Fake) installationToken(w http.ResponseWriter, r *http.Request, id stri
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "expires_at": exp.Format(time.RFC3339), "permissions": perms, "repositories": list})
 }
+
+// AppPermissions is what the fake App is installed with.
+var AppPermissions = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
 
 func ghError(msg string) map[string]string {
 	return map[string]string{"message": msg, "documentation_url": "https://docs.github.com/rest", "status": ""}

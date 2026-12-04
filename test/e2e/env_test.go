@@ -167,12 +167,24 @@ type agentOpts struct {
 // agent makes sure an agent pod exists and is ready, and returns its name.
 func (e *env) agent(t *testing.T, name, grant string, o agentOpts) string {
 	t.Helper()
-	ctx := t.Context()
+	ctx := bg(t)
 	if p, err := e.kc.CoreV1().Pods(e.ns).Get(ctx, name, metav1.GetOptions{}); err == nil && p.DeletionTimestamp == nil {
 		e.waitReady(t, name)
 		return name
 	}
-	gw, err := e.kc.CoreV1().Services(e.egress).Get(ctx, "angband-egress", metav1.GetOptions{})
+	pod := e.agentPod(t, name, grant, o)
+	if _, err := e.kc.CoreV1().Pods(e.ns).Create(ctx, pod, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		t.Fatalf("pod %s: %v", name, err)
+	}
+	e.waitReady(t, name)
+	return name
+}
+
+// agentPod is the test agent pod (the spike's render-agent-pod.sh): placeholders only, the gateway for every
+// provider host, Angband's CA, no service account token.
+func (e *env) agentPod(t *testing.T, name, grant string, o agentOpts) *corev1.Pod {
+	t.Helper()
+	gw, err := e.kc.CoreV1().Services(e.egress).Get(bg(t), "angband-egress", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("gateway Service: %v", err)
 	}
@@ -224,18 +236,14 @@ func (e *env) agent(t *testing.T, name, grant string, o agentOpts) string {
 			},
 		},
 	}
-	if _, err := e.kc.CoreV1().Pods(e.ns).Create(ctx, pod, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		t.Fatalf("pod %s: %v", name, err)
-	}
-	e.waitReady(t, name)
-	return name
+	return pod
 }
 
 func (e *env) waitReady(t *testing.T, name string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Minute)
 	for time.Now().Before(deadline) {
-		p, err := e.kc.CoreV1().Pods(e.ns).Get(t.Context(), name, metav1.GetOptions{})
+		p, err := e.kc.CoreV1().Pods(e.ns).Get(bg(t), name, metav1.GetOptions{})
 		if err == nil {
 			for _, c := range p.Status.Conditions {
 				if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
@@ -251,7 +259,7 @@ func (e *env) waitReady(t *testing.T, name string) {
 // podIP returns a pod's IP.
 func (e *env) podIP(t *testing.T, ns, name string) string {
 	t.Helper()
-	p, err := e.kc.CoreV1().Pods(ns).Get(t.Context(), name, metav1.GetOptions{})
+	p, err := e.kc.CoreV1().Pods(ns).Get(bg(t), name, metav1.GetOptions{})
 	if err != nil || p.Status.PodIP == "" {
 		t.Fatalf("pod %s/%s IP: %v", ns, name, err)
 	}
@@ -269,14 +277,21 @@ type result struct {
 // exec runs a command in a pod's first container (client-go, no kubectl). A non-zero exit is not an error.
 func (e *env) exec(t *testing.T, ns, pod string, cmd ...string) result {
 	t.Helper()
+	return e.execIn(t, ns, pod, "", cmd...)
+}
+
+// execIn runs a command in a given container ("" for the first).
+func (e *env) execIn(t *testing.T, ns, pod, container string, cmd ...string) result {
+	t.Helper()
 	req := e.kc.CoreV1().RESTClient().Post().Resource("pods").Namespace(ns).Name(pod).SubResource("exec").
-		VersionedParams(&corev1.PodExecOptions{Command: cmd, Stdout: true, Stderr: true}, scheme.ParameterCodec)
+		VersionedParams(&corev1.PodExecOptions{Container: container, Command: cmd, Stdout: true, Stderr: true}, scheme.ParameterCodec)
 	ex, err := remotecommand.NewSPDYExecutor(e.cfg, "POST", req.URL())
 	if err != nil {
 		t.Fatalf("exec %s: %v", pod, err)
 	}
 	var out, errb bytes.Buffer
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	// Not cancelled with the test: cleanups run commands too (after bg(t) is done).
+	ctx, cancel := context.WithTimeout(bg(t), 3*time.Minute)
 	defer cancel()
 	err = ex.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: &out, Stderr: &errb})
 	r := result{stdout: out.String(), stderr: errb.String()}
@@ -331,7 +346,7 @@ func reverse(s string) string {
 // Deployment's logs may come from the old one).
 func (e *env) logs(t *testing.T, ns, selector string, since time.Time) string {
 	t.Helper()
-	pods, err := e.kc.CoreV1().Pods(ns).List(t.Context(), metav1.ListOptions{LabelSelector: selector})
+	pods, err := e.kc.CoreV1().Pods(ns).List(bg(t), metav1.ListOptions{LabelSelector: selector})
 	if err != nil {
 		t.Fatalf("pods %s: %v", selector, err)
 	}
@@ -342,7 +357,7 @@ func (e *env) logs(t *testing.T, ns, selector string, since time.Time) string {
 		if since.IsZero() {
 			opts.SinceTime = nil
 		}
-		b, err := e.kc.CoreV1().Pods(ns).GetLogs(p.Name, opts).DoRaw(t.Context())
+		b, err := e.kc.CoreV1().Pods(ns).GetLogs(p.Name, opts).DoRaw(bg(t))
 		if err == nil {
 			all.Write(b)
 		}
@@ -418,3 +433,7 @@ func must(t *testing.T, what, s string) string {
 	}
 	return v
 }
+
+// bg is the context for cluster calls: not cancelled with the test, because cleanups make calls too (they run
+// after t.Context() is done). Every call has its own timeout from client-go's defaults or the caller.
+func bg(t testing.TB) context.Context { return context.WithoutCancel(t.Context()) }

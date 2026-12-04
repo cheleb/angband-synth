@@ -31,7 +31,7 @@ func TestPhase2(t *testing.T) {
 	})
 	t.Run("T3a example.com's real IP", func(t *testing.T) { netblock(t, "https://example.com") })
 	t.Run("T3b example.com forced to the gateway: no listener", func(t *testing.T) {
-		gw, err := E.kc.CoreV1().Services(E.egress).Get(t.Context(), "angband-egress", metav1.GetOptions{})
+		gw, err := E.kc.CoreV1().Services(E.egress).Get(bg(t), "angband-egress", metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +51,7 @@ func TestPhase2(t *testing.T) {
 		}
 	})
 	t.Run("T4d the gateway's health port", func(t *testing.T) {
-		pods, err := E.kc.CoreV1().Pods(E.egress).List(t.Context(), metav1.ListOptions{LabelSelector: "istio=angband-egress"})
+		pods, err := E.kc.CoreV1().Pods(E.egress).List(bg(t), metav1.ListOptions{LabelSelector: "istio=angband-egress"})
 		if err != nil || len(pods.Items) == 0 {
 			t.Fatalf("gateway pods: %v", err)
 		}
