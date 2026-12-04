@@ -1,0 +1,118 @@
+# Cheatsheet
+
+The everyday commands, by topic. Run them from the repo root, with the right `kubectl` context. On OrbStack the
+namespaces are `angband-spike` (agents) and `angband-spike-egress` (gateway, angband-authz); the environment is
+`orbstack` (`deploy/values/orbstack.yaml`). The why and the details are in [the guide](guide/README.md), mostly
+[page 9, operations](guide/09-operations.md).
+
+**Secrets never go on a command line or on the screen.** Values go from a file (mode 600) to the store; keys and
+tokens the scripts create are written under `~/.config/…`, never printed.
+
+## ArgoCD
+
+| What | Command |
+|---|---|
+| Pause auto-sync (before tests that change managed objects, or self-heal undoes them mid-run) | `kubectl -n argocd patch application angband --type=merge -p '{"spec":{"syncPolicy":{"automated":null}}}'` |
+| Is it paused? (empty output: paused) | `kubectl -n argocd get application angband -o jsonpath='{.spec.syncPolicy.automated}'` |
+| Resume auto-sync; ArgoCD restores everything from git | `scripts/render-argocd.sh orbstack \| kubectl apply -f -` |
+| Follow a branch instead of master (testing a PR) | `scripts/render-argocd.sh orbstack <branch> \| kubectl apply -f -` |
+| State of the two Applications | `kubectl -n argocd get application angband angband-crds` |
+
+A new resource kind must be allowed in the AppProject (`render-argocd.sh`, applied) **before** the commit that uses
+it reaches master, or the sync fails and gives up.
+
+## Tests
+
+| What | Command |
+|---|---|
+| Lint, unit and CRD tests | `make lint test` |
+| Chart: lint, render and validate with every values file | `make chart` |
+| Secret scan of the whole history | `make secrets` |
+| Generated files and go.mod current | `make verify` |
+| Alert rules (promtool) | `make rules` |
+| e2e stage 1: build the kind cluster `angband-e2e` (~3 min) | `make e2e-cluster` |
+| e2e stage 1: the suite (~10 min) | `make e2e` |
+| e2e stage 1: some tests only | `make e2e E2E_ARGS='-run TestPhase7'` |
+| e2e stage 1: delete the cluster | `test/e2e/setup.sh delete` |
+| e2e stage 1: dump state and logs after a failure | `test/e2e/dump-logs.sh <dir>` |
+| e2e stage 2, real GitHub and Anthropic on OrbStack (pause auto-sync first, resume after) | `make e2e-real` |
+| The spike's bash suite (until stage 2 reaches 108) | `spike/secret-injection/tests.sh` |
+| Is NetworkPolicy enforced on this cluster? | `spike/secret-injection/scripts/netpol-probe.sh` |
+
+Stage 2 creates and closes an issue and a pull request in the test repo, and pushes branches it deletes again.
+
+## Secrets (the store: OpenBao + External Secrets)
+
+| What | Command |
+|---|---|
+| Sealed or not; key names stored (never values) | `scripts/store.sh status --env orbstack` |
+| After the store's pod restarted (it comes back sealed; agents keep working) | `scripts/store.sh unseal` |
+| Store or rotate a static value (in use within ~2 min, no restart) | `scripts/store.sh put --env orbstack <KEY> <file>` |
+| Remove a value no longer used | `scripts/store.sh delete --env orbstack <KEY>` |
+| GitHub App key into Transit (new key, or a new version: a rotation) | `scripts/store.sh import-app-key --env orbstack <file.pem>` |
+| Once per cluster / per environment | `scripts/store.sh init`, then `scripts/store.sh setup --env <env> --egress-namespace <ns>` |
+
+The unseal key, root token and writer token are in `~/.config/angband-store/<kube context>/` (mode 600).
+
+**Rotate the GitHub App key:** generate a second key on GitHub → `import-app-key` → wait for `github app token
+minted` with the new `key` fingerprint in angband-authz's log → delete the old key on GitHub, and the new `.pem`.
+
+## Credentials and the catalog
+
+| What | Command |
+|---|---|
+| Apply the catalog (stays manual while it holds private IDs) | `spike/secret-injection/scripts/render-grants.sh \| kubectl apply -f -` |
+| The cluster's signing key rotated: re-upload the JWKS to Anthropic | `spike/secret-injection/scripts/wif-rotate-jwks.sh` |
+| Stop federation entirely | delete the federation rule in Anthropic's Console |
+
+## CA and certificates
+
+| What | Command |
+|---|---|
+| The current CA, its key's age, the rotation stage | `scripts/rotate-ca.sh status` (or `~/bin/angband-rotate-ca status`) |
+| Rotation | automatic: the nightly cron, `angband-rotate-ca run`; log in `~/.angband/rotate-ca.log` |
+| Rebuild the cron binary (after updating the repo) | `go build -o ~/bin/angband-rotate-ca ./cmd/angband-rotate-ca` |
+| The cron job's kubeconfig | `scripts/rotate-ca-kubeconfig.sh` (writes `~/.kube/angband-rotate-ca`) |
+| Force a renewal of the gateway certificate (istiod serves it, no restart) | `cmctl renew -n angband-spike-egress angband-mitm` |
+| Check Istio, cert-manager, trust-manager and the CA | `scripts/check-prereqs.sh --egress-namespace angband-spike-egress --agents-namespaces angband-spike` |
+
+Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
+
+## Agents and grants
+
+| What | Command |
+|---|---|
+| Start a per-repo agent (StatefulSet + workspace + grant) | `spike/secret-injection/scripts/agent.sh up <repo> [--ttl 8h]` |
+| Run a command in it | `spike/secret-injection/scripts/agent.sh exec <repo> -- <cmd…>` |
+| Extend its session | `spike/secret-injection/scripts/agent.sh extend <repo> [--ttl 8h]` |
+| Status / stop | `spike/secret-injection/scripts/agent.sh status <repo>` / `… down <repo> [--keep-workspace]` |
+| Revoke an agent at once (0.1 s) | `kubectl -n angband-spike delete agentgrant <agent>` |
+| Grants and whether they're accepted | `kubectl -n angband-spike get agentgrant` |
+
+## Istio
+
+| What | Command |
+|---|---|
+| Install or update the mesh (cluster admin) | `istioctl install -f deploy/istio/overlay.yaml` |
+| Check it | `scripts/check-istio.sh` |
+| After an upgrade, give the gateway the new proxy | `kubectl -n angband-spike-egress rollout restart deploy/angband-egress-gateway` |
+
+Details: [`deploy/istio/README.md`](../deploy/istio/README.md).
+
+## Observability
+
+| What | Command |
+|---|---|
+| angband-authz's log (JSON; denies: `"msg":"deny"`) | `kubectl -n angband-spike-egress logs -l app=angband-authz --tail=100` |
+| The gateway's access log | `kubectl -n angband-spike-egress logs -l istio=angband-egress --tail=100` |
+| Grafana's admin password, into a file (never on screen) | `kubectl -n monitoring get secret kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' \| base64 -d > ~/.config/angband-monitoring/$(kubectl config current-context)/grafana-admin-password` |
+| …then into the clipboard | `pbcopy < ~/.config/angband-monitoring/$(kubectl config current-context)/grafana-admin-password` |
+| Prometheus / Alertmanager UIs | `kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090` / `… svc/kube-prometheus-stack-alertmanager 9093` |
+
+Grafana's dashboard: **Angband / angband-authz**. Details: [`deploy/monitoring/README.md`](../deploy/monitoring/README.md).
+
+## When something is denied
+
+Read `reason` in angband-authz's log, then the troubleshooting table in [page 9](guide/09-operations.md#troubleshooting):
+`no grant for agent X`, `host X not allowed`, `leak: true`, `credential unavailable for secret X` (the `detail`
+field says why), curl exit 35 (unknown host) or 60 (the pod doesn't trust the CA).
