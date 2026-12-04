@@ -553,7 +553,12 @@ func (e *env) waitAllAuthz(t *testing.T, since time.Time, d time.Duration, match
 		st := metav1.NewTime(since)
 		for _, p := range pods.Items {
 			b, err := e.kc.CoreV1().Pods(e.egress).GetLogs(p.Name, &corev1.PodLogOptions{SinceTime: &st}).DoRaw(bg(t))
-			if err != nil || !slices.ContainsFunc(ParseLogs(string(b)), match) {
+			// By the records' own time too: sinceTime is padded, and an earlier change (the removal, before the
+			// restore) once matched and ended the wait before the new values were loaded.
+			if err != nil || !slices.ContainsFunc(ParseLogs(string(b)), func(l LogLine) bool {
+				at, err := time.Parse(time.RFC3339Nano, l.Str("time"))
+				return err == nil && !at.Before(since) && match(l)
+			}) {
 				return false
 			}
 		}
