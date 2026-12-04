@@ -17,11 +17,13 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -106,6 +108,66 @@ func setup() (*env, error) {
 	return e, nil
 }
 
+// probeOK: the NetworkPolicy probe passed. Every test needs it (agent() checks): on a cluster that doesn't
+// enforce NetworkPolicy, the lockdown tests would pass or fail for the wrong reasons.
+var probeOK bool
+
+// TestNetworkPolicyProbe runs first (it's the first test of the first e2e file). In the agents' namespace, a probe
+// pod (the agents' policies select every pod) must not reach the API server's endpoint; an allow policy for that
+// pod alone must open it, and its removal close it again. Policies are additive, so the probe adds an allow
+// rather than a deny.
+func TestNetworkPolicyProbe(t *testing.T) {
+	es, err := E.kc.DiscoveryV1().EndpointSlices("default").List(bg(t), metav1.ListOptions{LabelSelector: "kubernetes.io/service-name=kubernetes"})
+	if err != nil || len(es.Items) == 0 || len(es.Items[0].Endpoints) == 0 {
+		t.Fatalf("the API server's EndpointSlice: %v", err)
+	}
+	ip, port := es.Items[0].Endpoints[0].Addresses[0], *es.Items[0].Ports[0].Port
+	pod := E.agentPod(t, "netpol-probe", "", agentOpts{noLabel: true})
+	pod.Labels["app"] = "netpol-probe"
+	E.deletePod(t, pod.Name)
+	if _, err := E.kc.CoreV1().Pods(E.ns).Create(bg(t), pod, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { E.deletePod(t, pod.Name) })
+	E.waitReady(t, pod.Name)
+	reach := func() bool { return E.sh(t, pod.Name, fmt.Sprintf("nc -z -w 4 %s %d", ip, port)).exit == 0 }
+
+	if reach() {
+		t.Fatalf("the probe reaches the API server (%s:%d) under the agents' policies: NetworkPolicy isn't enforced", ip, port)
+	}
+	np := &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "e2e-probe-allow", Namespace: E.ns},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app": "netpol-probe"}},
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
+			Egress: []networkingv1.NetworkPolicyEgressRule{{
+				To:    []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: ip + "/32"}}},
+				Ports: []networkingv1.NetworkPolicyPort{{Port: ptr.To(intstr.FromInt32(port))}},
+			}},
+		},
+	}
+	nps := E.kc.NetworkingV1().NetworkPolicies(E.ns)
+	if _, err := nps.Create(bg(t), np, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	removed := false
+	remove := func() {
+		if !removed {
+			removed = true
+			_ = nps.Delete(bg(t), np.Name, metav1.DeleteOptions{})
+		}
+	}
+	t.Cleanup(remove)
+	if !eventually(30*time.Second, 2*time.Second, reach) {
+		t.Fatal("an allow policy for the probe doesn't open the API server: NetworkPolicy isn't enforced as written")
+	}
+	remove()
+	if !eventually(30*time.Second, 2*time.Second, func() bool { return !reach() }) {
+		t.Fatal("the probe still reaches the API server after the allow policy was removed")
+	}
+	probeOK = true
+}
+
 func firstNonEmpty(a, b string) string {
 	if a != "" {
 		return a
@@ -113,26 +175,37 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-// applyFile server-side applies every object of a YAML file (AgentGrants and other namespaced objects).
+// applyFile server-side applies every object of a YAML file (AgentGrants).
 func (e *env) applyFile(ctx context.Context, path string) error {
-	f, err := os.Open(path)
+	objs, err := readObjects(path)
 	if err != nil {
 		return err
 	}
+	for _, u := range objs {
+		if err := e.apply(ctx, u); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func readObjects(path string) ([]*unstructured.Unstructured, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
 	defer f.Close()
+	var out []*unstructured.Unstructured
 	dec := utilyaml.NewYAMLOrJSONDecoder(f, 4096)
 	for {
-		var u unstructured.Unstructured
+		u := &unstructured.Unstructured{}
 		if err := dec.Decode(&u.Object); errors.Is(err, io.EOF) {
-			return nil
+			return out, nil
 		} else if err != nil {
-			return err
+			return nil, err
 		}
-		if len(u.Object) == 0 {
-			continue
-		}
-		if err := e.apply(ctx, &u); err != nil {
-			return err
+		if len(u.Object) > 0 {
+			out = append(out, u)
 		}
 	}
 }
@@ -167,6 +240,9 @@ type agentOpts struct {
 // agent makes sure an agent pod exists and is ready, and returns its name.
 func (e *env) agent(t *testing.T, name, grant string, o agentOpts) string {
 	t.Helper()
+	if !probeOK {
+		t.Fatal("the NetworkPolicy probe didn't pass (TestNetworkPolicyProbe runs first; -run must include it)")
+	}
 	ctx := bg(t)
 	if p, err := e.kc.CoreV1().Pods(e.ns).Get(ctx, name, metav1.GetOptions{}); err == nil && p.DeletionTimestamp == nil {
 		e.waitReady(t, name)

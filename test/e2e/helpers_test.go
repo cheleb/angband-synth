@@ -352,11 +352,27 @@ func (e *env) patchGrant(t *testing.T, name string, spec map[string]any) {
 	}
 }
 
-// restoreGrants puts the fixture grants back as they were (after a test changed or deleted one).
+// restoreGrants puts the fixture grants back as they were (after a test changed or deleted one). Each spec is
+// replaced, not applied: the CRD's lists are sets, and server-side apply would merge in another manager's items.
 func (e *env) restoreGrants(t *testing.T) {
 	t.Helper()
-	if err := e.applyFile(context.Background(), "manifests/agentgrants.yaml"); err != nil {
-		t.Errorf("grants not restored: %v", err)
+	objs, err := readObjects("manifests/agentgrants.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := e.dyn.Resource(agentGrantGVR).Namespace(e.ns)
+	for _, want := range objs {
+		cur, err := res.Get(bg(t), want.GetName(), metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(err):
+			_, err = res.Create(bg(t), want, metav1.CreateOptions{})
+		case err == nil:
+			cur.Object["spec"] = want.Object["spec"]
+			_, err = res.Update(bg(t), cur, metav1.UpdateOptions{})
+		}
+		if err != nil {
+			t.Errorf("grant %s not restored: %v", want.GetName(), err)
+		}
 	}
 }
 
@@ -515,4 +531,24 @@ func (e *env) gatewayLine(t *testing.T, since time.Time, has ...string) string {
 		return false
 	})
 	return found
+}
+
+// waitAllAuthz waits until every angband-authz pod has logged a matching record since a time (a change the
+// kubelet propagates to each pod separately, like a Secret's files, reaches the replicas at different times).
+func (e *env) waitAllAuthz(t *testing.T, since time.Time, d time.Duration, match func(LogLine) bool) bool {
+	t.Helper()
+	return eventually(d, 2*time.Second, func() bool {
+		pods, err := e.kc.CoreV1().Pods(e.egress).List(bg(t), metav1.ListOptions{LabelSelector: "app=angband-authz"})
+		if err != nil || len(pods.Items) == 0 {
+			return false
+		}
+		st := metav1.NewTime(since)
+		for _, p := range pods.Items {
+			b, err := e.kc.CoreV1().Pods(e.egress).GetLogs(p.Name, &corev1.PodLogOptions{SinceTime: &st}).DoRaw(bg(t))
+			if err != nil || !slices.ContainsFunc(ParseLogs(string(b)), match) {
+				return false
+			}
+		}
+		return true
+	})
 }

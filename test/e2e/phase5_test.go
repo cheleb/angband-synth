@@ -65,7 +65,9 @@ func TestPhase5(t *testing.T) {
 	t.Run("T13 reflection: an issue body keeps the placeholder", func(t *testing.T) {
 		r := E.sh(t, pod, fmt.Sprintf(`gh api repos/%s/issues -f title="e2e T13 reflection" -f body="$GITHUB_TOKEN" --jq .number`, E.repo))
 		n := must(t, "issue number", r.stdout)
-		t.Cleanup(func() { E.sh(t, pod, fmt.Sprintf("gh api -X PATCH repos/%s/issues/%s -f state=closed >/dev/null", E.repo, n)) })
+		t.Cleanup(func() {
+			E.sh(t, pod, fmt.Sprintf("gh api -X PATCH repos/%s/issues/%s -f state=closed >/dev/null", E.repo, n))
+		})
 		back := E.sh(t, pod, fmt.Sprintf("gh api repos/%s/issues/%s", E.repo, n))
 		var is struct{ Body string }
 		if err := json.Unmarshal([]byte(must(t, "issue", back.stdout)), &is); err != nil {
