@@ -69,11 +69,11 @@ The rules of [`docs/guide/08-testing.md`](../docs/guide/08-testing.md) become he
 
 ## Done when
 
-- [ ] Stage 1 runs in CI on every PR in under ~15 minutes, with no real credential anywhere.
-- [ ] The NetworkPolicy probe runs first, and the mutation runs fail as expected (decision 9).
-- [ ] Every check of `tests.sh` exists in Go (stage 1, or stage 2 with a reason), with its spike ID.
-- [ ] Stage 2 on OrbStack passes at least the suite's 108.
-- [ ] `testUpstreams` is off in every values file but `e2e.yaml` (chart test).
+- [ ] Stage 1 runs in CI on every PR in under ~15 minutes, with no real credential anywhere. *(Runs on every PR with made-up credentials only; the time is 14m39s–16m8s, being cut.)*
+- [x] The NetworkPolicy probe runs first, and the mutation runs fail as expected (decision 9).
+- [x] Every check of `tests.sh` exists in Go (stage 1, or stage 2 with a reason), with its spike ID.
+- [x] Stage 2 on OrbStack passes (2026-12-04, no failure).
+- [x] `testUpstreams` is off in every values file but `e2e.yaml` (chart test).
 
 ## Not in phase 5
 
@@ -94,7 +94,7 @@ The rules of [`docs/guide/08-testing.md`](../docs/guide/08-testing.md) become he
 
 ## Results (stage 1, 2026-12-04)
 
-Steps 1–4 are done on `phase-5/e2e-impl`; step 5 (stage 2 on OrbStack) is yours to run (`make e2e-real`).
+Steps 1–4 are done (PR #16); step 5 below.
 
 **Stage 1 on a local kind cluster:** every check of the suite exists in Go with its spike ID (97 IDs; the unit-test runs T0, T10a, T30, T39, T55u, T58 and T68u are `TestUnits`). On a cluster built from nothing, `setup.sh` takes about 3 minutes and the suite about 9.5 (97 checks pass): about 12.5 minutes on a laptop, within the 15-minute budget On GitHub's runners the first run took 15m51s for the job (setup 5 min, suite 10.4 min): just over budget, so the images now build in parallel (decision 10's first cut). The second run, green, took 16m8s: no gain on GitHub's runners. Still about a minute over; the next cuts are caching kind's node image and the Go build cache for the images, to be decided before the job becomes required. The run passes with 0 failures; the three `claude` checks (T24, T25, T33) skip with their reason, and T63's `--continue` part and gh's GraphQL porcelain (T7a–c) switch on with `-real`. The CI job runs it on every pull request (not required yet: decision 10).
 
@@ -114,3 +114,9 @@ Steps 1–4 are done on `phase-5/e2e-impl`; step 5 (stage 2 on OrbStack) is your
 
 1. **NetworkPolicies removed** (`--set networkPolicies.enabled=false`, tests with `-ignore-probe`): the probe fails ("the probe reaches the API server under the agents' policies"); phase 2's five network blocks fail (curl exit 0); T71 fails (agents reach the token listener); phase 8 and T67, T70 fail at their precondition (no policies to compare against). Policies restored.
 2. **angband-authz without the wrong-host leak check** (mutant image): T11, T26a, T26b and T26- fail; the header-surface checks (T12, T26c) still pass, as they should with that one check removed. The leaked value showed in the failure as `[REDACTED:GITHUB_TOKEN]`: every message goes through the detector first, so a real leak in stage 2 can't print a real value (0 values in the run's output). Real image restored.
+
+## Results (stage 2, 2026-12-04)
+
+`make e2e-real` on OrbStack (ArgoCD's auto-sync paused) found one bug, in the tests: T6 deleted its branch in a cleanup scoped to its own subtest, so T7c's pull request had no head ("Head ref must be a branch"). Stage 1 hadn't seen it because the fake accepted any head; the fake now refuses a pull request from a branch that doesn't exist, as GitHub does (PR #18). The next run passed with no failure, including the stage-2-only checks (the `claude` runs T24, T25, T33, T63's `--continue`, gh's porcelain, T69's real certificate).
+
+Per decision 8, `tests.sh` is retired: the docs point at `make e2e` and `make e2e-real`, and the script stays in the frozen `spike/` as history.

@@ -1,7 +1,7 @@
 # AgentGrants of the test agents (phase 9; before, the "runs:" section of the catalog).
 # An agent is the grant's name: pods labelled angband.io/agent=<name> in the same namespace.
 # Agents without a grant (spike-2) and pods without the label get a 403 for everything.
-# tests.sh revokes one (T9/T61) with: kubectl delete agentgrant <name> -n angband-spike
+# The e2e tests (test/e2e) revoke one (T9/T61) by deleting it: kubectl delete agentgrant <name> -n angband-spike
 apiVersion: angband.io/v1alpha1
 kind: AgentGrant
 metadata: {name: spike-1, namespace: angband-spike}

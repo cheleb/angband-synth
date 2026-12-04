@@ -26,7 +26,7 @@ The helpers encode the rules below, so a new test gets them for free:
 | `waitRollout`: a Deployment is rolled out **and its old pods are gone** | a draining replica keeps serving |
 | cleanups (`t.Cleanup`) put back the catalog, the grants, the policies and angband-authz's settings, also when a test fails | state leaking into the next test |
 
-`tests.sh` (`spike/secret-injection/`) stays as the spike's record; it's frozen with the spike.
+`tests.sh` (`spike/secret-injection/`) is **retired** (2026-12-04, once stage 2 passed on OrbStack): it stays in the frozen spike as the record of how each check was first written, no longer run or maintained. The suite is `make e2e` and `make e2e-real`.
 
 ## Make every pass mean something
 

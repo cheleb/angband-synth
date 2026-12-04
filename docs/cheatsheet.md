@@ -36,7 +36,6 @@ it reaches master, or the sync fails and gives up.
 | e2e stage 1: delete the cluster | `test/e2e/setup.sh delete` |
 | e2e stage 1: dump state and logs after a failure | `test/e2e/dump-logs.sh <dir>` |
 | e2e stage 2, real GitHub and Anthropic on OrbStack (pause auto-sync first, resume after) | `make e2e-real` |
-| The spike's bash suite (until stage 2 reaches 108) | `spike/secret-injection/tests.sh` |
 | Is NetworkPolicy enforced on this cluster? | `spike/secret-injection/scripts/netpol-probe.sh` |
 
 Stage 2 creates and closes an issue and a pull request in the test repo, and pushes branches it deletes again.
