@@ -124,9 +124,10 @@ jobs:
 
   # End-to-end, stage 1 (plans/phase-5-e2e.md): kind, everything installed the documented way, every provider
   # faked, made-up credentials only. Not a required check until it has been green for a week (decision 10).
+  # It doesn't wait for the test job (the longest job, started at once), and skips TestUnits, which the test job
+  # runs anyway.
   e2e:
     runs-on: ubuntu-latest
-    needs: [test]
     if: github.event_name != 'schedule'
     timeout-minutes: 45
     steps:
@@ -153,10 +154,38 @@ jobs:
           curl -fsSL "https://github.com/istio/istio/releases/download/$ISTIO/$f.sha256" | sha256sum -c -
           tar -xzf "$f" -C "$HOME/.local/bin" istioctl && rm "$f"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # The images, with a build cache kept between runs (GitHub's cache, one scope per image); setup.sh uses them.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/angband-authz/Dockerfile
+          tags: angband-authz:e2e
+          load: true
+          cache-from: type=gha,scope=e2e-authz
+          cache-to: type=gha,scope=e2e-authz,mode=max
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/angband-fake-upstream/Dockerfile
+          tags: angband-fake-upstream:e2e
+          load: true
+          cache-from: type=gha,scope=e2e-fake
+          cache-to: type=gha,scope=e2e-fake,mode=max
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/angband-e2e-agent
+          file: images/angband-e2e-agent/Dockerfile
+          tags: angband-e2e-agent:e2e
+          load: true
+          cache-from: type=gha,scope=e2e-agent
+          cache-to: type=gha,scope=e2e-agent,mode=max
       - name: the cluster (test/e2e/setup.sh)
+        env:
+          E2E_PREBUILT: "1"
         run: test/e2e/setup.sh
       - name: stage 1
-        run: make e2e
+        run: make e2e E2E_ARGS='-skip TestUnits'
       - name: the cluster's state and logs
         if: failure()
         run: test/e2e/dump-logs.sh "$RUNNER_TEMP/e2e-logs"
