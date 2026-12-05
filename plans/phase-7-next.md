@@ -121,7 +121,7 @@ Each gets its own plan, which can change these outlines.
 
 ## Done when
 
-- [ ] 7a: the agent image contract is written down and tested; the image is out of `spike/`.
+- [x] 7a: the agent image contract is written down and tested; the image is out of `spike/` (2026-12-05).
 - [ ] 7b: commands run as Jobs, each with its own grant.
 - [ ] angband-orca: Orca runs through the gateway, as an agent and as a run.
 - [ ] 7c: `gemini` works with placeholders.
