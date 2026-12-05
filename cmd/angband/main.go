@@ -41,7 +41,7 @@ import (
 // DefaultNamespace is the chart's agents' namespace (namespaces.agents).
 const DefaultNamespace = "angband-agents"
 
-const usage = `usage: angband <command> [flags] [args]
+const usage = `usage: angband [global flags] <command> [flags] [args]
 
   up <owner/repo>     start an agent for the repository (or resume a start)   --name --profile --ttl
   exec <agent> -- …   run a command in the agent, in its clone               -T (no terminal)
@@ -50,7 +50,7 @@ const usage = `usage: angband <command> [flags] [args]
   logs <agent>        angband-authz's decisions for the agent               --since -f --json
   down <agent>        delete the agent, its grant and its workspace          --keep-workspace --yes
 
-flags for every command: --kubeconfig, --context, -n/--namespace (as kubectl)
+global flags, before or after the command: --kubeconfig, --context, -n/--namespace (as kubectl)
 `
 
 func main() {
@@ -90,13 +90,35 @@ type cli struct {
 	ctx    string // the context's name, for messages
 }
 
+// command finds the command among the arguments: kubectl-style global flags may come before it
+// (angband -n team-a up o/r). It returns the command and the other arguments, the global flags put back after it.
+func command(args []string) (string, []string) {
+	var lead []string
+	for len(args) > 0 {
+		a := args[0]
+		name, _, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if !strings.HasPrefix(a, "-") || a == "-" || a == "--" || !slices.Contains([]string{"kubeconfig", "context", "namespace", "n"}, name) {
+			break
+		}
+		if hasValue || len(args) == 1 {
+			lead, args = append(lead, a), args[1:]
+		} else {
+			lead, args = append(lead, a, args[1]), args[2:]
+		}
+	}
+	if len(args) == 0 {
+		return "", lead
+	}
+	return args[0], append(lead, args[1:]...)
+}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+	cmd, args := command(args)
+	if cmd == "" || cmd == "-h" || cmd == "--help" || cmd == "help" {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
 	c := &cli{stdin: stdin, stdout: stdout, stderr: stderr}
-	cmd, args := args[0], args[1:]
 	fs := flag.NewFlagSet("angband "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c.g.add(fs)

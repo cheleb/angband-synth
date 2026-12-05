@@ -104,6 +104,22 @@ func TestNamespaceAndContext(t *testing.T) {
 			t.Errorf("%v: %q, want %q", c.args, errs, c.want)
 		}
 	}
+	// As kubectl: the global flags may come before the command too.
+	for _, args := range [][]string{
+		{"-n", "other", "--kubeconfig", cfg, "down", "a"},
+		{"--namespace=other", "--kubeconfig=" + cfg, "down", "a"},
+		{"--context", "with-ns", "-n", "other", "down", "a", "--kubeconfig", cfg},
+	} {
+		if _, _, errs := runCLI(t, "", args...); !strings.Contains(errs, "namespace other") {
+			t.Errorf("%v: %q, want namespace other", args, errs)
+		}
+	}
+	if code, _, errs := runCLI(t, "", "-n", "other"); code != 2 || !strings.Contains(errs, "usage") {
+		t.Errorf("flags and no command: exit %d %q, want 2 and the usage", code, errs)
+	}
+	if code, _, errs := runCLI(t, "", "--ttl", "2h", "down", "a"); code != 2 || !strings.Contains(errs, "unknown command") {
+		t.Errorf("a command's flag before the command: exit %d %q, want unknown command", code, errs)
+	}
 	t.Setenv("KUBECONFIG", cfg)
 	if _, _, errs := runCLI(t, "", "down", "a"); !strings.Contains(errs, "context test,") {
 		t.Errorf("KUBECONFIG not used: %q", errs)
