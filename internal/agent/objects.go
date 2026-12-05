@@ -1,0 +1,215 @@
+package agent
+
+import (
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+
+	"github.com/cheleb/angband-synth/api/v1alpha1"
+)
+
+const (
+	// LabelAgent is the agent's name on its pod (angband-authz's caller identity), grant, StatefulSet and volume.
+	LabelAgent = "angband.io/agent"
+	// AnnotationRepo records owner/repo on the StatefulSet: a name can't be reused for another repository.
+	AnnotationRepo = "angband.io/repo"
+	// Container is the agent's container; Workspace is where its volume is mounted.
+	Container    = "agent"
+	WorkspaceDir = "/workspace"
+	caDir        = "/etc/angband"
+	uid          = 10001
+)
+
+// Spec is one agent: which repository, which profile, until when.
+type Spec struct {
+	Name      string // the grant's and the agent's name (Name(repo) by default)
+	Namespace string
+	Owner     string
+	Repo      string
+	Profile   string
+	ExpiresAt time.Time
+	GatewayIP string // the gateway Service's ClusterIP, for hostAliases
+}
+
+var (
+	dnsLabel = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+	ghName   = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
+
+// ParseRepo splits owner/repo and checks both parts (they reach a URL and a shell command in the agent).
+func ParseRepo(s string) (owner, repo string, err error) {
+	owner, repo, ok := strings.Cut(s, "/")
+	if !ok || !ghName.MatchString(owner) || !ghName.MatchString(repo) || strings.HasPrefix(repo, ".") || strings.HasPrefix(owner, "-") {
+		return "", "", fmt.Errorf("%q: want owner/repo", s)
+	}
+	return owner, repo, nil
+}
+
+// Name is an agent's default name: the repository's, lower-cased. It must be a DNS label of at most 50
+// characters (the StatefulSet's pod is agent-<name>-0).
+func Name(repo string) (string, error) {
+	n := strings.ToLower(repo)
+	if err := CheckName(n); err != nil {
+		return "", fmt.Errorf("repo %s doesn't make an agent name (%w): give one with --name", repo, err)
+	}
+	return n, nil
+}
+
+// CheckName checks an agent name.
+func CheckName(n string) error {
+	if len(n) > 50 || !dnsLabel.MatchString(n) {
+		return fmt.Errorf("%q is not a lower-case DNS label of at most 50 characters", n)
+	}
+	return nil
+}
+
+// StatefulSetName and PodName are the agent's objects.
+func StatefulSetName(name string) string { return "agent-" + name }
+func PodName(name string) string         { return StatefulSetName(name) + "-0" }
+
+// Labels are on every object of the agent.
+func Labels(name string) map[string]string {
+	return map[string]string{"app": "angband-agent", LabelAgent: name}
+}
+
+func (s Spec) check(c *Config) (Profile, error) {
+	if err := CheckName(s.Name); err != nil {
+		return Profile{}, err
+	}
+	if s.Namespace == "" || s.Owner == "" || s.Repo == "" || s.GatewayIP == "" || s.ExpiresAt.IsZero() {
+		return Profile{}, fmt.Errorf("agent %s: incomplete spec", s.Name)
+	}
+	p, ok := c.Profiles[s.Profile]
+	if !ok {
+		return Profile{}, fmt.Errorf("no profile %q (the cluster has %s)", s.Profile, strings.Join(slices.Sorted(maps.Keys(c.Profiles)), ", "))
+	}
+	return p, nil
+}
+
+// Grant is the agent's AgentGrant: the profile's secrets and hosts, the repo-scoped secrets narrowed to its
+// repository, until ExpiresAt.
+func Grant(c *Config, s Spec) (*v1alpha1.AgentGrant, error) {
+	p, err := s.check(c)
+	if err != nil {
+		return nil, err
+	}
+	g := &v1alpha1.AgentGrant{
+		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentGrant"},
+		ObjectMeta: metav1.ObjectMeta{Name: s.Name, Namespace: s.Namespace, Labels: Labels(s.Name)},
+		Spec: v1alpha1.AgentGrantSpec{
+			Secrets:   slices.Clone(p.Secrets),
+			Hosts:     slices.Clone(p.Hosts),
+			ExpiresAt: ptr.To(metav1.NewTime(s.ExpiresAt.UTC().Truncate(time.Second))),
+		},
+	}
+	if g.Spec.Secrets == nil {
+		g.Spec.Secrets = []string{}
+	}
+	for _, sec := range p.RepoScoped {
+		if g.Spec.Scopes == nil {
+			g.Spec.Scopes = map[string]v1alpha1.Scope{}
+		}
+		g.Spec.Scopes[sec] = v1alpha1.Scope{Repositories: []string{s.Repo}}
+	}
+	return g, nil
+}
+
+// StatefulSet is the agent: one pod, not in the mesh, PSA restricted, trusting only Angband's CA, with a workspace
+// volume for the clone and HOME (kept across restarts, deleted with the agent).
+func StatefulSet(c *Config, s Spec) (*appsv1.StatefulSet, error) {
+	p, err := s.check(c)
+	if err != nil {
+		return nil, err
+	}
+	size, err := resource.ParseQuantity(c.Workspace.Size)
+	if err != nil {
+		return nil, fmt.Errorf("workspace size %q: %w", c.Workspace.Size, err)
+	}
+	ca := caDir + "/ca.crt"
+	env := []corev1.EnvVar{
+		{Name: "HOME", Value: WorkspaceDir + "/home"},
+		{Name: "SSL_CERT_FILE", Value: ca}, {Name: "CURL_CA_BUNDLE", Value: ca}, {Name: "GIT_SSL_CAINFO", Value: ca},
+		{Name: "NODE_OPTIONS", Value: "--use-openssl-ca"}, // Node (claude): SSL_CERT_FILE, so only Angband's CA
+		{Name: "GH_NO_UPDATE_NOTIFIER", Value: "1"}, {Name: "GH_PROMPT_DISABLED", Value: "1"},
+		{Name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", Value: "1"}, {Name: "DISABLE_AUTOUPDATER", Value: "1"},
+		{Name: "USE_BUILTIN_RIPGREP", Value: "0"},
+		// git's credential helper through the environment (no file): the password is the GitHub placeholder.
+		{Name: "GIT_CONFIG_COUNT", Value: "1"}, {Name: "GIT_CONFIG_KEY_0", Value: "credential.helper"},
+		{Name: "GIT_CONFIG_VALUE_0", Value: `!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f`},
+		{Name: "GIT_AUTHOR_NAME", Value: c.Git.Name}, {Name: "GIT_AUTHOR_EMAIL", Value: c.Git.Email},
+		{Name: "GIT_COMMITTER_NAME", Value: c.Git.Name}, {Name: "GIT_COMMITTER_EMAIL", Value: c.Git.Email},
+	}
+	for _, k := range slices.Sorted(maps.Keys(p.Env)) {
+		env = append(env, corev1.EnvVar{Name: k, Value: p.Env[k]})
+	}
+	labels := Labels(s.Name)
+	pod := corev1.PodSpec{
+		AutomountServiceAccountToken: ptr.To(false),
+		EnableServiceLinks:           ptr.To(false),
+		HostAliases:                  []corev1.HostAlias{{IP: s.GatewayIP, Hostnames: slices.Clone(c.Hosts)}},
+		SecurityContext: &corev1.PodSecurityContext{
+			RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To[int64](uid), RunAsGroup: ptr.To[int64](uid), FSGroup: ptr.To[int64](uid),
+			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		},
+		TerminationGracePeriodSeconds: ptr.To[int64](10),
+		Containers: []corev1.Container{{
+			Name: Container, Image: c.Image, ImagePullPolicy: corev1.PullPolicy(c.ImagePullPolicy), Env: env,
+			// Exit at once on SIGTERM (sleep as PID 1 would ignore it and hold the pod for the grace period).
+			Command:    []string{"sh", "-c", `mkdir -p ` + WorkspaceDir + `/home; trap "exit 0" TERM; sleep infinity & wait`},
+			WorkingDir: WorkspaceDir,
+			SecurityContext: &corev1.SecurityContext{
+				AllowPrivilegeEscalation: ptr.To(false), ReadOnlyRootFilesystem: ptr.To(true),
+				Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			},
+			VolumeMounts: []corev1.VolumeMount{
+				{Name: "ca", MountPath: caDir, ReadOnly: true},
+				{Name: "workspace", MountPath: WorkspaceDir},
+				{Name: "tmp", MountPath: "/tmp"},
+			},
+		}},
+		Volumes: []corev1.Volume{
+			{Name: "ca", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: c.CABundle}}}},
+			{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		},
+	}
+	claim := corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "workspace", Labels: labels},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: size}},
+		},
+	}
+	if c.Workspace.StorageClass != "" {
+		claim.Spec.StorageClassName = ptr.To(c.Workspace.StorageClass)
+	}
+	return &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{APIVersion: "apps/v1", Kind: "StatefulSet"},
+		ObjectMeta: metav1.ObjectMeta{Name: StatefulSetName(s.Name), Namespace: s.Namespace, Labels: labels,
+			Annotations: map[string]string{AnnotationRepo: s.Owner + "/" + s.Repo}},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas:    ptr.To[int32](1),
+			ServiceName: "angband-agents",
+			Selector:    &metav1.LabelSelector{MatchLabels: map[string]string{LabelAgent: s.Name}},
+			PersistentVolumeClaimRetentionPolicy: &appsv1.StatefulSetPersistentVolumeClaimRetentionPolicy{
+				WhenDeleted: appsv1.DeletePersistentVolumeClaimRetentionPolicyType,
+				WhenScaled:  appsv1.RetainPersistentVolumeClaimRetentionPolicyType,
+			},
+			Template:             corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: pod},
+			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{claim},
+		},
+	}, nil
+}
+
+// CloneURL is where the agent clones its repository from.
+func CloneURL(c *Config, s Spec) string {
+	return strings.TrimSuffix(c.Forge, "/") + "/" + s.Owner + "/" + s.Repo
+}

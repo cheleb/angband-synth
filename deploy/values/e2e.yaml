@@ -63,3 +63,9 @@ secretStore:
 
 authz:
   image: {repository: angband-authz, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
+
+# The agents the CLI starts: the test image (no claude), loaded into kind by setup.sh.
+agents:
+  image: angband-e2e-agent:e2e
+  imagePullPolicy: Never
+  git: {name: angband-e2e, email: angband-e2e@users.noreply.github.com}

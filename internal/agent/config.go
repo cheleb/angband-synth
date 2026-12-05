@@ -1,0 +1,154 @@
+// Package agent defines a long-lived agent for one repository: its AgentGrant and its StatefulSet (a pod with a
+// workspace volume). The CLI (cmd/angband) and the end-to-end tests both build agents with it, so what the tests
+// prove is what users deploy.
+//
+// The defaults come from the cluster: the chart publishes them in the ConfigMap angband-agents of each agents'
+// namespace (deploy/charts/angband/templates/agents.yaml). An agent only ever holds placeholders: this package
+// never reads a Secret, and refuses any environment value that isn't one.
+package agent
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"sigs.k8s.io/yaml"
+)
+
+const (
+	// ConfigMapName is the chart's ConfigMap with the agents' defaults, ConfigKey its key.
+	ConfigMapName = "angband-agents"
+	ConfigKey     = "config.yaml"
+	// ConfigVersion is the format this package reads; the ConfigMap says which one it holds.
+	ConfigVersion = 1
+	// PlaceholderPrefix starts every value an agent may hold for a secret.
+	PlaceholderPrefix = "ANGBAND_PH_"
+)
+
+// Config is the content of the ConfigMap angband-agents.
+type Config struct {
+	Version         int    `json:"version"`
+	Image           string `json:"image"`
+	ImagePullPolicy string `json:"imagePullPolicy"`
+	// CABundle is the ConfigMap (key ca.crt) with the CA agents trust: the gateway's.
+	CABundle string `json:"caBundle"`
+	// Gateway is the Service agents reach; its ClusterIP goes in their hostAliases, for Hosts.
+	Gateway Ref      `json:"gateway"`
+	Hosts   []string `json:"hosts"`
+	// Authz is where angband-authz runs and how its pods are labelled (angband logs).
+	Authz Selector `json:"authz"`
+	// Forge is the base URL repositories are cloned from: <forge>/<owner>/<repo>.
+	Forge     string             `json:"forge"`
+	Git       GitIdentity        `json:"git"`
+	Workspace Workspace          `json:"workspace"`
+	Profiles  map[string]Profile `json:"profiles"`
+}
+
+// Ref names an object in a namespace.
+type Ref struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+}
+
+// Selector finds pods in a namespace by label.
+type Selector struct {
+	Namespace string            `json:"namespace"`
+	Labels    map[string]string `json:"labels"`
+}
+
+// GitIdentity is the author and committer of the agents' commits.
+type GitIdentity struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+// Workspace is the agent's volume: the clone and HOME.
+type Workspace struct {
+	Size         string `json:"size"`
+	StorageClass string `json:"storageClass,omitempty"`
+}
+
+// Profile is what an agent's grant holds, and which placeholders its environment carries.
+type Profile struct {
+	Secrets []string `json:"secrets"`
+	Hosts   []string `json:"hosts"`
+	// RepoScoped are secrets narrowed to the agent's repository (AgentGrant scopes).
+	RepoScoped []string `json:"repoScoped,omitempty"`
+	// Env maps an environment variable to a placeholder (ANGBAND_PH_…), never to a value.
+	Env map[string]string `json:"env"`
+}
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// ParseConfig reads and checks the ConfigMap's content.
+func ParseConfig(data string) (*Config, error) {
+	var c Config
+	if err := yaml.UnmarshalStrict([]byte(data), &c); err != nil {
+		return nil, fmt.Errorf("%s: %w", ConfigMapName, err)
+	}
+	if c.Version != ConfigVersion {
+		return nil, fmt.Errorf("%s: format version %d, this angband reads %d: upgrade angband (or the chart)", ConfigMapName, c.Version, ConfigVersion)
+	}
+	var missing []string
+	for name, v := range map[string]string{"image": c.Image, "caBundle": c.CABundle, "gateway.namespace": c.Gateway.Namespace,
+		"gateway.name": c.Gateway.Name, "authz.namespace": c.Authz.Namespace, "forge": c.Forge, "workspace.size": c.Workspace.Size} {
+		if v == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(c.Hosts) == 0 {
+		missing = append(missing, "hosts")
+	}
+	if len(c.Authz.Labels) == 0 {
+		missing = append(missing, "authz.labels")
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return nil, fmt.Errorf("%s: missing %s (the chart's agents values)", ConfigMapName, strings.Join(missing, ", "))
+	}
+	if len(c.Profiles) == 0 {
+		return nil, fmt.Errorf("%s: no profile", ConfigMapName)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Profiles)) {
+		if err := c.Profiles[name].check(); err != nil {
+			return nil, fmt.Errorf("%s: profile %s: %w", ConfigMapName, name, err)
+		}
+	}
+	return &c, nil
+}
+
+func (p Profile) check() error {
+	if len(p.Hosts) == 0 {
+		return fmt.Errorf("no hosts")
+	}
+	for _, s := range p.RepoScoped {
+		if !slices.Contains(p.Secrets, s) {
+			return fmt.Errorf("repoScoped %s is not one of its secrets", s)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(p.Env)) {
+		v := p.Env[k]
+		if !envName.MatchString(k) {
+			return fmt.Errorf("env %q: not a variable name", k)
+		}
+		// Only placeholders: whatever a profile says, an agent can't be given a value this way.
+		if !strings.HasPrefix(v, PlaceholderPrefix) || !envName.MatchString(v) {
+			return fmt.Errorf("env %s: %q is not a placeholder (%s…)", k, v, PlaceholderPrefix)
+		}
+	}
+	return nil
+}
+
+// LoadConfig reads the ConfigMap from an agents' namespace.
+func LoadConfig(ctx context.Context, kc kubernetes.Interface, namespace string) (*Config, error) {
+	cm, err := kc.CoreV1().ConfigMaps(namespace).Get(ctx, ConfigMapName, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("the agents' defaults (ConfigMap %s/%s, from the chart): %w", namespace, ConfigMapName, err)
+	}
+	return ParseConfig(cm.Data[ConfigKey])
+}

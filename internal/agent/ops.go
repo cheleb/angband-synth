@@ -1,0 +1,514 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/remotecommand"
+	utilexec "k8s.io/client-go/util/exec"
+	"k8s.io/streaming/pkg/httpstream"
+	"k8s.io/utils/ptr"
+)
+
+// GrantGVR is the AgentGrant resource.
+var GrantGVR = schema.GroupVersionResource{Group: "angband.io", Version: "v1alpha1", Resource: "agentgrants"}
+
+// Client manages agents in one namespace, with the caller's rights (the CLI: the user's kubeconfig).
+type Client struct {
+	KC        kubernetes.Interface
+	Dyn       dynamic.Interface
+	REST      *rest.Config // for exec
+	Namespace string
+	// Progress, if set, receives one line per step.
+	Progress func(format string, args ...any)
+}
+
+func (c *Client) say(format string, args ...any) {
+	if c.Progress != nil {
+		c.Progress(format, args...)
+	}
+}
+
+// UpOptions say which agent to start.
+type UpOptions struct {
+	Owner, Repo string
+	Name        string // default Name(Repo)
+	Profile     string // default "repo-rw"
+	TTL         time.Duration
+}
+
+// DefaultProfile is the profile up uses without --profile.
+const DefaultProfile = "repo-rw"
+
+// Up starts an agent, or resumes a start that stopped half-way: the grant first, accepted before the agent starts
+// (it never sees a 403), then the StatefulSet, which then owns the grant, then the clone. Rerunning it is harmless;
+// it doesn't change an existing agent (only its grant's expiry and contents, from the profile).
+func (c *Client) Up(ctx context.Context, o UpOptions) error {
+	if o.Name == "" {
+		n, err := Name(o.Repo)
+		if err != nil {
+			return err
+		}
+		o.Name = n
+	}
+	if o.Profile == "" {
+		o.Profile = DefaultProfile
+	}
+	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
+	if err != nil {
+		return err
+	}
+	gw, err := c.KC.CoreV1().Services(cfg.Gateway.Namespace).Get(ctx, cfg.Gateway.Name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("the egress gateway's Service (its address goes in the agent's hostAliases): %w", err)
+	}
+	spec := Spec{Name: o.Name, Namespace: c.Namespace, Owner: o.Owner, Repo: o.Repo, Profile: o.Profile,
+		ExpiresAt: time.Now().Add(o.TTL), GatewayIP: gw.Spec.ClusterIP}
+	grant, err := Grant(cfg, spec)
+	if err != nil {
+		return err
+	}
+	set, err := StatefulSet(cfg, spec)
+	if err != nil {
+		return err
+	}
+	// A name belongs to one repository.
+	existing, err := c.KC.AppsV1().StatefulSets(c.Namespace).Get(ctx, set.Name, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		if r := existing.Annotations[AnnotationRepo]; r != o.Owner+"/"+o.Repo {
+			return fmt.Errorf("agent %s already exists, for %s: choose another name with --name", o.Name, r)
+		}
+	case apierrors.IsNotFound(err):
+		existing = nil
+	default:
+		return err
+	}
+
+	// 1. The grant, and angband-authz's verdict on it.
+	if err := c.applyGrant(ctx, grant); err != nil {
+		return err
+	}
+	c.say("grant %s: %s, %s until %s", o.Name, strings.Join(grant.Spec.Secrets, ", "), strings.Join(grant.Spec.Hosts, ", "),
+		grant.Spec.ExpiresAt.Format(time.RFC3339))
+	if err := c.waitAccepted(ctx, o.Name, 30*time.Second); err != nil {
+		return err
+	}
+	// 2. The agent.
+	if existing == nil {
+		if existing, err = c.KC.AppsV1().StatefulSets(c.Namespace).Create(ctx, set, metav1.CreateOptions{}); err != nil {
+			return fmt.Errorf("agent %s: %w", o.Name, err)
+		}
+		c.say("agent %s: created (pod %s)", o.Name, PodName(o.Name))
+	}
+	// 3. The StatefulSet owns the grant: deleting the agent deletes its grant (garbage collection).
+	owner := fmt.Sprintf(`{"metadata":{"ownerReferences":[{"apiVersion":"apps/v1","kind":"StatefulSet","name":%q,"uid":%q}]}}`, existing.Name, existing.UID)
+	if _, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Patch(ctx, o.Name, types.MergePatchType, []byte(owner), metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("grant %s: owner: %w", o.Name, err)
+	}
+	if err := c.waitReady(ctx, o.Name, 3*time.Minute); err != nil {
+		return err
+	}
+	// 4. The clone, once (the workspace persists). The URL and the directory are arguments, not script text.
+	script := `cd ` + WorkspaceDir + ` && { [ -d "$2/.git" ] || git clone -q "$1" "$2"; } && git -C "$2" log --oneline -1`
+	var out, errb strings.Builder
+	code, err := c.Exec(ctx, o.Name, ExecOptions{Command: []string{"sh", "-c", script, "sh", CloneURL(cfg, spec), o.Repo},
+		NoWorkdir: true, Stdout: &out, Stderr: &errb})
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("clone %s: exit %d: %s", CloneURL(cfg, spec), code, strings.TrimSpace(errb.String()))
+	}
+	c.say("agent %s up: %s at %s", o.Name, o.Owner+"/"+o.Repo, strings.TrimSpace(out.String()))
+	return nil
+}
+
+func (c *Client) applyGrant(ctx context.Context, g interface{ DeepCopyObject() runtime.Object }) error {
+	m, err := runtime.DefaultUnstructuredConverter.ToUnstructured(g)
+	if err != nil {
+		return err
+	}
+	u := &unstructured.Unstructured{Object: m}
+	unstructured.RemoveNestedField(u.Object, "status")
+	unstructured.RemoveNestedField(u.Object, "metadata", "creationTimestamp")
+	res := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace)
+	cur, err := res.Get(ctx, u.GetName(), metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		_, err = res.Create(ctx, u, metav1.CreateOptions{})
+	case err == nil:
+		// Keep its owner; replace the spec and labels (the profile may have changed).
+		cur.Object["spec"] = u.Object["spec"]
+		cur.SetLabels(u.GetLabels())
+		_, err = res.Update(ctx, cur, metav1.UpdateOptions{})
+	}
+	if err != nil {
+		return fmt.Errorf("grant %s: %w", u.GetName(), err)
+	}
+	return nil
+}
+
+// accepted is the grant's Accepted condition: status, reason, message ("" if missing).
+func (c *Client) accepted(ctx context.Context, name string) (status, reason, msg string, err error) {
+	u, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return "", "", "", err
+	}
+	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
+	for _, x := range conds {
+		m, _ := x.(map[string]any)
+		if m["type"] == "Accepted" {
+			// angband-authz writes the condition for the grant's current generation.
+			if g, _ := m["observedGeneration"].(int64); g != 0 && g != u.GetGeneration() {
+				return "", "", "", nil
+			}
+			s, _ := m["status"].(string)
+			r, _ := m["reason"].(string)
+			mm, _ := m["message"].(string)
+			return s, r, mm, nil
+		}
+	}
+	return "", "", "", nil
+}
+
+func (c *Client) waitAccepted(ctx context.Context, name string, d time.Duration) error {
+	var s, r, m string
+	err := wait.PollUntilContextTimeout(ctx, 250*time.Millisecond, d, true, func(ctx context.Context) (bool, error) {
+		var err error
+		s, r, m, err = c.accepted(ctx, name)
+		return s != "", err
+	})
+	switch {
+	case s == "True":
+		return nil
+	case s == "False":
+		return fmt.Errorf("grant %s not accepted by angband-authz: %s: %s", name, r, m)
+	default:
+		return fmt.Errorf("grant %s: no verdict from angband-authz within %s (is it running?): %v", name, d, err)
+	}
+}
+
+func (c *Client) waitReady(ctx context.Context, name string, d time.Duration) error {
+	var last string
+	err := wait.PollUntilContextTimeout(ctx, time.Second, d, true, func(ctx context.Context) (bool, error) {
+		p, err := c.KC.CoreV1().Pods(c.Namespace).Get(ctx, PodName(name), metav1.GetOptions{})
+		if err != nil {
+			last = err.Error()
+			return false, nil
+		}
+		last = podState(p)
+		return slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool {
+			return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
+		}), nil
+	})
+	if err != nil {
+		return fmt.Errorf("agent %s not ready within %s: %s", name, d, last)
+	}
+	return nil
+}
+
+func podState(p *corev1.Pod) string {
+	for _, s := range p.Status.ContainerStatuses {
+		if w := s.State.Waiting; w != nil {
+			return w.Reason + ": " + w.Message
+		}
+	}
+	return string(p.Status.Phase)
+}
+
+// Extend moves the agent's grant's expiry to now + ttl.
+func (c *Client) Extend(ctx context.Context, name string, ttl time.Duration) (time.Time, error) {
+	at := time.Now().Add(ttl).UTC().Truncate(time.Second)
+	p := fmt.Sprintf(`{"spec":{"expiresAt":%q}}`, at.Format(time.RFC3339))
+	if _, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Patch(ctx, name, types.MergePatchType, []byte(p), metav1.PatchOptions{}); err != nil {
+		return time.Time{}, fmt.Errorf("grant %s: %w", name, err)
+	}
+	return at, nil
+}
+
+// Status is one agent's state.
+type Status struct {
+	Name, Repo string
+	Pod        string // Ready, or the pod's state
+	Grant      string // Accepted, or why not
+	ExpiresAt  time.Time
+	Workspace  string // the volume's phase
+}
+
+// List is the state of every agent in the namespace (name == "") or of one.
+func (c *Client) List(ctx context.Context, name string) ([]Status, error) {
+	sel := "app=angband-agent"
+	if name != "" {
+		sel = LabelAgent + "=" + name
+	}
+	sets, err := c.KC.AppsV1().StatefulSets(c.Namespace).List(ctx, metav1.ListOptions{LabelSelector: sel})
+	if err != nil {
+		return nil, err
+	}
+	var out []Status
+	for _, s := range sets.Items {
+		n := s.Labels[LabelAgent]
+		st := Status{Name: n, Repo: s.Annotations[AnnotationRepo], Pod: "missing", Grant: "missing", Workspace: "missing"}
+		if p, err := c.KC.CoreV1().Pods(c.Namespace).Get(ctx, PodName(n), metav1.GetOptions{}); err == nil {
+			st.Pod = podState(p)
+			if slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool { return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue }) {
+				st.Pod = "Ready"
+			}
+		}
+		if g, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Get(ctx, n, metav1.GetOptions{}); err == nil {
+			if e, ok, _ := unstructured.NestedString(g.Object, "spec", "expiresAt"); ok {
+				st.ExpiresAt, _ = time.Parse(time.RFC3339, e)
+			}
+			s, r, m, _ := c.accepted(ctx, n)
+			switch s {
+			case "True":
+				st.Grant = "Accepted"
+			case "":
+				st.Grant = "pending"
+			default:
+				st.Grant = r + ": " + m
+			}
+		}
+		if v, err := c.KC.CoreV1().PersistentVolumeClaims(c.Namespace).Get(ctx, "workspace-"+PodName(n), metav1.GetOptions{}); err == nil {
+			st.Workspace = string(v.Status.Phase)
+		}
+		out = append(out, st)
+	}
+	if name != "" && len(out) == 0 {
+		return nil, fmt.Errorf("no agent %s in %s", name, c.Namespace)
+	}
+	return out, nil
+}
+
+// Down deletes the agent: its StatefulSet, and with it the pod, the grant (owned) and, unless keepWorkspace, the
+// workspace volume (retention policy). It waits until the grant is gone: from then on the agent's requests are
+// denied, even if its pod is still stopping.
+func (c *Client) Down(ctx context.Context, name string, keepWorkspace bool) error {
+	sts := c.KC.AppsV1().StatefulSets(c.Namespace)
+	if _, err := sts.Get(ctx, StatefulSetName(name), metav1.GetOptions{}); err != nil {
+		return fmt.Errorf("agent %s: %w", name, err)
+	}
+	if keepWorkspace {
+		p := `{"spec":{"persistentVolumeClaimRetentionPolicy":{"whenDeleted":"Retain"}}}`
+		if _, err := sts.Patch(ctx, StatefulSetName(name), types.MergePatchType, []byte(p), metav1.PatchOptions{}); err != nil {
+			return err
+		}
+	}
+	if err := sts.Delete(ctx, StatefulSetName(name), metav1.DeleteOptions{PropagationPolicy: ptr.To(metav1.DeletePropagationBackground)}); err != nil {
+		return err
+	}
+	err := wait.PollUntilContextTimeout(ctx, 250*time.Millisecond, time.Minute, true, func(ctx context.Context) (bool, error) {
+		_, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Get(ctx, name, metav1.GetOptions{})
+		return apierrors.IsNotFound(err), nil
+	})
+	if err != nil {
+		return fmt.Errorf("agent %s deleted, but its grant is still there after a minute: delete it (kubectl delete agentgrant %s)", name, name)
+	}
+	return nil
+}
+
+// ExecOptions is a command to run in the agent.
+type ExecOptions struct {
+	Command        []string
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+	TTY            bool
+	Size           remotecommand.TerminalSizeQueue
+	NoWorkdir      bool // run in the container's working directory, not the clone
+}
+
+// Exec runs a command in the agent, in its clone (falling back to the workspace), and returns its exit code.
+func (c *Client) Exec(ctx context.Context, name string, o ExecOptions) (int, error) {
+	cmd := o.Command
+	if !o.NoWorkdir {
+		set, err := c.KC.AppsV1().StatefulSets(c.Namespace).Get(ctx, StatefulSetName(name), metav1.GetOptions{})
+		if err != nil {
+			return 0, fmt.Errorf("agent %s: %w", name, err)
+		}
+		_, repo, _ := strings.Cut(set.Annotations[AnnotationRepo], "/")
+		cmd = append([]string{"sh", "-c", `cd "` + WorkspaceDir + `/$0" 2>/dev/null || cd ` + WorkspaceDir + `; exec "$@"`, repo}, cmd...)
+	}
+	req := c.KC.CoreV1().RESTClient().Post().Resource("pods").Namespace(c.Namespace).Name(PodName(name)).SubResource("exec").
+		VersionedParams(&corev1.PodExecOptions{Container: Container, Command: cmd, Stdin: o.Stdin != nil,
+			Stdout: o.Stdout != nil, Stderr: o.Stderr != nil && !o.TTY, TTY: o.TTY}, scheme.ParameterCodec)
+	// WebSocket first, SPDY if the API server or a proxy doesn't upgrade (as kubectl does).
+	ws, err := remotecommand.NewWebSocketExecutor(c.REST, "GET", req.URL().String())
+	if err != nil {
+		return 0, err
+	}
+	spdy, err := remotecommand.NewSPDYExecutor(c.REST, "POST", req.URL())
+	if err != nil {
+		return 0, err
+	}
+	ex, err := remotecommand.NewFallbackExecutor(ws, spdy, func(err error) bool {
+		return httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err)
+	})
+	if err != nil {
+		return 0, err
+	}
+	so := remotecommand.StreamOptions{Stdin: o.Stdin, Stdout: o.Stdout, Tty: o.TTY, TerminalSizeQueue: o.Size}
+	if !o.TTY {
+		so.Stderr = o.Stderr
+	}
+	err = ex.StreamWithContext(ctx, so)
+	var ee utilexec.ExitError
+	switch {
+	case err == nil:
+		return 0, nil
+	case errors.As(err, &ee):
+		return ee.ExitStatus(), nil
+	default:
+		return 0, fmt.Errorf("exec in agent %s: %w", name, err)
+	}
+}
+
+// Decision is one of angband-authz's log records for an agent.
+type Decision struct {
+	Time   time.Time
+	Record map[string]any
+}
+
+// Logs returns angband-authz's records for the agent since a time, from every replica, in time order.
+func (c *Client) Logs(ctx context.Context, name string, since time.Time) ([]Decision, error) {
+	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	pods, err := c.authzPods(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	var out []Decision
+	st := metav1.NewTime(since)
+	for _, p := range pods {
+		b, err := c.KC.CoreV1().Pods(cfg.Authz.Namespace).GetLogs(p, &corev1.PodLogOptions{SinceTime: &st}).DoRaw(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("angband-authz's log (%s): %w", p, err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if d, ok := decisionFor(line, name); ok && !d.Time.Before(since) {
+				out = append(out, d)
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Decision) int { return a.Time.Compare(b.Time) })
+	return out, nil
+}
+
+// Follow streams angband-authz's new records for the agent, from every replica, until ctx ends.
+func (c *Client) Follow(ctx context.Context, name string, emit func(Decision)) error {
+	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
+	if err != nil {
+		return err
+	}
+	pods, err := c.authzPods(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	ch, errs := make(chan Decision), make(chan error, len(pods))
+	for _, p := range pods {
+		go func() {
+			r, err := c.KC.CoreV1().Pods(cfg.Authz.Namespace).GetLogs(p, &corev1.PodLogOptions{Follow: true, TailLines: ptr.To[int64](0)}).Stream(ctx)
+			if err != nil {
+				errs <- fmt.Errorf("angband-authz's log (%s): %w", p, err)
+				return
+			}
+			defer func() { _ = r.Close() }()
+			dec := json.NewDecoder(r)
+			for {
+				var raw json.RawMessage
+				if err := dec.Decode(&raw); err != nil {
+					errs <- nil
+					return
+				}
+				if d, ok := decisionFor(string(raw), name); ok {
+					select {
+					case ch <- d:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+		}()
+	}
+	for done := 0; done < len(pods); {
+		select {
+		case d := <-ch:
+			emit(d)
+		case err := <-errs:
+			if err != nil {
+				return err
+			}
+			done++
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	return nil
+}
+
+func (c *Client) authzPods(ctx context.Context, cfg *Config) ([]string, error) {
+	sel := metav1.FormatLabelSelector(&metav1.LabelSelector{MatchLabels: cfg.Authz.Labels})
+	l, err := c.KC.CoreV1().Pods(cfg.Authz.Namespace).List(ctx, metav1.ListOptions{LabelSelector: sel})
+	if err != nil {
+		return nil, fmt.Errorf("angband-authz's pods (%s in %s): %w", sel, cfg.Authz.Namespace, err)
+	}
+	var names []string
+	for _, p := range l.Items {
+		names = append(names, p.Name)
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("no angband-authz pod (%s in %s)", sel, cfg.Authz.Namespace)
+	}
+	return names, nil
+}
+
+// decisionFor parses a log line and keeps it if it is about the agent.
+func decisionFor(line, agent string) (Decision, bool) {
+	var m map[string]any
+	if json.Unmarshal([]byte(strings.TrimSpace(line)), &m) != nil || m["agent"] != agent {
+		return Decision{}, false
+	}
+	s, _ := m["time"].(string)
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return Decision{}, false
+	}
+	return Decision{Time: t, Record: m}, true
+}
+
+// Line is a decision on one line: time, decision, method host path, and the reason of a deny.
+func (d Decision) Line() string {
+	str := func(k string) string { s, _ := d.Record[k].(string); return s }
+	line := fmt.Sprintf("%s %-5s %s %s%s", d.Time.Local().Format("15:04:05.000"), str("msg"), str("method"), str("host"), str("path"))
+	if r := str("reason"); r != "" {
+		line += "  (" + r + ")"
+	}
+	if s, ok := d.Record["secrets"].([]any); ok && len(s) > 0 {
+		var names []string
+		for _, x := range s {
+			names = append(names, fmt.Sprint(x))
+		}
+		line += "  [" + strings.Join(names, ",") + "]"
+	}
+	return line
+}
