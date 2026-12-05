@@ -1,6 +1,6 @@
 # Phase 6: the CLI
 
-**Status: proposed (2026-12-05), for your decision.** Part of [`PLAN.md`](../PLAN.md).
+**Status: decided (2026-12-05): every proposal accepted, with decision 3 completed (which cluster, as kubectl; the context printed before changes; `down` confirms).** Part of [`PLAN.md`](../PLAN.md).
 
 ## Goal
 
@@ -24,7 +24,7 @@ angband down <repo> [--keep-workspace] [--yes]
 
 ## Decisions
 
-| # | Question | Proposed |
+| # | Question | Decided |
 |---|----------|----------|
 | 1 | **The language** (`PLAN.md`, open decision 1) | **Go**, as `PLAN.md` argues. `client-go` brings kubeconfig, every auth plugin, and the `exec` stream; the `AgentGrant` types are shared with angband-authz and the tests. **Zig stays possible later** for a thin client of the control-plane service (out of this phase): keep that service's API small and documented when it comes. |
 | 2 | **One definition of an agent** | A Go package, **`internal/agent`**, builds an agent's objects (its AgentGrant and StatefulSet) from the repo, a profile and the cluster's defaults. **The CLI and the e2e tests both use it**: `agentUp` in phase 9 goes, so what the tests prove is what the CLI deploys. Unit tests check its output: PSA `restricted`, placeholders only (no value can reach it: it never reads a Secret), the grant owned by the StatefulSet, labels. |

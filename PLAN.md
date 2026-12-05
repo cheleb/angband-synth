@@ -139,7 +139,7 @@ Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-product
 
 ### Phase 6: the CLI
 
-**Plan:** [`plans/phase-6-cli.md`](plans/phase-6-cli.md) (proposed 2026-12-05).
+**Plan:** [`plans/phase-6-cli.md`](plans/phase-6-cli.md) (decided 2026-12-05).
 
 - Commands as in `agent.sh`: `up`, `exec`, `extend`, `status`, `down`, plus `logs` (this agent's decisions from angband-authz).
 - **First version:** the CLI talks to the Kubernetes API with the user's kubeconfig. It creates the StatefulSet and the `AgentGrant`, and runs commands through the `exec` subresource. The user needs the `agentgrant-admin` role.
@@ -175,7 +175,7 @@ Zig's advantages, a small binary and fast start-up, matter little for a command 
 
 | # | Decision | Proposed | Decided in |
 |---|----------|----------|------------|
-| 1 | The CLI's language | Go now; Zig possible for a thin client later | phase 6 |
+| 1 | The CLI's language | **Decided:** Go now; Zig possible for a thin client later | phase 6 |
 | 2 | Packaging | One Helm chart for Angband, upstream charts for the rest | phase 1 |
 | 3 | Istio gateway install | **Decided:** in the Angband chart, through gateway injection; istiod via `istioctl`, outside ArgoCD | phase 1 |
 | 4 | Secret store | External Secrets Operator + Vault or a cloud secret manager | phase 3 |
