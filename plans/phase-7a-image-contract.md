@@ -1,6 +1,6 @@
 # Phase 7a: the agent image contract
 
-**Status: proposed (2026-12-05).** Part of [`plans/phase-7-next.md`](phase-7-next.md) (decisions 3, 5 and 11).
+**Status: decided (2026-12-05): every proposal accepted; the start-up hook stays an open question.** Part of [`plans/phase-7-next.md`](phase-7-next.md) (decisions 3, 5 and 11).
 
 ## Goal
 
