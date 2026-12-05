@@ -148,7 +148,9 @@ Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-product
 
 ### Phase 7: next
 
-Not planned in detail yet:
+**Plan:** [`plans/phase-7-next.md`](plans/phase-7-next.md) (proposed 2026-12-05): split into 7a Orca in the long-lived agent, 7b short-lived Job runs, 7c the other harnesses, 7d forge triggers, 7e the production cluster.
+
+The topics:
 - Orca (JVM truststore, Orca image, short-lived Jobs using the same `AgentGrant`);
 - forge triggers;
 - the other harnesses (`codex`, `opencode`, `pi`, `gemini`);
