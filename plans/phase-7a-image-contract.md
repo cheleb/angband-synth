@@ -37,6 +37,26 @@ amd64 and arm64.
 | 9 | **Publishing** | **Not in 7a** (phase 7, decision 5). CI builds the images and doesn't push them. |
 | 10 | **The guide** | A new page, `docs/guide/10-agent-images.md`: the contract (decision 1), how to declare it (decision 2), how to check an image (`angband check`), the pitfalls (a JVM's truststore, a client with its own CA bundle, an entrypoint that matters), and how the contract changes: **a new version for any rule a valid image could break**, with the CLI supporting the previous version for at least one release. Also the cheatsheet and `docs/learnings.md`. |
 
+## Open question: a start-up hook
+
+**Not decided in 7a; settled when an image proves it needs one.**
+
+The pod sets its own command, which **replaces the image's entrypoint**, so an image can't run any setup when it starts.
+For most tools this doesn't matter: they read the CA through the environment. **A JVM does:** it can't use a PEM file such
+as `/etc/angband/ca.crt` as its truststore, so one would have to be built from the CA **at run time**. It can't be built
+into the image, because the CA is mounted per cluster and rotates.
+
+- **If `angband-orca` shows that the JVM connects nowhere** (Orca resolved at build time and run offline, phase 7
+  decision 2), no hook is needed, and the contract stays as it is.
+- **If something in an image must connect from a JVM**, the contract gains a hook, as a new contract version:
+  - the pod runs `/etc/angband/init` if the image provides one, before waiting;
+  - it runs it again when the CA changes (the kubelet refreshes the mounted file within 1–2 minutes of a rotation);
+  - `angband check` tests it.
+
+  How to rerun it, whether by watching the file or through an agreed signal, is decided then.
+
+`angband-orca`'s first plan records which case it is.
+
 ## What is where
 
 | Piece | Where |
