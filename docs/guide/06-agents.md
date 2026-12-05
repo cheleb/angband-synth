@@ -58,21 +58,33 @@ No fallback was needed for any client: no special placeholder formats, no altern
 
 Agents are **long-lived workers, one per GitHub repo**, driven from a CLI. A StatefulSet with one replica and a workspace volume keeps the clone, the dependencies, the caches and Claude's conversations between tasks and across pod restarts. (Short-lived Job pods for autonomous tasks fit the same grant model; they aren't built yet.)
 
-`spike/secret-injection/scripts/agent.sh`:
+The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/cheleb/angband-synth/cmd/angband@<version>`):
 
 | Command | Does |
 |---------|------|
-| `up <repo> [--ttl 8h]` | create the grant (App token scoped to the repo, plus federated Anthropic), wait for `Accepted`, create the StatefulSet, make it the grant's owner, clone the repo |
-| `exec <repo> -- <cmd…>` | run a command in the clone, through `kubectl exec` |
-| `extend <repo> [--ttl 8h]` | push `expiresAt` forward |
-| `status <repo>` | the grant, StatefulSet, pod and volume |
-| `down <repo> [--keep-workspace]` | delete the StatefulSet: the pod, the grant (owner reference) and the volume (retention policy) go with it |
+| `up <owner/repo> [--ttl 8h] [--profile repo-rw] [--name N]` | create the grant from the profile (by default an App token scoped to the repo, plus federated Anthropic), wait for `Accepted`, create the StatefulSet, make it the grant's owner, clone the repo. Rerunning it resumes a start that stopped half-way and changes nothing else |
+| `exec <agent> [-T] -- <cmd…>` | run a command in the clone; a terminal when stdin is one (`claude` interactive), the command's exit code returned |
+| `extend <agent> [--ttl 8h]` | push `expiresAt` to now + ttl |
+| `status [<agent>]` | every agent in the namespace (or one): repository, pod, grant, expiry, workspace |
+| `logs <agent> [--since 10m] [-f] [--json]` | angband-authz's records for that agent only, from every replica |
+| `down <agent> [--keep-workspace] [--yes]` | delete the StatefulSet: the pod, the grant (owner reference) and the volume (retention policy) go with it. It asks first |
 
-- **Commands go through `kubectl exec`,** that is, the API server and the kubelet, not the pod network. Agents still accept **no** connections. The control moves to Kubernetes permissions: whoever has `pods/exec` in the agents' namespace can drive the agents, and the API server's audit log records each exec.
+- **Which cluster: as kubectl.** `--kubeconfig`, else `$KUBECONFIG`, else `~/.kube/config`; the current context or `--context`; the namespace `-n`, else the context's, else `angband-agents`. `up`, `extend` and `down` print the context and namespace before changing anything.
+- **The defaults come from the cluster:** the chart's ConfigMap `angband-agents` (the image, the profiles, the CA bundle, the hosts for `hostAliases`, git's identity), so an ArgoCD sync updates every user. A profile's environment holds placeholders only: the CLI refuses any other value (`internal/agent`, unit-tested with Kubernetes' own Pod Security evaluator at `restricted`). A profile is a convenience, not a security boundary: what limits an agent is still the catalog's ceilings.
+- **Who may run agents** is the cluster admin's decision. The chart defines two Roles and binds them to nobody: **`angband-agent-operator`** in the agents' namespace (grants, StatefulSets, pods and `pods/exec`, the workspace volumes, the defaults ConfigMap) and **`angband-agent-logs`** in the egress namespace (pod logs, for `logs`; the gateway Service, for `up`). A user needs both:
+
+  ```
+  kubectl -n <agents ns> create rolebinding <user>-agents --role angband-agent-operator --user <user>
+  kubectl -n <egress ns> create rolebinding <user>-agent-logs --role angband-agent-logs --user <user>
+  ```
+
+  Without them the API server refuses `up` and nothing is created (T80). `angband-agent-logs` can't be narrowed to angband-authz's pods, so it also reads the gateway's access log: both hold decisions and paths, never values.
+- **Commands go through the `exec` subresource,** that is, the API server and the kubelet, not the pod network. Agents still accept **no** connections. The control moves to Kubernetes permissions: whoever has `pods/exec` in the agents' namespace can drive the agents, and the API server's audit log records each exec.
 - **`claude -p --continue` carries a conversation across separate execs** (T63: a code word given in one command was recalled in the next). It keys on the working directory and keeps sessions under `HOME`, so `HOME` lives on the workspace volume.
 - **The workspace survives a pod restart.** The pod keeps its name but gets a new IP; the identity map follows, and access is unchanged (T63).
 - **Teardown:** with `persistentVolumeClaimRetentionPolicy.whenDeleted: Delete`, the volume goes once its pod is gone (the `pvc-protection` finalizer waits for that). Measured: 1.5 s in total.
 - **Measured:** `up` takes 6–10 s, with 0 denies.
+- **Tested as users run it:** phase 9's end-to-end tests run the built `angband` binary with a kubeconfig holding only the two Roles (T63, T65, T80–T86), in both stages.
 
 **A PID 1 that ignores SIGTERM costs the whole grace period.** In `sh -c 'mkdir … && trap "exit 0" TERM && sleep infinity & wait'`, the `&` sends the whole `&&` chain to the background, trap included, so PID 1 had no trap and each stop waited 30 s. Write separate statements (`mkdir …; trap …; sleep infinity & wait`): 1.2 s per pod.
 
