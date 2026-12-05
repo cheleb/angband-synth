@@ -3,7 +3,7 @@ TOOL := go tool -modfile=tools/go.mod
 IMAGE ?= ghcr.io/cheleb/angband-authz
 TAG ?= dev
 
-.PHONY: all generate test lint vuln secrets verify image chart rules e2e-cluster e2e e2e-real
+.PHONY: all generate test lint vuln secrets verify image agent-image chart rules e2e-cluster e2e e2e-real
 
 all: generate lint test
 
@@ -59,6 +59,10 @@ chart:
 
 image:
 	docker build -f images/angband-authz/Dockerfile -t $(IMAGE):$(TAG) .
+
+# The agent image (images/agent, target claude) for this machine's architecture, as OrbStack's values name it.
+agent-image:
+	docker build --target claude -t angband/agent:dev images/agent
 
 # The chart's alerts: extracted from the rendered PrometheusRule, checked, and unit-tested with promtool against
 # sample series (test/rules/angband-authz.test.yaml).

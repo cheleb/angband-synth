@@ -1,0 +1,64 @@
+# The agent image (plans/phase-7a-image-contract.md), following the agent image contract, version 1
+# (docs/guide/10-agent-images.md). One Dockerfile, layered targets:
+#   base    the contract: user 10001, sh, git, gh, curl, the contract file and label. Other images copy this part.
+#   e2e     base + the tests' network probes (nc, dig, nslookup, jq, openssl): stage 1 of the end-to-end tests.
+#   claude  e2e + the claude CLI (a native binary) and ripgrep: the image agents run (OrbStack, stage 2).
+# No system CA bundle in any target: clients trust only the CA the pod mounts (SSL_CERT_FILE and the rest), so a
+# client that ignores those variables fails instead of trusting the public CAs.
+
+ARG DEBIAN=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# Only to install claude with npm (it needs Node 22 or later; Debian trixie has 20). Same Debian release.
+ARG NODE=node:22-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6
+
+FROM ${DEBIAN} AS base
+# renovate: datasource=github-releases depName=cli/cli extractVersion=^v(?<version>.+)$
+ARG GH_VERSION=2.106.1
+# gh from GitHub's apt repository (Debian's is two years old). Its signing key is kept in the repo
+# (fingerprint 7F38BBB59D064DBCB3D84D725612B36462313325), so the build downloads no key.
+COPY github-cli.asc /etc/apt/keyrings/github-cli.asc
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates curl git; \
+    echo "deb [signed-by=/etc/apt/keyrings/github-cli.asc] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends "gh=${GH_VERSION}"; \
+    rm /etc/apt/sources.list.d/github-cli.list; \
+    dpkg --purge ca-certificates; \
+    test ! -e /etc/ssl/certs/ca-certificates.crt; \
+    rm -rf /var/lib/apt/lists/*; \
+    groupadd -g 10001 agent; \
+    useradd -u 10001 -g 10001 -m -d /home/agent -s /bin/sh agent; \
+    mkdir -p /usr/share/angband; \
+    echo 1 > /usr/share/angband/contract
+LABEL io.angband.contract="1"
+USER 10001
+WORKDIR /home/agent
+CMD ["sleep", "infinity"]
+
+FROM base AS e2e
+USER root
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends netcat-openbsd dnsutils jq openssl; \
+    rm -rf /var/lib/apt/lists/*
+USER 10001
+
+# npm installs claude's native binary for the target platform (an optional dependency per platform). The image gets
+# only that binary: no Node, no npm.
+FROM ${NODE} AS claude-build
+# renovate: datasource=npm depName=@anthropic-ai/claude-code
+ARG CLAUDE_CODE_VERSION=2.1.332
+RUN npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+
+FROM e2e AS claude
+USER root
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ripgrep; \
+    rm -rf /var/lib/apt/lists/*
+COPY --from=claude-build /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude
+RUN claude --version && test ! -e /etc/ssl/certs/ca-certificates.crt
+# claude's settings that don't depend on the cluster: no update checks or telemetry, the system ripgrep.
+ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1 USE_BUILTIN_RIPGREP=0
+USER 10001

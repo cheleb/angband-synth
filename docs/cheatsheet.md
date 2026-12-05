@@ -85,6 +85,7 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 |---|---|
 | Install the CLI | `go install github.com/cheleb/angband-synth/cmd/angband@<version>` |
 | The cluster is ready for agents: the defaults and the two Roles (from the chart) | `kubectl -n angband-spike get configmap angband-agents && kubectl -n angband-spike get role angband-agent-operator && kubectl -n angband-spike-egress get role angband-agent-logs` |
+| Build the agent image on OrbStack (images/agent, with claude; before the first `up`, and after each change to it) | `make agent-image` |
 | Which agent image `up` will use | `kubectl -n angband-spike get configmap angband-agents -o jsonpath='{.data.config\.yaml}' \| grep -E '^(image\|imagePullPolicy):'` |
 | Let someone run agents (cluster admin) | `kubectl -n <agents ns> create rolebinding <user>-agents --role angband-agent-operator --user <user>`, and in the egress namespace `--role angband-agent-logs` |
 | Start a per-repo agent (StatefulSet + workspace + grant) | `angband up <owner/repo> [--ttl 8h]` |

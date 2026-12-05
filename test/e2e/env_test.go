@@ -77,7 +77,7 @@ func setup() (*env, error) {
 	ctxName, creds, repo, image := "kind-angband-e2e", "../../.scratch/e2e/creds", "angband-e2e/angband-spike", "angband-e2e-agent:e2e"
 	if e.real {
 		home, _ := os.UserHomeDir()
-		ctxName, creds, repo, image = "orbstack", filepath.Join(home, ".config/angband-spike"), "AngbandSpike/angband-spike", "angband-spike/agent:dev"
+		ctxName, creds, repo, image = "orbstack", filepath.Join(home, ".config/angband-spike"), "AngbandSpike/angband-spike", "angband/agent:dev"
 	}
 	e.creds = firstNonEmpty(*credsDir, creds)
 	e.repo = firstNonEmpty(*repoFlag, repo)
