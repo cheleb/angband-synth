@@ -1,0 +1,95 @@
+# 10. Agent images
+
+Any image can run as an Angband agent if it follows the **agent image contract**. The contract is what the agent's pod
+(`internal/agent`) asks of its image. Our own image, `images/agent/`, follows it. So can other repositories' images,
+such as `angband-orca`'s, without Angband knowing what's inside them.
+
+## The contract, version 1
+
+| Rule | Why | Checked by `angband check` as |
+|---|---|---|
+| **It declares the version** in `/usr/share/angband/contract` (the number alone), plus the OCI label `io.angband.contract` | `up` reads the file before cloning, and refuses an image without it or with a version it doesn't support | `contract` |
+| **It runs as UID and GID 10001** (non-root) | The pod's security context sets them (PSA `restricted`), and files the image needs must be readable by that user | `user` |
+| **`sh`, `mkdir`, `sleep` and `git` are present** | The pod's command is `sh -c 'mkdir …; trap "exit 0" TERM; sleep infinity & wait'`, which **replaces the image's entrypoint**; `up` clones with `git` | `tools` |
+| **It needs nothing writable outside `/workspace` and `/tmp`** | The root filesystem is read-only. `HOME` is `/workspace/home`, on the workspace volume | `writable` |
+| **Every HTTPS client trusts the mounted CA, taken from the environment** | The agent reaches the internet only through the gateway, whose certificates come from Angband's CA alone. The CA is mounted at `/etc/angband/ca.crt` and named by `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, and for Node, `NODE_OPTIONS=--use-openssl-ca` | `trust: <client>`, for `curl`, `git`, `gh` and `node` when present |
+| **Credentials are placeholders, sent in headers** | The pod's environment holds `ANGBAND_PH_…` names, never values; the gateway swaps them in headers only | not checked (documented): a tool that puts its key in a URL or a body doesn't work |
+
+**Not in the contract:** the base distribution, the architecture, the harnesses (`claude` and others) and their
+settings, and any tool beyond `git`. A harness's own settings (`DISABLE_AUTOUPDATER` for `claude`, for example) belong
+in the image that carries it: the pod sets none.
+
+**The trust rule, in practice.** `angband check` runs each client twice, through the gateway: once as the pod sets it
+up (it must connect), then with every CA variable naming an empty file (it must refuse). A client that uses its own
+bundle, or the system's, fails the first run. One that connects in the second run doesn't take the CA from the
+environment. HTTP errors don't count: the probes hold no credentials, and only the TLS handshake is judged. Our image
+has **no system CA bundle at all**, so a client that ignores the variables fails instead of trusting the public CAs.
+
+## Declaring it
+
+In the image's Dockerfile:
+
+```dockerfile
+RUN mkdir -p /usr/share/angband && echo 1 > /usr/share/angband/contract
+LABEL io.angband.contract="1"
+```
+
+Not under `/etc/angband`: the pod mounts the CA over that whole directory, which would hide the file.
+
+## Checking an image
+
+Start an agent with it, then check it:
+
+```
+angband up <owner/repo> --profile <a profile naming the image>
+angband check <agent>
+```
+
+`check` prints one line per rule (`pass` or `FAIL`, and why) and exits 1 if any rule fails. It needs no rights beyond
+the CLI's Roles: the probes are a shell script sent through `exec`, using `sh` and the image's own tools. If `up` refuses
+the image (no contract, or an unsupported version), the agent stays, uncloned, so that `check` can show the rest; remove
+it with `angband down`.
+
+**The negative controls.** The end-to-end tests (T88) build three broken variants of our image (`images/agent`,
+targets `broken-*`), each breaking one rule: no contract file, version 99, and a `curl` that trusts a CA of its own.
+Each must fail on exactly its rule.
+
+## Choosing images per cluster
+
+Which images agents may run is the cluster's choice, in the chart's values (`agents.image`, and a profile's `image`),
+not the user's: there is no `--image` flag. A profile that runs another image:
+
+```yaml
+agents:
+  profiles:
+    orca:
+      image: registry.example/angband-orca@sha256:…
+      secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]
+      hosts: [github.com, api.github.com, api.anthropic.com]
+      repoScoped: [GITHUB_APP_RW]
+      env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW, ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED}
+```
+
+A running agent keeps its image: after a change, `angband down` then `angband up`.
+
+## Our image
+
+`images/agent/Dockerfile`, on Debian trixie slim, built for amd64 and arm64 (not published yet):
+
+| Target | What | Used by |
+|---|---|---|
+| `base` | The contract: user 10001, `git`, `gh`, `curl`, the contract file and label | other images, as a model to copy |
+| `e2e` | `base` + the tests' probes (`nc`, `dig`, `nslookup`, `jq`, `openssl`) | stage 1 of the end-to-end tests |
+| `claude` | `e2e` + `claude` (its native binary) and `ripgrep` | agents (OrbStack: `make agent-image`), stage 2 |
+| `broken-*` | `e2e` with one rule broken | the negative controls (T88) |
+
+## Changing the contract
+
+A rule that a valid image could break is a **new contract version**. The CLI supports the previous version for at
+least one release, so images can move at their own pace. Adding a check for a rule that was already in the contract
+isn't a new version.
+
+**Open question: a start-up hook.** The pod's command replaces the image's entrypoint, so an image can't run setup when
+it starts. A JVM, which can't read a PEM file as its truststore, would need one: the truststore must be built from the
+mounted CA at run time, and again after each rotation. It is added, as a new version, only if an image proves it needs
+it ([`plans/phase-7a-image-contract.md`](../../plans/phase-7a-image-contract.md)).

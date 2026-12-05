@@ -91,7 +91,7 @@ into the image, because the CA is mounted per cluster and rotates.
 
 ## Done when
 
-- [ ] The contract is written down, version 1, and `up` refuses an image without it.
-- [ ] `angband check` passes on our image and fails on each broken image, on the right rule.
-- [ ] `images/agent/` builds for amd64 and arm64; phase 9 passes in both stages with it.
-- [ ] `images/angband-e2e-agent` is gone, and the spike's image is no longer used outside `spike/`.
+- [x] The contract is written down, version 1, and `up` refuses an image without it.
+- [x] `angband check` passes on our image and fails on each broken image, on the right rule.
+- [ ] `images/agent/` builds for amd64 and arm64; phase 9 passes in both stages with it. (Stage 1 passes, with T87 and T88; stage 2 on OrbStack is left.)
+- [x] `images/angband-e2e-agent` is gone, and the spike's image is no longer used outside `spike/`.

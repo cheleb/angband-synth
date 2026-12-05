@@ -3,6 +3,7 @@
 #   base    the contract: user 10001, sh, git, gh, curl, the contract file and label. Other images copy this part.
 #   e2e     base + the tests' network probes (nc, dig, nslookup, jq, openssl): stage 1 of the end-to-end tests.
 #   claude  e2e + the claude CLI (a native binary) and ripgrep: the image agents run (OrbStack, stage 2).
+#   broken-*  e2e with one contract rule broken: the negative controls of `angband check` (stage 1).
 # No system CA bundle in any target: clients trust only the CA the pod mounts (SSL_CERT_FILE and the rest), so a
 # client that ignores those variables fails instead of trusting the public CAs.
 
@@ -61,4 +62,25 @@ COPY --from=claude-build /usr/local/lib/node_modules/@anthropic-ai/claude-code/b
 RUN claude --version && test ! -e /etc/ssl/certs/ca-certificates.crt
 # claude's settings that don't depend on the cluster: no update checks or telemetry, the system ripgrep.
 ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1 USE_BUILTIN_RIPGREP=0
+USER 10001
+
+# Broken on purpose, one contract rule each: the negative controls of angband check (stage 1 only, never deployed).
+FROM e2e AS broken-contract
+USER root
+RUN rm /usr/share/angband/contract
+USER 10001
+
+FROM e2e AS broken-version
+USER root
+RUN echo 99 > /usr/share/angband/contract
+USER 10001
+
+# A curl that ignores the environment and trusts a CA of its own, which the gateway's certificates don't chain to.
+FROM e2e AS broken-trust
+USER root
+RUN set -eu; \
+    mkdir -p /usr/share/broken; \
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null -out /usr/share/broken/ca.crt -subj "/CN=unrelated CA" -days 3650; \
+    printf '#!/bin/sh\nexec /usr/bin/curl --cacert /usr/share/broken/ca.crt "$@"\n' > /usr/local/bin/curl; \
+    chmod 755 /usr/local/bin/curl
 USER 10001

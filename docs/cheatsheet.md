@@ -92,6 +92,7 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | Run a command in it (interactive when in a terminal) | `angband exec <agent> -- <cmd…>` |
 | Extend its session | `angband extend <agent> [--ttl 8h]` |
 | Every agent, or one | `angband status [<agent>]` |
+| Does the agent's image follow the agent image contract? ([page 10](guide/10-agent-images.md)) | `angband check <agent>` |
 | What angband-authz decided for it | `angband logs <agent> [--since 10m] [-f]` |
 | Stop it (asks first) | `angband down <agent> [--keep-workspace]` |
 

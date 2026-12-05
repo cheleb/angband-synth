@@ -2,7 +2,7 @@
 
 ## The agent pod
 
-Defined once in `spike/secret-injection/manifests/20-agent-pod.tmpl.yaml`. The long-lived StatefulSet is generated from it, so there's a single definition.
+Defined once, in `internal/agent` (`objects.go`), used by the CLI and the end-to-end tests. The image it runs must follow the **agent image contract** ([page 10](10-agent-images.md)).
 
 | Setting | Why |
 |---------|-----|
@@ -66,6 +66,7 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
 | `exec <agent> [-T] -- <cmd…>` | run a command in the clone; a terminal when stdin is one (`claude` interactive), the command's exit code returned |
 | `extend <agent> [--ttl 8h]` | push `expiresAt` to now + ttl |
 | `status [<agent>]` | every agent in the namespace (or one): repository, pod, grant, expiry, workspace |
+| `check <agent>` | the agent's image against the agent image contract, one line per rule ([page 10](10-agent-images.md)) |
 | `logs <agent> [--since 10m] [-f] [--json]` | angband-authz's records for that agent only, from every replica |
 | `down <agent> [--keep-workspace] [--yes]` | delete the StatefulSet: the pod, the grant (owner reference) and the volume (retention policy) go with it. It asks first |
 

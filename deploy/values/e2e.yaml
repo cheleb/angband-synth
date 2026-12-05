@@ -69,3 +69,12 @@ agents:
   image: angband-e2e-agent:e2e
   imagePullPolicy: Never
   git: {name: angband-e2e, email: angband-e2e@users.noreply.github.com}
+  # TEST ONLY: images/agent's broken-* targets, one contract rule broken each: angband check's negative controls
+  # (test/e2e, T88). The grant is repo-rw's: up clones the (private) test repository when the contract allows it.
+  profiles:
+    broken-contract: {image: "angband-e2e-agent-broken-contract:e2e", secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED], hosts: [github.com, api.github.com, api.anthropic.com],
+      repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
+    broken-version: {image: "angband-e2e-agent-broken-version:e2e", secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED], hosts: [github.com, api.github.com, api.anthropic.com],
+      repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
+    broken-trust: {image: "angband-e2e-agent-broken-trust:e2e", secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED], hosts: [github.com, api.github.com, api.anthropic.com],
+      repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}

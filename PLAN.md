@@ -39,7 +39,7 @@ deploy/
   argocd/                AppProject and Applications (Angband now; cert-manager, trust-manager, secret store later)
   values/                orbstack.yaml, production.yaml
 test/e2e/                Go end-to-end tests (the spike's test cases as the specification)
-images/agent/            the agent image (harnesses, CA trust settings)
+images/agent/            the agent image, following the agent image contract (docs/guide/10-agent-images.md)
 docs/                    guide and learnings (existing)
 specs/                   design (existing)
 spike/                   frozen
