@@ -19,11 +19,12 @@ spec:
     tls:
       mode: SIMPLE
       credentialName: {{ .Values.gateway.tlsSecret }}
-{{- $tokenHosts := include "angband.tokenHosts" . | fromJsonArray }}
+{{- $tokenHosts := include "angband.passthroughHosts" . | fromJsonArray }}
 {{- if $tokenHosts }}
 ---
-# angband-authz's own token traffic: TLS passed through (not decrypted), routed by SNI to these hosts only.
-# No ext_authz on this port (authz-policy), and only angband-authz may reach it (NetworkPolicy).
+# angband-authz's own token traffic, and angband-cache's misses: TLS passed through (not decrypted), routed by SNI to
+# these hosts only. No ext_authz on this port (authz-policy), and only angband-authz and angband-cache may reach it
+# (NetworkPolicy).
 apiVersion: networking.istio.io/v1
 kind: Gateway
 metadata:
@@ -57,8 +58,13 @@ spec:
 {{- range .Values.providers }}
 {{- $name := include "angband.hostName" .host }}
 ---
+{{- if .cache }}
+# {{ .host }}: cached. The gateway sends its requests to angband-cache (HTTP, the original Host kept), which fetches
+# misses from the real host through the pass-through listener (port 443 of this ServiceEntry, by SNI).
+{{- else }}
 # {{ .host }}: the gateway routes to port 80 (HTTP), and the DestinationRule opens TLS to the real host on 443,
 # verifying its certificate (Istio's TLS-origination pattern).
+{{- end }}
 apiVersion: networking.istio.io/v1
 kind: ServiceEntry
 metadata:
@@ -71,8 +77,10 @@ spec:
   location: MESH_EXTERNAL
   resolution: DNS
   ports:
+  {{- if not .cache }}
   - {number: 80, name: http, protocol: HTTP, targetPort: 443}
-  {{- if .tokenEndpoint }}
+  {{- end }}
+  {{- if or .tokenEndpoint .cache }}
   - {number: 443, name: tls, protocol: TLS}
   {{- end }}
   {{- if $.Values.testUpstreams.enabled }}
@@ -92,7 +100,12 @@ spec:
   exportTo: ["."]
   http:
   - route:
+    {{- if .cache }}
+    - destination: {host: {{ $.Values.cache.name }}.{{ $ns }}.svc.cluster.local, port: {number: 8080}}
+    {{- else }}
     - destination: {host: {{ .host }}, port: {number: 80}}
+    {{- end }}
+{{- if not .cache }}
 ---
 apiVersion: networking.istio.io/v1
 kind: DestinationRule
@@ -107,4 +120,5 @@ spec:
     portLevelSettings:
     - port: {number: 80}
       tls: {mode: SIMPLE, sni: {{ .host }}{{ if $.Values.testUpstreams.enabled }}, credentialName: {{ $.Values.testUpstreams.caSecret }}{{ end }}}
+{{- end }}
 {{- end }}

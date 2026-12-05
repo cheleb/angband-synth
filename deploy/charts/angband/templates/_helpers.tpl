@@ -17,11 +17,28 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- end }}
 {{- end }}
 
-{{- define "angband.tokenHosts" -}}
+{{/* The hosts angband-cache serves (providers with cache: true). */}}
+{{- define "angband.cacheHosts" -}}
 {{- $out := list -}}
-{{- range .Values.providers }}{{ if .tokenEndpoint }}{{ $out = append $out .host }}{{ end }}{{ end -}}
+{{- range .Values.providers }}{{ if .cache }}{{ $out = append $out .host }}{{ end }}{{ end -}}
 {{ toJson $out }}
 {{- end }}
+
+{{/* The hosts the gateway passes through by SNI on 8444: angband-authz's token endpoints and angband-cache's hosts. */}}
+{{- define "angband.passthroughHosts" -}}
+{{- $out := list -}}
+{{- range .Values.providers }}{{ if or .tokenEndpoint .cache }}{{ $out = append $out .host }}{{ end }}{{ end -}}
+{{ toJson $out }}
+{{- end }}
+
+{{- define "angband.cacheImage" -}}
+{{- if .Values.cache.image.digest -}}
+{{ .Values.cache.image.repository }}@{{ .Values.cache.image.digest }}
+{{- else -}}
+{{ .Values.cache.image.repository }}:{{ .Values.cache.image.tag }}
+{{- end }}
+{{- end }}
+
 
 {{/* The OTLP endpoint: telemetry.otlpEndpoint, or the older metrics.otlpEndpoint. */}}
 {{- define "angband.otlpEndpoint" -}}

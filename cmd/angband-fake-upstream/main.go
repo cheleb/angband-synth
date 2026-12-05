@@ -32,7 +32,8 @@ import (
 	"github.com/cheleb/angband-synth/internal/fakeupstream"
 )
 
-var served = []string{"api.github.com", "github.com", "api.anthropic.com", "httpbin.org"}
+var served = []string{"api.github.com", "github.com", "api.anthropic.com", "httpbin.org",
+	"repo1.maven.org", "repo.maven.apache.org", "repo.scala-sbt.org"}
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
