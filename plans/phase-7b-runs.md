@@ -1,6 +1,19 @@
 # Phase 7b: short-lived runs
 
-**Status: proposed (2026-12-05).** Part of [`plans/phase-7-next.md`](phase-7-next.md) (decisions 2, 6 and 7).
+**Status: postponed (2026-12-05). Every proposal is accepted, but nothing is built yet.** Part of
+[`plans/phase-7-next.md`](phase-7-next.md) (decisions 2, 6 and 7).
+
+**Why postponed.** Runs pay off when no person is driving: forge triggers (7d), where tasks start unattended,
+possibly several on one repository, from content an attacker may control. There, a fresh clone, a grant limited to the
+task and automatic cleanup are what's needed. For a person at a terminal, a long-lived agent with `angband exec` does
+the job, keeps a warm workspace, and is easier to drive. Orca can isolate concurrent tasks in one agent with **git
+worktrees**: each task gets its own working tree. They still share `.git` (hooks, config), `HOME` and the tools, so
+worktrees separate the work, not the trust.
+
+**What happens next:** `angband-orca` comes first, in a long-lived agent. If forge triggers are wanted after that,
+Jobs come back **inside 7d**: `angband-controller` creates them through `internal/agent`, using this plan's decisions
+1–5 and 8–10. The CLI then needs only a way to see and stop them (`runs`, `down`), not `run`, following, detaching or
+`output`.
 
 ## Goal
 
