@@ -73,8 +73,10 @@ type Workspace struct {
 	StorageClass string `json:"storageClass,omitempty"`
 }
 
-// Profile is what an agent's grant holds, and which placeholders its environment carries.
+// Profile is what an agent's grant holds, which placeholders its environment carries, and which image it runs.
 type Profile struct {
+	// Image, if set, replaces the default image (phase 7, decision 4: which images run is the cluster's choice).
+	Image   string   `json:"image,omitempty"`
 	Secrets []string `json:"secrets"`
 	Hosts   []string `json:"hosts"`
 	// RepoScoped are secrets narrowed to the agent's repository (AgentGrant scopes).

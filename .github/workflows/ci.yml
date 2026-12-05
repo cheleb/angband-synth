@@ -245,6 +245,27 @@ jobs:
           load: true
           cache-from: type=gha,scope=e2e-agent
           cache-to: type=gha,scope=e2e-agent,mode=max
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/agent
+          target: broken-contract           # angband check's negative controls (T88)
+          tags: angband-e2e-agent-broken-contract:e2e
+          load: true
+          cache-from: type=gha,scope=e2e-agent
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/agent
+          target: broken-version           # angband check's negative controls (T88)
+          tags: angband-e2e-agent-broken-version:e2e
+          load: true
+          cache-from: type=gha,scope=e2e-agent
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/agent
+          target: broken-trust           # angband check's negative controls (T88)
+          tags: angband-e2e-agent-broken-trust:e2e
+          load: true
+          cache-from: type=gha,scope=e2e-agent
       - name: the cluster (test/e2e/setup.sh)
         env:
           E2E_PREBUILT: "1"

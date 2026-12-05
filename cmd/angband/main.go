@@ -4,6 +4,7 @@
 //	angband exec <agent> [-T] -- <command…>
 //	angband extend <agent> [--ttl 8h]
 //	angband status [<agent>]
+//	angband check <agent>
 //	angband logs <agent> [--since 10m] [-f] [--json]
 //	angband down <agent> [--keep-workspace] [--yes]
 //
@@ -47,6 +48,7 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   exec <agent> -- …   run a command in the agent, in its clone               -T (no terminal)
   extend <agent>      push the agent's grant expiry to now + ttl             --ttl
   status [<agent>]    the agents in the namespace, or one
+  check <agent>       check the agent's image against the agent image contract
   logs <agent>        angband-authz's decisions for the agent               --since -f --json
   down <agent>        delete the agent, its grant and its workspace          --keep-workspace --yes
 
@@ -151,7 +153,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return 2
 	}
-	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "logs": {1, 1}, "down": {1, 1}}
+	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}}
 	n, ok := want[cmd]
 	if !ok {
 		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)
@@ -213,6 +215,28 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, s.Repo, s.Pod, s.Grant, exp, s.Workspace)
 		}
 		_ = w.Flush()
+		return 0
+	case "check":
+		rs, err := ac.Check(ctx, pos[0])
+		if err != nil {
+			return c.fail(err)
+		}
+		w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "RULE\tRESULT\tDETAIL")
+		failed := 0
+		for _, r := range rs {
+			res := "pass"
+			if !r.OK {
+				res, failed = "FAIL", failed+1
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\n", r.Rule, res, r.Detail)
+		}
+		_ = w.Flush()
+		if failed > 0 {
+			fmt.Fprintf(stderr, "angband: agent %s: %d of %d rules fail (docs/guide/10-agent-images.md)\n", pos[0], failed, len(rs))
+			return 1
+		}
+		fmt.Fprintf(stdout, "agent %s: its image follows the agent image contract\n", pos[0])
 		return 0
 	case "logs":
 		d, err := time.ParseDuration(since)

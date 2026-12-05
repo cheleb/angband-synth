@@ -17,8 +17,9 @@ This guide is organized by topic. The chronological log it was built from is [`d
 | 7 | [Network lockdown](07-network-lockdown.md) | NetworkPolicy for both namespaces, hostnames vs IPs, one exit to the internet |
 | 8 | [Testing method](08-testing.md) | How to test a security control so a pass means something |
 | 9 | [Operations and production](09-operations.md) | Setup order, rotation, troubleshooting, limitations, what changes for production |
+| 10 | [Agent images](10-agent-images.md) | The agent image contract, `angband check`, choosing images per cluster, our image |
 
-**Reading order:** 1 first. Then 2, 3 and 7 for the platform, and 4, 5 and 6 for credentials and agents. Read 8 before writing any test.
+**Reading order:** 1 first. Then 2, 3 and 7 for the platform, and 4, 5, 6 and 10 for credentials and agents. Read 8 before writing any test.
 
 ## Tested with
 
