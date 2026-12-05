@@ -22,7 +22,7 @@ no change to angband-authz. So:
 | **7a** | The agent image contract: written down, tested, and the image moved out of `spike/` | angband-synth | — |
 | **7b** | Short-lived runs: a `Job` per run with its own `AgentGrant` (`angband run <owner/repo> -- <command…>`) | angband-synth | 7a |
 | **Orca** | An agent image with Orca, following the contract; its runs through `angband exec` and `angband run` | angband-orca | 7a (7b for runs) |
-| **7c** | The other harnesses: their credentials, hosts and profiles here; their programs in an image | both | 7a |
+| **7c** | Gemini, the second harness (the MVP is `claude` only): credentials, hosts and profile here; the program in an image | both | the MVP |
 | **7d** | Forge triggers: a control-plane service starts runs from GitHub events | angband-synth | 7b |
 | **7e** | The production cluster (Scaleway Kapsule), with a perimeter firewall as the outer layer | angband-synth | 7d |
 
@@ -54,14 +54,14 @@ no change to angband-authz. So:
 
 | # | Question | Proposed |
 |---|----------|----------|
-| 1 | **The order** | **Accepted:** 7a → 7b → 7d, with 7c alongside once 7a is done, and 7e last (on Kapsule, decision 10). Orca's work in `angband-orca` can start as soon as 7a defines the contract. |
+| 1 | **The order** | **Accepted:** 7a → 7b → 7d, with 7c (Gemini) after the MVP, and 7e last (on Kapsule, decision 10). Orca's work in `angband-orca` can start as soon as 7a defines the contract. |
 | 2 | **Angband knows no harness or workflow engine** | No mention of Orca in the chart, the CLI or `internal/agent`. An image is chosen through `agents.image`, or a profile's image (decision 4). A run is a command. Orca's flows, retries and settings belong to `angband-orca`. |
 | 3 | **The agent image contract** | A guide page (`docs/guide/10-agent-images.md`) lists what an image must provide: the list above, plus "every client trusts only the mounted CA" and "credentials are placeholders, sent in headers". The **e2e tests check the contract** against the CI image: an image that breaks it (root user, no `git`, a tool ignoring `SSL_CERT_FILE`) fails there, with a negative control for each check. The contract has a **version**, published in the `angband-agents` ConfigMap. An image declares the version it follows in a label (`io.angband.contract`), and `up` refuses an image whose version it doesn't support. **The contract is now a promise between repositories:** a change to it is a breaking change, announced in the guide. |
 | 4 | **Several images per cluster** | Profiles may name an image: `repo-rw` keeps the default, and a profile `orca` names `angband-orca`'s image. `--image` is not added: like the secrets, the images an agent may run are the cluster's choice, not the user's. |
 | 5 | **The reference image** | `images/agent/`, copied from the spike's image and moved to **Debian slim**. JVM tools and `scala-cli` target glibc, and Alpine's musl would make every later image's life harder. It stays the image the chart uses by default and the base for the e2e tests. It is not published, until the `claude` redistribution question is answered (phase 6, decision 9). `angband-orca` copies it rather than building on it: no image dependency between repositories until a third image exists. |
 | 6 | **A run (7b)** | `angband run <owner/repo> [--profile P] [--deadline 2h] -- <command…>`: a `Job` built by `internal/agent`, with an `emptyDir` workspace, a fresh clone, then the command. **Its `AgentGrant` is owned by the Job**, so it goes when the Job goes (`ttlSecondsAfterFinished`), and its `expiresAt` is the Job's `activeDeadlineSeconds` plus a margin. `angband runs` lists them, and `angband logs` works for a run as for an agent. Whether a retried pod resumes its work is the command's business: Orca's checkpoints are pushed commits, which `angband-orca` checks. |
 | 7 | **ArgoCD and runs** | Runs are created by the CLI or the control plane, never by ArgoCD, and carry no ArgoCD tracking label, so ArgoCD ignores them (`specs/blocks.md`). A test checks that `internal/agent` never sets that label. |
-| 8 | **Each harness's credentials (7c)** | Here: a catalog secret, the hosts and a profile for each harness, after checking which header carries the key, that the harness accepts a placeholder, which hosts it calls (from its debug log, as was done for `claude`), and how it trusts a CA. A harness whose key can't travel in a header is **out**, since placeholders go in headers only. API keys only: subscription logins keep their tokens in `HOME`. The harness programs go in an image: `angband-orca`'s, since Orca drives them. |
+| 8 | **Which harnesses, and their credentials (7c)** | **Decided (2026-12-05): `claude` only for the MVP**, which already works through the gateway (spike T24, T25). **`gemini` follows.** `codex`, `opencode` and `pi` are out of scope until someone asks. For each new harness, here: a catalog secret, the hosts and a profile for each harness, after checking which header carries the key, that the harness accepts a placeholder, which hosts it calls (from its debug log, as was done for `claude`), and how it trusts a CA. A harness whose key can't travel in a header is **out**, since placeholders go in headers only. API keys only: subscription logins keep their tokens in `HOME`. The harness programs go in an image: `angband-orca`'s, since Orca drives them. |
 | 9 | **What starts a run (7d)** | **A control-plane service, `angband-controller`** (the "later" service from phase 6). It receives a **GitHub App webhook**, signed with HMAC, which it checks. It maps an event to a profile and a command from a table in the chart. For example, the label `angband:implement` on an issue runs `orca run implement.sc "<issue>"` with the profile `orca`. It creates the run through 7b. It is the first thing in Angband to accept traffic from outside: its own plan settles how webhooks reach it (an ingress gateway, or a relay where the cluster has no public address, such as OrbStack). |
 | 10 | **The production cluster (7e)** | **Decided (2026-12-05): Scaleway Kapsule to test on, and every vendor supported** (`PLAN.md`, decision 7). Kapsule is the cluster the tests run on; no other vendor is tested for now. |
 | 11 | **What "every vendor" means** | **The core uses only Kubernetes and stable Istio APIs**, which every conformant cluster has: no cloud SDK in angband-authz or the CLI, and no cloud product required. What differs between vendors lives in **values files and a guide page per vendor**, never in code: the load balancer's annotations, the storage class, the registry, the outer firewall, how the service-account issuer is published. **The GitHub App key stays in OpenBao Transit everywhere**: a cloud key service (Scaleway Key Manager, AWS KMS, …) would mean a signer per vendor, added only if someone needs it. **Images are built for amd64 and arm64**, since some vendors' cheaper machines are ARM (Scaleway's COPARM1, AWS Graviton). Stage 1 on kind remains the vendor-neutral proof; Kapsule is the real one. |
@@ -93,11 +93,12 @@ Each gets its own plan, which can change these outlines.
   resuming from the pushed branch.
 - Anything it needs from Angband comes back here as a change to the contract or the CLI, not as Orca-specific code.
 
-### 7c: the other harnesses
-- One harness at a time, checked as decision 8 says: `codex`, then `gemini`, then `opencode` and `pi`, as far as you
-  want them.
-- **Done when:** for each harness, a call through the gateway works with a placeholder, with 0 denies and no host outside
-  its profile. Running it under Orca is `angband-orca`'s test.
+### 7c: Gemini
+- After the MVP (`claude` only), checked as decision 8 says: which header carries the key (`x-goog-api-key` is
+  expected), the hosts it calls (from its debug log), and how it trusts a CA (it is a Node program, like `claude`). A
+  catalog secret, the hosts and a profile. Its API account is yours to provide.
+- **Done when:** a `gemini` call through the gateway works with a placeholder, with 0 denies and no host outside its
+  profile. Running it under Orca is `angband-orca`'s test.
 
 ### 7d: forge triggers
 - `angband-controller`: webhook in, run out (7b), status back to GitHub (a comment on the issue, and the run's PR).
@@ -119,14 +120,13 @@ Each gets its own plan, which can change these outlines.
 
 ## What you decide in this plan
 
-- Decisions 2–9 and 11 as proposed, or changed.
-- **The harnesses you actually want** (7c): their API accounts are yours to provide.
+- Decisions 2–7, 9 and 11 as proposed, or changed.
 
 ## Done when
 
 - [ ] 7a: the agent image contract is written down and tested; the image is out of `spike/`.
 - [ ] 7b: commands run as Jobs, each with its own grant.
 - [ ] angband-orca: Orca runs through the gateway, as an agent and as a run.
-- [ ] 7c: the harnesses chosen work with placeholders.
+- [ ] 7c: `gemini` works with placeholders.
 - [ ] 7d: a GitHub event starts a run, with no person involved.
 - [ ] 7e: the platform runs on Scaleway Kapsule, with a guide page per vendor.
