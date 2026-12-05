@@ -139,7 +139,7 @@ Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-product
 
 ### Phase 6: the CLI
 
-**Plan:** [`plans/phase-6-cli.md`](plans/phase-6-cli.md) (decided 2026-12-05).
+**Plan:** [`plans/phase-6-cli.md`](plans/phase-6-cli.md) (decided 2026-12-05). **Done (2026-12-05):** the `angband` CLI, phase 9 through it in both stages; `agent.sh` retired.
 
 - Commands as in `agent.sh`: `up`, `exec`, `extend`, `status`, `down`, plus `logs` (this agent's decisions from angband-authz).
 - **First version:** the CLI talks to the Kubernetes API with the user's kubeconfig. It creates the StatefulSet and the `AgentGrant`, and runs commands through the `exec` subresource. The user needs the `agentgrant-admin` role.
