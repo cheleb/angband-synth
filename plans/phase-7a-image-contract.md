@@ -1,6 +1,6 @@
 # Phase 7a: the agent image contract
 
-**Status: decided (2026-12-05): every proposal accepted; the start-up hook stays an open question.** Part of [`plans/phase-7-next.md`](phase-7-next.md) (decisions 3, 5 and 11).
+**Status: done (2026-12-05):** #36 (the image), #39 (the contract in the CLI, `angband check`), #40 (stage 2 refuses to run while ArgoCD auto-syncs). Every proposal was accepted; the start-up hook stays an open question. Part of [`plans/phase-7-next.md`](phase-7-next.md) (decisions 3, 5 and 11).
 
 ## Goal
 
@@ -93,5 +93,5 @@ into the image, because the CA is mounted per cluster and rotates.
 
 - [x] The contract is written down, version 1, and `up` refuses an image without it.
 - [x] `angband check` passes on our image and fails on each broken image, on the right rule.
-- [ ] `images/agent/` builds for amd64 and arm64; phase 9 passes in both stages with it. (Stage 1 passes, with T87 and T88; stage 2 on OrbStack is left.)
+- [x] `images/agent/` builds for amd64 and arm64; phase 9 passes in both stages with it (stage 1 in CI, with T87 and T88; stage 2 on OrbStack, 2026-12-05, after #40).
 - [x] `images/angband-e2e-agent` is gone, and the spike's image is no longer used outside `spike/`.
