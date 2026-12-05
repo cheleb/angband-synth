@@ -105,6 +105,11 @@ func setup() (*env, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	// Before changing anything: ArgoCD's self-heal would undo what the tests change (NetworkPolicies removed for a
+	// control, the catalog edited), mid-run, and the controls would fail for the wrong reason.
+	if err := autoSyncPaused(ctx, e.dyn); err != nil {
+		return nil, err
+	}
 	if err := e.applyFile(ctx, "manifests/agentgrants.yaml"); err != nil {
 		return nil, fmt.Errorf("grants: %w", err)
 	}
@@ -538,3 +543,29 @@ func must(t *testing.T, what, s string) string {
 // bg is the context for cluster calls: not cancelled with the test, because cleanups make calls too (they run
 // after t.Context() is done). Every call has its own timeout from client-go's defaults or the caller.
 func bg(t testing.TB) context.Context { return context.WithoutCancel(t.Context()) }
+
+// argoApp is the Application that deploys the chart (deploy/argocd/applications.yaml).
+var argoApp = struct {
+	gvr             schema.GroupVersionResource
+	namespace, name string
+}{schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}, "argocd", "angband"}
+
+// autoSyncPaused refuses a cluster where ArgoCD would sync the chart during the run. No ArgoCD, or no such
+// Application (stage 1's kind cluster), is fine.
+func autoSyncPaused(ctx context.Context, dyn dynamic.Interface) error {
+	app, err := dyn.Resource(argoApp.gvr).Namespace(argoApp.namespace).Get(ctx, argoApp.name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("ArgoCD's Application %s/%s (is its auto-sync paused?): %w", argoApp.namespace, argoApp.name, err)
+	}
+	if auto, found, _ := unstructured.NestedFieldNoCopy(app.Object, "spec", "syncPolicy", "automated"); found && auto != nil {
+		return fmt.Errorf("ArgoCD's Application %s/%s syncs automatically: its self-heal would undo the tests' changes mid-run "+
+			"(NetworkPolicies removed for a control come back). Pause it first:\n"+
+			"  kubectl -n %s patch application %s --type merge -p '{\"spec\":{\"syncPolicy\":{\"automated\":null}}}'\n"+
+			"and afterwards, put it back: scripts/render-argocd.sh <env> | kubectl apply -f -",
+			argoApp.namespace, argoApp.name, argoApp.namespace, argoApp.name)
+	}
+	return nil
+}
