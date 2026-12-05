@@ -1,0 +1,114 @@
+package main
+
+import (
+	"bytes"
+	"flag"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// kubeconfig writes a kubeconfig whose server nothing listens on: a command that reaches the cluster fails loudly.
+func kubeconfig(t *testing.T) string {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "config")
+	err := os.WriteFile(f, []byte(`apiVersion: v1
+kind: Config
+current-context: test
+clusters: [{name: c, cluster: {server: "https://127.0.0.1:1"}}]
+users: [{name: u, user: {token: not-a-real-token}}]
+contexts:
+- {name: test, context: {cluster: c, user: u}}
+- {name: with-ns, context: {cluster: c, user: u, namespace: team-a}}
+`), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func runCLI(t *testing.T, stdin string, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code := run(args, strings.NewReader(stdin), &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func TestParse(t *testing.T) {
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	ttl := fs.String("ttl", "", "")
+	n := fs.String("n", "", "")
+	pos, err := parse(fs, []string{"o/r", "--ttl", "2h", "-n", "x"})
+	if err != nil || !slices.Equal(pos, []string{"o/r"}) || *ttl != "2h" || *n != "x" {
+		t.Fatalf("pos %v ttl %q n %q err %v", pos, *ttl, *n, err)
+	}
+}
+
+func TestUsage(t *testing.T) {
+	for _, args := range [][]string{{}, {"nope"}, {"up"}, {"up", "a/b", "c/d"}, {"exec", "a"}, {"down"}, {"extend", "a", "b"}} {
+		if code, _, errs := runCLI(t, "", args...); code != 2 || !strings.Contains(errs, "usage") {
+			t.Errorf("%v: exit %d %q, want 2 and the usage", args, code, errs)
+		}
+	}
+	cfg := kubeconfig(t)
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"up", "not-a-repo", "--kubeconfig", cfg}, "want owner/repo"},
+		{[]string{"up", "o/r;rm", "--kubeconfig", cfg}, "want owner/repo"},
+		{[]string{"up", "o/r", "--name", "Bad_Name", "--kubeconfig", cfg}, "DNS label"},
+		{[]string{"logs", "a", "--since", "yesterday", "--kubeconfig", cfg}, "--since"},
+	} {
+		if code, _, errs := runCLI(t, "", c.args...); code != 1 || !strings.Contains(errs, c.want) {
+			t.Errorf("%v: exit %d %q, want 1 and %q", c.args, code, errs, c.want)
+		}
+	}
+}
+
+// down asks first, says where, and deletes nothing without a yes. The kubeconfig's server doesn't exist: an
+// attempt to delete would fail with a connection error instead of "nothing deleted".
+func TestDownAsks(t *testing.T) {
+	cfg := kubeconfig(t)
+	for _, answer := range []string{"", "\n", "n\n", "no\n", "maybe\n"} {
+		code, _, errs := runCLI(t, answer, "down", "my-agent", "--kubeconfig", cfg)
+		if code != 1 || !strings.Contains(errs, "nothing deleted") || !strings.Contains(errs, "context test, namespace angband-agents") {
+			t.Errorf("answer %q: exit %d %q", answer, code, errs)
+		}
+		if strings.Contains(errs, "127.0.0.1") {
+			t.Errorf("answer %q: it reached for the cluster: %q", answer, errs)
+		}
+	}
+	// The control: with a yes it does go to the cluster (and fails there, since there is none).
+	code, _, errs := runCLI(t, "y\n", "down", "my-agent", "--kubeconfig", cfg)
+	if code != 1 || !strings.Contains(errs, "127.0.0.1") {
+		t.Errorf("answer y: exit %d %q, want an attempt to reach the cluster", code, errs)
+	}
+}
+
+func TestNamespaceAndContext(t *testing.T) {
+	cfg := kubeconfig(t)
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "context test, namespace angband-agents"},
+		{[]string{"--context", "with-ns"}, "context with-ns, namespace team-a"},
+		{[]string{"--context", "with-ns", "-n", "other"}, "context with-ns, namespace other"},
+		{[]string{"--namespace", "other"}, "context test, namespace other"},
+	} {
+		args := append([]string{"down", "a", "--kubeconfig", cfg}, c.args...)
+		if _, _, errs := runCLI(t, "", args...); !strings.Contains(errs, c.want) {
+			t.Errorf("%v: %q, want %q", c.args, errs, c.want)
+		}
+	}
+	t.Setenv("KUBECONFIG", cfg)
+	if _, _, errs := runCLI(t, "", "down", "a"); !strings.Contains(errs, "context test,") {
+		t.Errorf("KUBECONFIG not used: %q", errs)
+	}
+	if code, _, errs := runCLI(t, "", "down", "a", "--context", "missing"); code != 1 || strings.Contains(errs, "nothing deleted") {
+		t.Errorf("an unknown context: exit %d %q, want a refusal before any question", code, errs)
+	}
+}

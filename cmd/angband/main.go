@@ -1,0 +1,317 @@
+// Command angband runs long-lived agents, one per repository (plans/phase-6-cli.md).
+//
+//	angband up <owner/repo> [--name N] [--profile P] [--ttl 8h]
+//	angband exec <agent> [-T] -- <command…>
+//	angband extend <agent> [--ttl 8h]
+//	angband status [<agent>]
+//	angband logs <agent> [--since 10m] [-f] [--json]
+//	angband down <agent> [--keep-workspace] [--yes]
+//
+// It talks to the cluster as kubectl does: --kubeconfig, else $KUBECONFIG, else ~/.kube/config; the current context
+// or --context; the namespace -n, else the context's, else angband-agents. Commands that change something print the
+// context and namespace first. It needs the Roles angband-agent-operator (agents' namespace) and angband-agent-logs
+// (egress namespace), bound by the cluster admin. It never reads a Secret: agents hold placeholders only.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"golang.org/x/term"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
+	"github.com/cheleb/angband-synth/internal/agent"
+)
+
+// DefaultNamespace is the chart's agents' namespace (namespaces.agents).
+const DefaultNamespace = "angband-agents"
+
+const usage = `usage: angband <command> [flags] [args]
+
+  up <owner/repo>     start an agent for the repository (or resume a start)   --name --profile --ttl
+  exec <agent> -- …   run a command in the agent, in its clone               -T (no terminal)
+  extend <agent>      push the agent's grant expiry to now + ttl             --ttl
+  status [<agent>]    the agents in the namespace, or one
+  logs <agent>        angband-authz's decisions for the agent               --since -f --json
+  down <agent>        delete the agent, its grant and its workspace          --keep-workspace --yes
+
+flags for every command: --kubeconfig, --context, -n/--namespace (as kubectl)
+`
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+// global are the kubectl-like flags every command takes.
+type global struct{ kubeconfig, context, namespace string }
+
+func (g *global) add(fs *flag.FlagSet) {
+	fs.StringVar(&g.kubeconfig, "kubeconfig", "", "the kubeconfig file (default $KUBECONFIG, else ~/.kube/config)")
+	fs.StringVar(&g.context, "context", "", "the kubeconfig context (default: the current one)")
+	fs.StringVar(&g.namespace, "namespace", "", "the agents' namespace (default: the context's, else "+DefaultNamespace+")")
+	fs.StringVar(&g.namespace, "n", "", "short for --namespace")
+}
+
+// parse parses flags anywhere among the arguments (angband up o/r --ttl 2h) and returns the others. The caller
+// has already cut the command line at "--" (exec): what follows isn't angband's.
+func parse(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return pos, nil
+		}
+		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
+	}
+}
+
+type cli struct {
+	g      global
+	stdin  io.Reader
+	stdout io.Writer
+	stderr io.Writer
+	ctx    string // the context's name, for messages
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	c := &cli{stdin: stdin, stdout: stdout, stderr: stderr}
+	cmd, args := args[0], args[1:]
+	fs := flag.NewFlagSet("angband "+cmd, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	c.g.add(fs)
+	// The command line after "--" (exec) isn't angband's.
+	var tail []string
+	if i := slices.Index(args, "--"); i >= 0 {
+		args, tail = args[:i], args[i+1:]
+	}
+	var (
+		name, profile, since  string
+		ttl                   = fs.Duration("ttl", 8*time.Hour, "up, extend: how long the agent's grant lasts from now")
+		keep, yes, follow, js bool
+		noTTY                 bool
+	)
+	switch cmd {
+	case "up":
+		fs.StringVar(&name, "name", "", "the agent's name (default: the repository's, lower-cased)")
+		fs.StringVar(&profile, "profile", agent.DefaultProfile, "what the agent's grant holds (the cluster's angband-agents profiles)")
+	case "down":
+		fs.BoolVar(&keep, "keep-workspace", false, "keep the workspace volume (the clone and HOME)")
+		fs.BoolVar(&yes, "yes", false, "don't ask for confirmation")
+	case "logs":
+		fs.StringVar(&since, "since", "10m", "how far back")
+		fs.BoolVar(&follow, "f", false, "follow: print new decisions as they come")
+		fs.BoolVar(&js, "json", false, "angband-authz's records as JSON, one a line")
+	case "exec":
+		fs.BoolVar(&noTTY, "T", false, "no terminal, even if stdin is one")
+	}
+	pos, err := parse(fs, args)
+	if err != nil {
+		return 2
+	}
+	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "logs": {1, 1}, "down": {1, 1}}
+	n, ok := want[cmd]
+	if !ok {
+		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)
+		return 2
+	}
+	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	ac, err := c.client()
+	if err != nil {
+		fmt.Fprintln(stderr, "angband:", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	switch cmd {
+	case "up":
+		owner, repo, err := agent.ParseRepo(pos[0])
+		if err == nil && name != "" {
+			err = agent.CheckName(name)
+		}
+		if err != nil {
+			return c.fail(err)
+		}
+		c.target(ac)
+		ac.Progress = func(f string, a ...any) { fmt.Fprintf(stdout, f+"\n", a...) }
+		return c.fail(ac.Up(ctx, agent.UpOptions{Owner: owner, Repo: repo, Name: name, Profile: profile, TTL: *ttl}))
+	case "exec":
+		return c.exec(ctx, ac, pos[0], tail, noTTY)
+	case "extend":
+		c.target(ac)
+		at, err := ac.Extend(ctx, pos[0], *ttl)
+		if err != nil {
+			return c.fail(err)
+		}
+		fmt.Fprintf(stdout, "agent %s: grant expires %s\n", pos[0], at.Local().Format(time.RFC1123))
+		return 0
+	case "status":
+		var one string
+		if len(pos) == 1 {
+			one = pos[0]
+		}
+		l, err := ac.List(ctx, one)
+		if err != nil {
+			return c.fail(err)
+		}
+		w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "AGENT\tREPOSITORY\tPOD\tGRANT\tEXPIRES\tWORKSPACE")
+		for _, s := range l {
+			exp := "-"
+			if !s.ExpiresAt.IsZero() {
+				exp = time.Until(s.ExpiresAt).Round(time.Minute).String()
+				if time.Now().After(s.ExpiresAt) {
+					exp = "expired"
+				}
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, s.Repo, s.Pod, s.Grant, exp, s.Workspace)
+		}
+		_ = w.Flush()
+		return 0
+	case "logs":
+		d, err := time.ParseDuration(since)
+		if err != nil {
+			return c.fail(fmt.Errorf("--since %q: %w", since, err))
+		}
+		emit := func(x agent.Decision) {
+			if js {
+				b, _ := json.Marshal(x.Record)
+				fmt.Fprintln(stdout, string(b))
+			} else {
+				fmt.Fprintln(stdout, x.Line())
+			}
+		}
+		l, err := ac.Logs(ctx, pos[0], time.Now().Add(-d))
+		if err != nil {
+			return c.fail(err)
+		}
+		for _, x := range l {
+			emit(x)
+		}
+		if follow {
+			return c.fail(ac.Follow(ctx, pos[0], emit))
+		}
+		return 0
+	case "down":
+		c.target(ac)
+		if !yes && !c.confirm(fmt.Sprintf("delete agent %s, its grant%s?", pos[0], map[bool]string{false: " and its workspace", true: ""}[keep])) {
+			fmt.Fprintln(stderr, "angband: nothing deleted")
+			return 1
+		}
+		if err := ac.Down(ctx, pos[0], keep); err != nil {
+			return c.fail(err)
+		}
+		fmt.Fprintf(stdout, "agent %s down\n", pos[0])
+		return 0
+	}
+	return 2
+}
+
+// client builds the agents' client from the kubeconfig, as kubectl does.
+func (c *cli) client() (*agent.Client, error) {
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	rules.ExplicitPath = c.g.kubeconfig
+	over := &clientcmd.ConfigOverrides{CurrentContext: c.g.context}
+	cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, over)
+	raw, err := cc.RawConfig()
+	if err != nil {
+		return nil, err
+	}
+	c.ctx = raw.CurrentContext
+	if c.g.context != "" {
+		c.ctx = c.g.context
+	}
+	if c.ctx == "" {
+		return nil, errors.New("no kubeconfig context (none current, no --context)")
+	}
+	ns := c.g.namespace
+	if ns == "" {
+		ns = contextNamespace(raw, c.ctx)
+	}
+	cfg, err := cc.ClientConfig()
+	if err != nil {
+		return nil, err
+	}
+	kc, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &agent.Client{KC: kc, Dyn: dyn, REST: cfg, Namespace: ns}, nil
+}
+
+func contextNamespace(raw clientcmdapi.Config, name string) string {
+	if x, ok := raw.Contexts[name]; ok && x.Namespace != "" {
+		return x.Namespace
+	}
+	return DefaultNamespace
+}
+
+// target says where a change goes, before making it: switching contexts for something else is easy to forget.
+func (c *cli) target(ac *agent.Client) {
+	fmt.Fprintf(c.stderr, "context %s, namespace %s\n", c.ctx, ac.Namespace)
+}
+
+// confirm asks on stderr and reads one answer; anything but y or yes (or no answer) is no.
+func (c *cli) confirm(q string) bool {
+	fmt.Fprintf(c.stderr, "%s [y/N] ", q)
+	line, _ := bufio.NewReader(c.stdin).ReadString('\n')
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes"
+}
+
+func (c *cli) fail(err error) int {
+	if err == nil {
+		return 0
+	}
+	fmt.Fprintln(c.stderr, "angband:", err)
+	return 1
+}
+
+// exec runs the command in the agent; a terminal when stdin and stdout are one (claude interactive), unless -T.
+func (c *cli) exec(ctx context.Context, ac *agent.Client, name string, cmd []string, noTTY bool) int {
+	o := agent.ExecOptions{Command: cmd, Stdin: c.stdin, Stdout: c.stdout, Stderr: c.stderr}
+	in, isFile := c.stdin.(*os.File)
+	out, outFile := c.stdout.(*os.File)
+	if !noTTY && isFile && outFile && term.IsTerminal(int(in.Fd())) && term.IsTerminal(int(out.Fd())) {
+		state, err := term.MakeRaw(int(in.Fd()))
+		if err != nil {
+			return c.fail(err)
+		}
+		defer func() { _ = term.Restore(int(in.Fd()), state) }()
+		o.TTY = true
+		o.Size = newSizeQueue(ctx, int(out.Fd()))
+	}
+	code, err := ac.Exec(ctx, name, o)
+	if err != nil {
+		return c.fail(err)
+	}
+	return code
+}
