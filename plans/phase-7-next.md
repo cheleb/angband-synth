@@ -1,7 +1,8 @@
 # Phase 7: agent images, short-lived runs, harnesses, triggers, production
 
-**Status: proposed (2026-12-05), revised the same day.** The order is accepted. Orca moves to its own repository,
-`angband-orca`. The production target is decided: Scaleway Kapsule to test on, every vendor supported (decisions 10, 11). Part of [`PLAN.md`](../PLAN.md).
+**Status: decided (2026-12-05): every proposal accepted.** Orca moves to its own repository, `angband-orca`. The
+production target is Scaleway Kapsule to test on, with every vendor supported (decisions 10, 11). The MVP's harness is
+`claude` only (decision 8). Part of [`PLAN.md`](../PLAN.md).
 
 ## Goal
 
@@ -60,7 +61,7 @@ no change to angband-authz. So:
 | 4 | **Several images per cluster** | Profiles may name an image: `repo-rw` keeps the default, and a profile `orca` names `angband-orca`'s image. `--image` is not added: like the secrets, the images an agent may run are the cluster's choice, not the user's. |
 | 5 | **The reference image** | `images/agent/`, copied from the spike's image and moved to **Debian slim**. JVM tools and `scala-cli` target glibc, and Alpine's musl would make every later image's life harder. It stays the image the chart uses by default and the base for the e2e tests. It is not published, until the `claude` redistribution question is answered (phase 6, decision 9). `angband-orca` copies it rather than building on it: no image dependency between repositories until a third image exists. |
 | 6 | **A run (7b)** | `angband run <owner/repo> [--profile P] [--deadline 2h] -- <command…>`: a `Job` built by `internal/agent`, with an `emptyDir` workspace, a fresh clone, then the command. **Its `AgentGrant` is owned by the Job**, so it goes when the Job goes (`ttlSecondsAfterFinished`), and its `expiresAt` is the Job's `activeDeadlineSeconds` plus a margin. `angband runs` lists them, and `angband logs` works for a run as for an agent. Whether a retried pod resumes its work is the command's business: Orca's checkpoints are pushed commits, which `angband-orca` checks. |
-| 7 | **ArgoCD and runs** | Runs are created by the CLI or the control plane, never by ArgoCD, and carry no ArgoCD tracking label, so ArgoCD ignores them (`specs/blocks.md`). A test checks that `internal/agent` never sets that label. |
+| 7 | **ArgoCD and runs** | Runs are created by the CLI or the control plane, never by ArgoCD (`specs/blocks.md`). **An Application owns only what carries its tracking marker** (ArgoCD 3.x: the annotation `argocd.argoproj.io/tracking-id`; 2.x: the label `app.kubernetes.io/instance`). An untracked object is not drift, never pruned, never self-healed, and a run's Job has no owner, so it isn't in the UI's tree either. **The danger is a copied marker:** with `prune: true`, ArgoCD would delete a running Job, and its grant with it, at the next sync. This could come from a helper copying the chart's labels, or from `angband-controller` copying its own metadata onto Jobs (7d). **A test checks that no object built by `internal/agent` carries ArgoCD's annotation or label.** The safeguards already in place stay: the namespaces' `Delete=false`, `prune: false` on `angband-crds` (deleting the CRD would delete every AgentGrant), and no resources finalizer on the Applications. **Rejected:** `resource.exclusions` in `argocd-cm` (global to the ArgoCD install, and it would hide a copied marker instead of catching it), and runs as objects in git (a commit per run). |
 | 8 | **Which harnesses, and their credentials (7c)** | **Decided (2026-12-05): `claude` only for the MVP**, which already works through the gateway (spike T24, T25). **`gemini` follows.** `codex`, `opencode` and `pi` are out of scope until someone asks. For each new harness, here: a catalog secret, the hosts and a profile for each harness, after checking which header carries the key, that the harness accepts a placeholder, which hosts it calls (from its debug log, as was done for `claude`), and how it trusts a CA. A harness whose key can't travel in a header is **out**, since placeholders go in headers only. API keys only: subscription logins keep their tokens in `HOME`. The harness programs go in an image: `angband-orca`'s, since Orca drives them. |
 | 9 | **What starts a run (7d)** | **A control-plane service, `angband-controller`** (the "later" service from phase 6). It receives a **GitHub App webhook**, signed with HMAC, which it checks. It maps an event to a profile and a command from a table in the chart. For example, the label `angband:implement` on an issue runs `orca run implement.sc "<issue>"` with the profile `orca`. It creates the run through 7b. It is the first thing in Angband to accept traffic from outside: its own plan settles how webhooks reach it (an ingress gateway, or a relay where the cluster has no public address, such as OrbStack). |
 | 10 | **The production cluster (7e)** | **Decided (2026-12-05): Scaleway Kapsule to test on, and every vendor supported** (`PLAN.md`, decision 7). Kapsule is the cluster the tests run on; no other vendor is tested for now. |
@@ -117,10 +118,6 @@ Each gets its own plan, which can change these outlines.
     If not, the outer layer is IP-level (security groups) and the gateway stays the only domain-level control.
   - **ARM nodes in Kapsule pools** (COPARM1): a pool of each architecture would test the amd64 and arm64 images.
 - A guide page per vendor follows the Scaleway one; other vendors are documented, not tested, until someone runs them.
-
-## What you decide in this plan
-
-- Decisions 2–7, 9 and 11 as proposed, or changed.
 
 ## Done when
 

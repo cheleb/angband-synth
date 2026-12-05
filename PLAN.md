@@ -148,7 +148,7 @@ Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-product
 
 ### Phase 7: next
 
-**Plan:** [`plans/phase-7-next.md`](plans/phase-7-next.md) (proposed 2026-12-05): 7a the agent image contract, 7b short-lived Job runs, 7c the other harnesses, 7d forge triggers, 7e the production cluster. Orca is an agent image built in its own repository, `angband-orca`.
+**Plan:** [`plans/phase-7-next.md`](plans/phase-7-next.md) (decided 2026-12-05): 7a the agent image contract, 7b short-lived Job runs, 7c Gemini (the MVP is `claude` only), 7d forge triggers, 7e the production cluster. Orca is an agent image built in its own repository, `angband-orca`.
 
 The topics:
 - Orca (JVM truststore, Orca image, short-lived Jobs using the same `AgentGrant`);
