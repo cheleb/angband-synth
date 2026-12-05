@@ -91,7 +91,7 @@ Expect: `EXPIRES` about 2h.
 angband -n angband-spike exec angband-spike -T -- sh -c 'echo hi > ~/marker'
 kubectl -n angband-spike delete pod agent-angband-spike-0
 angband -n angband-spike status angband-spike
-angband -n angband-spike exec angband-spike -T -- cat ~/marker
+angband -n angband-spike exec angband-spike -T -- sh -c 'cat ~/marker'
 ```
 
 Expect: wait until `POD` is `Ready` again, then `cat` prints `hi`.
