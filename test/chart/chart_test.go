@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/authz"
 	"sigs.k8s.io/yaml"
 )
@@ -559,6 +560,61 @@ func TestTestUpstreamsOnlyInE2E(t *testing.T) {
 				t.Errorf("testUpstreams is on outside e2e.yaml: %d ServiceEntries with endpoints, %d DestinationRules with a CA secret", fakes, drs)
 			case e2e && (fakes != ses || drs != ses || ses == 0):
 				t.Errorf("e2e: %d of %d ServiceEntries point at the fake, %d DestinationRules trust its CA", fakes, ses, drs)
+			}
+		})
+	}
+}
+
+// The agents' defaults parse with the CLI's own parser (internal/agent) in every values file, their hosts are the
+// providers', and the CLI's two Roles exist and are bound to nobody by the chart (binding is the admin's).
+func TestAgentsConfig(t *testing.T) {
+	if os.Getenv("CHART_TEST") == "" {
+		t.Skip("CHART_TEST not set (run through make chart)")
+	}
+	files, _ := filepath.Glob("../../deploy/values/*.yaml")
+	for _, f := range files {
+		t.Run(filepath.Base(f), func(t *testing.T) {
+			var cfg string
+			var providers []string
+			roles := map[string]bool{}
+			for _, o := range renderRaw(t, f) {
+				name, _ := dig(o, "metadata", "name").(string)
+				switch o["kind"] {
+				case "ConfigMap":
+					if name == agent.ConfigMapName {
+						cfg, _ = dig(o, "data", agent.ConfigKey).(string)
+					}
+				case "ServiceEntry":
+					for _, h := range dig(o, "spec", "hosts").([]any) {
+						providers = append(providers, h.(string))
+					}
+				case "Role":
+					roles[name] = true
+				case "RoleBinding":
+					if r, _ := dig(o, "roleRef", "name").(string); r == "angband-agent-operator" || r == "angband-agent-logs" || r == "agentgrant-admin" {
+						t.Errorf("RoleBinding %s binds %s: who runs agents is the admin's decision", name, r)
+					}
+				}
+			}
+			for _, r := range []string{"angband-agent-operator", "angband-agent-logs"} {
+				if !roles[r] {
+					t.Errorf("Role %s missing", r)
+				}
+			}
+			c, err := agent.ParseConfig(cfg)
+			if filepath.Base(f) == "kind.yaml" { // no agent image there: the CLI must say so
+				if err == nil || !strings.Contains(err.Error(), "missing image") {
+					t.Fatalf("kind.yaml has no agent image: want \"missing image\", got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			slices.Sort(providers)
+			hosts := slices.Sorted(slices.Values(c.Hosts))
+			if !slices.Equal(hosts, providers) {
+				t.Errorf("agents' hostAliases %v, providers %v", hosts, providers)
 			}
 		})
 	}

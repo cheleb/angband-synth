@@ -9,12 +9,9 @@ import (
 	"testing"
 	"time"
 
-	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
+
+	"github.com/cheleb/angband-synth/internal/agent"
 )
 
 func iso(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339) }
@@ -39,6 +36,8 @@ func untilZen(t *testing.T, pod, want string) (time.Duration, bool) {
 func TestPhase9(t *testing.T) {
 	top := t // cleanups that must outlive a subtest (grants and agents used by later subtests)
 	pod := E.agent(t, "agent-spike-1", "spike-1", agentOpts{})
+	// The agents are run with the CLI, by a user holding only the chart's two Roles (phase 6).
+	op := newUser(t, top, "angband-e2e-operator", true)
 	_, rw := appPods(t)
 
 	t.Run("T59 the API server refuses malformed grants", func(t *testing.T) {
@@ -128,7 +127,7 @@ func TestPhase9(t *testing.T) {
 	repo, other := "angband-spike", "angband-spike-other"
 	t.Run("T63 a long-lived agent per repository", func(t *testing.T) {
 		t0 := time.Now()
-		a := agentUp(t, top, repo)
+		a := agentUp(t, top, op, repo)
 		t.Logf("up in %.0fs", time.Since(t0).Seconds())
 		if n := E.count(t, t0, denyFor(repo)); n != 0 {
 			t.Errorf("%d denies while starting", n)
@@ -155,9 +154,9 @@ func TestPhase9(t *testing.T) {
 	})
 
 	t.Run("T65 each repository agent reads only its repository", func(t *testing.T) {
-		agents := map[string]repoAgent{repo: {name: repo, pod: "agent-" + repo + "-0"}, other: agentUp(t, top, other)}
+		agents := map[string]repoAgent{repo: {name: repo, pod: "agent-" + repo + "-0", u: op}, other: agentUp(t, top, op, other)}
 		if _, err := E.kc.CoreV1().Pods(E.ns).Get(bg(t), agents[repo].pod, metav1.GetOptions{}); err != nil {
-			agents[repo] = agentUp(t, top, repo)
+			agents[repo] = agentUp(t, top, op, repo)
 		}
 		owner := strings.Split(E.repo, "/")[0]
 		var rr []string
@@ -187,13 +186,18 @@ func TestPhase9(t *testing.T) {
 		}
 	})
 
+	cliChecks(t, top, op, repo, other)
+
 	t.Run("T63b down: the grant and the workspace go", func(t *testing.T) {
 		for _, r := range []string{repo, other} {
 			if _, err := E.kc.AppsV1().StatefulSets(E.ns).Get(bg(t), "agent-"+r, metav1.GetOptions{}); err != nil {
 				t.Fatalf("agent %s isn't up: nothing to take down (%v)", r, err)
 			}
 			t0 := time.Now()
-			gone, pvc := agentDown(t, r)
+			if d := op.run(t, "", "down", r, "--yes"); d.code != 0 {
+				t.Fatalf("angband down %s: %s", r, d)
+			}
+			gone, pvc := downWait(t, r)
 			if !gone || !pvc {
 				t.Fatalf("%s: grant gone %v, workspace gone %v", r, gone, pvc)
 			}
@@ -202,90 +206,52 @@ func TestPhase9(t *testing.T) {
 	})
 }
 
-// repoAgent is a long-lived agent for one repository (the spike's scripts/agent.sh): a StatefulSet with a
-// workspace volume, and its AgentGrant (GITHUB_APP_RW scoped to the repo, federated Anthropic), owned by it.
-type repoAgent struct{ name, pod string }
-
-// sh runs a script in the agent, in its clone.
-func (a repoAgent) sh(t *testing.T, script string) result {
-	t.Helper()
-	return E.exec(t, E.ns, a.pod, "sh", "-c", `cd "/workspace/`+a.name+`" 2>/dev/null || cd /workspace; `+script)
+// repoAgent is a long-lived agent for one repository, run by a user with the CLI.
+type repoAgent struct {
+	name, pod string
+	u         user
 }
 
-// agentUp starts the agent; its removal is a cleanup of top.
-func agentUp(t, top *testing.T, repo string) repoAgent {
+// sh runs a script in the agent, in its clone, with angband exec.
+func (a repoAgent) sh(t *testing.T, script string) result {
 	t.Helper()
-	name, sts := strings.ToLower(repo), "agent-"+strings.ToLower(repo)
-	a := repoAgent{name: name, pod: sts + "-0"}
-	labels := map[string]string{"app": "angband-agent", "angband.io/agent": name}
-	// 1. The grant first, accepted before the agent starts: it never sees a 403.
-	g := map[string]any{"secrets": []string{"GITHUB_APP_RW", "ANTHROPIC_FEDERATED"}, "hosts": []string{"github.com", "api.github.com", "api.anthropic.com"},
-		"expiresAt": iso(8 * time.Hour), "scopes": map[string]any{"GITHUB_APP_RW": map[string]any{"repositories": []string{repo}}}}
-	E.grant(top, name, g)
-	if _, err := E.dyn.Resource(agentGrantGVR).Namespace(E.ns).Patch(bg(t), name, types.MergePatchType,
-		[]byte(fmt.Sprintf(`{"metadata":{"labels":{"app":"angband-agent","angband.io/agent":%q}}}`, name)), metav1.PatchOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if s := E.waitAccepted(t, name, "True/Valid"); s != "True/Valid" {
-		t.Fatalf("grant %s: %s", name, s)
-	}
-	// 2. The agent: the test agent pod, with a workspace volume holding the clone and HOME.
-	pod := E.agentPod(t, a.pod, name, agentOpts{anthropicFederated: true, github: "ANGBAND_PH_GITHUB_APP_RW"})
-	spec := pod.Spec
-	c := &spec.Containers[0]
-	c.Env = slices.DeleteFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == "HOME" })
-	c.Env = append(c.Env, corev1.EnvVar{Name: "HOME", Value: "/workspace/home"})
-	c.VolumeMounts = slices.DeleteFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == "home" })
-	c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: "workspace", MountPath: "/workspace"})
-	c.Command = []string{"sh", "-c", `mkdir -p /workspace/home; trap "exit 0" TERM; sleep infinity & wait`}
-	spec.Volumes = slices.DeleteFunc(spec.Volumes, func(v corev1.Volume) bool { return v.Name == "home" })
-	set := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{Name: sts, Namespace: E.ns, Labels: labels},
-		Spec: appsv1.StatefulSetSpec{
-			Replicas: ptr.To[int32](1), ServiceName: "angband-agents",
-			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"angband.io/agent": name}},
-			PersistentVolumeClaimRetentionPolicy: &appsv1.StatefulSetPersistentVolumeClaimRetentionPolicy{
-				WhenDeleted: appsv1.DeletePersistentVolumeClaimRetentionPolicyType, WhenScaled: appsv1.RetainPersistentVolumeClaimRetentionPolicyType},
-			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: spec},
-			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{{
-				ObjectMeta: metav1.ObjectMeta{Name: "workspace", Labels: labels},
-				Spec: corev1.PersistentVolumeClaimSpec{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-					Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}}},
-			}},
-		},
-	}
-	created, err := E.kc.AppsV1().StatefulSets(E.ns).Create(bg(t), set, metav1.CreateOptions{})
+	r := a.u.run(t, "", "exec", a.name, "-T", "--", "sh", "-c", script)
+	return result{stdout: r.stdout, stderr: r.stderr, exit: r.code}
+}
+
+// agentUp starts the agent with angband up, as the user; its removal is a cleanup of top (with the tests' own
+// rights, so it happens even if the CLI is broken).
+func agentUp(t, top *testing.T, u user, repo string) repoAgent {
+	t.Helper()
+	name, err := agent.Name(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	top.Cleanup(func() { agentDown(top, repo) })
-	// 3. The StatefulSet owns the grant: deleting the agent deletes its grant (garbage collection).
-	owner := fmt.Sprintf(`{"metadata":{"ownerReferences":[{"apiVersion":"apps/v1","kind":"StatefulSet","name":%q,"uid":%q}]}}`, sts, created.UID)
-	if _, err := E.dyn.Resource(agentGrantGVR).Namespace(E.ns).Patch(bg(t), name, types.MergePatchType, []byte(owner), metav1.PatchOptions{}); err != nil {
-		t.Fatal(err)
+	top.Cleanup(func() { agentDown(top, repo) }) // before up: a start that fails half-way leaves nothing behind
+	owner := strings.Split(E.repo, "/")[0]
+	if r := u.run(t, "", "up", owner+"/"+repo, "--ttl", "8h"); r.code != 0 {
+		t.Fatalf("angband up: %s", r)
 	}
-	if !eventually(3*time.Minute, time.Second, func() bool {
-		p, err := E.kc.CoreV1().Pods(E.ns).Get(bg(t), a.pod, metav1.GetOptions{})
-		return err == nil && slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool { return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue })
-	}) {
-		t.Fatalf("agent %s not ready", name)
-	}
-	// 4. The clone, once (the workspace persists).
-	owner = strings.Split(E.repo, "/")[0]
-	if r := a.sh(t, fmt.Sprintf("cd /workspace && { [ -d %s/.git ] || git clone -q https://github.com/%s/%s %s; } && git -C %s log --oneline -1", repo, owner, repo, repo, repo)); r.exit != 0 {
-		t.Fatalf("clone: %s", trunc(r.stderr, 200))
-	}
-	return a
+	return repoAgent{name: name, pod: agent.PodName(name), u: u}
 }
 
-// agentDown deletes the agent's StatefulSet and reports whether its grant (garbage-collected) and its
-// workspace volume (retention policy, once the pod is gone) went.
+// agents is internal/agent's client, with the tests' (admin) rights.
+func (e *env) agents(t *testing.T) *agent.Client {
+	return &agent.Client{KC: e.kc, Dyn: e.dyn, REST: e.cfg, Namespace: e.ns, Progress: func(f string, a ...any) { t.Logf(f, a...) }}
+}
+
+// agentDown deletes the agent with the tests' rights, and reports whether its grant and workspace went.
 func agentDown(t *testing.T, repo string) (grantGone, workspaceGone bool) {
 	name := strings.ToLower(repo)
-	err := E.kc.AppsV1().StatefulSets(E.ns).Delete(bg(t), "agent-"+name, metav1.DeleteOptions{PropagationPolicy: ptr.To(metav1.DeletePropagationBackground)})
-	if err != nil && !strings.Contains(err.Error(), "not found") {
-		t.Errorf("delete agent %s: %v", name, err)
+	if err := E.agents(t).Down(bg(t), name, false); err != nil && !strings.Contains(err.Error(), "not found") {
+		t.Errorf("down %s: %v", name, err)
 	}
+	return downWait(t, name)
+}
+
+// downWait reports whether the agent's grant (garbage-collected) and workspace volume (retention policy, once the
+// pod is gone) went.
+func downWait(t *testing.T, name string) (grantGone, workspaceGone bool) {
 	grantGone = eventually(30*time.Second, 250*time.Millisecond, func() bool { return E.accepted(t, name) == "missing" })
 	workspaceGone = eventually(2*time.Minute, time.Second, func() bool {
 		l, err := E.kc.CoreV1().PersistentVolumeClaims(E.ns).List(bg(t), metav1.ListOptions{LabelSelector: "angband.io/agent=" + name})

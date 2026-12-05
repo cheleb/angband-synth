@@ -93,3 +93,34 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 rules:
 - {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
+---
+# What a person running agents with the CLI (angband) needs in the agents' namespace. Bound to nobody here: who may
+# run agents is the cluster admin's decision (a RoleBinding per person or group).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-agent-operator
+  namespace: {{ .Values.namespaces.agents }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
+- {apiGroups: [apps], resources: [statefulsets], verbs: [get, list, watch, create, update, patch, delete]}
+- {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+- {apiGroups: [""], resources: [pods/exec], verbs: [create, get]}
+- {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list, delete]}
+- {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents], verbs: [get]}
+- {apiGroups: [""], resources: [events], verbs: [list]}
+---
+# The CLI's logs command: angband-authz's decisions. pods/log can't be narrowed to angband-authz's pods (their
+# names change), so it also reads the gateway's access log; both hold decisions and paths, never values. The
+# gateway Service's ClusterIP (the agents' hostAliases) is read here too. Bound to nobody here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-agent-logs
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [pods], verbs: [list]}
+- {apiGroups: [""], resources: [pods/log], verbs: [get]}
+- {apiGroups: [""], resources: [services], resourceNames: [{{ .Values.gateway.service }}], verbs: [get]}

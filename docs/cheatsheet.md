@@ -81,10 +81,18 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 
 | What | Command |
 |---|---|
-| Start a per-repo agent (StatefulSet + workspace + grant) | `spike/secret-injection/scripts/agent.sh up <repo> [--ttl 8h]` |
-| Run a command in it | `spike/secret-injection/scripts/agent.sh exec <repo> -- <cmd…>` |
-| Extend its session | `spike/secret-injection/scripts/agent.sh extend <repo> [--ttl 8h]` |
-| Status / stop | `spike/secret-injection/scripts/agent.sh status <repo>` / `… down <repo> [--keep-workspace]` |
+| Install the CLI | `go install github.com/cheleb/angband-synth/cmd/angband@<version>` |
+| Let someone run agents (cluster admin) | `kubectl -n <agents ns> create rolebinding <user>-agents --role angband-agent-operator --user <user>`, and in the egress namespace `--role angband-agent-logs` |
+| Start a per-repo agent (StatefulSet + workspace + grant) | `angband up <owner/repo> [--ttl 8h]` |
+| Run a command in it (interactive when in a terminal) | `angband exec <agent> -- <cmd…>` |
+| Extend its session | `angband extend <agent> [--ttl 8h]` |
+| Every agent, or one | `angband status [<agent>]` |
+| What angband-authz decided for it | `angband logs <agent> [--since 10m] [-f]` |
+| Stop it (asks first) | `angband down <agent> [--keep-workspace]` |
+
+`angband` picks the cluster as kubectl does (`--context`, `--kubeconfig`), and the namespace from `-n`, else the
+context's, else `angband-agents`: on OrbStack, `-n angband-spike` (or set it on the context once:
+`kubectl config set-context --current --namespace angband-spike`).
 | Revoke an agent at once (0.1 s) | `kubectl -n angband-spike delete agentgrant <agent>` |
 | Grants and whether they're accepted | `kubectl -n angband-spike get agentgrant` |
 

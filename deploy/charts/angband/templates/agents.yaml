@@ -1,0 +1,26 @@
+{{- $labels := include "angband.labels" . -}}
+{{- $hosts := list -}}
+{{- range .Values.providers }}{{ $hosts = append $hosts .host }}{{ end -}}
+# The agents' defaults, read by the CLI (angband up) from the agents' namespace: internal/agent.Config. version is
+# the format: the CLI refuses one it doesn't know.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: angband-agents
+  namespace: {{ .Values.namespaces.agents }}
+  labels: {{- $labels | nindent 4 }}
+data:
+  config.yaml: |
+    {{- dict
+      "version" 1
+      "image" .Values.agents.image
+      "imagePullPolicy" .Values.agents.imagePullPolicy
+      "caBundle" "angband-ca"
+      "gateway" (dict "namespace" .Values.namespaces.egress "name" .Values.gateway.service)
+      "hosts" $hosts
+      "authz" (dict "namespace" .Values.namespaces.egress "labels" (dict "app" .Values.authz.name))
+      "forge" .Values.agents.forge
+      "git" .Values.agents.git
+      "workspace" .Values.agents.workspace
+      "profiles" .Values.agents.profiles
+      | toYaml | nindent 4 }}

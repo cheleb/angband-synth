@@ -93,3 +93,18 @@ angband down <repo> [--keep-workspace] [--yes]
 | The defaults ConfigMap and the CLI disagree after an upgrade | The ConfigMap carries a format version; the CLI refuses a version it doesn't know, with a message to upgrade |
 | `pods/log` in the egress namespace shows more than one agent's decisions | Decisions and paths only, no values (T16 checks every log); the control-plane service can serve per-agent logs later |
 | The e2e tests prove the package, not what users run | Step 3 runs the built binary with a user's rights, not the package with admin's |
+
+## Results (stage 1, 2026-12-05)
+
+Steps 1–4 are done; `agent.sh` retires once stage 2 has passed (decision 11).
+
+- **`internal/agent`** builds the agent (grant and StatefulSet) from the chart's `angband-agents` ConfigMap, and runs the operations (`up`, `extend`, `status`, `down`, `exec`, `logs`). Unit tests: the pod passes Kubernetes' Pod Security evaluator at `restricted` (with a control), holds nothing that could carry a secret, and a profile with anything but a placeholder is refused.
+- **The chart:** the ConfigMap and the Roles `angband-agent-operator` (agents' namespace) and `angband-agent-logs` (egress namespace), bound to nobody; a chart test parses the ConfigMap with the CLI's parser in every values file (kind's has no agent image, and the CLI says so).
+- **`cmd/angband`:** kubeconfig, context and namespace as kubectl; the context and namespace printed before `up`, `extend`, `down`; `down` asks unless `--yes`; `exec` over WebSocket with SPDY as fallback, a terminal when stdin is one, the exit code returned. Unit tests run without a cluster (a kubeconfig whose server doesn't exist: `down` with no answer never reaches for it).
+- **Phase 9 through the CLI:** the built binary, run by a ServiceAccount bound to the two Roles only. New checks: T80 (without the Roles, `up` is refused and creates nothing), T81 (`logs` shows only that agent's records), T82 (exec's exit code, output, stdin), T83 (`up` again keeps the pod; `status`), T84 (`down` without a yes deletes nothing), T85 (a name belongs to one repository), T86 (`extend`).
+- **Mutations:** `logs` without its agent filter fails T81; `down` without its question fails T84 (and T85, whose agent it deleted).
+- **Stage 1 on kind:** 104 checks pass, 0 fail, 9.4 minutes.
+
+**Deviation:** `logs` also prints angband-authz's non-decision records about the agent (`pod mapped` when its pod gets an address), which help to read a deny at start-up.
+
+**Stage 2** (`make e2e-real` on OrbStack) is yours to run, once this branch is what OrbStack runs: `scripts/render-argocd.sh orbstack phase-6/cli | kubectl apply -f -` (the chart's ConfigMap and Roles must be there), auto-sync paused for the run, then back to master after the merge.

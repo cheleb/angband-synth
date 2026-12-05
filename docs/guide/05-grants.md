@@ -66,7 +66,7 @@ A refused grant **denies everything** for its agent. The deny log says `grant fo
 3. create the workload;
 4. set the workload as the grant's owner.
 
-The agent's first request is then allowed, with 0 denies (T63). `scripts/agent.sh up` does exactly this ([page 6](06-agents.md)).
+The agent's first request is then allowed, with 0 denies (T63). `angband up` does exactly this ([page 6](06-agents.md)).
 
 ## Per-agent scope
 
