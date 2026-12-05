@@ -36,6 +36,8 @@ func untilZen(t *testing.T, pod, want string) (time.Duration, bool) {
 func TestPhase9(t *testing.T) {
 	top := t // cleanups that must outlive a subtest (grants and agents used by later subtests)
 	pod := E.agent(t, "agent-spike-1", "spike-1", agentOpts{})
+	// The agents are run with the CLI, by a user holding only the chart's two Roles (phase 6).
+	op := newUser(t, top, "angband-e2e-operator", true)
 	_, rw := appPods(t)
 
 	t.Run("T59 the API server refuses malformed grants", func(t *testing.T) {
@@ -125,7 +127,7 @@ func TestPhase9(t *testing.T) {
 	repo, other := "angband-spike", "angband-spike-other"
 	t.Run("T63 a long-lived agent per repository", func(t *testing.T) {
 		t0 := time.Now()
-		a := agentUp(t, top, repo)
+		a := agentUp(t, top, op, repo)
 		t.Logf("up in %.0fs", time.Since(t0).Seconds())
 		if n := E.count(t, t0, denyFor(repo)); n != 0 {
 			t.Errorf("%d denies while starting", n)
@@ -152,9 +154,9 @@ func TestPhase9(t *testing.T) {
 	})
 
 	t.Run("T65 each repository agent reads only its repository", func(t *testing.T) {
-		agents := map[string]repoAgent{repo: {name: repo, pod: "agent-" + repo + "-0"}, other: agentUp(t, top, other)}
+		agents := map[string]repoAgent{repo: {name: repo, pod: "agent-" + repo + "-0", u: op}, other: agentUp(t, top, op, other)}
 		if _, err := E.kc.CoreV1().Pods(E.ns).Get(bg(t), agents[repo].pod, metav1.GetOptions{}); err != nil {
-			agents[repo] = agentUp(t, top, repo)
+			agents[repo] = agentUp(t, top, op, repo)
 		}
 		owner := strings.Split(E.repo, "/")[0]
 		var rr []string
@@ -184,13 +186,18 @@ func TestPhase9(t *testing.T) {
 		}
 	})
 
+	cliChecks(t, top, op, repo, other)
+
 	t.Run("T63b down: the grant and the workspace go", func(t *testing.T) {
 		for _, r := range []string{repo, other} {
 			if _, err := E.kc.AppsV1().StatefulSets(E.ns).Get(bg(t), "agent-"+r, metav1.GetOptions{}); err != nil {
 				t.Fatalf("agent %s isn't up: nothing to take down (%v)", r, err)
 			}
 			t0 := time.Now()
-			gone, pvc := agentDown(t, r)
+			if d := op.run(t, "", "down", r, "--yes"); d.code != 0 {
+				t.Fatalf("angband down %s: %s", r, d)
+			}
+			gone, pvc := downWait(t, r)
 			if !gone || !pvc {
 				t.Fatalf("%s: grant gone %v, workspace gone %v", r, gone, pvc)
 			}
@@ -199,29 +206,33 @@ func TestPhase9(t *testing.T) {
 	})
 }
 
-// repoAgent is a long-lived agent for one repository (the spike's scripts/agent.sh): a StatefulSet with a
-// workspace volume, and its AgentGrant (GITHUB_APP_RW scoped to the repo, federated Anthropic), owned by it.
-type repoAgent struct{ name, pod string }
-
-// sh runs a script in the agent, in its clone.
-func (a repoAgent) sh(t *testing.T, script string) result {
-	t.Helper()
-	return E.exec(t, E.ns, a.pod, "sh", "-c", `cd "/workspace/`+a.name+`" 2>/dev/null || cd /workspace; `+script)
+// repoAgent is a long-lived agent for one repository, run by a user with the CLI.
+type repoAgent struct {
+	name, pod string
+	u         user
 }
 
-// agentUp starts the agent with internal/agent, as the CLI does; its removal is a cleanup of top.
-func agentUp(t, top *testing.T, repo string) repoAgent {
+// sh runs a script in the agent, in its clone, with angband exec.
+func (a repoAgent) sh(t *testing.T, script string) result {
+	t.Helper()
+	r := a.u.run(t, "", "exec", a.name, "-T", "--", "sh", "-c", script)
+	return result{stdout: r.stdout, stderr: r.stderr, exit: r.code}
+}
+
+// agentUp starts the agent with angband up, as the user; its removal is a cleanup of top (with the tests' own
+// rights, so it happens even if the CLI is broken).
+func agentUp(t, top *testing.T, u user, repo string) repoAgent {
 	t.Helper()
 	name, err := agent.Name(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	top.Cleanup(func() { agentDown(top, repo) }) // before Up: a start that fails half-way leaves nothing behind
+	top.Cleanup(func() { agentDown(top, repo) }) // before up: a start that fails half-way leaves nothing behind
 	owner := strings.Split(E.repo, "/")[0]
-	if err := E.agents(t).Up(bg(t), agent.UpOptions{Owner: owner, Repo: repo, TTL: 8 * time.Hour}); err != nil {
-		t.Fatal(err)
+	if r := u.run(t, "", "up", owner+"/"+repo, "--ttl", "8h"); r.code != 0 {
+		t.Fatalf("angband up: %s", r)
 	}
-	return repoAgent{name: name, pod: agent.PodName(name)}
+	return repoAgent{name: name, pod: agent.PodName(name), u: u}
 }
 
 // agents is internal/agent's client, with the tests' (admin) rights.
@@ -229,13 +240,18 @@ func (e *env) agents(t *testing.T) *agent.Client {
 	return &agent.Client{KC: e.kc, Dyn: e.dyn, REST: e.cfg, Namespace: e.ns, Progress: func(f string, a ...any) { t.Logf(f, a...) }}
 }
 
-// agentDown deletes the agent's StatefulSet and reports whether its grant (garbage-collected) and its
-// workspace volume (retention policy, once the pod is gone) went.
+// agentDown deletes the agent with the tests' rights, and reports whether its grant and workspace went.
 func agentDown(t *testing.T, repo string) (grantGone, workspaceGone bool) {
 	name := strings.ToLower(repo)
 	if err := E.agents(t).Down(bg(t), name, false); err != nil && !strings.Contains(err.Error(), "not found") {
 		t.Errorf("down %s: %v", name, err)
 	}
+	return downWait(t, name)
+}
+
+// downWait reports whether the agent's grant (garbage-collected) and workspace volume (retention policy, once the
+// pod is gone) went.
+func downWait(t *testing.T, name string) (grantGone, workspaceGone bool) {
 	grantGone = eventually(30*time.Second, 250*time.Millisecond, func() bool { return E.accepted(t, name) == "missing" })
 	workspaceGone = eventually(2*time.Minute, time.Second, func() bool {
 		l, err := E.kc.CoreV1().PersistentVolumeClaims(E.ns).List(bg(t), metav1.ListOptions{LabelSelector: "angband.io/agent=" + name})
