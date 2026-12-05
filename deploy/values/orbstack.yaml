@@ -34,8 +34,8 @@ telemetry:
   accessLogProvider: angband-access-log-otlp   # deploy/istio/overlay.yaml
   grafanaDashboard: true
 
-# The agents the CLI starts: the spike's local image (claude, gh, git), built on this machine.
+# The agents the CLI starts: images/agent (claude, gh, git), built on this machine with `make agent-image`.
 agents:
-  image: angband-spike/agent:dev
+  image: angband/agent:dev
   imagePullPolicy: Never
   git: {name: angband-spike, email: angband-spike@users.noreply.github.com}

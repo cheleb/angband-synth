@@ -44,7 +44,7 @@ else
   # In parallel (the CI time budget: decision 10); each build's failure still stops the script.
   docker build -q -f images/angband-authz/Dockerfile -t angband-authz:$TAG . >/dev/null & b1=$!
   docker build -q -f images/angband-fake-upstream/Dockerfile -t angband-fake-upstream:$TAG . >/dev/null & b2=$!
-  docker build -q -f images/angband-e2e-agent/Dockerfile -t angband-e2e-agent:$TAG images/angband-e2e-agent >/dev/null & b3=$!
+  docker build -q --target e2e -t angband-e2e-agent:$TAG images/agent >/dev/null & b3=$!   # images/agent without claude
   wait $b1 && wait $b2 && wait $b3
 fi
 kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG

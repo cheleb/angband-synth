@@ -164,6 +164,28 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/angband-authz:${{ github.sha }}
             ghcr.io/${{ github.repository_owner }}/angband-authz:master
 
+  # The agent image (images/agent), every target up to claude, on each architecture's own runner: no emulation.
+  # Built, not pushed (plans/phase-7a-image-contract.md, decision 9).
+  agent-image:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'schedule'
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/agent
+          target: claude
+          push: false
+          cache-from: type=gha,scope=agent-${{ matrix.runner }}
+          cache-to: type=gha,scope=agent-${{ matrix.runner }},mode=max
+
   # End-to-end, stage 1 (plans/phase-5-e2e.md): kind, everything installed the documented way, every provider
   # faked, made-up credentials only. Not a required check until it has been green for a week (decision 10).
   # It doesn't wait for the test job (the longest job, started at once), and skips TestUnits, which the test job
@@ -217,8 +239,8 @@ jobs:
           cache-to: type=gha,scope=e2e-fake,mode=max
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: images/angband-e2e-agent
-          file: images/angband-e2e-agent/Dockerfile
+          context: images/agent
+          target: e2e                  # images/agent without claude
           tags: angband-e2e-agent:e2e
           load: true
           cache-from: type=gha,scope=e2e-agent
