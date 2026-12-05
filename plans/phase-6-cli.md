@@ -73,10 +73,10 @@ angband down <repo> [--keep-workspace] [--yes]
 
 ## Done when
 
-- [ ] Phase 9's tests pass **through the CLI** in stage 1 (CI) and stage 2 (OrbStack), run with only the two Roles.
-- [ ] A user without the Roles is refused, `logs` shows only the named agent's decisions, and `down` without `--yes` and with no answer deletes nothing (all tested).
-- [ ] The agent is defined once (`internal/agent`), used by the CLI and the tests.
-- [ ] The docs use `angband`; `agent.sh` is retired.
+- [x] Phase 9's tests pass **through the CLI** in stage 1 (CI) and stage 2 (OrbStack), run with only the two Roles.
+- [x] A user without the Roles is refused, `logs` shows only the named agent's decisions, and `down` without `--yes` and with no answer deletes nothing (all tested).
+- [x] The agent is defined once (`internal/agent`), used by the CLI and the tests.
+- [x] The docs use `angband`; `agent.sh` is retired.
 
 ## Not in phase 6
 
@@ -108,3 +108,7 @@ Steps 1–4 are done; `agent.sh` retires once stage 2 has passed (decision 11).
 **Deviation:** `logs` also prints angband-authz's non-decision records about the agent (`pod mapped` when its pod gets an address), which help to read a deny at start-up.
 
 **Stage 2** (`make e2e-real` on OrbStack) is yours to run, once this branch is what OrbStack runs: `scripts/render-argocd.sh orbstack phase-6/cli | kubectl apply -f -` (the chart's ConfigMap and Roles must be there), auto-sync paused for the run, then back to master after the merge.
+
+## Results (stage 2, 2026-12-05)
+
+`make e2e-real` on OrbStack, with master synced (the chart's `angband-agents` ConfigMap and the two Roles), passed with no failure: phase 9 through the CLI, run with only the two Roles, including `claude --continue` through `angband exec` (T63). Per decision 11, `agent.sh` is retired: it stays in the frozen `spike/` with a banner, and the docs use `angband`.
