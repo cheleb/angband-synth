@@ -12,6 +12,9 @@ providers:
 - {host: httpbin.org}                 # test host: echoes request headers (leak tests)
 - {host: expired.badssl.com}          # test host: expired certificate (upstream verification test)
 - {host: api.anthropic.com, tokenEndpoint: true}
+- {host: repo1.maven.org, cache: true}
+- {host: repo.maven.apache.org, cache: true}
+- {host: repo.scala-sbt.org, cache: true}
 
 # The catalog stays manual here (spike/secret-injection/scripts/render-grants.sh): it holds private account IDs.
 catalog:

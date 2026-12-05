@@ -70,4 +70,35 @@ spec:
           agent request. It also fires when metrics stop arriving (the collector or Prometheus down): check
           kubectl -n {{ .Values.namespaces.egress }} get pods -l app={{ .Values.authz.name }} first.
         runbook: docs/guide/09-operations.md#alerts
+  {{- if include "angband.cacheHosts" . | fromJsonArray }}
+  # angband-cache (plans/phase-7f-artifact-cache.md). No alert on its fill level: the LRU keeps it near maxBytes by
+  # design, and maxBytes stays below the volume's size.
+  - name: angband-cache
+    rules:
+    - alert: AngbandCacheDown
+      expr: (max(last_over_time(angband_cache_up[2m])) or on() vector(0)) < 1
+      for: 1m
+      labels: {severity: critical}
+      annotations:
+        summary: "angband-cache is not serving"
+        description: >-
+          angband-cache has not reported angband_cache_up = 1 for 3 minutes. Agents' requests to the cached hosts
+          (Maven Central, …) fail with 503, so builds that need a missing dependency fail. It also fires when metrics
+          stop arriving: check kubectl -n {{ .Values.namespaces.egress }} get pods -l app={{ .Values.cache.name }} first.
+        runbook: docs/guide/09-operations.md#alerts
+
+    - alert: AngbandCacheUpstreamErrors
+      expr: |
+        sum(rate(angband_cache_requests_total{result="error"}[10m]))
+          / sum(rate(angband_cache_requests_total[10m])) > 0.1
+      for: 10m
+      labels: {severity: warning}
+      annotations:
+        summary: "{{`{{ $value | humanizePercentage }}`}} of angband-cache's requests fail upstream"
+        description: >-
+          For 10 minutes, more than 10% of the requests to angband-cache found no cached copy and failed upstream
+          (502). Expired copies are still served. Maven Central down, the gateway's pass-through listener refusing a
+          host, or a certificate problem: angband-cache's log says which ("upstream failed").
+        runbook: docs/guide/09-operations.md#alerts
+  {{- end }}
 {{- end }}

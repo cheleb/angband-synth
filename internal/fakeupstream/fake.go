@@ -89,6 +89,10 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.anthropic(w, r)
 	case "httpbin.org":
 		echo(w, r)
+	case "repo1.maven.org", "repo.maven.apache.org":
+		maven(w, r, "/maven2/")
+	case "repo.scala-sbt.org":
+		maven(w, r, "/scalasbt/")
 	default:
 		http.Error(w, "fake upstream: unknown host "+host, http.StatusMisdirectedRequest)
 	}

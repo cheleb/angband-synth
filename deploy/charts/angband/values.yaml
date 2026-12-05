@@ -15,11 +15,15 @@ cluster:
   nonPublicCIDRs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
 
 # Hosts agents can reach (decrypted, checked by angband-authz). tokenEndpoint: angband-authz may also reach the host
-# for its own token traffic, passed through the gateway by SNI (port 8444).
+# for its own token traffic, passed through the gateway by SNI (port 8444). cache: the gateway sends the host's
+# requests to angband-cache, which fetches misses through that same pass-through listener (the cache block below).
 providers:
 - {host: github.com}
 - {host: api.github.com, tokenEndpoint: true}
 - {host: api.anthropic.com, tokenEndpoint: true}
+- {host: repo1.maven.org, cache: true}         # Maven Central, as coursier, sbt and scala-cli name it
+- {host: repo.maven.apache.org, cache: true}   # Maven Central, as Maven and Gradle name it
+- {host: repo.scala-sbt.org, cache: true}      # sbt plugins (Ivy layout)
 
 gateway:
   service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
@@ -32,6 +36,25 @@ gateway:
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {cpu: "2", memory: 1Gi}
+
+# angband-cache (plans/phase-7f-artifact-cache.md): the shared artifact cache, deployed when a provider has cache:
+# true. One replica on a ReadWriteOnce volume; the admin API is reached through the API server's service proxy, by
+# people bound to the Role angband-cache-admin (bound to nobody here).
+cache:
+  name: angband-cache
+  image:
+    repository: ghcr.io/cheleb/angband-cache
+    tag: master
+    digest: ""                          # set it to pin: repository@digest wins over the tag
+    pullPolicy: IfNotPresent
+  size: 50Gi                            # the volume
+  storageClass: ""                      # "" = the cluster's default class
+  maxGi: 40                             # the cache's own bound, below the volume's size (LRU beyond it)
+  maxObjectMi: 1024                     # one artifact at most; larger ones are refused
+  notFoundTTL: 10m                      # how long a 404 is kept
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 512Mi}
 
 authz:
   name: angband-authz
@@ -134,7 +157,7 @@ agents:
   profiles:
     repo-rw:
       secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]
-      hosts: [github.com, api.github.com, api.anthropic.com]
+      hosts: [github.com, api.github.com, api.anthropic.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
       repoScoped: [GITHUB_APP_RW]       # narrowed to the agent's repository
       env:
         GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW

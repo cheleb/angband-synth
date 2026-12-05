@@ -40,17 +40,18 @@ TAG=e2e
 BROKEN="angband-e2e-agent-broken-contract:$TAG angband-e2e-agent-broken-version:$TAG angband-e2e-agent-broken-trust:$TAG"
 if [[ ${E2E_PREBUILT:-} == 1 ]]; then
   # CI builds the images before this script, with a build cache kept between runs (.github/workflows/ci.yml).
-  docker image inspect angband-authz:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN >/dev/null
+  docker image inspect angband-authz:$TAG angband-cache:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN >/dev/null
 else
   # In parallel (the CI time budget: decision 10); each build's failure still stops the script.
   docker build -q -f images/angband-authz/Dockerfile -t angband-authz:$TAG . >/dev/null & b1=$!
   docker build -q -f images/angband-fake-upstream/Dockerfile -t angband-fake-upstream:$TAG . >/dev/null & b2=$!
+  docker build -q -f images/angband-cache/Dockerfile -t angband-cache:$TAG . >/dev/null & b4=$!
   docker build -q --target e2e -t angband-e2e-agent:$TAG images/agent >/dev/null & b3=$!   # images/agent without claude
-  wait $b1 && wait $b2 && wait $b3
+  wait $b1 && wait $b2 && wait $b3 && wait $b4
   # The broken agents (angband check's negative controls): small layers on the e2e target, built after it.
   for b in contract version trust; do docker build -q --target "broken-$b" -t "angband-e2e-agent-broken-$b:$TAG" images/agent >/dev/null; done
 fi
-kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN
+kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN
 
 step "made-up credentials ($CREDS)"
 mkdir -p "$CREDS"; chmod 700 "$CREDS"
@@ -120,5 +121,6 @@ done
 helm upgrade --install angband deploy/charts/angband --namespace default -f deploy/values/e2e.yaml --set cluster.apiServer.ip="$API_IP"
 kubectl -n $EGRESS rollout status deploy/angband-authz --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-egress-gateway --timeout=180s
+kubectl -n $EGRESS rollout status deploy/angband-cache --timeout=180s
 
 step "ready: KUBECONFIG=$KUBECONFIG"
