@@ -148,7 +148,9 @@ Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-product
 
 ### Phase 7: next
 
-Not planned in detail yet:
+**Plan:** [`plans/phase-7-next.md`](plans/phase-7-next.md) (decided 2026-12-05): 7a the agent image contract, 7b short-lived Job runs, 7c Gemini (the MVP is `claude` only), 7d forge triggers, 7e the production cluster. Orca is an agent image built in its own repository, `angband-orca`.
+
+The topics:
 - Orca (JVM truststore, Orca image, short-lived Jobs using the same `AgentGrant`);
 - forge triggers;
 - the other harnesses (`codex`, `opencode`, `pi`, `gemini`);
@@ -181,5 +183,5 @@ Zig's advantages, a small binary and fast start-up, matter little for a command 
 | 4 | Secret store | External Secrets Operator + Vault or a cloud secret manager | phase 3 |
 | 5 | CI cluster | kind (its default kindnet enforces NetworkPolicy, checked in phase 1), or k3d | phase 5 |
 | 6 | Image registry | GHCR | phase 0 |
-| 7 | Production target | Which cloud and network plugin; this decides the perimeter layer | before phase 7 |
+| 7 | Production target | **Decided (2026-12-05):** Scaleway Kapsule to test on; every vendor supported (only Kubernetes and stable Istio APIs in the core, vendor specifics in values) | phase 7 |
 | 8 | Observability beyond metrics | Optional: Grafana first; Loki and Tempo only if their storage and secret-safety questions are answered | phase 4b, if taken up |
