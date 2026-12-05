@@ -1,6 +1,6 @@
 # Phase 7f: a shared artifact cache
 
-**Status: proposed (2026-12-05).** Part of [`plans/phase-7-next.md`](phase-7-next.md). Wanted as soon as possible:
+**Status: decided (2026-12-05): every proposal accepted.** Part of [`plans/phase-7-next.md`](phase-7-next.md). Wanted as soon as possible:
 before Orca builds real Scala repositories in agents.
 
 ## Goal
