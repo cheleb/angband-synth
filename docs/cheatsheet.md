@@ -17,6 +17,8 @@ tokens the scripts create are written under `~/.config/…`, never printed.
 | Resume auto-sync; ArgoCD restores everything from git | `scripts/render-argocd.sh orbstack \| kubectl apply -f -` |
 | Follow a branch instead of master (testing a PR) | `scripts/render-argocd.sh orbstack <branch> \| kubectl apply -f -` |
 | State of the two Applications | `kubectl -n argocd get application angband angband-crds` |
+| Which commit is synced, and is it healthy (compare with `git fetch && git rev-parse origin/master`) | `kubectl -n argocd get application angband -o jsonpath='{.status.sync.revision}  {.status.sync.status}  {.status.health.status}{"\n"}'` |
+| Check git now instead of waiting for the next poll (about 3 minutes) | `kubectl -n argocd annotate application angband argocd.argoproj.io/refresh=normal --overwrite` |
 
 A new resource kind must be allowed in the AppProject (`render-argocd.sh`, applied) **before** the commit that uses
 it reaches master, or the sync fails and gives up.
@@ -82,6 +84,8 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | What | Command |
 |---|---|
 | Install the CLI | `go install github.com/cheleb/angband-synth/cmd/angband@<version>` |
+| The cluster is ready for agents: the defaults and the two Roles (from the chart) | `kubectl -n angband-spike get configmap angband-agents && kubectl -n angband-spike get role angband-agent-operator && kubectl -n angband-spike-egress get role angband-agent-logs` |
+| Which agent image `up` will use | `kubectl -n angband-spike get configmap angband-agents -o jsonpath='{.data.config\.yaml}' \| grep -E '^(image\|imagePullPolicy):'` |
 | Let someone run agents (cluster admin) | `kubectl -n <agents ns> create rolebinding <user>-agents --role angband-agent-operator --user <user>`, and in the egress namespace `--role angband-agent-logs` |
 | Start a per-repo agent (StatefulSet + workspace + grant) | `angband up <owner/repo> [--ttl 8h]` |
 | Run a command in it (interactive when in a terminal) | `angband exec <agent> -- <cmd…>` |
