@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/envoyproxy/go-control-plane/envoy v1.40.0
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972
 	google.golang.org/grpc v1.85.0
 	k8s.io/api v0.37.3
 	k8s.io/apimachinery v0.37.3
