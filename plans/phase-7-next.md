@@ -21,7 +21,7 @@ no change to angband-authz. So:
 | Sub-phase | What | Where | Depends on |
 |---|---|---|---|
 | **7a** | The agent image contract: written down, tested, and the image moved out of `spike/` | angband-synth | — |
-| **7b** | Short-lived runs: a `Job` per run with its own `AgentGrant` (`angband run <owner/repo> -- <command…>`) | angband-synth | 7a |
+| **7b** | Short-lived runs: a `Job` per run with its own `AgentGrant`. **Postponed (2026-12-05):** folded into 7d if triggers are wanted ([plan](phase-7b-runs.md)) | angband-synth | 7a |
 | **Orca** | An agent image with Orca, following the contract; its runs through `angband exec` and `angband run` | angband-orca | 7a (7b for runs) |
 | **7c** | Gemini, the second harness (the MVP is `claude` only): credentials, hosts and profile here; the program in an image | both | the MVP |
 | **7d** | Forge triggers: a control-plane service starts runs from GitHub events | angband-synth | 7b |
@@ -122,7 +122,7 @@ Each gets its own plan, which can change these outlines.
 ## Done when
 
 - [x] 7a: the agent image contract is written down and tested; the image is out of `spike/` (2026-12-05).
-- [ ] 7b: commands run as Jobs, each with its own grant.
+- [ ] 7b: commands run as Jobs, each with its own grant. (Postponed: part of 7d, if triggers are wanted.)
 - [ ] angband-orca: Orca runs through the gateway, as an agent and as a run.
 - [ ] 7c: `gemini` works with placeholders.
 - [ ] 7d: a GitHub event starts a run, with no person involved.
