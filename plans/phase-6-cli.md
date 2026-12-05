@@ -12,7 +12,7 @@ angband exec <repo> [-it] -- <cmd…>
 angband extend <repo> [--ttl 8h]
 angband status [<repo>]          # without a repo: every agent in the namespace
 angband logs <repo> [--since 10m] [-f]
-angband down <repo> [--keep-workspace]
+angband down <repo> [--keep-workspace] [--yes]
 ```
 
 ## What exists today (checked 2026-12-05)
@@ -28,7 +28,7 @@ angband down <repo> [--keep-workspace]
 |---|----------|----------|
 | 1 | **The language** (`PLAN.md`, open decision 1) | **Go**, as `PLAN.md` argues. `client-go` brings kubeconfig, every auth plugin, and the `exec` stream; the `AgentGrant` types are shared with angband-authz and the tests. **Zig stays possible later** for a thin client of the control-plane service (out of this phase): keep that service's API small and documented when it comes. |
 | 2 | **One definition of an agent** | A Go package, **`internal/agent`**, builds an agent's objects (its AgentGrant and StatefulSet) from the repo, a profile and the cluster's defaults. **The CLI and the e2e tests both use it**: `agentUp` in phase 9 goes, so what the tests prove is what the CLI deploys. Unit tests check its output: PSA `restricted`, placeholders only (no value can reach it: it never reads a Secret), the grant owned by the StatefulSet, labels. |
-| 3 | **Where the defaults come from** | **From the cluster, not a local file.** The chart publishes a ConfigMap **`angband-agents`** in each agents' namespace: the agent image, the profiles (decision 4), the CA bundle's name, the hosts to put in `hostAliases` (from `providers`), git's identity. The CLI reads it at `up`, and reads the gateway's ClusterIP from its Service. A local config file would drift from the cluster each time `providers` changes; this way an ArgoCD sync updates every user. The namespace: `-n`, else the kubeconfig context's, else the chart's default. |
+| 3 | **Where the defaults come from** | **From the cluster, not a local file.** The chart publishes a ConfigMap **`angband-agents`** in each agents' namespace: the agent image, the profiles (decision 4), the CA bundle's name, the hosts to put in `hostAliases` (from `providers`), git's identity. The CLI reads it at `up`, and reads the gateway's ClusterIP from its Service. A local config file would drift from the cluster each time `providers` changes; this way an ArgoCD sync updates every user. **Which cluster: as kubectl.** The kubeconfig is `--kubeconfig`, else `$KUBECONFIG`, else `~/.kube/config`; the cluster and user are its current context, or `--context`; the namespace is `-n`, else the context's, else the chart's default (`angband-agents`). Auth plugins (exec, OIDC) work as in kubectl. **Against the wrong cluster:** `up`, `extend` and `down` first print the context and namespace they act on, and `down` asks for confirmation unless `--yes` is given. |
 | 4 | **What a grant contains** | **Named profiles** in that ConfigMap. The default, `repo-rw`, is today's: `GITHUB_APP_RW` scoped to the repo, `ANTHROPIC_FEDERATED`, the GitHub and Anthropic hosts. `--profile` picks another; there is no flag for arbitrary secrets or hosts. **What actually limits an agent stays the same:** the catalog's ceilings, checked by angband-authz. A profile is convenience, not a security boundary (whoever can write AgentGrants can write any grant: that's what the control-plane service will narrow, later). |
 | 5 | **Naming an agent** | The agent's name is the repo's, lower-cased (as today), `--name` to override. The StatefulSet records `owner/repo` in an annotation, and `up` refuses to reuse a name that belongs to another repo (two owners with the same repo name). `owner/repo` is required at `up`; the other commands take the name. |
 | 6 | **The rights the CLI needs** | Two Roles in the chart, **bound to nobody** (binding is the cluster admin's: who may run agents is an organisation's decision): <br>• **`angband-agent-operator`**, in each agents' namespace: AgentGrants (what `agentgrant-admin` has), StatefulSets, pods (get, list), `pods/exec`, PersistentVolumeClaims (get, list, delete), the `angband-agents` ConfigMap (get); <br>• **`angband-agent-logs`**, in the egress namespace: pods (list), `pods/log` (get). It can't be narrowed to angband-authz's pods (their names change), so it also reads the gateway's access log: both hold decisions and paths, never values (T16). <br>`agentgrant-admin` stays for tools that only manage grants. |
@@ -59,6 +59,7 @@ angband down <repo> [--keep-workspace]
 ### 2. The CLI
 - `cmd/angband`: `up`, `exec`, `extend`, `status`, `down`, `logs`, on `client-go` with the user's kubeconfig (`--context`, `-n`).
 - `up` is safe to rerun (it resumes where it stopped: grant exists, agent exists, clone exists).
+- `up`, `extend` and `down` print the context and namespace first; `down` asks for confirmation unless `--yes` (decision 3).
 - **Check:** each command against the local kind cluster by hand, then step 3.
 
 ### 3. The e2e tests through the CLI
@@ -73,7 +74,7 @@ angband down <repo> [--keep-workspace]
 ## Done when
 
 - [ ] Phase 9's tests pass **through the CLI** in stage 1 (CI) and stage 2 (OrbStack), run with only the two Roles.
-- [ ] A user without the Roles is refused, and `logs` shows only the named agent's decisions (both tested).
+- [ ] A user without the Roles is refused, `logs` shows only the named agent's decisions, and `down` without `--yes` and with no answer deletes nothing (all tested).
 - [ ] The agent is defined once (`internal/agent`), used by the CLI and the tests.
 - [ ] The docs use `angband`; `agent.sh` is retired.
 
