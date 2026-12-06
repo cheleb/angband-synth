@@ -107,6 +107,8 @@ agent ── https://repo1.maven.org/maven2/… ──▶ gateway :443  (angband
     rewritten path and the injected credential. The agent's own `Authorization` header is overwritten. **The
     controls:** without `credential`, the manager answers 401; the agent's environment and files hold no value of the
     credential; an agent whose grant lacks the host is denied before anything is injected.
+- **As built (stage 1):** T89–T96 in `test/e2e/phase7f_test.go`. The restart is T93's (its new rules restart the pod).
+  The cache's own NetworkPolicy is T92. A test control: with every entry expiring at once, T89 fails.
 - **Stage 2** (OrbStack, real Maven Central): `coursier fetch` of a real library in two agents, with one download in the
   cache's log, then an Orca flow building a Scala repository.
 

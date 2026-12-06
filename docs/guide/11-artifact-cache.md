@@ -183,11 +183,29 @@ cache:
   names its host as an ordinary provider, with the password as a placeholder in `settings.xml` or sbt's credentials
   file. If that host is also a manager, set its CA on the provider (`caSecret`), not under `cache`.
 
-**Tested on kind** (stage 1's fake manager, `nexus.angband-e2e.test`, which requires Basic auth): the manager received
-the rewritten path and the injected credential; an agent's own `Authorization` was overwritten; a path outside the
-prefix was a 404. **The controls:** the grant without the secret gave 401 (nothing injected); an agent whose grant
-lacks the host was denied by angband-authz (403); the agent's environment and files held neither the password nor
-its base64 form.
+**Tested** (T95, below; stage 1's fake manager, `nexus.angband-e2e.test`, requires Basic auth): the manager receives
+the rewritten path and the injected credential; an agent's own `Authorization` is overwritten; a path outside the
+prefix is a 404. **The controls:** the grant without the secret gets 401 (nothing injected); an agent whose grant
+lacks the host is denied by angband-authz (403) and the manager sees nothing; the agent's environment and files hold
+neither the password nor its base64 form, and angband-authz's log names the secret without its value.
+
+## What the end-to-end tests check
+
+Stage 1 (`test/e2e/phase7f_test.go`): the fake upstream logs every request it receives, so the tests count downloads.
+
+| Test | What |
+|------|------|
+| T89 | Seven fetches of one artifact by two agents, six of them at once: **one** download. The other name of Maven Central is another download (control); a 404 is downloaded once too |
+| T90 | `Authorization` or a cookie: 403 from the cache, nothing cached, nothing upstream. Without them, the same request goes through (control) |
+| T91 | An agent whose grant lacks the host: denied by angband-authz, nothing reaches the cache or the upstream; with the host added, 200 (control) |
+| T92 | An agent reaches neither of the cache's ports; the cache reaches neither the upstream, the gateway's decrypting listener, the API server nor the internet. The controls: the cache reaches the pass-through listener, the agent the gateway |
+| T93 | With metadata's TTL set to 3 s: metadata is downloaded again after it, a release isn't; a release cached before a restart isn't downloaded again |
+| T94 | `angband cache` without `angband-cache-admin`: refused, nothing removed. With it: `ls`, `rm` answered no (kept), `ls` on the manager's host (explained), `rm` (the next fetch downloads again) |
+| T95 | The external repository manager and its controls (above) |
+| T96 | `/stats` counts a miss, a hit and a refusal |
+
+**The control on the tests themselves:** with every entry expiring at once (a TTL of 1 ns), T89 fails (2 downloads).
+Stage 2 (Maven Central, coursier, an Orca build) isn't written yet.
 
 ## NetworkPolicy
 

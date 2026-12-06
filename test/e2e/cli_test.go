@@ -306,3 +306,17 @@ func failRows(out string) []string {
 }
 
 func regexpLine(s, re string) bool { return regexp.MustCompile(`(?m)` + re).MatchString(s) }
+
+// bindRole binds a Role in a namespace to the user, until the test ends.
+func (e *env) bindRole(t *testing.T, u user, ns, role string) {
+	t.Helper()
+	rb := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: u.name + "-" + role, Namespace: ns},
+		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "Role", Name: role},
+		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: u.name, Namespace: e.ns}},
+	}
+	if _, err := e.kc.RbacV1().RoleBindings(ns).Create(bg(t), rb, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.kc.RbacV1().RoleBindings(ns).Delete(bg(t), rb.Name, metav1.DeleteOptions{}) })
+}
