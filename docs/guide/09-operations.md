@@ -62,7 +62,7 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 
 ## Alerts
 
-angband-authz pushes its metrics with OpenTelemetry. With the included backend ([`deploy/monitoring/`](../../deploy/monitoring/README.md)), the chart's `PrometheusRule` holds these four alerts, unit-tested with promtool (`make rules`). With another backend (Datadog, …), set `telemetry.prometheusRule: false` and recreate them from this table: it doesn't depend on Prometheus.
+angband-authz pushes its metrics with OpenTelemetry. With the included backend ([`deploy/monitoring/`](../../deploy/monitoring/README.md)), the chart's `PrometheusRule` holds these alerts (the last two only when a provider is cached: [the artifact cache](11-artifact-cache.md)), unit-tested with promtool (`make rules`). With another backend (Datadog, …), set `telemetry.prometheusRule: false` and recreate them from this table: it doesn't depend on Prometheus.
 
 Metric names below are as OpenTelemetry emits them; Prometheus shows them with `_` and a `_total` suffix on counters (`angband.authz.leaks` → `angband_authz_leaks_total`). Every counter is cumulative, per replica (`service.instance.id`, the pod name).
 
@@ -72,6 +72,8 @@ Metric names below are as OpenTelemetry emits them; Prometheus shows them with `
 | **AngbandDenyRateHigh** | warning | The share of `angband.authz.decisions` with `decision=deny` over 10 minutes is above 50 %, higher than the same share an hour before, with at least 0.05 checks/s; for 10 minutes | Break the denials down by `reason`: `no_grant` / `grant_expired` (a grant missing or expired), `grant_not_accepted` (a catalog change made grants invalid), `host_not_allowed` (an agent probing hosts) |
 | **AngbandMintFailures** | warning | `angband.authz.mints` with `result=error` increased in each 5-minute window, per `source`; for 5 minutes | Requests using those secrets are denied ("credential unavailable"). The log's `token exchange` / `installation token` errors say why: a revoked or rotated key, a wrong installation, the provider down |
 | **AngbandAuthzDown** | critical | No replica reported `angband.authz.up` = 1 in the last 2 minutes; for 1 minute. Replicas stopping cleanly report 0, so it fires after about 1.5 minutes when they're all stopped; after about 3 when they crashed | If no replica is serving, every agent request is denied. It also fires when metrics stop arriving (the collector or the backend down): check the pods first |
+| **AngbandCacheDown** | critical | angband-cache hasn't reported `angband.cache.up` = 1 in the last 2 minutes; for 1 minute | Agents' requests to the cached hosts fail (503), so builds needing a missing dependency fail. Check the pod (`app=angband-cache`) and its volume first |
+| **AngbandCacheUpstreamErrors** | warning | More than 10 % of `angband.cache.requests` have `result=error` over 10 minutes; for 10 minutes | Misses fail upstream (expired copies are still served). The log's `upstream failed` says why: Maven Central down, the pass-through listener refusing a host, a certificate |
 
 Details that matter when recreating them:
 - angband-authz creates the leak and mint-failure series at **zero** when it loads the catalog, so the first leak is an increase. A backend that only sees a series from its first non-zero value would miss it otherwise.

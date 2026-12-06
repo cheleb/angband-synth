@@ -540,7 +540,7 @@ func TestTestUpstreamsOnlyInE2E(t *testing.T) {
 	files, _ := filepath.Glob("../../deploy/values/*.yaml")
 	for _, f := range files {
 		t.Run(filepath.Base(f), func(t *testing.T) {
-			var ses, drs, fakes int
+			var ses, drs, allDRs, fakes int
 			for _, o := range renderRaw(t, f) {
 				switch o["kind"] {
 				case "ServiceEntry":
@@ -549,6 +549,7 @@ func TestTestUpstreamsOnlyInE2E(t *testing.T) {
 						fakes++
 					}
 				case "DestinationRule":
+					allDRs++ // cached hosts have none: the gateway doesn't open TLS for them, angband-cache does
 					if dig(o, "spec", "trafficPolicy", "portLevelSettings", 0, "tls", "credentialName") != nil {
 						drs++
 					}
@@ -558,8 +559,8 @@ func TestTestUpstreamsOnlyInE2E(t *testing.T) {
 			switch {
 			case !e2e && (fakes > 0 || drs > 0):
 				t.Errorf("testUpstreams is on outside e2e.yaml: %d ServiceEntries with endpoints, %d DestinationRules with a CA secret", fakes, drs)
-			case e2e && (fakes != ses || drs != ses || ses == 0):
-				t.Errorf("e2e: %d of %d ServiceEntries point at the fake, %d DestinationRules trust its CA", fakes, ses, drs)
+			case e2e && (fakes != ses || drs != allDRs || ses == 0 || drs == 0):
+				t.Errorf("e2e: %d of %d ServiceEntries point at the fake, %d of %d DestinationRules trust its CA", fakes, ses, drs, allDRs)
 			}
 		})
 	}

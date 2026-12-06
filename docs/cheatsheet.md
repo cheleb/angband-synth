@@ -124,6 +124,19 @@ Details: [`deploy/istio/README.md`](../deploy/istio/README.md).
 
 Grafana's dashboard: **Angband / angband-authz**. Details: [`deploy/monitoring/README.md`](../deploy/monitoring/README.md).
 
+## The artifact cache
+
+Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md)). `P=/api/v1/namespaces/angband-spike-egress/services/angband-cache:admin/proxy`
+
+| What | Command |
+|---|---|
+| Size, entries, hits and misses | `kubectl get --raw "$P/stats"` |
+| What's cached under a prefix | `kubectl get --raw "$P/entries?prefix=repo1.maven.org/maven2/org/scala-lang/&limit=50"` |
+| Wipe a prefix (the next request downloads again) | `kubectl delete --raw "$P/entries?prefix=repo1.maven.org/maven2/org/example/"` |
+| Its log (`cached`, `refused`, `upstream failed`) | `kubectl -n angband-spike-egress logs -l app=angband-cache --tail=100` |
+| Make it bigger | `cache.maxGi` (always), and `cache.size` if the storage class allows expansion: [guide page 11](guide/11-artifact-cache.md#making-it-bigger) |
+| Can the volume grow in place? | `kubectl get storageclass` (column `ALLOWVOLUMEEXPANSION`; OrbStack's `local-path`: no, but it doesn't enforce the size) |
+
 ## When something is denied
 
 Read `reason` in angband-authz's log, then the troubleshooting table in [page 9](guide/09-operations.md#troubleshooting):

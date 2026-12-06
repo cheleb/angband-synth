@@ -73,7 +73,7 @@ agent-image:
 rules:
 	helm template angband $(CHART) -f deploy/values/orbstack.yaml | $(TOOL) yq 'select(.kind == "PrometheusRule") | .spec' > test/rules/rendered.rules.yaml
 	$(TOOL) promtool check rules test/rules/rendered.rules.yaml
-	$(TOOL) promtool test rules test/rules/angband-authz.test.yaml
+	$(TOOL) promtool test rules test/rules/angband-authz.test.yaml test/rules/angband-cache.test.yaml
 
 # End-to-end tests (plans/phase-5-e2e.md, docs/guide/08-testing.md).
 # Stage 1: a kind cluster with every provider faked (made-up credentials only), as CI runs it.

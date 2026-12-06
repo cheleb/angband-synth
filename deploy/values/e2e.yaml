@@ -15,6 +15,9 @@ providers:
 - {host: httpbin.org}                 # the echo host (leak tests)
 - {host: expired.badssl.com}          # an expired certificate (upstream verification test)
 - {host: api.anthropic.com, tokenEndpoint: true}
+- {host: repo1.maven.org, cache: true}
+- {host: repo.maven.apache.org, cache: true}
+- {host: repo.scala-sbt.org, cache: true}
 
 # TEST ONLY: every provider is the fake upstream, trusted through its test CA (testUpstreams in the chart's values).
 testUpstreams:
@@ -63,6 +66,11 @@ secretStore:
 
 authz:
   image: {repository: angband-authz, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
+cache:
+  image: {repository: angband-cache, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
+  size: 1Gi
+  maxGi: 1
+  maxObjectMi: 64
 
 # The agents the CLI starts: images/agent's e2e target (no claude), loaded into kind by setup.sh.
 agents:

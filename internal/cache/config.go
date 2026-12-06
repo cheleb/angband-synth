@@ -20,7 +20,7 @@ type Config struct {
 	Hosts map[string]HostConfig `json:"hosts"`
 	// NotFoundTTL is how long a 404 is kept (default 10m): build tools probe several paths per artifact.
 	NotFoundTTL Duration `json:"notFoundTTL"`
-	// MaxBytes bounds the cache's size on disk; the least recently used entries go first (default 40 GiB).
+	// MaxBytes bounds the cache's size on disk; the least recently used entries go first (default 16 GiB).
 	MaxBytes int64 `json:"maxBytes"`
 	// MaxObjectBytes bounds one artifact (default 1 GiB): a larger one is refused, not cached.
 	MaxObjectBytes int64 `json:"maxObjectBytes"`
@@ -49,7 +49,7 @@ var DefaultRules = []Rule{
 
 const (
 	defaultNotFoundTTL    = 10 * time.Minute
-	defaultMaxBytes       = 40 << 30
+	defaultMaxBytes       = 16 << 30
 	defaultMaxObjectBytes = 1 << 30
 )
 

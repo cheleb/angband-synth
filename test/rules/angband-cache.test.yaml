@@ -1,0 +1,42 @@
+# Unit tests for angband-cache's alerts (make rules), on the same rendered rules as angband-authz.test.yaml.
+rule_files: [rendered.rules.yaml]
+evaluation_interval: 1m
+
+tests:
+# Down: reporting, then silent (crashed).
+- interval: 1m
+  input_series:
+  - series: 'angband_cache_up{instance="c"}'
+    values: '1x5'
+  alert_rule_test:
+  - eval_time: 7m        # last report at 5m: within 2 minutes
+    alertname: AngbandCacheDown
+    exp_alerts: []
+  - eval_time: 9m        # silent for over 2 minutes, then 1 minute more
+    alertname: AngbandCacheDown
+    exp_alerts:
+    - exp_labels: {severity: critical}
+      exp_annotations:
+        summary: "angband-cache is not serving"
+        description: "angband-cache has not reported angband_cache_up = 1 for 3 minutes. Agents' requests to the cached hosts (Maven Central, …) fail with 503, so builds that need a missing dependency fail. It also fires when metrics stop arriving: check kubectl -n angband-spike-egress get pods -l app=angband-cache first."
+        runbook: docs/guide/09-operations.md#alerts
+
+# Upstream errors: 5% of requests failing is quiet; 50% for over 10 minutes fires.
+- interval: 1m
+  input_series:
+  - series: 'angband_cache_requests_total{result="hit", reason="", instance="c"}'
+    values: '0+57x30 1710+30x30'
+  - series: 'angband_cache_requests_total{result="error", reason="upstream", instance="c"}'
+    values: '0+3x30 90+30x30'
+  alert_rule_test:
+  - eval_time: 28m
+    alertname: AngbandCacheUpstreamErrors
+    exp_alerts: []
+  - eval_time: 55m
+    alertname: AngbandCacheUpstreamErrors
+    exp_alerts:
+    - exp_labels: {severity: warning}
+      exp_annotations:
+        summary: "50% of angband-cache's requests fail upstream"
+        description: "For 10 minutes, more than 10% of the requests to angband-cache found no cached copy and failed upstream (502). Expired copies are still served. Maven Central down, the gateway's pass-through listener refusing a host, or a certificate problem: angband-cache's log says which (\"upstream failed\")."
+        runbook: docs/guide/09-operations.md#alerts
