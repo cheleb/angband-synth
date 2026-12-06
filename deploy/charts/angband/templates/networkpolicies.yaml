@@ -112,6 +112,22 @@ spec:
         cidr: 0.0.0.0/0
         except: {{ toJson .Values.cluster.nonPublicCIDRs }}
     ports: [{protocol: TCP, port: 443}]
+  {{- $managers := include "angband.managers" . | fromJson }}
+  {{- $ports := list }}
+  {{- range $h, $m := $managers }}{{ $ports = append $ports $m.port | uniq }}{{ end }}
+  {{- if and $managers .Values.cache.externalCIDRs }}
+  # External repository managers on private networks (cache.externalCIDRs), on their ports.
+  - to:
+    {{- range .Values.cache.externalCIDRs }}
+    - ipBlock: {cidr: {{ . }}}
+    {{- end }}
+    ports:
+    {{- range $ports | sortAlpha }}
+    - {protocol: TCP, port: {{ . }}}
+    {{- end }}
+  {{- else }}
+  {{- range $ports }}{{ if ne . "443" }}{{ fail (printf "an external repository manager on port %s needs cache.externalCIDRs (only public 443 is open)" .) }}{{ end }}{{ end }}
+  {{- end }}
 ---
 # angband-authz: the gateway in; DNS, the API server, the gateway's pass-through listener and (if set) the metrics
 # receiver out. No internet.

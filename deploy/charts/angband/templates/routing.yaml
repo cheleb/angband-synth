@@ -55,10 +55,38 @@ spec:
     route: [{destination: {host: {{ . }}, port: {number: 443}}}]
   {{- end }}
 {{- end }}
+{{- $providerHosts := list }}
+{{- range .Values.providers }}{{ $providerHosts = append $providerHosts .host }}{{ end }}
 {{- range .Values.providers }}
 {{- $name := include "angband.hostName" .host }}
+{{- $backend := include "angband.cacheBackend" . }}
+{{- if eq $backend "external" }}
+{{- $u := urlParse (required (printf "provider %s: cache.url is required with backend external" .host) .cache.url) }}
+{{- $prefix := .cache.pathPrefix | default "/" }}
+{{- if not (and (hasPrefix "/" $prefix) (hasSuffix "/" $prefix)) }}{{ fail (printf "provider %s: cache.pathPrefix %q must start and end with /" .host $prefix) }}{{ end }}
 ---
-{{- if .cache }}
+# {{ .host }}: an external repository manager (opt-in, plans/phase-7f-artifact-cache.md decision 12). The gateway
+# rewrites {{ $prefix }} to {{ $u.path | default "/" }} on {{ $u.host }}; the manager's ServiceEntry and DestinationRule open
+# and verify TLS. angband-authz adds the manager's credential if the catalog has one for this host (inject). Paths
+# outside {{ $prefix }} match no route: 404.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  hosts: [{{ .host }}]
+  gateways: [{{ $.Values.gateway.service }}]
+  exportTo: ["."]
+  http:
+  - match: [{uri: {prefix: {{ $prefix | quote }}}}]
+    rewrite: {uri: {{ $u.path | default "/" | quote }}, authority: {{ $u.host | quote }}}
+    route:
+    - destination: {host: {{ index (splitList ":" $u.host) 0 }}, port: {number: 80}}
+{{- else }}
+---
+{{- if $backend }}
 # {{ .host }}: cached. The gateway sends its requests to angband-cache (HTTP, the original Host kept), which fetches
 # misses from the real host through the pass-through listener (port 443 of this ServiceEntry, by SNI).
 {{- else }}
@@ -77,10 +105,10 @@ spec:
   location: MESH_EXTERNAL
   resolution: DNS
   ports:
-  {{- if not .cache }}
+  {{- if not $backend }}
   - {number: 80, name: http, protocol: HTTP, targetPort: 443}
   {{- end }}
-  {{- if or .tokenEndpoint .cache }}
+  {{- if or .tokenEndpoint $backend }}
   - {number: 443, name: tls, protocol: TLS}
   {{- end }}
   {{- if $.Values.testUpstreams.enabled }}
@@ -100,12 +128,12 @@ spec:
   exportTo: ["."]
   http:
   - route:
-    {{- if .cache }}
+    {{- if $backend }}
     - destination: {host: {{ $.Values.cache.name }}.{{ $ns }}.svc.cluster.local, port: {number: 8080}}
     {{- else }}
     - destination: {host: {{ .host }}, port: {number: 80}}
     {{- end }}
-{{- if not .cache }}
+{{- if not $backend }}
 ---
 apiVersion: networking.istio.io/v1
 kind: DestinationRule
@@ -119,6 +147,51 @@ spec:
   trafficPolicy:
     portLevelSettings:
     - port: {number: 80}
-      tls: {mode: SIMPLE, sni: {{ .host }}{{ if $.Values.testUpstreams.enabled }}, credentialName: {{ $.Values.testUpstreams.caSecret }}{{ end }}}
+      {{- $ca := ternary $.Values.testUpstreams.caSecret (.caSecret | default "") $.Values.testUpstreams.enabled }}
+      tls: {mode: SIMPLE, sni: {{ .host }}{{ with $ca }}, credentialName: {{ . }}{{ end }}}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $host, $m := include "angband.managers" . | fromJson }}
+{{- if has $host $providerHosts }}
+{{- if $m.caSecret }}{{ fail (printf "manager %s is also a provider: set caSecret on the provider, not in cache" $host) }}{{ end }}
+{{- if ne $m.port "443" }}{{ fail (printf "manager %s is also a provider: only port 443" $host) }}{{ end }}
+{{- else }}
+{{- $name := printf "manager-%s" (include "angband.hostName" $host) }}
+---
+# {{ $host }}: an external repository manager, reached only through the routes of the providers that name it. TLS
+# opened by the gateway and verified{{ if $m.caSecret }} against {{ $m.caSecret }}{{ end }}.
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  hosts: [{{ $host }}]
+  exportTo: ["."]
+  location: MESH_EXTERNAL
+  resolution: DNS
+  ports:
+  - {number: 80, name: http, protocol: HTTP, targetPort: {{ $m.port }}}
+  {{- if $.Values.testUpstreams.enabled }}
+  endpoints:                     # TEST ONLY: the fake upstream (testUpstreams)
+  - address: {{ $.Values.testUpstreams.address }}
+  {{- end }}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  host: {{ $host }}
+  exportTo: ["."]
+  trafficPolicy:
+    portLevelSettings:
+    - port: {number: 80}
+      {{- $ca := ternary $.Values.testUpstreams.caSecret $m.caSecret $.Values.testUpstreams.enabled }}
+      tls: {mode: SIMPLE, sni: {{ $host }}{{ with $ca }}, credentialName: {{ . }}{{ end }}}
 {{- end }}
 {{- end }}

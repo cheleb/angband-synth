@@ -2,6 +2,7 @@ package chart
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -39,6 +40,9 @@ func TestCache(t *testing.T) {
 				}
 				h, _ := dig(o, "spec", "hosts", 0).(string)
 				dest, _ := dig(o, "spec", "http", 0, "route", 0, "destination", "host").(string)
+				if dig(o, "spec", "http", 0, "rewrite") != nil {
+					continue // an external backend (TestCacheExternal)
+				}
 				if strings.HasPrefix(dest, "angband-cache.") {
 					cached = append(cached, h)
 					if p := dig(o, "spec", "http", 0, "route", 0, "destination", "port", "number"); p != float64(8080) {
@@ -152,4 +156,95 @@ func TestCache(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The opt-in external backend (decision 12): the gateway rewrites to the manager and verifies it against its CA;
+// angband-cache no longer serves those hosts, nor does the pass-through listener; a manager on a private network
+// is opened on its ports. Mistakes fail the render.
+func TestCacheExternal(t *testing.T) {
+	if os.Getenv("CHART_TEST") == "" {
+		t.Skip("CHART_TEST not set (run through make chart)")
+	}
+	const base = "../../deploy/values/orbstack.yaml"
+	write := func(t *testing.T, s string) string {
+		v := filepath.Join(t.TempDir(), "v.yaml")
+		if err := os.WriteFile(v, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	const ext = `providers:
+- {host: github.com}
+- {host: api.github.com, tokenEndpoint: true}
+- {host: repo1.maven.org, cache: {backend: external, url: "https://nexus.corp.example/repository/maven-central/", pathPrefix: /maven2/, caSecret: corp-ca}}
+- {host: repo.maven.apache.org, cache: {backend: external, url: "https://nexus.corp.example/repository/maven-central/", pathPrefix: /maven2/, caSecret: corp-ca}}
+- {host: repo.scala-sbt.org, cache: true}
+cache: {externalCIDRs: [10.20.0.0/16]}
+`
+	objs := renderRaw(t, base, "-f", write(t, ext))
+	find := func(kind, name string) map[string]any {
+		for _, o := range objs {
+			if o["kind"] == kind && dig(o, "metadata", "name") == name {
+				return o
+			}
+		}
+		return nil
+	}
+	vs := find("VirtualService", "repo1-maven-org")
+	if dig(vs, "spec", "http", 0, "match", 0, "uri", "prefix") != "/maven2/" ||
+		dig(vs, "spec", "http", 0, "rewrite", "uri") != "/repository/maven-central/" ||
+		dig(vs, "spec", "http", 0, "rewrite", "authority") != "nexus.corp.example" ||
+		dig(vs, "spec", "http", 0, "route", 0, "destination", "host") != "nexus.corp.example" || dig(vs, "spec", "http", 1) != nil {
+		t.Errorf("route: %v", dig(vs, "spec", "http"))
+	}
+	if find("ServiceEntry", "repo1-maven-org") != nil || find("DestinationRule", "repo1-maven-org") != nil {
+		t.Error("an external host still has its own ServiceEntry or DestinationRule: nothing may go to it")
+	}
+	// One manager, named twice: one ServiceEntry and DestinationRule, verified against its CA.
+	n := 0
+	for _, o := range objs {
+		if dig(o, "spec", "host") == "nexus.corp.example" || dig(o, "spec", "hosts", 0) == "nexus.corp.example" {
+			n++
+		}
+	}
+	dr := find("DestinationRule", "manager-nexus-corp-example")
+	if n != 2 || dig(dr, "spec", "trafficPolicy", "portLevelSettings", 0, "tls", "credentialName") != "corp-ca" ||
+		dig(dr, "spec", "trafficPolicy", "portLevelSettings", 0, "tls", "sni") != "nexus.corp.example" {
+		t.Errorf("%d manager objects; DestinationRule %v", n, dig(dr, "spec"))
+	}
+	// Neither angband-cache nor the pass-through listener serves the external hosts.
+	cfg, _ := dig(find("ConfigMap", "angband-cache"), "data", "config.json").(string)
+	pt, _ := dig(find("Gateway", "angband-egress-tokens"), "spec", "servers", 0, "hosts").([]any)
+	if strings.Contains(cfg, "repo1.maven.org") || !strings.Contains(cfg, "repo.scala-sbt.org") || slices.Contains(pt, any("repo1.maven.org")) {
+		t.Errorf("config %s, pass-through %v", cfg, pt)
+	}
+	// The private network, on the manager's port.
+	gw := find("NetworkPolicy", "gateway")
+	egress, _ := dig(gw, "spec", "egress").([]any)
+	found := false
+	for _, e := range egress {
+		found = found || (dig(e, "to", 0, "ipBlock", "cidr") == "10.20.0.0/16" && dig(e, "ports", 0, "port") == float64(443) && dig(e, "ports", 1) == nil)
+	}
+	if !found {
+		t.Errorf("no rule for 10.20.0.0/16:443 in %v", egress)
+	}
+
+	for name, c := range map[string]struct{ values, want string }{
+		"http":                    {`- {host: repo1.maven.org, cache: {backend: external, url: "http://nexus.corp.example/r/"}}`, "must be https"},
+		"credentials in url":      {`- {host: repo1.maven.org, cache: {backend: external, url: "https://u:p@nexus.corp.example/r/"}}`, "without credentials"},
+		"no url":                  {`- {host: repo1.maven.org, cache: {backend: external}}`, "cache.url is required"},
+		"unknown backend":         {`- {host: repo1.maven.org, cache: {backend: nexus}}`, `cache.backend "nexus"`},
+		"prefix without slash":    {`- {host: repo1.maven.org, cache: {backend: external, url: "https://n.example/r/", pathPrefix: maven2}}`, "must start and end with /"},
+		"a port without CIDRs":    {`- {host: repo1.maven.org, cache: {backend: external, url: "https://n.example:8443/r/"}}`, "needs cache.externalCIDRs"},
+		"two CAs for one manager": {"- {host: repo1.maven.org, cache: {backend: external, url: \"https://n.example/r/\", caSecret: a}}\n- {host: repo.maven.apache.org, cache: {backend: external, url: \"https://n.example/r/\", caSecret: b}}", "different ports or CAs"},
+		"manager is a provider with its CA in cache": {"- {host: n.example}\n- {host: repo1.maven.org, cache: {backend: external, url: \"https://n.example/r/\", caSecret: a}}", "set caSecret on the provider"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := write(t, "providers:\n- {host: github.com}\n- {host: api.github.com, tokenEndpoint: true}\n"+c.values+"\n")
+			out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", base, "-f", v).CombinedOutput()
+			if err == nil || !strings.Contains(string(out), c.want) {
+				t.Errorf("want an error with %q, got %v:\n%.300s", c.want, err, out)
+			}
+		})
+	}
 }
