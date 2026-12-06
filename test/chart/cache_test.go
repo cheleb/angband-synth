@@ -89,7 +89,7 @@ func TestCache(t *testing.T) {
 				served = append(served, h)
 			}
 			sort.Strings(served)
-			wantMax, wantObject := int64(40<<30), int64(1<<30) // the defaults; e2e.yaml keeps it small
+			wantMax, wantObject := int64(16<<30), int64(1<<30) // the defaults; e2e.yaml keeps it small
 			if filepath.Base(f) == "e2e.yaml" {
 				wantMax, wantObject = 1<<30, 64<<20
 			}

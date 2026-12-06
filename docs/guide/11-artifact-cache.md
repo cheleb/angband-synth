@@ -52,7 +52,7 @@ CephFS, EFS), which not every cluster has.
 
 - **Concurrent misses become one download.** Every request for the same path waits for that one fetch.
 - **When upstream fails,** an expired copy is served (`stale` in the metrics), and a missing one is a 502.
-- **Space:** `cache.maxGi` (40 GiB by default, on a 50Gi volume). Beyond it, the least recently used entries go
+- **Space:** `cache.maxGi` (16 GiB by default, on a 20Gi volume). Beyond it, the least recently used entries go
   first. One artifact is at most `cache.maxObjectMi` (1 GiB); a larger one is refused.
 - **A restart keeps everything:** the index is rebuilt from the volume.
 

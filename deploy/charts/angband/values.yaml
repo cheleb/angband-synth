@@ -47,9 +47,9 @@ cache:
     tag: master
     digest: ""                          # set it to pin: repository@digest wins over the tag
     pullPolicy: IfNotPresent
-  size: 50Gi                            # the volume
+  size: 20Gi                            # the volume
   storageClass: ""                      # "" = the cluster's default class
-  maxGi: 40                             # the cache's own bound, below the volume's size (LRU beyond it)
+  maxGi: 16                             # the cache's own bound, below the volume's size (LRU beyond it)
   maxObjectMi: 1024                     # one artifact at most; larger ones are refused
   notFoundTTL: 10m                      # how long a 404 is kept
   resources:

@@ -457,7 +457,7 @@ func TestConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if time.Duration(c.NotFoundTTL) != 10*time.Minute || c.MaxBytes != 40<<30 || c.MaxObjectBytes != 1<<30 {
+	if time.Duration(c.NotFoundTTL) != 10*time.Minute || c.MaxBytes != 16<<30 || c.MaxObjectBytes != 1<<30 {
 		t.Errorf("defaults: %+v", c)
 	}
 	h := c.Hosts["repo1.maven.org"]
