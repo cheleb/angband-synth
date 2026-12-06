@@ -93,6 +93,38 @@ not `angband-cache`. The Role lists only the admin port's names, so it doesn't o
   in the logs.
 - **No alert on the fill level:** the LRU keeps the cache near `maxGi` by design.
 
+## Making it bigger
+
+Change two values in the environment's values file, in git; ArgoCD applies them:
+
+```yaml
+cache:
+  size: 40Gi    # the volume
+  maxGi: 32     # the cache's own bound: keep it below the volume's size
+```
+
+- **`maxGi`** can always be raised. The configuration changes, so the pod restarts (its checksum annotation), and
+  what's cached stays on the volume.
+- **`size`** depends on the storage class (`kubectl get storageclass`, column `ALLOWVOLUMEEXPANSION`):
+  - **Expansion allowed** (`allowVolumeExpansion: true`, as on most cloud classes): the volume grows in place and keeps
+    its contents. Some drivers finish the filesystem resize only when the pod restarts, which raising `maxGi` does.
+  - **Not allowed:** the API server refuses the new size and ArgoCD reports a sync error. Recreate the volume; the
+    cache starts empty and refills from upstream. The chart keeps the volume on uninstall and ArgoCD never deletes it,
+    so the deletion is by hand (see below).
+- **A volume can't shrink.** To make it smaller, recreate it the same way.
+
+**Recreating the volume** (the size already changed in git):
+
+```sh
+kubectl -n angband-egress scale deploy/angband-cache --replicas=0
+kubectl -n angband-egress delete pvc angband-cache
+argocd app sync angband          # or wait for auto-sync: a new volume, then the pod again
+```
+
+**On OrbStack,** the default class, `local-path`, doesn't allow expansion, so a new `size` fails as above. But it
+doesn't enforce the size either: the volume is a directory on the VM's disk. There, raising `maxGi` alone is enough,
+up to the VM's free space.
+
 ## NetworkPolicy
 
 | Pod | In | Out |
