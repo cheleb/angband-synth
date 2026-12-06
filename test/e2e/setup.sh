@@ -53,7 +53,9 @@ else
 fi
 # A JDK (TestJavaTrust: Java's trust of the gateway), pinned by its multi-arch digest; Renovate bumps it.
 JDK=eclipse-temurin:21-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbccb6aa7966d569656d0
-docker image inspect angband-e2e-jdk:$TAG >/dev/null 2>&1 || { docker pull -q "$JDK" >/dev/null && docker tag "$JDK" angband-e2e-jdk:$TAG; }
+# Built FROM it, not tagged: a pulled multi-arch image keeps its index, and kind load then looks for every platform's
+# layers ("content digest … not found", CI's Docker); a build holds this machine's platform only.
+docker image inspect angband-e2e-jdk:$TAG >/dev/null 2>&1 || echo "FROM $JDK" | docker build -q -t angband-e2e-jdk:$TAG - >/dev/null
 kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN angband-e2e-jdk:$TAG
 
 step "made-up credentials ($CREDS)"
