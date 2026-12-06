@@ -172,7 +172,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)
 		return 2
 	}
-	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) {
+	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) || (cmd == "cache" && !cacheArgs(pos, all)) {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
@@ -384,14 +384,6 @@ func (c *cli) cache(ctx context.Context, ac *agent.Client, pos []string, egressN
 	if len(pos) == 2 {
 		arg = pos[1]
 	}
-	switch {
-	case sub == "stats" && arg == "" && !all:
-	case sub == "ls" && !all:
-	case sub == "rm" && (arg != "") != all:
-	default:
-		fmt.Fprint(c.stderr, usage)
-		return 2
-	}
 	if egressNS == "" {
 		cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Namespace)
 		if err != nil {
@@ -474,6 +466,23 @@ func (c *cli) cache(ctx context.Context, ac *agent.Client, pos []string, egressN
 	}
 	fmt.Fprintf(c.stdout, "removed %d entries (%s)\n", d.Removed, human(d.Bytes))
 	return 0
+}
+
+// cacheArgs says whether angband cache's arguments make sense (checked with the usage, before any kubeconfig).
+func cacheArgs(pos []string, all bool) bool {
+	arg := ""
+	if len(pos) == 2 {
+		arg = pos[1]
+	}
+	switch pos[0] {
+	case "stats":
+		return arg == "" && !all
+	case "ls":
+		return !all
+	case "rm":
+		return (arg != "") != all
+	}
+	return false
 }
 
 // human writes a size in bytes with a binary unit (as Kubernetes quantities: Ki, Mi, Gi).

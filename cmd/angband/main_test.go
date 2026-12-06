@@ -29,6 +29,14 @@ contexts:
 	return f
 }
 
+// TestMain hides the developer's own kubeconfig: a test must not pass locally only because a context exists there
+// (CI has none). A test that wants one sets KUBECONFIG or --kubeconfig itself.
+func TestMain(m *testing.M) {
+	os.Setenv("KUBECONFIG", filepath.Join(os.TempDir(), "angband-test-no-kubeconfig"))
+	os.Unsetenv("HOME")
+	os.Exit(m.Run())
+}
+
 func runCLI(t *testing.T, stdin string, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
