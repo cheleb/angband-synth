@@ -441,7 +441,7 @@ func TestAdmin(t *testing.T) {
 		t.Errorf("after the wipe: upstream saw %d, want 2", n)
 	}
 	var s StatsResponse
-	if w := f.adminDo("GET", "/stats"); json.Unmarshal(w.Body.Bytes(), &s) != nil || s.Entries != 2 || s.Bytes != 6 || s.Requests["miss"] != 4 || s.UpstreamBytes != 12 {
+	if w := f.adminDo("GET", "/stats"); json.Unmarshal(w.Body.Bytes(), &s) != nil || s.Entries != 2 || s.Bytes != 6 || len(s.Hosts) != 1 || s.Hosts[0] != host || s.Requests["miss"] != 4 || s.UpstreamBytes != 12 {
 		t.Errorf("%+v", s)
 	}
 	if w := f.adminDo("DELETE", "/entries?all=true"); !strings.Contains(w.Body.String(), `"removed":2`) {

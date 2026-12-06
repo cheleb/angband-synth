@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 )
@@ -40,6 +41,7 @@ type DeleteResponse struct {
 
 // StatsResponse is GET /stats' answer. The counts are since this process started.
 type StatsResponse struct {
+	Hosts         []string         `json:"hosts"` // the hosts it serves (cache: true); external backends aren't here
 	Bytes         int64            `json:"bytes"`
 	MaxBytes      int64            `json:"maxBytes"`
 	Entries       int              `json:"entries"`
@@ -57,7 +59,12 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	case r.URL.Path == "/stats" && r.Method == http.MethodGet:
 		b, n := a.store.Usage()
-		writeJSON(w, StatsResponse{Bytes: b, MaxBytes: a.cfg.MaxBytes, Entries: n, Requests: a.stats.Requests(),
+		hosts := make([]string, 0, len(a.cfg.Hosts))
+		for h := range a.cfg.Hosts {
+			hosts = append(hosts, h)
+		}
+		sort.Strings(hosts)
+		writeJSON(w, StatsResponse{Hosts: hosts, Bytes: b, MaxBytes: a.cfg.MaxBytes, Entries: n, Requests: a.stats.Requests(),
 			UpstreamBytes: a.stats.upstreamBytes.Load(), Evictions: a.stats.evictions.Load(), Since: a.stats.since})
 
 	case r.URL.Path == "/entries" && r.Method == http.MethodGet:

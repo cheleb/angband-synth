@@ -7,11 +7,13 @@
 //	angband check <agent>
 //	angband logs <agent> [--since 10m] [-f] [--json]
 //	angband down <agent> [--keep-workspace] [--yes]
+//	angband cache stats | ls [<host>/<prefix>] [--limit 100] | rm <host>/<prefix> [--yes] | rm --all [--yes]
 //
 // It talks to the cluster as kubectl does: --kubeconfig, else $KUBECONFIG, else ~/.kube/config; the current context
 // or --context; the namespace -n, else the context's, else angband-agents. Commands that change something print the
 // context and namespace first. It needs the Roles angband-agent-operator (agents' namespace) and angband-agent-logs
-// (egress namespace), bound by the cluster admin. It never reads a Secret: agents hold placeholders only.
+// (egress namespace), bound by the cluster admin; angband cache needs angband-cache-admin (egress namespace). It never
+// reads a Secret: agents hold placeholders only.
 package main
 
 import (
@@ -37,6 +39,7 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/cacheadmin"
 )
 
 // DefaultNamespace is the chart's agents' namespace (namespaces.agents).
@@ -51,6 +54,9 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   check <agent>       check the agent's image against the agent image contract
   logs <agent>        angband-authz's decisions for the agent               --since -f --json
   down <agent>        delete the agent, its grant and its workspace          --keep-workspace --yes
+  cache stats         angband-cache: size, entries, hosts, hits and misses  --egress-namespace
+  cache ls [prefix]   what angband-cache holds under <host>/<path>          --limit
+  cache rm <prefix>   wipe it: the next request downloads again             --all --yes
 
 global flags, before or after the command: --kubeconfig, --context, -n/--namespace (as kubectl)
 `
@@ -133,7 +139,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		name, profile, since  string
 		ttl                   = fs.Duration("ttl", 8*time.Hour, "up, extend: how long the agent's grant lasts from now")
 		keep, yes, follow, js bool
-		noTTY                 bool
+		noTTY, all            bool
+		limit                 int
+		egressNS              string
 	)
 	switch cmd {
 	case "up":
@@ -148,18 +156,23 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fs.BoolVar(&js, "json", false, "angband-authz's records as JSON, one a line")
 	case "exec":
 		fs.BoolVar(&noTTY, "T", false, "no terminal, even if stdin is one")
+	case "cache":
+		fs.StringVar(&egressNS, "egress-namespace", "", "where angband-cache runs (default: from the cluster's angband-agents ConfigMap)")
+		fs.IntVar(&limit, "limit", 100, "ls: at most this many entries (0: all)")
+		fs.BoolVar(&yes, "yes", false, "rm: don't ask for confirmation")
+		fs.BoolVar(&all, "all", false, "rm: everything angband-cache holds")
 	}
 	pos, err := parse(fs, args)
 	if err != nil {
 		return 2
 	}
-	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}}
+	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2}}
 	n, ok := want[cmd]
 	if !ok {
 		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)
 		return 2
 	}
-	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) {
+	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) || (cmd == "cache" && !cacheArgs(pos, all)) {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
@@ -262,6 +275,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return c.fail(ac.Follow(ctx, pos[0], emit))
 		}
 		return 0
+	case "cache":
+		return c.cache(ctx, ac, pos, egressNS, limit, yes, all)
 	case "down":
 		c.target(ac)
 		if !yes && !c.confirm(fmt.Sprintf("delete agent %s, its grant%s?", pos[0], map[bool]string{false: " and its workspace", true: ""}[keep])) {
@@ -360,4 +375,126 @@ func (c *cli) exec(ctx context.Context, ac *agent.Client, name string, cmd []str
 		return c.fail(err)
 	}
 	return code
+}
+
+// cache runs angband cache stats | ls | rm (plans/phase-7f-artifact-cache.md, decision 10). Only angband-cache: hosts
+// on an external repository manager are the manager's to browse and wipe, and the commands say so.
+func (c *cli) cache(ctx context.Context, ac *agent.Client, pos []string, egressNS string, limit int, yes, all bool) int {
+	sub, arg := pos[0], ""
+	if len(pos) == 2 {
+		arg = pos[1]
+	}
+	if egressNS == "" {
+		cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Namespace)
+		if err != nil {
+			return c.fail(fmt.Errorf("%w (or say where angband-cache runs: --egress-namespace)", err))
+		}
+		egressNS = cfg.Gateway.Namespace
+	}
+	cc := &cacheadmin.Client{KC: ac.KC, Namespace: egressNS}
+	st, err := cc.Stats(ctx)
+	if err != nil {
+		return c.fail(err)
+	}
+	if err := cacheadmin.CheckPrefix(arg, st.Hosts); err != nil {
+		return c.fail(err)
+	}
+	switch sub {
+	case "stats":
+		w := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintf(w, "hosts\t%s\n", strings.Join(st.Hosts, ", "))
+		fmt.Fprintf(w, "size\t%s of %s (%d entries)\n", human(st.Bytes), human(st.MaxBytes), st.Entries)
+		fmt.Fprintf(w, "since\t%s\n", st.Since.Local().Format(time.RFC1123))
+		results := make([]string, 0, len(st.Requests))
+		for r := range st.Requests {
+			results = append(results, r)
+		}
+		slices.Sort(results)
+		for _, r := range results {
+			fmt.Fprintf(w, "  %s\t%d\n", r, st.Requests[r])
+		}
+		fmt.Fprintf(w, "downloaded\t%s\n", human(st.UpstreamBytes))
+		fmt.Fprintf(w, "evicted\t%d\n", st.Evictions)
+		_ = w.Flush()
+		return 0
+	case "ls":
+		l, err := cc.List(ctx, arg, limit)
+		if err != nil {
+			return c.fail(err)
+		}
+		w := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "KEY\tSTATUS\tSIZE\tCACHED\tLAST USED\tEXPIRES")
+		for _, e := range l.Entries {
+			exp := "never"
+			if !e.Expires.IsZero() {
+				exp = e.Expires.Local().Format("2006-01-02 15:04")
+			}
+			fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%s\n", e.Key, e.Status, human(e.Size),
+				e.CachedAt.Local().Format("2006-01-02 15:04"), e.LastUsed.Local().Format("2006-01-02 15:04"), exp)
+		}
+		_ = w.Flush()
+		if l.Truncated {
+			fmt.Fprintf(c.stderr, "angband: only the first %d entries: --limit 0 for all, or a longer prefix\n", limit)
+		}
+		return 0
+	}
+	// rm: say what goes before it goes.
+	l, err := cc.List(ctx, arg, 0)
+	if err != nil {
+		return c.fail(err)
+	}
+	var size int64
+	for _, e := range l.Entries {
+		size += e.Size
+	}
+	what := "under " + arg
+	if all {
+		what = "in all"
+	}
+	if len(l.Entries) == 0 {
+		fmt.Fprintf(c.stdout, "angband-cache holds nothing %s\n", what)
+		return 0
+	}
+	fmt.Fprintf(c.stderr, "context %s, namespace %s\n", c.ctx, egressNS)
+	if !yes && !c.confirm(fmt.Sprintf("remove %d entries (%s) %s from angband-cache? The next requests download them again.", len(l.Entries), human(size), what)) {
+		fmt.Fprintln(c.stderr, "angband: nothing removed")
+		return 1
+	}
+	d, err := cc.Delete(ctx, arg, all)
+	if err != nil {
+		return c.fail(err)
+	}
+	fmt.Fprintf(c.stdout, "removed %d entries (%s)\n", d.Removed, human(d.Bytes))
+	return 0
+}
+
+// cacheArgs says whether angband cache's arguments make sense (checked with the usage, before any kubeconfig).
+func cacheArgs(pos []string, all bool) bool {
+	arg := ""
+	if len(pos) == 2 {
+		arg = pos[1]
+	}
+	switch pos[0] {
+	case "stats":
+		return arg == "" && !all
+	case "ls":
+		return !all
+	case "rm":
+		return (arg != "") != all
+	}
+	return false
+}
+
+// human writes a size in bytes with a binary unit (as Kubernetes quantities: Ki, Mi, Gi).
+func human(b int64) string {
+	const unit = 1024
+	if b < unit {
+		return fmt.Sprintf("%d B", b)
+	}
+	div, exp := int64(unit), 0
+	for n := b / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
 }

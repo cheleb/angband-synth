@@ -130,9 +130,11 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 
 | What | Command |
 |---|---|
-| Size, entries, hits and misses | `kubectl get --raw "$P/stats"` |
-| What's cached under a prefix | `kubectl get --raw "$P/entries?prefix=repo1.maven.org/maven2/org/scala-lang/&limit=50"` |
-| Wipe a prefix (the next request downloads again) | `kubectl delete --raw "$P/entries?prefix=repo1.maven.org/maven2/org/example/"` |
+| Size, entries, hits and misses | `angband cache stats` |
+| What's cached under a prefix | `angband cache ls repo1.maven.org/maven2/org/scala-lang/` |
+| Wipe a prefix (the next request downloads again; it asks) | `angband cache rm repo1.maven.org/maven2/org/example/` |
+| Wipe everything | `angband cache rm --all` |
+| The same without the CLI | `kubectl get --raw "$P/stats"`, `kubectl delete --raw "$P/entries?prefix=…"` |
 | Its log (`cached`, `refused`, `upstream failed`) | `kubectl -n angband-spike-egress logs -l app=angband-cache --tail=100` |
 | Make it bigger | `cache.maxGi` (always), and `cache.size` if the storage class allows expansion: [guide page 11](guide/11-artifact-cache.md#making-it-bigger) |
 | Can the volume grow in place? | `kubectl get storageclass` (column `ALLOWVOLUMEEXPANSION`; OrbStack's `local-path`: no, but it doesn't enforce the size) |
