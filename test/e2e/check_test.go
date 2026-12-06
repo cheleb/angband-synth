@@ -60,12 +60,15 @@ func TestDetector(t *testing.T) {
 		t.Fatal(err)
 	}
 	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:ghp_secretvalue123"))
-	text := "clean line\nAuthorization: token ghp_secretvalue123\nAuthorization: Basic " + basic + "\n" + strings.Repeat("B", 64) + "\nCC\n"
+	// An injected user:password is sent as the plain value's base64. (It also appears inside git's form: the 15 bytes
+	// of "x-access-token:" are a multiple of 3, so the line above matches it too.)
+	plain := base64.StdEncoding.EncodeToString([]byte("ghp_secretvalue123"))
+	text := "clean line\nAuthorization: token ghp_secretvalue123\nAuthorization: Basic " + basic + "\n" + strings.Repeat("B", 64) + "\nCC\nAuthorization: Basic " + plain + "\n"
 	n, which := d.Count(text)
-	if n != 3 || len(which) != 3 {
+	if n != 4 || strings.Join(which, ",") != "GITHUB_TOKEN,GITHUB_TOKEN (Basic),GITHUB_TOKEN (base64),APP_KEY" {
 		t.Fatalf("lines %d which %v", n, which)
 	}
-	if r := d.Redact(text); strings.Contains(r, "ghp_secretvalue123") || strings.Contains(r, basic) || !strings.Contains(r, "[REDACTED:GITHUB_TOKEN]") {
+	if r := d.Redact(text); strings.Contains(r, "ghp_secretvalue123") || strings.Contains(r, basic) || strings.Contains(r, plain) || !strings.Contains(r, "[REDACTED:GITHUB_TOKEN]") {
 		t.Fatalf("redacted: %q", r)
 	}
 	if n, _ := d.Count("nothing here\nANGBAND_PH_GITHUB_TOKEN"); n != 0 {

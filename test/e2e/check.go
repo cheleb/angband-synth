@@ -97,6 +97,7 @@ func NewDetector(files map[string]string) (*Detector, error) {
 		}
 		d.add(name, v)
 		d.add(name+" (Basic)", []byte(base64.StdEncoding.EncodeToString(append([]byte("x-access-token:"), v...))))
+		d.add(name+" (base64)", []byte(base64.StdEncoding.EncodeToString(v))) // an injected user:password, as sent
 	}
 	if len(d.patterns) == 0 {
 		return nil, errors.New("leak detector: no secret file found: it would find nothing")

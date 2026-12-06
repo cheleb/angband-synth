@@ -506,6 +506,7 @@ func (e *env) detectorFiles() map[string]string {
 		"GITHUB_TOKEN":      filepath.Join(e.creds, "github-token"),
 		"ANTHROPIC_API_KEY": filepath.Join(e.creds, "anthropic-api-key"),
 		"GITHUB_APP_KEY":    filepath.Join(e.creds, "github-app.pem"),
+		"E2E_MIRROR_READ":   filepath.Join(e.creds, "mirror-read"), // stage 1 only: the fake manager's injected account
 	}
 }
 

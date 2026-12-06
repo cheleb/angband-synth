@@ -125,6 +125,53 @@ argocd app sync angband          # or wait for auto-sync: a new volume, then the
 doesn't enforce the size either: the volume is a directory on the VM's disk. There, raising `maxGi` alone is enough,
 up to the VM's free space.
 
+## A corporate repository manager instead
+
+**Opt-in, per host.** Where a company runs Nexus or Artifactory and requires its use, a host's backend can be that
+manager instead of angband-cache. The build tools still change nothing, and the agent never holds the manager's
+credential.
+
+```yaml
+providers:
+- host: repo1.maven.org
+  cache:
+    backend: external
+    url: https://nexus.corp.example/repository/maven-central/   # the manager's proxy repository
+    pathPrefix: /maven2/                                         # what the url replaces in agents' paths (default /)
+    caSecret: corp-ca                                            # optional: its CA (Secret, key ca.crt, egress namespace)
+cache:
+  externalCIDRs: [10.20.0.0/16]                                  # if the manager is on a private network
+```
+
+- **The gateway rewrites and forwards.** `https://repo1.maven.org/maven2/org/x.jar` goes to
+  `https://nexus.corp.example/repository/maven-central/org/x.jar`, over TLS verified against `caSecret` (or the
+  public CAs). Paths outside `pathPrefix` match no route: 404. The manager gets one ServiceEntry and DestinationRule,
+  however many hosts name it. angband-cache doesn't serve those hosts, and isn't deployed if no host uses it.
+- **Its credential is injected by angband-authz.** A catalog secret with `inject` and the agents' host names
+  ([page 3](03-angband-authz.md#the-secret-catalog)), its value (`user:password`) in the store like any other, and the
+  secret in the grants (the profiles) of agents that may use the manager:
+
+  ```yaml
+  MIRROR_READ: {hosts: [repo1.maven.org, repo.maven.apache.org], inject: {header: Authorization, scheme: basic}}
+  ```
+
+  angband-authz checks the grant as usual (the host first), then sets `Authorization`, overwriting the agent's. It
+  logs the secret's name, never the value.
+- **One read account for the whole cluster.** Every agent granted it reads what that account can read. Give it read
+  access to the public mirrors only, not to company-private repositories, unless every such agent may read them.
+- **The chart refuses mistakes:** an `http` URL, credentials in the URL, a `pathPrefix` not between slashes, an
+  unknown backend, one manager named with two CAs or ports, and a manager on a port other than 443 without
+  `externalCIDRs`.
+- **Company-private libraries** need no backend: a repository that reads from (or publishes to) the manager directly
+  names its host as an ordinary provider, with the password as a placeholder in `settings.xml` or sbt's credentials
+  file. If that host is also a manager, set its CA on the provider (`caSecret`), not under `cache`.
+
+**Tested on kind** (stage 1's fake manager, `nexus.angband-e2e.test`, which requires Basic auth): the manager received
+the rewritten path and the injected credential; an agent's own `Authorization` was overwritten; a path outside the
+prefix was a 404. **The controls:** the grant without the secret gave 401 (nothing injected); an agent whose grant
+lacks the host was denied by angband-authz (403); the agent's environment and files held neither the password nor
+its base64 form.
+
 ## NetworkPolicy
 
 | Pod | In | Out |

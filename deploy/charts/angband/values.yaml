@@ -17,6 +17,18 @@ cluster:
 # Hosts agents can reach (decrypted, checked by angband-authz). tokenEndpoint: angband-authz may also reach the host
 # for its own token traffic, passed through the gateway by SNI (port 8444). cache: the gateway sends the host's
 # requests to angband-cache, which fetches misses through that same pass-through listener (the cache block below).
+# caSecret: a Secret (key ca.crt) in the egress namespace that the gateway verifies the host's certificate against,
+# instead of the public CAs.
+#
+# Opt-in, instead of angband-cache: a corporate repository manager (Nexus, Artifactory), per host. The gateway
+# rewrites pathPrefix to the url's path on the manager; angband-authz adds its credential if the catalog has an
+# injected secret for the host (docs/guide/11-artifact-cache.md):
+# - host: repo1.maven.org
+#   cache:
+#     backend: external
+#     url: https://nexus.corp.example/repository/maven-central/
+#     pathPrefix: /maven2/          # the part of the agents' paths the url replaces (default /)
+#     caSecret: corp-ca             # optional: the manager's CA, a Secret with key ca.crt in the egress namespace
 providers:
 - {host: github.com}
 - {host: api.github.com, tokenEndpoint: true}
@@ -52,6 +64,9 @@ cache:
   maxGi: 16                             # the cache's own bound, below the volume's size (LRU beyond it)
   maxObjectMi: 1024                     # one artifact at most; larger ones are refused
   notFoundTTL: 10m                      # how long a 404 is kept
+  # Private networks where external repository managers (backend: external) live: the gateway may reach them on
+  # their ports. Without it, managers must be public and on 443.
+  externalCIDRs: []
   resources:
     requests: {cpu: 50m, memory: 64Mi}
     limits: {memory: 512Mi}

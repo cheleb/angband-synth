@@ -27,6 +27,7 @@ type Secret struct {
 	Source      CredentialSource // nil: static Value (source "file"); else the value is fetched when used
 	Scopable    bool             // github-app: an AgentGrant may narrow it to some repositories
 	Ceiling     []string         // github-app: the repositories any agent may get (empty: the whole installation)
+	Inject      *InjectSpec      // non-nil: no placeholder; set as this header for granted agents on its hosts
 }
 
 // resolve returns the real value, from Value or from the Source. Errors mean the request is denied.
@@ -130,6 +131,15 @@ func Decide(headers map[string]string, host string, known []*Secret, granted map
 	}
 	sort.Strings(names) // deterministic decisions and reasons
 
+	// Injected secrets have no placeholder: never matched in headers (an empty string is in every one).
+	withPH := secrets[:0:0]
+	for _, s := range secrets {
+		if s.Placeholder != "" {
+			withPH = append(withPH, s)
+		}
+	}
+	secrets = withPH
+
 	for _, name := range names {
 		value := headers[name]
 		basic := false
@@ -172,6 +182,37 @@ func Decide(headers map[string]string, host string, known []*Secret, granted map
 			replaced = value[:6] + base64.StdEncoding.EncodeToString([]byte(replaced))
 		}
 		set[name] = replaced
+	}
+
+	// Injected secrets: for a granted secret whose hosts include this one, set its header, overwriting the agent's
+	// (and any substitution above). Two for one header is ambiguous: denied, rather than picking one.
+	injected := map[string]*Secret{}
+	var inject []*Secret
+	for _, s := range known {
+		if s.Inject == nil || !granted[s.Name] || !hostAllowed(host, s.Hosts) {
+			continue
+		}
+		if other, dup := injected[s.Inject.Header]; dup {
+			return deny(DenyCredentialUnavailable, false, "secrets %s and %s both set header %s for host %s", other.Name, s.Name, s.Inject.Header, host)
+		}
+		injected[s.Inject.Header] = s
+		inject = append(inject, s)
+	}
+	for _, s := range inject {
+		v, err := s.resolve()
+		if err != nil {
+			d := deny(DenyCredentialUnavailable, false, "credential unavailable for secret %s", s.Name)
+			d.Detail = err.Error()
+			return d
+		}
+		switch s.Inject.Scheme {
+		case "basic":
+			v = "Basic " + base64.StdEncoding.EncodeToString([]byte(v))
+		case "bearer":
+			v = "Bearer " + v
+		}
+		set[s.Inject.Header] = v
+		used[s.Name] = true
 	}
 
 	d := Decision{Allow: true, Set: set}

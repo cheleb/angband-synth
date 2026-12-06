@@ -585,9 +585,13 @@ func TestAgentsConfig(t *testing.T) {
 					if name == agent.ConfigMapName {
 						cfg, _ = dig(o, "data", agent.ConfigKey).(string)
 					}
-				case "ServiceEntry":
-					for _, h := range dig(o, "spec", "hosts").([]any) {
-						providers = append(providers, h.(string))
+				case "Gateway":
+					// The agents' listener names exactly the hosts agents reach (a ServiceEntry no longer does: an
+					// external cache backend has none, and its manager's isn't for agents).
+					if name == "angband-egress" {
+						for _, h := range dig(o, "spec", "servers", 0, "hosts").([]any) {
+							providers = append(providers, h.(string))
+						}
 					}
 				case "Role":
 					roles[name] = true
