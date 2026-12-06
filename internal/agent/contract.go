@@ -154,14 +154,14 @@ done
 classify() {
   if [ "$1" = 0 ]; then echo ok; return; fi
   if grep -Eqi 'ssl|tls|x509|certificate|self.signed|unable_to_|cert_' "$2"; then echo refused; return; fi
-  if grep -Eqi 'resolve|no such host|enotfound|eai_again|connection refused|econnrefused|timed? ?out|etimedout|could not connect|failed to connect|unreachable' "$2"; then echo unreachable; return; fi
+  if grep -Eqi 'resolve|no such host|unknownhost|enotfound|eai_again|connection refused|econnrefused|timed? ?out|etimedout|could not connect|failed to connect|unreachable' "$2"; then echo unreachable; return; fi
   echo ok
 }
 # probe <client> <command…>: the command with the mounted CA, then with an empty bundle in every CA variable.
 probe() {
   name=$1; shift
   "$@" >/dev/null 2>"$empty.a"; a=$(classify $? "$empty.a")
-  SSL_CERT_FILE=$empty CURL_CA_BUNDLE=$empty GIT_SSL_CAINFO=$empty "$@" >/dev/null 2>"$empty.b"; b=$(classify $? "$empty.b")
+  SSL_CERT_FILE=$empty CURL_CA_BUNDLE=$empty GIT_SSL_CAINFO=$empty JAVA_TOOL_OPTIONS= "$@" >/dev/null 2>"$empty.b"; b=$(classify $? "$empty.b")
   ea=$(tr '\n' ' ' < "$empty.a" | head -c 200) eb=$(tr '\n' ' ' < "$empty.b" | head -c 200)
   case "$a/$b" in
     ok/refused)    say PASS "trust: $name" "the mounted CA, from the environment" ;;
@@ -178,6 +178,20 @@ command -v git >/dev/null 2>&1 &&
 [ -n "$gh" ] && command -v gh >/dev/null 2>&1 && probe gh env GH_TOKEN="${GH_TOKEN:-angband-check}" timeout 20 gh api /zen
 command -v node >/dev/null 2>&1 && probe node node -e \
   'fetch(process.argv[1]).then(() => process.exit(0), e => { console.error(String(e.cause && e.cause.code || e)); process.exit(1) })' "$url"
+# Java, if the image has a JDK (the probe is a source file: a JRE alone can't compile it, and isn't probed). Without
+# JAVA_TOOL_OPTIONS it uses the JDK's own trust store, which the gateway's certificates never chain to.
+if command -v java >/dev/null 2>&1 && java --list-modules 2>/dev/null | grep -q '^jdk.compiler@'; then
+  jdir=$(mktemp -d) && cat > "$jdir/Probe.java" <<'JAVA'
+public class Probe {
+  public static void main(String[] a) throws Exception {
+    var c = (javax.net.ssl.HttpsURLConnection) java.net.URI.create(a[0]).toURL().openConnection();
+    c.setConnectTimeout(15000); c.setReadTimeout(15000); c.connect(); c.disconnect();
+  }
+}
+JAVA
+  probe java java "$jdir/Probe.java" "$url"
+  rm -rf "$jdir"
+fi
 exit 0
 `
 

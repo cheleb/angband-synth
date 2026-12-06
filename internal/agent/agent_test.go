@@ -175,7 +175,8 @@ func TestStatefulSet(t *testing.T) {
 		env[e.Name] = e.Value
 	}
 	for k, want := range map[string]string{"GITHUB_TOKEN": "ANGBAND_PH_GITHUB_APP_RW", "GH_TOKEN": "ANGBAND_PH_GITHUB_APP_RW",
-		"ANTHROPIC_AUTH_TOKEN": "ANGBAND_PH_ANTHROPIC_FEDERATED", "SSL_CERT_FILE": "/etc/angband/ca.crt", "HOME": "/workspace/home"} {
+		"ANTHROPIC_AUTH_TOKEN": "ANGBAND_PH_ANTHROPIC_FEDERATED", "SSL_CERT_FILE": "/etc/angband/ca.crt", "HOME": "/workspace/home",
+		"JAVA_TOOL_OPTIONS": "-Djavax.net.ssl.trustStore=/etc/angband/ca.p12 -Djavax.net.ssl.trustStoreType=PKCS12"} {
 		if env[k] != want {
 			t.Errorf("env %s = %q, want %q", k, env[k], want)
 		}

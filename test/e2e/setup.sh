@@ -51,7 +51,10 @@ else
   # The broken agents (angband check's negative controls): small layers on the e2e target, built after it.
   for b in contract version trust; do docker build -q --target "broken-$b" -t "angband-e2e-agent-broken-$b:$TAG" images/agent >/dev/null; done
 fi
-kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN
+# A JDK (TestJavaTrust: Java's trust of the gateway), pinned by its multi-arch digest; Renovate bumps it.
+JDK=eclipse-temurin:21-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbccb6aa7966d569656d0
+docker image inspect angband-e2e-jdk:$TAG >/dev/null 2>&1 || { docker pull -q "$JDK" >/dev/null && docker tag "$JDK" angband-e2e-jdk:$TAG; }
+kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN angband-e2e-jdk:$TAG
 
 step "made-up credentials ($CREDS)"
 mkdir -p "$CREDS"; chmod 700 "$CREDS"

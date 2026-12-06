@@ -44,6 +44,10 @@ spec:
   {{- end }}
   target:
     configMap: {key: ca.crt}
+    # The same CAs for Java, which ignores SSL_CERT_FILE: agents' JAVA_TOOL_OPTIONS name it. No password (a trust
+    # store holds no secret); Modern2023, since the default profile (RC2) isn't read by Java 20 and later.
+    additionalFormats:
+      pkcs12: {key: ca.p12, profile: Modern2023}
     namespaceSelector:
       matchLabels: {angband.io/agents: "true"}
 {{- end }}
