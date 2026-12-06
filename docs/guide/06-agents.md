@@ -25,7 +25,20 @@ The CA file is the ConfigMap `angband-ca` (key `ca.crt`), written by trust-manag
 | git | `GIT_SSL_CAINFO` |
 | gh (Go) | `SSL_CERT_FILE` |
 | Node (Claude Code) | `NODE_OPTIONS=--use-openssl-ca` plus `SSL_CERT_FILE`. The `NODE_EXTRA_CA_CERTS` fallback wasn't needed. |
-| JVM (Orca, scala-cli, coursier) | needs a truststore. **Not tested yet.** |
+| JVM (sbt, Maven, Gradle, coursier, scala-cli, Orca) | `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/angband/ca.p12 -Djavax.net.ssl.trustStoreType=PKCS12`. Java ignores `SSL_CERT_FILE`; trust-manager writes the same CAs as PKCS12 (key `ca.p12`, no password) next to `ca.crt`. Every JVM prints `Picked up JAVA_TOOL_OPTIONS` on stderr: that's Java, not an error |
+
+**A JVM reads its trust store once,** at its first TLS connection, and never again. During a rotation:
+
+| A JVM started… | After the switch |
+|----------------|------------------|
+| after the new CA reached the pod (the 2 days of overlap, or later) | keeps working: it holds both CAs |
+| before the new CA reached the pod, and still running at the switch | **fails** (`PKIX path validation failed`) until restarted |
+
+Short-lived JVMs (a `coursier fetch`, `mvn`, `scala-cli --server=false`, an Orca flow, a test run) are never in the
+second row. Build servers can be: **after a rotation, a build server failing with a certificate error is restarted**
+(`sbt shutdown`, `gradle --stop`, `bloop exit`); the next command starts a new one. Nothing restarts them for you.
+Tested on kind through a real rotation (two JVMs connecting every 5 s: the one started before the new CA failed from
+the switch on; the one started during the overlap never failed, nor after the old CA was removed; curl never failed).
 
 ## GitHub: git and gh
 

@@ -243,6 +243,7 @@ type agentOpts struct {
 	anthropicFederated bool   // ANTHROPIC_AUTH_TOKEN = the federated placeholder (else ANTHROPIC_API_KEY)
 	github             string // the GitHub placeholder (default ANGBAND_PH_GITHUB_TOKEN)
 	noLabel            bool   // no angband.io/agent label (an unknown caller)
+	image              string // another image than the agent's (the JDK of TestJavaTrust)
 }
 
 // agent makes sure an agent pod exists and is ready, and returns its name.
@@ -291,6 +292,7 @@ func (e *env) agentPod(t *testing.T, name, grant string, o agentOpts) *corev1.Po
 		{Name: "GIT_CONFIG_VALUE_0", Value: `!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f`},
 		anth,
 		{Name: "NODE_OPTIONS", Value: "--use-openssl-ca"}, {Name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", Value: "1"},
+		{Name: "JAVA_TOOL_OPTIONS", Value: "-Djavax.net.ssl.trustStore=/etc/angband/ca.p12 -Djavax.net.ssl.trustStoreType=PKCS12"}, // as internal/agent
 		{Name: "DISABLE_AUTOUPDATER", Value: "1"}, {Name: "USE_BUILTIN_RIPGREP", Value: "0"},
 		{Name: "GIT_AUTHOR_NAME", Value: "angband-e2e"}, {Name: "GIT_AUTHOR_EMAIL", Value: "angband-e2e@users.noreply.github.com"},
 		{Name: "GIT_COMMITTER_NAME", Value: "angband-e2e"}, {Name: "GIT_COMMITTER_EMAIL", Value: "angband-e2e@users.noreply.github.com"},
@@ -308,7 +310,7 @@ func (e *env) agentPod(t *testing.T, name, grant string, o agentOpts) *corev1.Po
 				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
 			TerminationGracePeriodSeconds: ptr.To[int64](2),
 			Containers: []corev1.Container{{
-				Name: "agent", Image: e.agentImage, ImagePullPolicy: corev1.PullNever, Env: env,
+				Name: "agent", Image: firstNonEmpty(o.image, e.agentImage), ImagePullPolicy: corev1.PullNever, Env: env,
 				SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: ptr.To(false), ReadOnlyRootFilesystem: ptr.To(true),
 					Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}},
 				VolumeMounts: []corev1.VolumeMount{{Name: "ca", MountPath: "/etc/angband", ReadOnly: true},
@@ -320,6 +322,9 @@ func (e *env) agentPod(t *testing.T, name, grant string, o agentOpts) *corev1.Po
 				{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 			},
 		},
+	}
+	if o.image != "" { // not an agent image: its default command isn't a long sleep (the JDK's is jshell)
+		pod.Spec.Containers[0].Command = []string{"sleep", "86400"}
 	}
 	return pod
 }

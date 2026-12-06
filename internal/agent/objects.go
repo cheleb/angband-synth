@@ -135,10 +135,14 @@ func StatefulSet(c *Config, s Spec) (*appsv1.StatefulSet, error) {
 		return nil, fmt.Errorf("workspace size %q: %w", c.Workspace.Size, err)
 	}
 	ca := caDir + "/ca.crt"
+	// Java ignores SSL_CERT_FILE: the same bundle, as PKCS12 (trust-manager writes both), for every JVM in the pod.
+	// A JVM reads it once, at its first TLS connection (docs/guide/06-agents.md, CA rotation).
+	javaTrust := "-Djavax.net.ssl.trustStore=" + caDir + "/ca.p12 -Djavax.net.ssl.trustStoreType=PKCS12"
 	env := []corev1.EnvVar{
 		{Name: "HOME", Value: WorkspaceDir + "/home"},
 		{Name: "SSL_CERT_FILE", Value: ca}, {Name: "CURL_CA_BUNDLE", Value: ca}, {Name: "GIT_SSL_CAINFO", Value: ca},
 		{Name: "NODE_OPTIONS", Value: "--use-openssl-ca"}, // Node: SSL_CERT_FILE, so only Angband's CA
+		{Name: "JAVA_TOOL_OPTIONS", Value: javaTrust},
 		{Name: "GH_NO_UPDATE_NOTIFIER", Value: "1"}, {Name: "GH_PROMPT_DISABLED", Value: "1"},
 		// A harness's own settings (claude's, for one) belong to the image that carries it, not here.
 		// git's credential helper through the environment (no file): the password is the GitHub placeholder.
