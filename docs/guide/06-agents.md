@@ -68,6 +68,7 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
 | `status [<agent>]` | every agent in the namespace (or one): repository, pod, grant, expiry, workspace |
 | `check <agent>` | the agent's image against the agent image contract, one line per rule ([page 10](10-agent-images.md)) |
 | `logs <agent> [--since 10m] [-f] [--json]` | angband-authz's records for that agent only, from every replica |
+| `cache stats \| ls [prefix] \| rm <prefix>\|--all` | angband-cache: its hosts and counts, what it holds, wiping a prefix. Needs the Role `angband-cache-admin` ([page 11](11-artifact-cache.md#browsing-and-wiping)) |
 | `down <agent> [--keep-workspace] [--yes]` | delete the StatefulSet: the pod, the grant (owner reference) and the volume (retention policy) go with it. It asks first |
 
 - **Which cluster: as kubectl.** `--kubeconfig`, else `$KUBECONFIG`, else `~/.kube/config`; the current context or `--context`; the namespace `-n`, else the context's, else `angband-agents`. `up`, `extend` and `down` print the context and namespace before changing anything.

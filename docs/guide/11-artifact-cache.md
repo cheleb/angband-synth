@@ -66,6 +66,23 @@ The admin API listens on its own port, 8081, which the gateway never routes. Peo
 server's service proxy**, so Kubernetes RBAC decides who may: the Role **`angband-cache-admin`** (egress namespace;
 `services/proxy` on `angband-cache:admin`, `get` to browse, `delete` to wipe). The chart binds it to nobody.
 
+With the CLI:
+
+```sh
+angband cache stats                                         # hosts, size, entries, hits and misses since start
+angband cache ls repo1.maven.org/maven2/org/scala-lang/     # what it holds under a prefix (--limit, default 100)
+angband cache rm repo1.maven.org/maven2/org/example/lib/1.0/   # wipe a prefix: it says how much, and asks
+angband cache rm --all                                      # everything (asks too; --yes to skip)
+```
+
+- **It covers angband-cache only.** A host on an external repository manager is browsed and wiped with the
+  manager's own tools; `angband cache ls mirror.corp.example/…` says so, and lists the hosts angband-cache serves.
+- **Where it runs:** the egress namespace, from the cluster's `angband-agents` ConfigMap (as for `angband logs`).
+  Someone with `angband-cache-admin` only, who can't read that ConfigMap, says it: `--egress-namespace`.
+- Without the Role, the API server refuses, and the CLI says which Role is missing.
+
+Or with kubectl, the same API:
+
 ```sh
 P=/api/v1/namespaces/angband-egress/services/angband-cache:admin/proxy
 kubectl get --raw "$P/stats"
@@ -75,7 +92,7 @@ kubectl delete --raw "$P/entries?all=true"      # everything: an empty prefix al
 ```
 
 Keys are `<host><path>`, such as `repo1.maven.org/maven2/org/…/x.jar`. A wipe takes effect at once: the next
-request downloads again. `angband cache ls | rm | stats` will wrap these (phase 7f, step 3).
+request downloads again.
 
 **RBAC sees the port in the name.** The proxy's resource name is `angband-cache:admin` (or `http:angband-cache:admin`),
 not `angband-cache`. The Role lists only the admin port's names, so it doesn't open the proxy port to anyone.

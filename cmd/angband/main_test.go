@@ -47,7 +47,8 @@ func TestParse(t *testing.T) {
 }
 
 func TestUsage(t *testing.T) {
-	for _, args := range [][]string{{}, {"nope"}, {"up"}, {"up", "a/b", "c/d"}, {"exec", "a"}, {"down"}, {"extend", "a", "b"}} {
+	for _, args := range [][]string{{}, {"nope"}, {"up"}, {"up", "a/b", "c/d"}, {"exec", "a"}, {"down"}, {"extend", "a", "b"},
+		{"cache"}, {"cache", "nope"}, {"cache", "rm"}, {"cache", "stats", "x"}, {"cache", "rm", "x", "--all"}, {"cache", "ls", "--all"}, {"cache", "a", "b", "c"}} {
 		if code, _, errs := runCLI(t, "", args...); code != 2 || !strings.Contains(errs, "usage") {
 			t.Errorf("%v: exit %d %q, want 2 and the usage", args, code, errs)
 		}
@@ -126,5 +127,13 @@ func TestNamespaceAndContext(t *testing.T) {
 	}
 	if code, _, errs := runCLI(t, "", "down", "a", "--context", "missing"); code != 1 || strings.Contains(errs, "nothing deleted") {
 		t.Errorf("an unknown context: exit %d %q, want a refusal before any question", code, errs)
+	}
+}
+
+func TestHuman(t *testing.T) {
+	for b, want := range map[int64]string{0: "0 B", 1023: "1023 B", 1024: "1.0 KiB", 1536: "1.5 KiB", 16 << 30: "16.0 GiB", 20<<30 + 512<<20: "20.5 GiB"} {
+		if got := human(b); got != want {
+			t.Errorf("%d: %q, want %q", b, got, want)
+		}
 	}
 }
