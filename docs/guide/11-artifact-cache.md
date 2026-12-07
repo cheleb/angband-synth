@@ -16,8 +16,10 @@ person ── kubectl get --raw …/services/angband-cache:admin/proxy/… ─�
 - **A provider with `cache: true`** is routed by the gateway to angband-cache instead of the internet. Its
   VirtualService points at the cache's Service. It has no DestinationRule, since the gateway doesn't open TLS for it,
   and its ServiceEntry has only port 443, for the pass-through listener.
-- **The build tools change nothing.** coursier, sbt, scala-cli, Maven and Gradle keep `https://repo1.maven.org/maven2`
-  and trust the gateway's CA, as for any host.
+- **The build tools change nothing.** coursier, sbt, scala-cli and Maven keep `https://repo1.maven.org/maven2` (or
+  `repo.maven.apache.org`) and trust the gateway's CA, as for any host. Native launchers (scala-cli, cs) need the
+  trust options on their command line ([page 6](06-agents.md)). **Gradle** resolves through the cache too, but its
+  wrapper and plugins come from `services.gradle.org` and `plugins.gradle.org`, which aren't cached hosts.
 - **Grants still decide.** An agent reaches a cached host only if its grant lists it, and angband-authz logs it.
   The default profile `repo-rw` lists the three cached hosts.
 - **The gateway stays the only exit.** angband-cache has no internet access (NetworkPolicy): its misses go to the
@@ -206,9 +208,15 @@ Stage 1 (`test/e2e/phase7f_test.go`): the fake upstream logs every request it re
 | T96 | `/stats` counts a miss, a hit and a refusal |
 
 **The control on the tests themselves:** with every entry expiring at once (a TTL of 1 ns), T89 fails (2 downloads).
-Stage 2 (Maven Central, coursier, an Orca build) isn't written yet. Already seen on OrbStack: the native `scala-cli`
-ignores `JAVA_TOOL_OPTIONS` (page 6), so it fails TLS until Angband's trust store is passed on its command line; then
-its downloads go through the cache.
+
+Stage 2 (`make e2e-real`, OrbStack, the real Maven Central): **T98** has two agents `curl` the same release jar. The
+cache's `/stats` counts at least one miss and one hit, and its log has exactly one `cached` line for that key. It
+deletes its own key first, not the whole cache, which serves real agents. **Its control:** with the jar already
+cached, it fails (no miss, no `cached` line).
+
+**Real builds, by hand** (2026-12-07, [`plans/phase-7f-stage-2.md`](../../plans/phase-7f-stage-2.md)): in an Orca agent,
+`sbt test` on a Scala project with cats and munit, `scala-cli`, `cs fetch` and `./mvnw test` worked with no option. The
+same builds in a second agent were cache hits only: 768 requests for sbt, 284 for Maven, no miss.
 
 ## NetworkPolicy
 

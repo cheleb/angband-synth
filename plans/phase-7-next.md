@@ -25,7 +25,7 @@ no change to angband-authz. So:
 | **Orca** | An agent image with Orca, following the contract; its runs through `angband exec` and `angband run` | angband-orca | 7a (7b for runs) |
 | **7c** | Gemini, the second harness (the MVP is `claude` only): credentials, hosts and profile here; the program in an image | both | the MVP |
 | **7d** | Forge triggers: a control-plane service starts runs from GitHub events | angband-synth | 7b |
-| **7f** | A shared artifact cache (Maven Central first) behind the gateway, with an API to browse and wipe it ([plan](phase-7f-artifact-cache.md)). **As soon as possible:** before Orca builds real Scala repositories | angband-synth | 7a |
+| **7f** | A shared artifact cache (Maven Central first) behind the gateway, with an API to browse and wipe it ([plan](phase-7f-artifact-cache.md)). **As soon as possible:** before Orca builds real Scala repositories. **Done (2026-12-07)** | angband-synth | 7a |
 | **7e** | The production cluster (Scaleway Kapsule), with a perimeter firewall as the outer layer | angband-synth | 7d |
 
 ## What exists today (checked 2026-12-05)
