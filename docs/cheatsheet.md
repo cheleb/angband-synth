@@ -81,6 +81,28 @@ minted` with the new `key` fingerprint in angband-authz's log → delete the old
 | The cluster's signing key rotated: re-upload the JWKS to Anthropic | `spike/secret-injection/scripts/wif-rotate-jwks.sh` |
 | Stop federation entirely | delete the federation rule in Anthropic's Console |
 
+**Give the GitHub App a new permission** (for example, Pull requests: write, so agents can open PRs). A token can
+never have more than the App itself has, so the order matters: GitHub first, the catalog after.
+
+1. **The App asks for the permission.** On GitHub, open the App's settings: *Settings → Developer settings →
+   GitHub Apps → Edit* next to the App (an App owned by an organization: the organization's *Settings → Developer
+   settings → GitHub Apps*). Under *Permissions & events → Repository permissions*, set *Pull requests* to
+   *Read and write*, then *Save changes* at the bottom of the page.
+2. **The installation accepts it.** An installed App doesn't get a new permission until the account it's installed
+   on accepts it. On that account (here the organization holding `angband-spike`): *Settings → GitHub Apps*
+   (under *Integrations*) → *Configure* next to the App. A banner says the App is requesting updated permissions:
+   *Review request → Accept new permissions*. The owner also gets an email with the same link. Until then, tokens
+   keep the old permissions.
+3. **The catalog asks for it in each token.** In `spike/secret-injection/manifests/43-grants.yaml`, add it to the
+   secret's `permissions`, e.g. `GITHUB_APP_RW`: `{contents: write, pull_requests: write}`. Then apply the catalog
+   (the first row of this table). angband-authz reloads it, with no restart.
+4. **Check.** Run something that uses the secret (`gh pr list` in an agent), then look at angband-authz's log:
+   `github app token minted` lists the token's `permissions`, which must now include `pull_requests:write`.
+
+Done in the wrong order (the catalog before GitHub), GitHub refuses every token that secret asks for: until step 2
+is done, its agents can't reach GitHub at all. If a call still fails with `Resource not accessible by integration`
+after these steps, the token lacks a permission: check the `permissions` in the log against what the call needs.
+
 ## CA and certificates
 
 | What | Command |
