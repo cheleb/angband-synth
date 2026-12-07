@@ -1,6 +1,6 @@
 # Claude through a subscription, behind a placeholder
 
-**Status: decided (2026-12-07), every proposal accepted.** Asked for after the MVP: "let the user jump in the container and `/login` to the
+**Status: decided (2026-12-07), every proposal accepted. Step 1 done; steps 2–4 in progress.** Asked for after the MVP: "let the user jump in the container and `/login` to the
 Anthropic subscription". This plan does the same job without the container's `/login`, so the agent still holds only
 placeholders.
 
@@ -68,11 +68,13 @@ should work the same way.
 
    Write down what was seen, here and in `docs/learnings.md`. Take decision 4's fallback if needed, or stop.
 2. **The store and the catalog:** `store.sh put … -`; `CLAUDE_OAUTH` in the catalog; `secretStore.keys` in OrbStack's
-   and e2e's values.
-3. **The CLI:** refuse a profile that sets `CLAUDE_CODE_OAUTH_TOKEN` with an API credential (T101); if step 1 needs it,
-   "contains" instead of "starts with" for placeholders.
-4. **The profiles:** `repo-rw-sub` and `orca-sub` in OrbStack's values, `repo-rw-sub` in e2e's.
-5. **The tests:** the fake's static OAuth token, T99 and T100 in stage 1, T99 in stage 2. Stage 1 green in CI; you run
+   values. *Done in the steps 2–4 PR.* e2e's values move to step 5: their store gets the value in `setup.sh`, and a key
+   listed before its value is in the store stops External Secrets' refresh of every key (step 1).
+3. **The CLI:** refuse a profile that sets `CLAUDE_CODE_OAUTH_TOKEN` with an API credential (T101). Step 1 didn't need
+   "contains" instead of "starts with". *Done in the steps 2–4 PR.*
+4. **The profiles:** `repo-rw-sub` and `orca-sub` in OrbStack's values (*done in the steps 2–4 PR*); `repo-rw-sub` in
+   e2e's goes with step 5.
+5. **The tests:** e2e's store key and `repo-rw-sub` profile, the fake's static OAuth token, T99 and T100 in stage 1, T99 in stage 2. Stage 1 green in CI; you run
    stage 2 on OrbStack (auto-sync paused).
 6. **The docs:** a guide page `12-claude-subscription.md` (what it is, the two commands to set it up and to renew, the
    one-person-per-environment rule, unattended use not decided), a line in `04-credential-sources.md` and the

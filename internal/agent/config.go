@@ -162,6 +162,15 @@ func (p Profile) check() error {
 			return fmt.Errorf("env %s: %q is not a placeholder (%s…)", k, v, PlaceholderPrefix)
 		}
 	}
+	// Claude Code given a subscription's token and an API credential uses both, each for some of its calls (seen in
+	// plans/claude-subscription.md, step 1): a profile says which one, never both.
+	if _, sub := p.Env["CLAUDE_CODE_OAUTH_TOKEN"]; sub {
+		for _, api := range []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"} {
+			if _, both := p.Env[api]; both {
+				return fmt.Errorf("env: CLAUDE_CODE_OAUTH_TOKEN with %s (Claude Code would use both): keep one", api)
+			}
+		}
+	}
 	return nil
 }
 

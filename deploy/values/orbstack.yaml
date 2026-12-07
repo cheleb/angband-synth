@@ -20,7 +20,9 @@ catalog:
 secretStore:
   env: orbstack
   transit: {enabled: true}   # the GitHub App's key in Transit (deploy/secret-store/README.md)
-  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY]   # no GITHUB_APP_PRIVATE_KEY: it's in Transit
+  # no GITHUB_APP_PRIVATE_KEY: it's in Transit. CLAUDE_OAUTH: your Claude subscription (the *-sub profiles). A key
+  # listed here must be in the store first, or External Secrets stops refreshing every key.
+  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, CLAUDE_OAUTH]
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 authz:
@@ -52,3 +54,24 @@ agents:
         GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
         GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
         ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED
+    # The same two on your Claude subscription instead of the organization's API access (plans/claude-subscription.md):
+    # CLAUDE_OAUTH for ANTHROPIC_FEDERATED, CLAUDE_CODE_OAUTH_TOKEN for ANTHROPIC_AUTH_TOKEN. Never both variables in one
+    # profile: Claude Code would use the two, each for some calls (the CLI refuses it).
+    repo-rw-sub:
+      secrets: [GITHUB_APP_RW, CLAUDE_OAUTH]
+      hosts: [github.com, api.github.com, api.anthropic.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
+      repoScoped: [GITHUB_APP_RW]
+      env:
+        GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH
+    orca-sub:
+      image: angband/orca:dev
+      workspace: {size: 10Gi}
+      secrets: [GITHUB_APP_RW, CLAUDE_OAUTH]
+      hosts: [github.com, api.github.com, api.anthropic.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
+      repoScoped: [GITHUB_APP_RW]
+      env:
+        GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH
