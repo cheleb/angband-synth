@@ -1,0 +1,94 @@
+# The ValidatingAdmissionPolicy sketch of plans/phase-7d-triggers.md, step 1, as tested on kind (Kubernetes 1.37)
+# on 2026-12-07: 31 cases, each refusal with its control. Throwaway names (t7d-*): the chart's comes in step 5.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: t7d-controller, namespace: angband-agents}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: t7d-controller, namespace: angband-agents}
+rules:
+- {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, create, update, patch, delete]}
+- {apiGroups: [batch], resources: [jobs], verbs: [get, list, create, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: t7d-controller, namespace: angband-agents}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: t7d-controller}
+subjects: [{kind: ServiceAccount, name: t7d-controller, namespace: angband-agents}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: t7d-params, namespace: angband-agents}
+data:
+  secrets: GITHUB_APP_RW,ANTHROPIC_FEDERATED
+  repos: angband-spike
+  images: angband-e2e-agent:e2e
+  maxLifetime: 3h
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: t7d-controller-grants}
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [angband.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [agentgrants]}
+  matchConditions:
+  - {name: controller, expression: "request.userInfo.username == 'system:serviceaccount:angband-agents:t7d-controller'"}
+  variables:
+  - {name: g, expression: "request.operation == 'DELETE' ? oldObject : object"}
+  - {name: write, expression: "request.operation != 'DELETE'"}
+  validations:
+  - {expression: "(request.operation == 'CREATE' ? object : oldObject).metadata.?labels[?'angband.io/created-by'].orValue('') == 't7d-controller'", message: "only grants it created"}
+  - {expression: "!variables.write || object.metadata.?labels[?'angband.io/created-by'].orValue('') == 't7d-controller'", message: "the created-by label stays"}
+  - {expression: "!variables.write || has(object.spec.expiresAt)", message: "an expiresAt is required"}
+  - {expression: "!variables.write || timestamp(object.spec.expiresAt) <= timestamp(object.metadata.creationTimestamp) + duration(params.data.maxLifetime)", message: "expiresAt too far"}
+  - {expression: "!variables.write || object.spec.secrets.all(s, s in params.data.secrets.split(','))", message: "a secret outside the trigger profiles"}
+  - {expression: "!variables.write || object.metadata.name.matches('^[a-z0-9-]+-[a-z0-9]{5}$')", message: "not a run's name"}
+  - {expression: "!variables.write || object.spec.secrets.all(s, !s.startsWith('GITHUB_APP_') || (has(object.spec.scopes) && s in object.spec.scopes))", message: "a GitHub App secret without a scope"}
+  - {expression: "!variables.write || !has(object.spec.scopes) || object.spec.scopes.all(k, size(object.spec.scopes[k].repositories) == 1 && object.spec.scopes[k].repositories.all(r, r in params.data.repos.split(',')))", message: "a scope other than one watched repository"}
+  - {expression: "request.operation != 'UPDATE' || object.spec == oldObject.spec", message: "a grant's spec can't change"}
+  - {expression: "request.operation != 'UPDATE' || object.metadata.?ownerReferences.orValue([]).all(o, o.kind == 'Job' && o.apiVersion == 'batch/v1' && o.name == object.metadata.name)", message: "owned by a Job only"}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: t7d-controller-grants}
+spec:
+  policyName: t7d-controller-grants
+  validationActions: [Deny]
+  paramRef: {name: t7d-params, namespace: angband-agents, parameterNotFoundAction: Deny}
+  matchResources: {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: angband-agents}}}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: t7d-controller-jobs}
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [batch], apiVersions: ["*"], operations: [CREATE, DELETE], resources: [jobs]}
+  matchConditions:
+  - {name: controller, expression: "request.userInfo.username == 'system:serviceaccount:angband-agents:t7d-controller'"}
+  variables:
+  - {name: j, expression: "request.operation == 'DELETE' ? oldObject : object"}
+  - {name: create, expression: "request.operation == 'CREATE'"}
+  - {name: pod, expression: "variables.j.spec.template.spec"}
+  validations:
+  - {expression: "variables.j.metadata.?labels[?'angband.io/created-by'].orValue('') == 't7d-controller'", message: "only Jobs it created"}
+  - {expression: "!variables.create || has(object.metadata.labels) && 'angband.io/issue' in object.metadata.labels", message: "the issue label is required"}
+  - {expression: "!variables.create || (variables.pod.containers + variables.pod.?initContainers.orValue([])).all(c, c.image in params.data.images.split(','))", message: "an image outside the trigger profiles"}
+  - {expression: "!variables.create || !variables.pod.?hostNetwork.orValue(false) && !variables.pod.?hostPID.orValue(false) && !variables.pod.?hostIPC.orValue(false)", message: "host namespaces"}
+  - {expression: "!variables.create || variables.pod.?volumes.orValue([]).all(v, !has(v.hostPath))", message: "a hostPath volume"}
+  - {expression: "!variables.create || (variables.pod.containers + variables.pod.?initContainers.orValue([])).all(c, !c.?securityContext.?privileged.orValue(false))", message: "a privileged container"}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: t7d-controller-jobs}
+spec:
+  policyName: t7d-controller-jobs
+  validationActions: [Deny]
+  paramRef: {name: t7d-params, namespace: angband-agents, parameterNotFoundAction: Deny}
+  matchResources: {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: angband-agents}}}
