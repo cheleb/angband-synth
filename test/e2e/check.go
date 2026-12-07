@@ -91,18 +91,26 @@ func NewDetector(files map[string]string) (*Detector, error) {
 			}
 			continue
 		}
-		v := bytes.TrimSpace(b)
-		if len(v) == 0 {
-			return nil, fmt.Errorf("leak detector: %s (%s) is empty: refusing a pattern that matches everything", name, path)
+		if err := d.AddValue(name, b); err != nil {
+			return nil, fmt.Errorf("%w (%s)", err, path)
 		}
-		d.add(name, v)
-		d.add(name+" (Basic)", []byte(base64.StdEncoding.EncodeToString(append([]byte("x-access-token:"), v...))))
-		d.add(name+" (base64)", []byte(base64.StdEncoding.EncodeToString(v))) // an injected user:password, as sent
 	}
 	if len(d.patterns) == 0 {
 		return nil, errors.New("leak detector: no secret file found: it would find nothing")
 	}
 	return d, nil
+}
+
+// AddValue adds a secret value, and the forms it is sent in (Basic, base64).
+func (d *Detector) AddValue(name string, b []byte) error {
+	v := bytes.TrimSpace(b)
+	if len(v) == 0 {
+		return fmt.Errorf("leak detector: %s is empty: refusing a pattern that matches everything", name)
+	}
+	d.add(name, v)
+	d.add(name+" (Basic)", []byte(base64.StdEncoding.EncodeToString(append([]byte("x-access-token:"), v...))))
+	d.add(name+" (base64)", []byte(base64.StdEncoding.EncodeToString(v))) // an injected user:password, as sent
+	return nil
 }
 
 func (d *Detector) add(name string, p []byte) {

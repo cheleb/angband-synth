@@ -3,7 +3,7 @@
 //
 // It serves HTTPS on :8443 with leaf certificates it issues at start-up from the test CA (FAKE_CA_DIR/tls.crt,
 // tls.key): one for the served names, and an already expired one for FAKE_EXPIRED_HOST (the upstream-verification
-// test). Credentials are test values from FAKE_SECRETS_DIR (pat, api-key, app-public-key.pem).
+// test). Credentials are test values from FAKE_SECRETS_DIR (pat, api-key, claude-oauth, app-public-key.pem).
 package main
 
 import (
@@ -83,7 +83,7 @@ func run(log *slog.Logger) error {
 	cfg := fakeupstream.Config{
 		PAT: read("pat"), AppClientID: os.Getenv("FAKE_APP_CLIENT_ID"), AppPublicKey: appKey,
 		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot,
-		APIKey: read("api-key"), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
+		APIKey: read("api-key"), OAuthToken: read("claude-oauth"), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
 		Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
 		MirrorCredential: read("mirror-read"),
 	}
