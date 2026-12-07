@@ -94,7 +94,22 @@ logs every request carrying it.
 - **Not seen yet:** what a *valid* token makes Claude Code do next (a profile call, a refresh elsewhere: 4(c)). Every
   call failed at the first 403, so that needs the real token: 1b.
 
-**1b, the real token:** to do.
+**1b, the real token (2026-12-07, OrbStack).** Your `claude setup-token` token in the store as `CLAUDE_OAUTH`
+(by hand: a temporary file, auto-sync paused, the ExternalSecret patched, the catalog applied with the secret, the
+probe's grant patched). `claude -p` with only `CLAUDE_CODE_OAUTH_TOKEN=ANGBAND_PH_CLAUDE_OAUTH`:
+- **It works:** an answer, and a run that used a tool. Every Anthropic request was allowed with `CLAUDE_OAUTH`
+  substituted: the same three paths as in 1a, on `api.anthropic.com` only.
+- **4(c) holds:** with a valid token, no refresh, no profile call, no other host (no deny in the log).
+- **Nothing real in the pod:** no `sk-ant-` in its environment, `HOME` or workspace.
+- **The leak check works:** the placeholder sent to `api.github.com` was denied, logged as a leak of `CLAUDE_OAUTH`.
+- **A new value reached angband-authz with no restart**, about 50 s after the catalog: both replicas logged
+  `secret values changed`.
+
+Put back afterwards: the probe agent deleted, auto-sync on, the ExternalSecret reverted by ArgoCD (and External
+Secrets dropped the key from the Secret). Left on purpose: the value in the store (step 2 lists it) and the catalog
+entry (unavailable until then, harmless).
+
+**Step 1 is done. Decision 4 holds without its fallback.**
 
 ## Done when
 
