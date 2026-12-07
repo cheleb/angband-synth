@@ -80,6 +80,22 @@ should work the same way.
 
 One PR for steps 2–4, one for 5, one for 6, or steps 2–5 together if they stay small.
 
+## Step 1, results
+
+**1a, no token (2026-12-07, OrbStack, Claude Code 2.1.332).** An agent on `repo-rw`, `claude -p` run with
+`CLAUDE_CODE_OAUTH_TOKEN=ANGBAND_PH_CLAUDE_OAUTH` while that placeholder isn't in the catalog: angband-authz denies and
+logs every request carrying it.
+- **4(a) holds:** no local check of the token's format; the placeholder went out as is. The fallback isn't needed, and
+  the CLI's "starts with `ANGBAND_PH_`" rule stays.
+- **4(b), so far:** always `Authorization: Bearer`, always `api.anthropic.com`: `GET /api/claude_code/settings`,
+  `GET /api/claude_code/policy_limits`, `POST /v1/messages`. No other host was tried.
+- **Both variables set:** split, not chosen. `/v1/messages` used `ANTHROPIC_AUTH_TOKEN` (federation, allowed); one
+  `/api/claude_code/settings` used the subscription's placeholder. Decision 5's refusal is needed.
+- **Not seen yet:** what a *valid* token makes Claude Code do next (a profile call, a refresh elsewhere: 4(c)). Every
+  call failed at the first 403, so that needs the real token: 1b.
+
+**1b, the real token:** to do.
+
 ## Done when
 
 - An agent on `repo-rw-sub` runs `claude` on your subscription, on OrbStack, and its pod (environment and workspace)

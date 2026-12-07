@@ -506,3 +506,9 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **A test against a shared, live cache deletes only its own key.** T98 runs on OrbStack, whose cache serves real agents. It removes just its jar's key, expects at least one miss and one hit (other agents may use the cache meanwhile), and exactly one `cached` line for its key.
 - **"Scala and Java" needs a Java build.** The plan tested sbt, scala-cli and cs; the Java side (Maven's wrapper) was run only when ticking the box. Check each word of a "Done when" before ticking it.
 - **API latency flakes are tests to watch, not to rerun blindly.** T21b failed once in a full stage 2 run, then passed; T2 did the same in the namespace rename. Neither has a known cause yet.
+
+## 23. Claude through a subscription (step 1, 2026-12-07)
+
+- **An unknown placeholder is a free probe.** Before any secret existed, `claude` ran in an agent with `CLAUDE_CODE_OAUTH_TOKEN=ANGBAND_PH_CLAUDE_OAUTH`: angband-authz denied every request carrying it and logged its host, path and header. That answered "what does the client send, and where" with no real token, no catalog change and no code.
+- **Claude Code checks no token format.** It sent the bare placeholder as `Authorization: Bearer …` (version 2.1.332), so the plan's fallback (a placeholder behind the `sk-ant-oat01-` prefix) isn't needed.
+- **Two credentials in one environment are split, not chosen.** With `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` both set, `/v1/messages` used the first, and one `/api/claude_code/settings` call the second. The call succeeded, so only the log showed it. The CLI must refuse a profile with both.
