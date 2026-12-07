@@ -11,7 +11,7 @@ COPY internal/fakeupstream/ internal/fakeupstream/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags='-s -w' -o /out/angband-fake-upstream ./cmd/angband-fake-upstream
 
 # git, for its smart-HTTP backend (clone and push).
-FROM alpine:3.22
+FROM alpine:3.25
 RUN apk add --no-cache git git-daemon && adduser -D -u 10001 fake
 COPY --from=build /out/angband-fake-upstream /angband-fake-upstream
 USER 10001
