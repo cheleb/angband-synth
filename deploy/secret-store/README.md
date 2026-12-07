@@ -29,7 +29,7 @@ ESO verifies the store with the store CA, which trust-manager copies into the eg
 ```sh
 helm upgrade trust-manager oci://quay.io/jetstack/charts/trust-manager --version v0.26.0 \
   --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml \
-  --set 'app.targetNamespaces={angband-spike,angband-spike-egress}'      # OrbStack
+  --set 'app.targetNamespaces={angband-agents,angband-egress}'      # OrbStack
 ```
 Check: `kubectl -n cert-manager get deploy trust-manager -o jsonpath='{.spec.template.spec.containers[0].args}'` lists both namespaces.
 
@@ -62,7 +62,7 @@ It writes the unseal key and the root token to files, then unseals. Check: `scri
 **5. The engine, the auth method, ESO's role**
 
 ```sh
-scripts/store.sh setup --env orbstack --egress-namespace angband-spike-egress     # OrbStack
+scripts/store.sh setup --env orbstack --egress-namespace angband-egress     # OrbStack
 ```
 It can run again safely. Check: it prints the policies and the role, and writes a writer token.
 
@@ -73,7 +73,7 @@ helm repo add external-secrets https://charts.external-secrets.io
 helm install external-secrets external-secrets/external-secrets --version 2.15.0 \
   --namespace external-secrets --create-namespace \
   -f deploy/secret-store/external-secrets.values.yaml \
-  --set scopedNamespace=angband-spike-egress                                       # OrbStack
+  --set scopedNamespace=angband-egress                                       # OrbStack
 kubectl -n external-secrets rollout status deploy/external-secrets-webhook
 ```
 Check: `kubectl -n external-secrets get deploy` shows `external-secrets` and `external-secrets-webhook`, `1/1`. There is no cert-controller: cert-manager makes the webhook's certificate.
@@ -94,7 +94,7 @@ Each prints the key and its new version; the import also prints the App key's fi
 **8. Check everything**
 
 ```sh
-scripts/check-prereqs.sh --egress-namespace angband-spike-egress --agents-namespaces angband-spike   # OrbStack
+scripts/check-prereqs.sh --egress-namespace angband-egress --agents-namespaces angband-agents   # OrbStack
 ```
 Every line must start with `OK`.
 
@@ -115,7 +115,7 @@ The App's private key can leave the KV engine for OpenBao's **Transit** engine. 
    helm upgrade openbao openbao/openbao --version 0.30.8 -n openbao -f deploy/secret-store/openbao.values.yaml
    ```
    Only the NetworkPolicy changes: the pod isn't restarted. If it is, unseal it.
-2. **Setup again**, for the Transit engine and the role: `scripts/store.sh setup --env orbstack --egress-namespace angband-spike-egress`.
+2. **Setup again**, for the Transit engine and the role: `scripts/store.sh setup --env orbstack --egress-namespace angband-egress`.
 3. **Import the key:**
    ```sh
    scripts/store.sh import-app-key --env orbstack ~/.config/angband-spike/github-app.pem

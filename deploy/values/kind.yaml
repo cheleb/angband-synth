@@ -1,8 +1,4 @@
 # kind (the fresh-cluster check). Same as orbstack.yaml apart from the API server endpoint.
-namespaces:
-  agents: angband-spike
-  egress: angband-spike-egress
-
 cluster:
   apiServer: {ip: 192.168.155.2, port: 6443}    # kubectl get endpointslice kubernetes -n default
 
@@ -16,7 +12,7 @@ providers:
 - {host: repo.maven.apache.org, cache: true}
 - {host: repo.scala-sbt.org, cache: true}
 
-# The catalog stays manual here (spike/secret-injection/scripts/render-grants.sh): it holds private account IDs.
+# The catalog stays manual here (scripts/render-grants.sh, deploy/catalog/grants.yaml): it holds private account IDs.
 catalog:
   create: false
 

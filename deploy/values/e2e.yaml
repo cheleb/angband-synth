@@ -1,11 +1,6 @@
 # The end-to-end tests, stage 1 (phase 5): a disposable kind cluster in CI, every provider faked
 # (cmd/angband-fake-upstream). Installed by test/e2e/setup.sh with helm, not ArgoCD. Nothing here is a real account
 # or credential: the IDs below are made up and the fake accepts exactly them.
-# The namespaces are the spike's, so the documented Istio overlay (deploy/istio/overlay.yaml) applies unchanged.
-namespaces:
-  agents: angband-spike
-  egress: angband-spike-egress
-
 cluster:
   apiServer: {ip: 172.18.0.2, port: 6443}   # kind's usual address; setup.sh sets the real one (--set)
 

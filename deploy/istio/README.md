@@ -16,7 +16,7 @@ Angband needs Istio, but doesn't install it. Istio is cluster infrastructure, wh
 `overlay.yaml` sets all of this. Check any cluster with:
 
 ```sh
-scripts/check-istio.sh --egress-namespace <egress namespace>    # e.g. angband-spike-egress on OrbStack
+scripts/check-istio.sh --egress-namespace <egress namespace>    # e.g. angband-egress on OrbStack
 ```
 
 ## Install or upgrade

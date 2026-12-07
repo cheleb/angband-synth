@@ -301,7 +301,7 @@ func TestAuthzTransit(t *testing.T) {
 			np = o
 		case o["kind"] == "Bundle":
 			bundle = o
-		case o["kind"] == "Namespace" && name == "angband-spike-egress":
+		case o["kind"] == "Namespace" && name == "angband-egress":
 			ns = o
 		}
 	}

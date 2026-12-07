@@ -73,7 +73,7 @@ func TestMain(m *testing.M) {
 }
 
 func setup() (*env, error) {
-	e := &env{real: *real, ns: "angband-spike", egress: "angband-spike-egress"}
+	e := &env{real: *real, ns: "angband-agents", egress: "angband-egress"}
 	ctxName, creds, repo, image := "kind-angband-e2e", "../../.scratch/e2e/creds", "angband-e2e/angband-spike", "angband-e2e-agent:e2e"
 	if e.real {
 		home, _ := os.UserHomeDir()

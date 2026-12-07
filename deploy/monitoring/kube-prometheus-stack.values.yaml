@@ -27,7 +27,7 @@ grafana:
     analytics: {reporting_enabled: false, check_for_updates: false, check_for_plugin_updates: false}
   sidecar:
     dashboards:
-      searchNamespace: [monitoring, angband-spike-egress]
+      searchNamespace: [monitoring, angband-egress]
   # Grafana 13 runs its storage migrations at start-up: 256Mi was OOM-killed every time (OrbStack, 2026-12-03).
   resources:
     requests: {cpu: 50m, memory: 192Mi}
@@ -48,7 +48,7 @@ prometheusOperator:
   # Another egress namespace name: --set "prometheusOperator.namespaces.additional={<name>}".
   namespaces:
     releaseNamespace: true
-    additional: [angband-spike-egress]
+    additional: [angband-egress]
   admissionWebhooks:
     certManager:
       enabled: true               # its webhook certificate from cert-manager, not a patch Job

@@ -7,7 +7,7 @@ apiVersion: angband.io/v1alpha1
 kind: AgentGrant
 metadata:
   name: angband-spike            # = the agent: pods labelled angband.io/agent=angband-spike, same namespace
-  namespace: angband-spike
+  namespace: angband-agents
   ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: agent-angband-spike, uid: …}]
 spec:
   secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]       # names from the catalog

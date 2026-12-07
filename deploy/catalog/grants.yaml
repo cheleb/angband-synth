@@ -1,0 +1,46 @@
+# The secret catalog: each secret's placeholder, allowed hosts and headers, and where its value comes from.
+# What each agent may use is NOT here: it is its AgentGrant. A grant can only reference these secrets and narrow them
+# (github-app: repositories within the "repositories" ceiling).
+# Apply with: scripts/render-grants.sh <env> | kubectl apply -f -
+# It fills in the egress namespace from deploy/values/<env>.yaml, and the __WIF_*__ and __GH_APP_*__ values from
+# ~/.config/angband-catalog/<kube context>/ (wif.env, github-app.env); until then, those secrets are "unavailable" and
+# only requests using them are denied. It stays applied by hand while it holds private account IDs.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: angband-grants, namespace: __EGRESS_NS__}
+data:
+  grants.yaml: |
+    secrets:
+      GITHUB_TOKEN: {placeholder: ANGBAND_PH_GITHUB_TOKEN, hosts: [github.com, api.github.com], surfaces: [authorization]}
+      ANTHROPIC_API_KEY: {placeholder: ANGBAND_PH_ANTHROPIC_API_KEY, hosts: [api.anthropic.com], surfaces: [x-api-key], source: {type: file}}
+      ANTHROPIC_FEDERATED:
+        placeholder: ANGBAND_PH_ANTHROPIC_FEDERATED
+        hosts: [api.anthropic.com]
+        surfaces: [authorization]
+        source:
+          type: anthropic-wif
+          federationRuleId: __WIF_RULE_ID__
+          organizationId: __WIF_ORG_ID__
+          workspaceId: __WIF_WORKSPACE_ID__
+      GITHUB_APP_RO:
+        placeholder: ANGBAND_PH_GITHUB_APP_RO
+        hosts: [github.com, api.github.com]
+        surfaces: [authorization]
+        source:
+          type: github-app
+          clientId: __GH_APP_CLIENT_ID__
+          installationId: "__GH_APP_INSTALLATION_ID__"
+          privateKey: GITHUB_APP_PRIVATE_KEY
+          repositories: [angband-spike, angband-spike-other]   # ceiling: an AgentGrant scopes it to its repo
+          permissions: {contents: read}
+      GITHUB_APP_RW:
+        placeholder: ANGBAND_PH_GITHUB_APP_RW
+        hosts: [github.com, api.github.com]
+        surfaces: [authorization]
+        source:
+          type: github-app
+          clientId: __GH_APP_CLIENT_ID__
+          installationId: "__GH_APP_INSTALLATION_ID__"
+          privateKey: GITHUB_APP_PRIVATE_KEY
+          repositories: [angband-spike, angband-spike-other]   # ceiling: an AgentGrant scopes it to its repo
+          permissions: {contents: write, pull_requests: write}
