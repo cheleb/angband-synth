@@ -72,6 +72,12 @@ agents:
 
 A running agent keeps its image: after a change, `angband down` then `angband up`.
 
+**Orca** runs this way on OrbStack (2026-12-07): angband-orca's image, the profile `orca` in
+`deploy/values/orbstack.yaml`, and `angband exec <agent> -- orca run quick.sc "<task>"`. Its flows open PRs, one at a
+time or several at once in worktrees, reaching only `api.anthropic.com`, `github.com` and `api.github.com`. They end
+by opening a PR, so the App token needs `pull_requests: write` (the [cheatsheet](../cheatsheet.md): "Give the GitHub
+App a new permission"). How to run it, and what the first runs found: angband-orca's README and its plan 1.
+
 ## Our image
 
 `images/agent/Dockerfile`, on Debian trixie slim, built for amd64 and arm64 (not published yet):

@@ -205,7 +205,9 @@ Stage 1 (`test/e2e/phase7f_test.go`): the fake upstream logs every request it re
 | T96 | `/stats` counts a miss, a hit and a refusal |
 
 **The control on the tests themselves:** with every entry expiring at once (a TTL of 1 ns), T89 fails (2 downloads).
-Stage 2 (Maven Central, coursier, an Orca build) isn't written yet.
+Stage 2 (Maven Central, coursier, an Orca build) isn't written yet. Already seen on OrbStack: the native `scala-cli`
+ignores `JAVA_TOOL_OPTIONS` (page 6), so it fails TLS until Angband's trust store is passed on its command line; then
+its downloads go through the cache.
 
 ## NetworkPolicy
 
