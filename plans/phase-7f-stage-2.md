@@ -1,6 +1,6 @@
 # Phase 7f, stage 2: real builds through the cache
 
-**Status: proposed (2026-12-07).** The second half of [`plans/phase-7f-artifact-cache.md`](phase-7f-artifact-cache.md),
+**Status: decided (2026-12-07), every proposal accepted; steps 1–3 done.** The second half of [`plans/phase-7f-artifact-cache.md`](phase-7f-artifact-cache.md),
 whose step 4 gives stage 2 one line: "`coursier fetch` of a real library in two agents, with one download in the
 cache's log, then an Orca flow building a Scala repository". This plan spells it out. It spans both repositories:
 the tools live in angband-orca's image, the checks in Angband.
@@ -77,6 +77,31 @@ from the internet; and an Orca flow changes that project and opens a PR, its tes
    - angband-orca's README (building, the tools, trust for native launchers);
    - guide pages 10 and 11, and the cheatsheet;
    - this plan's "As built", 7f's "Done when", the lessons in both repositories.
+
+## As built
+
+- **Step 1:** decision 3 holds, no fallback needed. With the image's cache as a `file:` repository first in
+  `COURSIER_REPOSITORIES`, with no network and a fresh `HOME`, Orca 0.2.1 starts and all five built-in flows compile;
+  coursier reads the repository in place, and `HOME`'s cache stays empty. The control, without the variable, fails.
+- **Step 2 ([angband-orca#5](https://github.com/cheleb/angband-orca/pull/5)):**
+  - sbt 2.1.2 (its runner builds sbt 1 projects too: it downloads the version in `project/build.properties`) and cs
+    2.1.27.
+  - **Native launchers trust the CAs built into them,** not the image's empty Java trust store: a missing option goes
+    unnoticed on a laptop. They also take Java options differently: scala-cli `-D…` before its command, cs `-J-D…`.
+    `make trust` checks both with a trust store holding no CA (every download must fail on the certificate); it needs
+    the network, so it runs apart from the offline smoke tests, in CI too.
+  - The smoke test is `sbt --script-version`, not `sbt --version`: the latter boots sbt, which downloads.
+  - Online on a laptop: `cs fetch`, `scala-cli` with a dependency and `sbt test` on a small project with cats and munit
+    pass, leaving 248 MB in `HOME`.
+- **Step 3:**
+  - **The ConfigMap's format 2:** `profiles.<name>.workspace.size`. The CLI reads versions 1 and 2, and refuses the field
+    in a version 1 ConfigMap. The size applies to agents created after it: a StatefulSet's volume template can't
+    change.
+  - **An older CLI refuses version 2** ("upgrade angband"): rebuild it before the chart reaches a cluster.
+  - **T98 passed on OrbStack.** Its control, with the jar already cached, fails: no miss and no `cached` line. It
+    deletes its one key, not the whole cache, which serves real agents on OrbStack. It checks at least one miss and one
+    hit, since other agents may use the cache meanwhile, and exactly one `cached` line for its key.
+  - **The catalog's ceiling** lists `angband-scala`. Apply it only once the repository is in the App's installation.
 
 ## Done when
 

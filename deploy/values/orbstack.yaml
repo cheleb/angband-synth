@@ -40,9 +40,11 @@ agents:
   git: {name: angband-spike, email: angband-spike@users.noreply.github.com}
   profiles:
     # Orca (github.com/cheleb/angband-orca, plan 1): repo-rw's grant on the Orca image, built on this machine with
-    # `make image` there. Its flows run claude, gh and git; its JVMs trust the CA through JAVA_TOOL_OPTIONS.
+    # `make image` there. Its flows run claude, gh and git, and its builds (sbt, scala-cli, cs) download through the
+    # artifact cache: 10Gi for their caches in HOME (7f stage 2).
     orca:
       image: angband/orca:dev
+      workspace: {size: 10Gi}
       secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]
       hosts: [github.com, api.github.com, api.anthropic.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
       repoScoped: [GITHUB_APP_RW]

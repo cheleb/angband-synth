@@ -169,6 +169,8 @@ agents:
   workspace: {size: 1Gi, storageClass: ""}   # the clone and HOME; "" = the cluster's default class
   # What a grant holds (angband up --profile). env maps variables to placeholders only: the CLI refuses anything
   # else. What actually limits an agent is still the catalog's ceilings, checked by angband-authz.
+  # A profile may also set its workspace size (workspace: {size: 10Gi}), for builds whose caches need room. It applies
+  # to agents created after: a StatefulSet's volume template can't change.
   profiles:
     repo-rw:
       secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]
