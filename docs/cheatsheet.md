@@ -64,6 +64,8 @@ Stage 2 creates and closes an issue and a pull request in the test repo, and pus
 | Sealed or not; key names stored (never values) | `scripts/store.sh status --env orbstack` |
 | After the store's pod restarted (it comes back sealed; agents keep working) | `scripts/store.sh unseal` |
 | Store or rotate a static value (in use within ~2 min, no restart) | `scripts/store.sh put --env orbstack <KEY> <file>` |
+| The same, pasted at a prompt that doesn't echo (or piped): no file at all | `scripts/store.sh put --env orbstack <KEY> -` |
+| Your Claude subscription's token, or its renewal (about yearly; [page 12](guide/12-claude-subscription.md)) | `claude setup-token`, then `scripts/store.sh put --env orbstack CLAUDE_OAUTH -` |
 | Remove a value no longer used | `scripts/store.sh delete --env orbstack <KEY>` |
 | GitHub App key into Transit (new key, or a new version: a rotation) | `scripts/store.sh import-app-key --env orbstack <file.pem>` |
 | Once per cluster / per environment | `scripts/store.sh init`, then `scripts/store.sh setup --env <env> --egress-namespace <ns>` |
@@ -127,6 +129,7 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | Which agent image `up` will use | `kubectl -n angband-agents get configmap angband-agents -o jsonpath='{.data.config\.yaml}' \| grep -E '^(image\|imagePullPolicy):'` |
 | Let someone run agents (cluster admin) | `kubectl -n <agents ns> create rolebinding <user>-agents --role angband-agent-operator --user <user>`, and in the egress namespace `--role angband-agent-logs` |
 | Start a per-repo agent (StatefulSet + workspace + grant) | `angband up <owner/repo> [--ttl 8h]` |
+| The same, with `claude` on your Claude subscription instead of federation ([page 12](guide/12-claude-subscription.md)) | `angband up <owner/repo> --profile repo-rw-sub` (Orca: `--profile orca-sub`) |
 | Run a command in it (interactive when in a terminal) | `angband exec <agent> -- <cmd…>` |
 | Extend its session | `angband extend <agent> [--ttl 8h]` |
 | Every agent, or one | `angband status [<agent>]` |

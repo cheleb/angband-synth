@@ -1,0 +1,89 @@
+# 12. Claude on a subscription
+
+An agent's `claude` can use **a person's Claude subscription** instead of the organization's API access (workload
+identity federation, [page 4](04-credential-sources.md)). The pod still holds **only a placeholder**: the
+subscription's token lives in the secret store, and angband-authz puts it in place at the gateway, like every other
+secret. Plan: [`plans/claude-subscription.md`](../../plans/claude-subscription.md).
+
+## How it works
+
+```
+your machine:  claude setup-token ──▶ scripts/store.sh put --env E CLAUDE_OAUTH - ──▶ OpenBao (angband/E/CLAUDE_OAUTH)
+                                                        External Secrets, every minute ──▶ angband-authz's Secret
+agent:  claude  (CLAUDE_CODE_OAUTH_TOKEN=ANGBAND_PH_CLAUDE_OAUTH)
+          └─ Authorization: Bearer ANGBAND_PH_CLAUDE_OAUTH ──▶ gateway ──▶ angband-authz swaps in the real token ──▶ api.anthropic.com
+```
+
+- **The catalog secret `CLAUDE_OAUTH`** is a `file` secret, allowed only on `api.anthropic.com`, only in
+  `authorization`. Sent anywhere else, its placeholder is denied and counted as a leak, like any other.
+- **The profiles `repo-rw-sub` and `orca-sub`** are `repo-rw` and `orca` with `CLAUDE_OAUTH` instead of
+  `ANTHROPIC_FEDERATED`, and `CLAUDE_CODE_OAUTH_TOKEN` instead of `ANTHROPIC_AUTH_TOKEN`. Federation stays available:
+  each agent gets one or the other, through its profile.
+- **What Claude Code does with it** (Claude Code 2.1.332, checked on OrbStack, then by T99 in stage 2):
+  - it accepts the placeholder as is: there's no local check of the token's format;
+  - it sends it only to `api.anthropic.com`, as `Authorization: Bearer`, on `/api/claude_code/settings`,
+    `/api/claude_code/policy_limits` and `/v1/messages`;
+  - with a valid token it makes no refresh, no profile call, and contacts no other host.
+
+## Why not `/login` in the container
+
+`/login` would write a real, long-lived token, with its refresh token, into the agent's workspace.
+angband-authz only catches *placeholders* sent where they may not go, and lets requests without one through
+unchanged. So an agent led astray by a prompt could push that token to GitHub, which its grant allows, and nothing
+would notice. The login happens on your machine instead, and the token goes straight into the store.
+
+## Setting it up
+
+Once per environment, by the person whose subscription it is:
+
+1. **The token**, on your machine (it opens a browser):
+   ```sh
+   claude setup-token
+   ```
+2. **Into the store.** Paste the token at the prompt. It isn't shown, and never goes to a file, a command line or
+   your shell's history:
+   ```sh
+   scripts/store.sh put --env orbstack CLAUDE_OAUTH -
+   ```
+3. **The environment opts in** (OrbStack does already). In `deploy/values/<env>.yaml`:
+   - add `CLAUDE_OAUTH` to `secretStore.keys`;
+   - add the `-sub` profiles (copy them from `deploy/values/orbstack.yaml`).
+
+   The catalog (`deploy/catalog/grants.yaml`) has the secret for every environment; it's "unavailable" until the
+   value is there. **Order matters:** the value in the store first, then the key in the values. A key listed before
+   its value is in the store stops External Secrets' refresh of **every** key.
+
+Then:
+```sh
+angband up <owner/repo> --profile repo-rw-sub
+```
+
+## Renewing
+
+The token lasts about a year, and the pod can't refresh it. When it expires, Claude gets `401`s, and `angband logs`
+shows them as allowed requests that failed upstream. Run steps 1 and 2 again. External Secrets brings the new value
+within a minute, and angband-authz picks it up with no restart: wait for `secret values changed` in its log.
+
+## Rules
+
+- **One subscription per environment.** In a shared cluster, anyone who may create an AgentGrant could use it.
+  That's why the chart's defaults don't include it and an environment opts in. Subscriptions per person belong
+  with a multi-user cluster (phase 7e), and aren't designed yet.
+- **A profile never sets both `CLAUDE_CODE_OAUTH_TOKEN` and an API credential** (`ANTHROPIC_AUTH_TOKEN` or
+  `ANTHROPIC_API_KEY`). Given both, Claude Code uses both, each for some of its calls, and every call succeeds,
+  so only the log would show it. The CLI refuses such a profile (T101).
+- **Interactive agents only, for now.** A subscription is a person's, for their own use. Whether unattended runs
+  (phase 7d) may use it depends on the subscription's terms; 7d's plan must decide it explicitly.
+
+## Tests
+
+| Test | What it shows |
+|------|---------------|
+| T99a | The agent's environment holds the placeholder, and no API credential |
+| T99b | A call succeeds, logged as allowed with `CLAUDE_OAUTH` and no deny: `curl` against the fake (stage 1), `claude -p` against the real API (stage 2) |
+| T99c | No real value in the pod's environment or files |
+| T100 | The placeholder sent to `api.github.com` is denied as a leak |
+| T101 | The CLI refuses a profile with both kinds of credential (unit test) |
+
+Stage 2 skips T99 and T100 in an environment without `CLAUDE_OAUTH`. The tests' leak detector learns most values
+from local files. A subscription's token has none, so it reads that one from the cluster's Secret.

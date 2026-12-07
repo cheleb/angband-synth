@@ -1,6 +1,6 @@
 # Claude through a subscription, behind a placeholder
 
-**Status: decided (2026-12-07), every proposal accepted. Steps 1–4 done; step 5 in progress.** Asked for after the MVP: "let the user jump in the container and `/login` to the
+**Status: done (2026-12-07).** Decided the same day, every proposal accepted. Steps 2–4: #66; step 5: #67, stage 2 run by you; step 6: the docs. Asked for after the MVP: "let the user jump in the container and `/login` to the
 Anthropic subscription". This plan does the same job without the container's `/login`, so the agent still holds only
 placeholders.
 
