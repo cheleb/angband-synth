@@ -59,6 +59,9 @@ func TestParseConfigRefuses(t *testing.T) {
 		"a command in env":    {"GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW", "GH_TOKEN: ANGBAND_PH_X;rm", "not a placeholder"},
 		"a bad variable name": {"GH_TOKEN: ANGBAND", "GH-TOKEN: ANGBAND", "not a variable name"},
 		"scoped, not granted": {"repoScoped: [GITHUB_APP_RW]", "repoScoped: [GITHUB_TOKEN]", "not one of its secrets"},
+		// T101: a subscription's token with an API credential: Claude Code would use both, each for some calls.
+		"subscription and API token": {"      GH_TOKEN:", "      CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH\n      GH_TOKEN:", "CLAUDE_CODE_OAUTH_TOKEN with ANTHROPIC_AUTH_TOKEN"},
+		"subscription and API key":   {"ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED", "ANTHROPIC_API_KEY: ANGBAND_PH_ANTHROPIC_API_KEY\n      CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH", "CLAUDE_CODE_OAUTH_TOKEN with ANTHROPIC_API_KEY"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := strings.Replace(testConfig, c.from, c.to, 1)
@@ -73,6 +76,10 @@ func TestParseConfigRefuses(t *testing.T) {
 	}
 	if _, err := ParseConfig(testConfig); err != nil {
 		t.Fatalf("the control (the config unchanged) was refused: %v", err)
+	}
+	sub := strings.Replace(testConfig, "ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED", "CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH", 1)
+	if _, err := ParseConfig(sub); err != nil {
+		t.Fatalf("the subscription alone was refused: %v", err)
 	}
 	noProfile := testConfig[:strings.Index(testConfig, "profiles:")] + "profiles: {}\n"
 	if _, err := ParseConfig(noProfile); err == nil || !strings.Contains(err.Error(), "no profile") {

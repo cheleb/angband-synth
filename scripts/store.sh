@@ -7,6 +7,7 @@
 #                                            once per environment, idempotent: the KV engine, Kubernetes auth,
 #                                            ESO's read-only role, and a writer token for `put`
 #   scripts/store.sh put --env E KEY FILE    store FILE's content as KEY (GITHUB_TOKEN, ANTHROPIC_API_KEY, ...)
+#                                            FILE "-": from a prompt that doesn't echo (a terminal), or from stdin
 #   scripts/store.sh delete --env E KEY      remove KEY and all its versions (a value no longer used)
 #   scripts/store.sh import-app-key --env E FILE
 #                                            the GitHub App's private key (PEM) into Transit as github-app-E: a new
@@ -165,6 +166,16 @@ put)
   [[ -n $ENV && $# == 2 ]] || die "usage: put --env E KEY FILE"
   key=$1 file=$2
   [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die "KEY: upper case, digits and _ only"
+  if [[ $file == - ]]; then
+    # Pasted or piped, the value only ever goes to a file in our own temporary directory (mode 600, removed on exit):
+    # never a command line, the shell's history or the terminal.
+    if [[ -t 0 ]]; then
+      IFS= read -rs -p "$key (not shown): " value; echo >&2
+    else
+      value=$(cat)
+    fi
+    printf %s "$value" > "$work/value"; unset value; file=$work/value
+  fi
   [[ -s $file ]] || die "$file is empty or missing"
   w=$(writer "$ENV"); [[ -s $w ]] || die "no writer token for $ENV: run setup"
   connect
