@@ -42,3 +42,15 @@ agents:
   image: angband/agent:dev
   imagePullPolicy: Never
   git: {name: angband-spike, email: angband-spike@users.noreply.github.com}
+  profiles:
+    # Orca (github.com/cheleb/angband-orca, plan 1): repo-rw's grant on the Orca image, built on this machine with
+    # `make image` there. Its flows run claude, gh and git; its JVMs trust the CA through JAVA_TOOL_OPTIONS.
+    orca:
+      image: angband/orca:dev
+      secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]
+      hosts: [github.com, api.github.com, api.anthropic.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
+      repoScoped: [GITHUB_APP_RW]
+      env:
+        GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED
