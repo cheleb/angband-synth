@@ -24,6 +24,8 @@ tokens the scripts create are written under `~/.config/…`, never printed.
 | Apply them (ArgoCD never syncs the AppProject itself: a cluster admin applies it) | `scripts/render-argocd.sh orbstack \| kubectl apply -f -` |
 | Watch the sync | `kubectl -n argocd get application angband -w` |
 | Sync now: after a failed sync has used its 5 retries, ArgoCD doesn't try the same commit again by itself | `kubectl -n argocd patch application angband --type merge -p '{"operation":{"sync":{"revision":"master"}}}'` |
+| **Is angband-authz (or angband-cache) running master's code?** Their image is the moving tag `master`: a sync that doesn't change their spec restarts nothing, so the pods keep the image they pulled. Compare the running digest with GHCR's | `kubectl -n angband-spike-egress get pods -l app=angband-authz -o jsonpath='{range .items[*]}{.status.containerStatuses[0].imageID}{"\n"}{end}'` and `docker buildx imagetools inspect ghcr.io/cheleb/angband-authz:master` |
+| Run master's code (pulls the tag again; two replicas and a disruption budget: no outage) | `kubectl -n angband-spike-egress rollout restart deploy/angband-authz` |
 
 A new resource kind must be allowed in the AppProject (`render-argocd.sh`, applied) **before** the commit that uses
 it reaches master, or the sync fails and gives up. `TestArgoCDProjectAllowsEveryKind` (test/chart) fails on a kind
