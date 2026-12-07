@@ -1,0 +1,7 @@
+# Wiremap conventions
+
+- The topology is deploy/charts/angband with deploy/values/orbstack.yaml, and deploy/crds.
+- Agents created by the CLI (internal/agent) are one service, angband-agent.
+- The egress gateway is a service (it calls angband-authz through ext_authz), not a via.
+- angband-authz's token minting is product behaviour, not platform plumbing.
+- The Kubernetes API server is not a node.

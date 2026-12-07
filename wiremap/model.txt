@@ -1,0 +1,39 @@
+service angband-agent {
+  call angband-egress-gateway
+}
+service angband-authz on go {
+  call angband-egress-gateway
+}
+service angband-cache on go {
+  call angband-egress-gateway
+}
+service angband-egress-gateway {
+  call angband-authz
+  call angband-cache
+  call api.anthropic.com
+  call api.github.com
+  call github.com
+  call repo.maven.apache.org
+  call repo.scala-sbt.org
+  call repo1.maven.org
+}
+external api.anthropic.com outside
+external api.github.com outside
+external github.com outside
+external repo.maven.apache.org outside
+external repo.scala-sbt.org outside
+external repo1.maven.org outside
+
+group angband {
+  member angband-authz
+  member angband-cache
+  member angband-egress-gateway
+}
+group angband-agents {
+  member angband-agent
+}
+group angband-egress {
+  member angband-authz
+  member angband-cache
+  member angband-egress-gateway
+}

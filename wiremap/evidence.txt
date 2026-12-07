@@ -1,0 +1,58 @@
+service angband-agent {
+  at internal/agent/objects.go | return map[string]string{"app": "angband-agent", LabelAgent: name}
+  call angband-egress-gateway at internal/agent/objects.go | HostAliases:                  []corev1.HostAlias{{IP: s.GatewayIP, Hostnames: slices.Clone(c.Hosts)}},
+  call angband-egress-gateway at deploy/charts/angband/values.yaml | service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
+}
+service angband-authz {
+  at deploy/charts/angband/values.yaml | name: angband-authz
+  on go at go.mod | go 1.27.4
+  call angband-egress-gateway at internal/authz/server.go | tokenClient := NewTokenClient(tokenEgress, base, 15*time.Second)
+  call angband-egress-gateway at deploy/charts/angband/values.yaml | internalService: angband-egress-internal
+}
+service angband-cache {
+  at deploy/charts/angband/values.yaml | name: angband-cache
+  on go at go.mod | go 1.27.4
+  call angband-egress-gateway at internal/cache/run.go | proxy := NewProxy(cfg, store, UpstreamClient(o.Egress, t), log, stats)
+  call angband-egress-gateway at deploy/charts/angband/values.yaml | internalService: angband-egress-internal
+}
+service angband-egress-gateway {
+  at deploy/charts/angband/values.yaml | deployment: angband-egress-gateway
+  call angband-authz at deploy/charts/angband/templates/authz.yaml | provider: {name: {{ .Values.authz.name }}}
+  call angband-authz at deploy/istio/overlay.yaml | service: angband-authz.angband-egress.svc.cluster.local
+  call angband-cache at deploy/charts/angband/templates/routing.yaml | - destination: {host: {{ $.Values.cache.name }}.{{ $ns }}.svc.cluster.local, port: {number: 8080}}
+  call angband-cache at deploy/charts/angband/values.yaml | name: angband-cache
+  call api.anthropic.com at deploy/charts/angband/templates/routing.yaml | - destination: {host: {{ .host }}, port: {number: 80}}
+  call api.anthropic.com at deploy/values/orbstack.yaml | - {host: api.anthropic.com, tokenEndpoint: true}
+  call api.github.com at deploy/charts/angband/templates/routing.yaml | - destination: {host: {{ .host }}, port: {number: 80}}
+  call api.github.com at deploy/values/orbstack.yaml | - {host: api.github.com, tokenEndpoint: true}
+  call github.com at deploy/charts/angband/templates/routing.yaml | - destination: {host: {{ .host }}, port: {number: 80}}
+  call github.com at deploy/values/orbstack.yaml | - {host: github.com}
+  call repo.maven.apache.org at deploy/charts/angband/templates/routing.yaml | route: [{destination: {host: {{ . }}, port: {number: 443}}}]
+  call repo.maven.apache.org at deploy/values/orbstack.yaml | - {host: repo.maven.apache.org, cache: true}
+  call repo.scala-sbt.org at deploy/charts/angband/templates/routing.yaml | route: [{destination: {host: {{ . }}, port: {number: 443}}}]
+  call repo.scala-sbt.org at deploy/values/orbstack.yaml | - {host: repo.scala-sbt.org, cache: true}
+  call repo1.maven.org at deploy/charts/angband/templates/routing.yaml | route: [{destination: {host: {{ . }}, port: {number: 443}}}]
+  call repo1.maven.org at deploy/values/orbstack.yaml | - {host: repo1.maven.org, cache: true}
+}
+external api.anthropic.com {
+}
+external api.github.com {
+}
+external github.com {
+}
+external repo.maven.apache.org {
+}
+external repo.scala-sbt.org {
+}
+external repo1.maven.org {
+}
+
+group angband {
+  at deploy/argocd/applications.yaml | releaseName: angband
+}
+group angband-agents {
+  at deploy/charts/angband/values.yaml | agents: angband-agents      # agent pods and their AgentGrants
+}
+group angband-egress {
+  at deploy/charts/angband/values.yaml | egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets
+}
