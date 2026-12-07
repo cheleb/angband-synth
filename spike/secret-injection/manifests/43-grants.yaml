@@ -42,4 +42,4 @@ data:
           installationId: "__GH_APP_INSTALLATION_ID__"
           privateKey: GITHUB_APP_PRIVATE_KEY
           repositories: [angband-spike, angband-spike-other]   # ceiling: an AgentGrant scopes it to its repo
-          permissions: {contents: write}
+          permissions: {contents: write, pull_requests: write}
