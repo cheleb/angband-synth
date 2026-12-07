@@ -134,8 +134,10 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 		return err
 	}
 	c.say("agent %s: image follows contract version %d", o.Name, v)
-	// 5. The clone, once (the workspace persists). The URL and the directory are arguments, not script text.
-	script := `cd ` + WorkspaceDir + ` && { [ -d "$2/.git" ] || git clone -q "$1" "$2"; } && git -C "$2" log --oneline -1`
+	// 5. The clone, once (the workspace persists). The URL and the directory are arguments, not script text. An empty
+	// repository clones too (an agent may push its first commit), with no commit to show.
+	script := `cd ` + WorkspaceDir + ` && { [ -d "$2/.git" ] || git clone -q "$1" "$2"; } && ` +
+		`if git -C "$2" rev-parse -q --verify HEAD >/dev/null; then git -C "$2" log --oneline -1; else echo "no commit yet (an empty repository)"; fi`
 	var out, errb strings.Builder
 	code, err := c.Exec(ctx, o.Name, ExecOptions{Command: []string{"sh", "-c", script, "sh", CloneURL(cfg, spec), o.Repo},
 		NoWorkdir: true, Stdout: &out, Stderr: &errb})
