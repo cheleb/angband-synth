@@ -33,7 +33,7 @@ metadata:
   labels: {{- $labels | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep             # a cache is costly to refill: an uninstall leaves it
-    argocd.argoproj.io/sync-options: Delete=false
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false   # nor deleted by ArgoCD: the app's, or a prune
 spec:
   accessModes: [ReadWriteOnce]
   {{- with $c.storageClass }}

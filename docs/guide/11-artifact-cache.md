@@ -101,7 +101,8 @@ not `angband-cache`. The Role lists only the admin port's names, so it doesn't o
 
 - **One replica, one ReadWriteOnce volume** (`cache.size`), which works on any vendor. The Deployment uses
   `Recreate`, so the old pod releases the volume before the new one mounts it. The volume is kept on uninstall
-  (`helm.sh/resource-policy: keep`, and `Delete=false` for ArgoCD).
+  (`helm.sh/resource-policy: keep`; for ArgoCD, `Delete=false,Prune=false`: neither deleting the Application nor
+  turning the cache off deletes it).
 - **If the pod is down,** the cached hosts fail for agents (503). It's a build dependency, not a security control:
   nothing gets through without it. The alert `AngbandCacheDown` fires ([operations](09-operations.md#alerts)).
 - **Metrics** (OTLP, like angband-authz's): `angband.cache.requests` by `result` (hit, miss, revalidated, stale,

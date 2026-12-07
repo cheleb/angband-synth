@@ -91,8 +91,12 @@ Not renamed: the test repository and its organization (`AngbandSpike/angband-spi
   them over.
 - **The switch followed the PR's branch** (`render-argocd.sh orbstack rename/namespaces`) instead of merging first, so
   OrbStack was checked before the merge.
-- **The sync stuck on the old ExternalSecret:** ArgoCD pruned it, but its finalizer is removed by External Secrets, which
-  no longer watched that namespace. The finalizer was removed by hand.
+- **ArgoCD deleted the old namespaces itself,** with everything in them, during the switch: once the values named the
+  new ones, the old Namespace objects had left git and were pruned. `Delete=false` only covers deleting the
+  Application, not a prune, so the chart's promise was wrong. Step 5's deletion found them gone. Fixed in #59:
+  `Prune=false` on the namespaces and the cache's volume, with a chart test.
+- **The sync stuck on the old ExternalSecret,** deleted with its namespace: its finalizer is removed by External
+  Secrets, which no longer watched that namespace. The finalizer was removed by hand.
 - **The cron's binary was missing** (`~/bin/angband-rotate-ca`, gone between 2026-12-05 and 2026-12-06, cause
   unknown): the nightly check had failed since. Rebuilt; no rotation was due.
 - **Checked on OrbStack:** `check-prereqs.sh` (all OK); an agent started with no `-n`; `angband check`; GitHub with the
@@ -116,4 +120,5 @@ Not renamed: the test repository and its organization (`AngbandSpike/angband-spi
 - [x] On OrbStack, an agent started without `-n` reaches GitHub (App token) and Anthropic (federation), and a fetch
       goes through the cache.
 - [x] `make e2e-real` passes on OrbStack (T2 on a rerun of phase 1).
-- [ ] No namespace named `angband-spike*` remains, and nothing live in the repo names one.
+- [x] No namespace named `angband-spike*` remains, and nothing live in the repo names one. trust-manager targets
+      `{angband-agents,angband-egress}` only.
