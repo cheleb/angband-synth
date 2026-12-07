@@ -25,7 +25,7 @@ The CA file is the ConfigMap `angband-ca` (key `ca.crt`), written by trust-manag
 | git | `GIT_SSL_CAINFO` |
 | gh (Go) | `SSL_CERT_FILE` |
 | Node (Claude Code) | `NODE_OPTIONS=--use-openssl-ca` plus `SSL_CERT_FILE`. The `NODE_EXTRA_CA_CERTS` fallback wasn't needed. |
-| JVM (sbt, Maven, Gradle, coursier, scala-cli, Orca) | `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/angband/ca.p12 -Djavax.net.ssl.trustStoreType=PKCS12`. Java ignores `SSL_CERT_FILE`; trust-manager writes the same CAs as PKCS12 (key `ca.p12`, no password) next to `ca.crt`. Every JVM prints `Picked up JAVA_TOOL_OPTIONS` on stderr: that's Java, not an error |
+| JVM (sbt, Maven, Gradle, coursier, scala-cli, Orca) | `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/angband/ca.p12 -Djavax.net.ssl.trustStoreType=PKCS12`. Java ignores `SSL_CERT_FILE`; trust-manager writes the same CAs as PKCS12 (key `ca.p12`, no password) next to `ca.crt`. Every JVM prints `Picked up JAVA_TOOL_OPTIONS` on stderr: that's Java, not an error. **A native launcher isn't a JVM:** the `scala-cli` binary (GraalVM) ignores the variable and must be given the same `-D` options on its command line to download anything |
 
 **A JVM reads its trust store once,** at its first TLS connection, and never again. During a rotation:
 
