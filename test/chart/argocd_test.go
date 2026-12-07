@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
@@ -70,4 +71,31 @@ func cutLast(apiVersion string) (group, version string, found bool) {
 		}
 	}
 	return "", apiVersion, false
+}
+
+// ArgoCD must never delete a namespace (and the hand-made Secrets in it) or the cache's volume: not when the
+// Application is deleted (Delete=false), and not when a sync prunes them after they left git (Prune=false). The rename
+// of the namespaces showed Delete=false alone doesn't stop a prune: ArgoCD deleted the old namespaces with everything
+// in them.
+func TestArgoCDKeepsNamespacesAndVolumes(t *testing.T) {
+	files, _ := filepath.Glob("../../deploy/values/*.yaml")
+	n := 0
+	for _, f := range files {
+		for _, o := range renderRaw(t, f) {
+			kind := o["kind"].(string)
+			if kind != "Namespace" && kind != "PersistentVolumeClaim" {
+				continue
+			}
+			n++
+			opts, _ := dig(o, "metadata", "annotations", "argocd.argoproj.io/sync-options").(string)
+			for _, want := range []string{"Delete=false", "Prune=false"} {
+				if !slices.Contains(strings.Split(opts, ","), want) {
+					t.Errorf("%s: %s %v: sync-options %q lack %s", filepath.Base(f), kind, dig(o, "metadata", "name"), opts, want)
+				}
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatal("control: no Namespace or PersistentVolumeClaim rendered")
+	}
 }

@@ -3,7 +3,7 @@
 namespaces:
   agents: angband-agents      # agent pods and their AgentGrants
   egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets
-  create: true                # Namespace objects (never deleted by ArgoCD: Delete=false)
+  create: true                # Namespace objects (never deleted by ArgoCD: Delete=false,Prune=false)
 
 cluster:
   # The API server's endpoint (the kubernetes EndpointSlice), not the Service: NetworkPolicy is checked after
