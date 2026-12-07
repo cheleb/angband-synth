@@ -78,6 +78,7 @@ minted` with the new `key` fingerprint in angband-authz's log → delete the old
 | What | Command |
 |---|---|
 | Apply the catalog (stays manual while it holds private IDs, in `~/.config/angband-catalog/<kube context>/`: `wif.env`, `github-app.env`) | `scripts/render-grants.sh orbstack \| kubectl apply -f -` |
+| A new repository for agents (the App's installation, then the catalog's ceiling) | [onboard-new-repo.md](onboard-new-repo.md) |
 | The cluster's signing key rotated: re-upload the JWKS to Anthropic | `spike/secret-injection/scripts/wif-rotate-jwks.sh` |
 | Stop federation entirely | delete the federation rule in Anthropic's Console |
 
