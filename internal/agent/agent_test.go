@@ -12,7 +12,7 @@ import (
 
 // testConfig is the chart's default (deploy/charts/angband/values.yaml), with an image.
 const testConfig = `
-version: 1
+version: 2
 image: example.org/agent:1
 imagePullPolicy: IfNotPresent
 caBundle: angband-ca
@@ -49,7 +49,10 @@ func spec() Spec {
 
 func TestParseConfigRefuses(t *testing.T) {
 	for name, c := range map[string]struct{ from, to, want string }{
-		"another version":     {"version: 1", "version: 2", "format version 2"},
+		"a newer version":    {"version: 2", "version: 3", "format version 3"},
+		"no version":         {"version: 2", "version: 0", "format version 0"},
+		"a bad profile size": {"    repoScoped:", "    workspace: {size: lots}\n    repoScoped:", `workspace size "lots"`},
+
 		"no image":            {"image: example.org/agent:1", `image: ""`, "missing image"},
 		"an unknown field":    {"forge:", "forj: x\nforge:", "unknown field"},
 		"a value in env":      {"GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW", "GH_TOKEN: ghp_realvalue", "not a placeholder"},
@@ -74,6 +77,41 @@ func TestParseConfigRefuses(t *testing.T) {
 	noProfile := testConfig[:strings.Index(testConfig, "profiles:")] + "profiles: {}\n"
 	if _, err := ParseConfig(noProfile); err == nil || !strings.Contains(err.Error(), "no profile") {
 		t.Errorf("no profile: %v", err)
+	}
+}
+
+// Version 1, the format before a profile could set its workspace size, is still read: an older chart with this CLI.
+func TestParseConfigVersion1(t *testing.T) {
+	c, err := ParseConfig(strings.Replace(testConfig, "version: 2\n", "version: 1\n", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Version != 1 || c.Profiles["repo-rw"].Workspace != nil {
+		t.Errorf("version %d, profile workspace %v", c.Version, c.Profiles["repo-rw"].Workspace)
+	}
+	// But not with a field version 1 doesn't have.
+	v1 := strings.Replace(testConfig, "version: 2\n", "version: 1\n", 1)
+	v1 = strings.Replace(v1, "    repoScoped:", "    workspace: {size: 10Gi}\n    repoScoped:", 1)
+	if _, err := ParseConfig(v1); err == nil || !strings.Contains(err.Error(), "workspace needs format version 2, this ConfigMap is version 1") {
+		t.Errorf("a profile's workspace in version 1: %v", err)
+	}
+}
+
+// A profile's workspace size replaces the default, for that profile's agents only.
+func TestStatefulSetWorkspaceSize(t *testing.T) {
+	big := mustConfig(t, strings.Replace(testConfig, "    repoScoped:", "    workspace: {size: 10Gi}\n    repoScoped:", 1))
+	for name, c := range map[string]struct {
+		cfg  *Config
+		want string
+	}{"the default": {mustConfig(t, testConfig), "1Gi"}, "the profile's": {big, "10Gi"}} {
+		ss, err := StatefulSet(c.cfg, spec())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ss.Spec.VolumeClaimTemplates[0].Spec.Resources.Requests[corev1.ResourceStorage]
+		if got.String() != c.want {
+			t.Errorf("%s: workspace %s, want %s", name, got.String(), c.want)
+		}
 	}
 }
 

@@ -130,9 +130,13 @@ func StatefulSet(c *Config, s Spec) (*appsv1.StatefulSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	size, err := resource.ParseQuantity(c.Workspace.Size)
+	want := c.Workspace.Size
+	if p.Workspace != nil {
+		want = p.Workspace.Size
+	}
+	size, err := resource.ParseQuantity(want)
 	if err != nil {
-		return nil, fmt.Errorf("workspace size %q: %w", c.Workspace.Size, err)
+		return nil, fmt.Errorf("workspace size %q: %w", want, err)
 	}
 	ca := caDir + "/ca.crt"
 	// Java ignores SSL_CERT_FILE: the same bundle, as PKCS12 (trust-manager writes both), for every JVM in the pod.
