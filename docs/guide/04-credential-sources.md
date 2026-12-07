@@ -4,7 +4,7 @@ Each catalog secret declares where its value comes from. **Both a static and a m
 
 | Source | Value | Stored in the cluster | Lifetime | Used for |
 |--------|-------|-----------------------|----------|----------|
-| `file` | a Kubernetes Secret key | the value itself | until rotated | GitHub PAT, Anthropic API key |
+| `file` | a Kubernetes Secret key | the value itself | until rotated | GitHub PAT, Anthropic API key, a Claude subscription's token ([page 12](12-claude-subscription.md)) |
 | `anthropic-wif` | an Anthropic access token (`sk-ant-oat01-…`) | **nothing** | 600 s | Anthropic API |
 | `github-app` | a GitHub installation token (`ghs_…`) | the App's private key | 1 h | GitHub API and git |
 
@@ -21,6 +21,7 @@ The cache is in memory, so after a restart the first request waits for one excha
 - The value is read when the catalog loads, and again whenever the mounted files change: angband-authz checks every 10 s, and parses the catalog again with the new values (no restart; unchanged token sources keep their caches). Whitespace and a UTF-8 BOM are stripped, a common cause of 401s.
 - **Where values live (since phase 3):** in OpenBao, at `angband/<env>/<KEY>`. External Secrets copies them into `angband-real-secrets` every minute ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)).
 - **Loading and rotating:** `scripts/store.sh put --env <env> <KEY> <file>`. The value goes from your file to the store through a pipe: never on a command line, never printed. Measured: a new value reaches requests in 40–110 s (External Secrets' refresh, the kubelet's file update, angband-authz's check), with no failed request.
+- **A person's Claude subscription** is a `file` secret too (`CLAUDE_OAUTH`): its token comes from `claude setup-token` on their machine, through `scripts/store.sh put --env <env> CLAUDE_OAUTH -`. Agents get it as `CLAUDE_CODE_OAUTH_TOKEN` ([page 12](12-claude-subscription.md)).
 - If the store or External Secrets is down, the Secret keeps its last values and agents keep working; `scripts/check-prereqs.sh` reports it.
 - The spike's `scripts/load-secrets.sh` (local files straight into the Secret) is retired: External Secrets would overwrite its changes within a minute.
 
