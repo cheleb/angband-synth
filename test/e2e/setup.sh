@@ -16,7 +16,7 @@ CLUSTER=${E2E_CLUSTER:-angband-e2e}
 E2E_DIR=${E2E_DIR:-$ROOT/.scratch/e2e}
 export KUBECONFIG=$E2E_DIR/kubeconfig
 CREDS=$E2E_DIR/creds
-NS=angband-spike EGRESS=angband-spike-egress FAKE_NS=angband-e2e-upstream
+NS=angband-agents EGRESS=angband-egress FAKE_NS=angband-e2e-upstream
 # Pinned like the READMEs.
 CERT_MANAGER=v1.21.3 TRUST_MANAGER=v0.26.0 OPENBAO=0.30.8 ESO=2.15.0
 

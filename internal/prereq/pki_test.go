@@ -66,7 +66,7 @@ func goodCluster() healthy {
 			deploy("cert-manager-webhook", "quay.io/jetstack/cert-manager-webhook:v1.21.3", 1),
 			deploy("cert-manager-cainjector", "quay.io/jetstack/cert-manager-cainjector:v1.21.3", 1),
 			deploy("trust-manager", "quay.io/jetstack/trust-manager:v0.26.0@sha256:abc", 1,
-				"--trust-namespace=cert-manager", "--target-namespaces=angband-spike"),
+				"--trust-namespace=cert-manager", "--target-namespaces=angband-agents"),
 		},
 		dyn: []runtime.Object{
 			ready(pki.IssuerObject("angband-ca-1", now), true),
@@ -75,7 +75,7 @@ func goodCluster() healthy {
 	}
 }
 
-var expect = PKIExpect{Namespace: "cert-manager", AgentNamespaces: []string{"angband-spike"}, MaxCAAge: 200 * 24 * time.Hour}
+var expect = PKIExpect{Namespace: "cert-manager", AgentNamespaces: []string{"angband-agents"}, MaxCAAge: 200 * 24 * time.Hour}
 
 func run(h healthy, e PKIExpect) Report {
 	return CheckPKI(context.Background(), fake.NewClientset(h.deploys...), dynClient(h.dyn...), e, now)
@@ -87,7 +87,7 @@ func TestCheckPKIHealthy(t *testing.T) {
 		t.Fatalf("problems on a healthy cluster: %v", r.Problems)
 	}
 	joined := strings.Join(r.OK, "\n")
-	for _, want := range []string{"cert-manager ready, version v1.21.3", "trust-manager ready, version v0.26.0", "writes only in [angband-spike]", "signs with angband-ca-1", "key 10 days old"} {
+	for _, want := range []string{"cert-manager ready, version v1.21.3", "trust-manager ready, version v0.26.0", "writes only in [angband-agents]", "signs with angband-ca-1", "key 10 days old"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in:\n%s", want, joined)
 		}
@@ -103,14 +103,14 @@ func TestCheckPKIProblems(t *testing.T) {
 	}{
 		{"webhook missing", func(h *healthy, _ *PKIExpect) { h.deploys = h.deploys[0:1] }, "cert-manager-webhook: "},
 		{"trust-manager not ready", func(h *healthy, _ *PKIExpect) {
-			h.deploys[3] = deploy("trust-manager", "x:v0.26.0", 0, "--trust-namespace=cert-manager", "--target-namespaces=angband-spike")
+			h.deploys[3] = deploy("trust-manager", "x:v0.26.0", 0, "--trust-namespace=cert-manager", "--target-namespaces=angband-agents")
 		}, "trust-manager: 0 ready replicas"},
 		{"trust-manager writes everywhere", func(h *healthy, _ *PKIExpect) {
 			h.deploys[3] = deploy("trust-manager", "x:v0.26.0", 1, "--trust-namespace=cert-manager")
 		}, "may write in every namespace"},
-		{"agents' namespace not a target", func(_ *healthy, e *PKIExpect) { e.AgentNamespaces = []string{"angband-agents"} }, "lack [angband-agents]"},
+		{"agents' namespace not a target", func(_ *healthy, e *PKIExpect) { e.AgentNamespaces = []string{"other-agents"} }, "lack [other-agents]"},
 		{"wrong trust namespace", func(h *healthy, _ *PKIExpect) {
-			h.deploys[3] = deploy("trust-manager", "x:v0.26.0", 1, "--trust-namespace=trust", "--target-namespaces=angband-spike")
+			h.deploys[3] = deploy("trust-manager", "x:v0.26.0", 1, "--trust-namespace=trust", "--target-namespaces=angband-agents")
 		}, `trust namespace is "trust"`},
 		{"no issuer", func(h *healthy, _ *PKIExpect) { h.dyn = h.dyn[1:] }, "angband-rotate-ca init"},
 		{"issuer not ready", func(h *healthy, _ *PKIExpect) { h.dyn[0] = ready(pki.IssuerObject("angband-ca-1", now), false) }, "not Ready: test says no"},

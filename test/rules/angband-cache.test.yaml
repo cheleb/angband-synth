@@ -18,7 +18,7 @@ tests:
     - exp_labels: {severity: critical}
       exp_annotations:
         summary: "angband-cache is not serving"
-        description: "angband-cache has not reported angband_cache_up = 1 for 3 minutes. Agents' requests to the cached hosts (Maven Central, …) fail with 503, so builds that need a missing dependency fail. It also fires when metrics stop arriving: check kubectl -n angband-spike-egress get pods -l app=angband-cache first."
+        description: "angband-cache has not reported angband_cache_up = 1 for 3 minutes. Agents' requests to the cached hosts (Maven Central, …) fail with 503, so builds that need a missing dependency fail. It also fires when metrics stop arriving: check kubectl -n angband-egress get pods -l app=angband-cache first."
         runbook: docs/guide/09-operations.md#alerts
 
 # Upstream errors: 5% of requests failing is quiet; 50% for over 10 minutes fires.

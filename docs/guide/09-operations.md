@@ -14,7 +14,7 @@ Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bo
 | 4 | `deploy/values/<env>.yaml`: namespaces, API server endpoint, provider hosts, image | operator, through git |
 | 5 | `scripts/render-argocd.sh <env> \| kubectl apply -f -`: the AppProject `angband` and two Applications, the CRD and the chart. ArgoCD then creates the namespaces, the gateway, the routes, angband-authz and the policies | cluster admin |
 | 6 | The secret store and External Secrets, then the values: `scripts/store.sh init`, `setup`, `put`, and the GitHub App's key into Transit with `import-app-key` ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
-| 7 | The catalog: `scripts/render-grants.sh \| kubectl apply -f -`. It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
+| 7 | The catalog: `scripts/render-grants.sh <env> \| kubectl apply -f -` (the template `deploy/catalog/grants.yaml`; the private IDs in `~/.config/angband-catalog/<kube context>/`). It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
 | 8 | Who may run agents: RoleBindings to `angband-agent-operator` and `angband-agent-logs` ([page 6](06-agents.md)); then agents with the CLI (`angband up <owner/repo>`) | cluster admin, then users |
 
 Steps 6–7 need the namespaces, so they come after step 5. Until they're done, angband-authz denies everything. The gateway certificate and the agents' CA bundle need no manual step: the chart asks cert-manager and trust-manager for them.
