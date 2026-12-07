@@ -1,6 +1,6 @@
 # Phase 7f: a shared artifact cache
 
-**Status: decided (2026-12-05): every proposal accepted.** Part of [`plans/phase-7-next.md`](phase-7-next.md). Wanted as soon as possible:
+**Status: done (2026-12-07).** Decided 2026-12-05, every proposal accepted. Part of [`plans/phase-7-next.md`](phase-7-next.md). Wanted as soon as possible:
 before Orca builds real Scala repositories in agents.
 
 ## Goal
@@ -111,16 +111,21 @@ agent ── https://repo1.maven.org/maven2/… ──▶ gateway :443  (angband
   The cache's own NetworkPolicy is T92. A test control: with every entry expiring at once, T89 fails.
 - **Stage 2** (OrbStack, real Maven Central): `coursier fetch` of a real library in two agents, with one download in the
   cache's log, then an Orca flow building a Scala repository.
+- **As built (stage 2):** its own plan, [`phase-7f-stage-2.md`](phase-7f-stage-2.md). T98 in `make e2e-real`: two agents
+  `curl` one real jar from Maven Central, one miss and one hit. By hand: sbt, scala-cli, cs and Maven's wrapper in an
+  Orca agent; the same builds in a second agent were cache hits only.
 
 ### 5. Docs
 - A guide page on the cache (the design, the expiry rules, the admin API and its Role), the cheatsheet, the lessons.
 
 ## Done when
 
-- [ ] Agents build Scala and Java repositories with their tools' default settings, through the gateway.
-- [ ] An artifact is downloaded from the internet once for the cluster (tested with the fake upstream, and seen on
-      Maven Central in stage 2).
-- [ ] People with `angband-cache-admin` can browse and wipe paths; others can't.
-- [ ] No agent can write into what another agent reads, and the gateway is still the only exit.
-- [ ] Switching a host to a corporate manager that requires credentials is a values change only, and agents never
-      see the credential.
+- [x] Agents build Scala and Java repositories with their tools' default settings, through the gateway (stage 2: sbt,
+      scala-cli, cs, Maven's wrapper).
+- [x] An artifact is downloaded from the internet once for the cluster (tested with the fake upstream: T89; and seen on
+      Maven Central in stage 2: T98).
+- [x] People with `angband-cache-admin` can browse and wipe paths; others can't (T94).
+- [x] No agent can write into what another agent reads, and the gateway is still the only exit (agents only read the
+      cache: T90; NetworkPolicy: T92).
+- [x] Switching a host to a corporate manager that requires credentials is a values change only, and agents never
+      see the credential (T95).

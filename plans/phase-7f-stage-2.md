@@ -1,6 +1,6 @@
 # Phase 7f, stage 2: real builds through the cache
 
-**Status: decided (2026-12-07), every proposal accepted; steps 1–3 done.** The second half of [`plans/phase-7f-artifact-cache.md`](phase-7f-artifact-cache.md),
+**Status: done (2026-12-07).** Decided the same day, every proposal accepted; decision 9 reworded after step 5. The second half of [`plans/phase-7f-artifact-cache.md`](phase-7f-artifact-cache.md),
 whose step 4 gives stage 2 one line: "`coursier fetch` of a real library in two agents, with one download in the
 cache's log, then an Orca flow building a Scala repository". This plan spells it out. It spans both repositories:
 the tools live in angband-orca's image, the checks in Angband.
@@ -47,7 +47,7 @@ from the internet; and an Orca flow changes that project and opens a PR, its tes
 | 6 | **CPU and memory** | **Not in this stage.** sbt wants about 1–2 GB; OrbStack doesn't limit pods. Requests and limits per profile belong with the production cluster (7e), where they matter. |
 | 7 | **The Scala test repository** | **A new repository, `AngbandSpike/angband-scala`** (created by you, added to the App's installation and to the catalog's ceiling for `GITHUB_APP_*`). A small sbt project: Scala 3, one library dependency (cats), a munit test, and `.orca/settings.properties` naming `sbt test` as the test command and `sbt scalafmtCheck` as lint. The e2e test repositories keep their README only, so their tests don't change. |
 | 8 | **Proof of "once for the cluster"** | **Automated, in stage 2 of the e2e suite (`make e2e-real`), with no JVM:** a new test, T98, has two agents `curl` the same real release jar from Maven Central. angband-cache's `/stats` shows one miss and one hit, and its log one `cached` line. The jar's name is fixed in the test. **By hand, with the tools** (step 5): two Orca agents build `angband-scala`, and the second build's requests to Maven hosts are all cache hits. |
-| 9 | **"The JVM connects nowhere," revised** | Plan 1's proof was the offline image. Now: **a built-in Orca flow on a repository without dependencies makes no request to a Maven host** (angband-authz's log): the image's repository is enough. Builds of a project do go to Maven hosts, through the cache, which the grant allows. |
+| 9 | **"The JVM connects nowhere," revised** | Plan 1's proof was the offline image. Now: **a built-in Orca flow on a repository without dependencies downloads no artifact** (angband-authz's and the cache's logs): the image's repository is enough. *Reworded after step 5:* it still makes **one lookup** of Scala's latest version (`scala3-library_3`'s `maven-metadata.xml`), served by the cache. Builds of a project do go to Maven hosts, through the cache, which the grant allows. |
 
 ## Steps
 
@@ -93,7 +93,7 @@ from the internet; and an Orca flow changes that project and opens a PR, its tes
   - The smoke test is `sbt --script-version`, not `sbt --version`: the latter boots sbt, which downloads.
   - Online on a laptop: `cs fetch`, `scala-cli` with a dependency and `sbt test` on a small project with cats and munit
     pass, leaving 248 MB in `HOME`.
-- **Step 3:**
+- **Step 3 (#61):**
   - **The ConfigMap's format 2:** `profiles.<name>.workspace.size`. The CLI reads versions 1 and 2, and refuses the field
     in a version 1 ConfigMap. The size applies to agents created after it: a StatefulSet's volume template can't
     change.
@@ -102,12 +102,40 @@ from the internet; and an Orca flow changes that project and opens a PR, its tes
     deletes its one key, not the whole cache, which serves real agents on OrbStack. It checks at least one miss and one
     hit, since other agents may use the cache meanwhile, and exactly one `cached` line for its key.
   - **The catalog's ceiling** lists `angband-scala`. Apply it only once the repository is in the App's installation.
+- **Step 4:**
+  - **A new repository needs two steps outside the repo** before any agent can use it: the App's installation, then
+    the catalog's ceiling. They're in [`docs/onboard-new-repo.md`](../docs/onboard-new-repo.md) (#62).
+  - **`angband up` failed on the empty repository:** its clone printed the last commit, and there was none. Fixed in
+    #63 ("no commit yet").
+  - The first commit (sbt 1.13.2, Scala 3.3.7, cats, munit, scalafmt) was pushed by an agent.
+    `.orca/settings.properties` names `sbt scalafmtAll` (format), `sbt scalafmtCheckAll` (lint) and `sbt test` (test).
+    sbt-scalafmt 2.6.2 needs sbt 1.12.9 or later.
+- **Step 5, by hand on OrbStack:**
+  - **Agent A** (`orca` profile, 10 Gi): `sbt test`, `scala-cli` with a dependency and `cs fetch` passed through the
+    gateway with no option. So did a Java project built with Maven's wrapper (`./mvnw test`, JUnit 5).
+  - **Agent B, the same builds:** every request was a cache hit. The sbt project: 768 hits and no miss. The Maven
+    project: 284 hits and no miss. angband-authz allowed only the cached hosts.
+  - **An Orca flow opened a PR on `angband-scala`,** its tests passing (angband-scala#3). **Orca 0.2.1 never runs the
+    `test` command**: its review loop runs `format` and `lint` only. So angband-orca adds two flows,
+    `quick_tested` and `implement_tested` (angband-orca#7). They run the tests before and after the review, give
+    failures to the coding agent (at most 3 fix turns), and open the PR only if the tests pass. **The control:** a test
+    broken on purpose, with an unrelated task. The agent declined to change it, the flow stopped, and no PR was opened.
+  - **Decision 9:** a built-in flow downloaded no artifact. It still made lookups of `maven-metadata.xml`: one for
+    Orca's own modules, removed by `--suppress-outdated-dependency-warning` (angband-orca#6), and one for
+    `scala3-library_3`, which remains. coursier keeps the answer 24 hours per `HOME`, and the cache serves it. Hence the
+    rewording.
+  - **`make e2e-real`:** T98 passed, alone and in the suite (121 passed, 4 skipped). T21b failed once on API latency,
+    then passed on a rerun: watch it, like T2.
+- **Step 6:** angband-orca's README (#5, #7), guide pages 6, 10 and 11, the cheatsheet, the lessons in both
+  repositories.
 
 ## Done when
 
-- [ ] In an Orca agent, `sbt test`, `scala-cli` and `cs fetch` work through the gateway, with default settings.
-- [ ] A second agent's build of the same project downloads nothing from the internet (cache hits only), and T98 passes in
+- [x] In an Orca agent, `sbt test`, `scala-cli` and `cs fetch` work through the gateway, with default settings (and
+      `./mvnw test`).
+- [x] A second agent's build of the same project downloads nothing from the internet (cache hits only), and T98 passes in
       `make e2e-real`.
-- [ ] An Orca flow builds and tests `angband-scala` and opens a PR.
-- [ ] A built-in flow on a repository without dependencies makes no request to a Maven host.
-- [ ] 7f's "Done when" boxes 1 and 2 are checked.
+- [x] An Orca flow builds and tests `angband-scala` and opens a PR (`quick_tested`: angband-scala#3).
+- [x] A built-in flow on a repository without dependencies downloads no artifact: one Scala version lookup, served by the
+      cache (decision 9, reworded).
+- [x] 7f's "Done when" boxes 1 and 2 are checked.

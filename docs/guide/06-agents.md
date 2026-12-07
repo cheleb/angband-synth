@@ -25,7 +25,7 @@ The CA file is the ConfigMap `angband-ca` (key `ca.crt`), written by trust-manag
 | git | `GIT_SSL_CAINFO` |
 | gh (Go) | `SSL_CERT_FILE` |
 | Node (Claude Code) | `NODE_OPTIONS=--use-openssl-ca` plus `SSL_CERT_FILE`. The `NODE_EXTRA_CA_CERTS` fallback wasn't needed. |
-| JVM (sbt, Maven, Gradle, coursier, scala-cli, Orca) | `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/angband/ca.p12 -Djavax.net.ssl.trustStoreType=PKCS12`. Java ignores `SSL_CERT_FILE`; trust-manager writes the same CAs as PKCS12 (key `ca.p12`, no password) next to `ca.crt`. Every JVM prints `Picked up JAVA_TOOL_OPTIONS` on stderr: that's Java, not an error. **A native launcher isn't a JVM:** the `scala-cli` binary (GraalVM) ignores the variable and must be given the same `-D` options on its command line to download anything |
+| JVM (sbt, Maven, Gradle, coursier, scala-cli, Orca) | `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/angband/ca.p12 -Djavax.net.ssl.trustStoreType=PKCS12`. Java ignores `SSL_CERT_FILE`; trust-manager writes the same CAs as PKCS12 (key `ca.p12`, no password) next to `ca.crt`. Every JVM prints `Picked up JAVA_TOOL_OPTIONS` on stderr: that's Java, not an error. **A native launcher isn't a JVM:** the `scala-cli` and `cs` binaries (GraalVM) ignore the variable and trust the CAs built into them. They must be given the same options on their command line (scala-cli `-D…`, cs `-J-D…`) to download anything: angband-orca's image does it in their wrappers |
 
 **A JVM reads its trust store once,** at its first TLS connection, and never again. During a rotation:
 
@@ -86,6 +86,7 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
 
 - **Which cluster: as kubectl.** `--kubeconfig`, else `$KUBECONFIG`, else `~/.kube/config`; the current context or `--context`; the namespace `-n`, else the context's, else `angband-agents`. `up`, `extend` and `down` print the context and namespace before changing anything.
 - **The defaults come from the cluster:** the chart's ConfigMap `angband-agents` (the image, the profiles, the CA bundle, the hosts for `hostAliases`, git's identity), so an ArgoCD sync updates every user. A profile's environment holds placeholders only: the CLI refuses any other value (`internal/agent`, unit-tested with Kubernetes' own Pod Security evaluator at `restricted`). A profile is a convenience, not a security boundary: what limits an agent is still the catalog's ceilings.
+- **A profile may set its workspace size** (`workspace: {size: 10Gi}`), for builds whose caches need room; the default is `agents.workspace.size` (1 Gi). It applies to agents created after the change: a StatefulSet's volume template can't change, so `down` then `up`. The field needs the ConfigMap's format version 2. The CLI reads versions 1 and 2, and an older CLI refuses version 2 ("upgrade angband").
 - **Who may run agents** is the cluster admin's decision. The chart defines two Roles and binds them to nobody: **`angband-agent-operator`** in the agents' namespace (grants, StatefulSets, pods and `pods/exec`, the workspace volumes, the defaults ConfigMap) and **`angband-agent-logs`** in the egress namespace (pod logs, for `logs`; the gateway Service, for `up`). A user needs both:
 
   ```
