@@ -1,6 +1,6 @@
 # Leaving the spike's namespace names
 
-**Status: proposed (2026-12-07).** Asked for before 7f stage 2.
+**Status: decided (2026-12-07), every proposal accepted; done on OrbStack except federation (below).** Asked for before 7f stage 2.
 
 ## Goal
 
@@ -75,10 +75,38 @@ Not renamed: the test repository and its organization (`AngbandSpike/angband-spi
    - trust-manager back to `{angband-agents}` only;
    - a lesson in `docs/learnings.md`.
 
+## As built (2026-12-07)
+
+- **Step 1 (#58):** as planned. Also fixed: External Secrets' default `scopedNamespace` had said
+  `angband-agents-egress` since phase 3, a namespace nothing creates. `TestShippedGrantsParse` now reads the real
+  catalog: its `testdata` copy had drifted (no `pull_requests: write`). The spike's copies of the catalog and its script
+  stay, frozen: its suite calls them.
+- **Step 2 found three more places:**
+  - **External Secrets** is scoped to one namespace (`helm upgrade --set scopedNamespace=angband-egress`);
+  - **trust-manager** also writes the store's CA into the egress namespace: during the move it targeted all four
+    namespaces;
+  - **the CA rotation's cron** names both namespaces on its command line.
+
+  The new namespaces had to exist before trust-manager targeted them, so they were created by hand, and ArgoCD took
+  them over.
+- **The switch followed the PR's branch** (`render-argocd.sh orbstack rename/namespaces`) instead of merging first, so
+  OrbStack was checked before the merge.
+- **The sync stuck on the old ExternalSecret:** ArgoCD pruned it, but its finalizer is removed by External Secrets, which
+  no longer watched that namespace. The finalizer was removed by hand.
+- **The cron's binary was missing** (`~/bin/angband-rotate-ca`, gone between 2026-12-05 and 2026-12-06, cause
+  unknown): the nightly check had failed since. Rebuilt; no rotation was due.
+- **Checked on OrbStack:** `check-prereqs.sh` (all OK); an agent started with no `-n`; `angband check`; GitHub with the
+  App token, a push (dry run), a download through the cache.
+- **Federation isn't back yet.** The rule's subject can't be edited in the Console, and neither can the names of the
+  issuer, service account and rule (`angband-spike-*`). They'll be replaced later, with clean names. Until then,
+  `ANTHROPIC_FEDERATED` is unavailable (token exchange: HTTP 401). The replacement means:
+  - new IDs in `~/.config/angband-catalog/orbstack/wif.env`, then the catalog applied again;
+  - a new issuer: its ID in `spike/secret-injection/wif.env` too, which `wif-rotate-jwks.sh` reads.
+
 ## Done when
 
-- [ ] CI's e2e passes on kind with the new names.
+- [x] CI's e2e passes on kind with the new names.
 - [ ] On OrbStack, an agent started without `-n` reaches GitHub (App token) and Anthropic (federation), and a fetch
-      goes through the cache.
-- [ ] `make e2e-real` passes on OrbStack.
+      goes through the cache. (Federation: once the rule is replaced.)
+- [ ] `make e2e-real` passes on OrbStack. (Once federation is back.)
 - [ ] No namespace named `angband-spike*` remains, and nothing live in the repo names one.
