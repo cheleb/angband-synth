@@ -49,7 +49,7 @@ USER 10001
 # only that binary: no Node, no npm.
 FROM ${NODE} AS claude-build
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.332
+ARG CLAUDE_CODE_VERSION=2.1.337
 RUN npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
 
 FROM e2e AS claude
