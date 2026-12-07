@@ -28,8 +28,8 @@ func main() {
 
 	c := authz.Config{
 		SecretsDir:         env("ANGBAND_SECRETS_DIR", "/var/run/angband/secrets"),
-		AgentNamespace:     env("ANGBAND_AGENT_NAMESPACE", "angband-spike"),
-		GrantsNamespace:    env("ANGBAND_GRANTS_NAMESPACE", "angband-spike-egress"),
+		AgentNamespace:     env("ANGBAND_AGENT_NAMESPACE", "angband-agents"),
+		GrantsNamespace:    env("ANGBAND_GRANTS_NAMESPACE", "angband-egress"),
 		GrantsConfigMap:    env("ANGBAND_GRANTS_CONFIGMAP", "angband-grants"),
 		SelfServiceAccount: env("ANGBAND_SELF_SERVICE_ACCOUNT", "angband-authz"),
 		TokenEgress:        os.Getenv("ANGBAND_TOKEN_EGRESS"),

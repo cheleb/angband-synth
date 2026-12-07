@@ -130,18 +130,25 @@ func StatefulSet(c *Config, s Spec) (*appsv1.StatefulSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	size, err := resource.ParseQuantity(c.Workspace.Size)
+	want := c.Workspace.Size
+	if p.Workspace != nil {
+		want = p.Workspace.Size
+	}
+	size, err := resource.ParseQuantity(want)
 	if err != nil {
-		return nil, fmt.Errorf("workspace size %q: %w", c.Workspace.Size, err)
+		return nil, fmt.Errorf("workspace size %q: %w", want, err)
 	}
 	ca := caDir + "/ca.crt"
+	// Java ignores SSL_CERT_FILE: the same bundle, as PKCS12 (trust-manager writes both), for every JVM in the pod.
+	// A JVM reads it once, at its first TLS connection (docs/guide/06-agents.md, CA rotation).
+	javaTrust := "-Djavax.net.ssl.trustStore=" + caDir + "/ca.p12 -Djavax.net.ssl.trustStoreType=PKCS12"
 	env := []corev1.EnvVar{
 		{Name: "HOME", Value: WorkspaceDir + "/home"},
 		{Name: "SSL_CERT_FILE", Value: ca}, {Name: "CURL_CA_BUNDLE", Value: ca}, {Name: "GIT_SSL_CAINFO", Value: ca},
-		{Name: "NODE_OPTIONS", Value: "--use-openssl-ca"}, // Node (claude): SSL_CERT_FILE, so only Angband's CA
+		{Name: "NODE_OPTIONS", Value: "--use-openssl-ca"}, // Node: SSL_CERT_FILE, so only Angband's CA
+		{Name: "JAVA_TOOL_OPTIONS", Value: javaTrust},
 		{Name: "GH_NO_UPDATE_NOTIFIER", Value: "1"}, {Name: "GH_PROMPT_DISABLED", Value: "1"},
-		{Name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", Value: "1"}, {Name: "DISABLE_AUTOUPDATER", Value: "1"},
-		{Name: "USE_BUILTIN_RIPGREP", Value: "0"},
+		// A harness's own settings (claude's, for one) belong to the image that carries it, not here.
 		// git's credential helper through the environment (no file): the password is the GitHub placeholder.
 		{Name: "GIT_CONFIG_COUNT", Value: "1"}, {Name: "GIT_CONFIG_KEY_0", Value: "credential.helper"},
 		{Name: "GIT_CONFIG_VALUE_0", Value: `!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f`},
@@ -150,6 +157,10 @@ func StatefulSet(c *Config, s Spec) (*appsv1.StatefulSet, error) {
 	}
 	for _, k := range slices.Sorted(maps.Keys(p.Env)) {
 		env = append(env, corev1.EnvVar{Name: k, Value: p.Env[k]})
+	}
+	image := c.Image
+	if p.Image != "" {
+		image = p.Image
 	}
 	labels := Labels(s.Name)
 	pod := corev1.PodSpec{
@@ -162,7 +173,7 @@ func StatefulSet(c *Config, s Spec) (*appsv1.StatefulSet, error) {
 		},
 		TerminationGracePeriodSeconds: ptr.To[int64](10),
 		Containers: []corev1.Container{{
-			Name: Container, Image: c.Image, ImagePullPolicy: corev1.PullPolicy(c.ImagePullPolicy), Env: env,
+			Name: Container, Image: image, ImagePullPolicy: corev1.PullPolicy(c.ImagePullPolicy), Env: env,
 			// Exit at once on SIGTERM (sleep as PID 1 would ignore it and hold the pod for the grace period).
 			Command:    []string{"sh", "-c", `mkdir -p ` + WorkspaceDir + `/home; trap "exit 0" TERM; sleep infinity & wait`},
 			WorkingDir: WorkspaceDir,

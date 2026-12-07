@@ -27,7 +27,7 @@ func parseFixture(data string, readValue func(string) (string, error), src Sourc
 	}
 	f := &fixture{p: p, grants: map[string]*AgentGrant{}}
 	for name, spec := range raw.Runs {
-		f.grants[name] = &AgentGrant{Namespace: "angband-spike", Name: name, Generation: 1, Spec: spec}
+		f.grants[name] = &AgentGrant{Namespace: "angband-agents", Name: name, Generation: 1, Spec: spec}
 	}
 	return f, nil
 }

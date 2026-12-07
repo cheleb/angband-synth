@@ -52,11 +52,10 @@ func TestPhase8b(t *testing.T) {
 
 	t.Run("T69 the pass-through listener knows named hosts only, and doesn't decrypt", func(t *testing.T) {
 		az := E.netprobe(t, "app=angband-authz") // T68's restart replaced the pod probed in T67
-		k := "-k "                               // stage 1: the fake's test CA, which the probe doesn't trust (its issuer is what's checked)
-		if E.real {
-			k = ""
-		}
-		r := E.execIn(t, E.egress, az, "netprobe", "sh", "-c", fmt.Sprintf(`curl -s %s-o /dev/null -w '%%{http_code}\n%%{certs}' -m 15 --connect-to api.github.com:443:%s https://api.github.com/zen`, k, tokens))
+		// -k in both stages: the agent image has no system CA bundle (images/agent), and nothing here needs trust.
+		// What's checked is the certificate's issuer (the upstream's own, not Angband's), then that the gateway
+		// closes the connection; without -k, curl would stop before connecting (exit 77: no CA bundle).
+		r := E.execIn(t, E.egress, az, "netprobe", "sh", "-c", fmt.Sprintf(`curl -s -k -o /dev/null -w '%%{http_code}\n%%{certs}' -m 15 --connect-to api.github.com:443:%s https://api.github.com/zen`, tokens))
 		code, certs, _ := strings.Cut(r.stdout, "\n")
 		issuer := regexp.MustCompile(`(?m)^Issuer:.*$`).FindString(certs)
 		if code != "200" || issuer == "" || strings.Contains(issuer, "Angband CA") || strings.Contains(issuer, "Angband Spike CA") {
@@ -64,7 +63,7 @@ func TestPhase8b(t *testing.T) {
 		}
 		t.Logf("upstream certificate %s", issuer)
 		t0 := time.Now()
-		if r := E.execIn(t, E.egress, az, "netprobe", "curl", "-s", "-o", "/dev/null", "-m", "15", "--connect-to", "example.com:443:"+tokens, "https://example.com/"); r.exit != 35 {
+		if r := E.execIn(t, E.egress, az, "netprobe", "curl", "-s", "-k", "-o", "/dev/null", "-m", "15", "--connect-to", "example.com:443:"+tokens, "https://example.com/"); r.exit != 35 {
 			t.Fatalf("example.com via 8444: curl exit %d (want 35: closed)", r.exit)
 		}
 		if E.gatewayLine(t, t0, ":8444 ", "example.com", "filter_chain_not_found") == "" {

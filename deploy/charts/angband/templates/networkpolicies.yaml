@@ -4,6 +4,7 @@
 {{- $gw := .Values.gateway.selector -}}
 {{- $authz := .Values.authz.name -}}
 {{- $dns := .Values.cluster.dns -}}
+{{- $cache := ternary .Values.cache.name "" (gt (len (include "angband.cacheHosts" . | fromJsonArray)) 0) -}}
 # Policies are checked after a Service address is translated to the pod (or, for the API server, to its
 # endpoint), so rules name pod labels and pod ports, not Service ports.
 # --- Agents: default deny; only the gateway's 8443 and DNS.
@@ -50,8 +51,8 @@ spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
 ---
-# Gateway: agents in (8443), angband-authz in (8444); DNS, istiod, angband-authz, (if set) the access-log receiver
-# and public HTTPS out.
+# Gateway: agents in (8443), angband-authz and angband-cache in (8444); DNS, istiod, angband-authz, angband-cache,
+# (if set) the access-log receiver and public HTTPS out.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -67,6 +68,9 @@ spec:
     ports: [{protocol: TCP, port: 8443}]
   - from:
     - podSelector: {matchLabels: {app: {{ $authz }}}}
+    {{- if $cache }}
+    - podSelector: {matchLabels: {app: {{ $cache }}}}
+    {{- end }}
     ports: [{protocol: TCP, port: 8444}]
   egress:
   - to:
@@ -80,6 +84,11 @@ spec:
   - to:
     - podSelector: {matchLabels: {app: {{ $authz }}}}
     ports: [{protocol: TCP, port: 9000}]
+  {{- if $cache }}
+  - to:
+    - podSelector: {matchLabels: {app: {{ $cache }}}}
+    ports: [{protocol: TCP, port: 8080}]
+  {{- end }}
   {{- if .Values.testUpstreams.enabled }}
   {{- with .Values.testUpstreams }}
   # TEST ONLY: the fake upstream (testUpstreams), in place of the public providers.
@@ -103,6 +112,22 @@ spec:
         cidr: 0.0.0.0/0
         except: {{ toJson .Values.cluster.nonPublicCIDRs }}
     ports: [{protocol: TCP, port: 443}]
+  {{- $managers := include "angband.managers" . | fromJson }}
+  {{- $ports := list }}
+  {{- range $h, $m := $managers }}{{ $ports = append $ports $m.port | uniq }}{{ end }}
+  {{- if and $managers .Values.cache.externalCIDRs }}
+  # External repository managers on private networks (cache.externalCIDRs), on their ports.
+  - to:
+    {{- range .Values.cache.externalCIDRs }}
+    - ipBlock: {cidr: {{ . }}}
+    {{- end }}
+    ports:
+    {{- range $ports | sortAlpha }}
+    - {protocol: TCP, port: {{ . }}}
+    {{- end }}
+  {{- else }}
+  {{- range $ports }}{{ if ne . "443" }}{{ fail (printf "an external repository manager on port %s needs cache.externalCIDRs (only public 443 is open)" .) }}{{ end }}{{ end }}
+  {{- end }}
 ---
 # angband-authz: the gateway in; DNS, the API server, the gateway's pass-through listener and (if set) the metrics
 # receiver out. No internet.
@@ -148,4 +173,41 @@ spec:
     ports: [{protocol: TCP, port: {{ .port }}}]
   {{- end }}
   {{- end }}
+{{- if $cache }}
+---
+# angband-cache: the gateway in (8080), the API server in (8081: the admin API, through its service proxy); DNS, the
+# gateway's pass-through listener and (if set) the metrics receiver out. No internet: misses go through the gateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $cache }}
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app: {{ $cache }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {istio: {{ $gw }}}}
+    ports: [{protocol: TCP, port: 8080}]
+  - from:
+    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+    ports: [{protocol: TCP, port: 8081}]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
+      podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to:
+    - podSelector: {matchLabels: {istio: {{ $gw }}}}
+    ports: [{protocol: TCP, port: 8444}]
+  {{- if include "angband.otlpEndpoint" . }}
+  {{- with .Values.telemetry.receiver }}
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .namespace }}}}
+      podSelector: {matchLabels: {{ toJson .podLabels }}}
+    ports: [{protocol: TCP, port: {{ .port }}}]
+  {{- end }}
+  {{- end }}
+{{- end }}
 {{- end }}

@@ -3,7 +3,7 @@ TOOL := go tool -modfile=tools/go.mod
 IMAGE ?= ghcr.io/cheleb/angband-authz
 TAG ?= dev
 
-.PHONY: all generate test lint vuln secrets verify image chart rules e2e-cluster e2e e2e-real
+.PHONY: all generate test lint vuln secrets verify image cache-image agent-image chart rules e2e-cluster e2e e2e-real
 
 all: generate lint test
 
@@ -60,12 +60,20 @@ chart:
 image:
 	docker build -f images/angband-authz/Dockerfile -t $(IMAGE):$(TAG) .
 
+# angband-cache, the shared artifact cache (plans/phase-7f-artifact-cache.md).
+cache-image:
+	docker build -f images/angband-cache/Dockerfile -t ghcr.io/cheleb/angband-cache:$(TAG) .
+
+# The agent image (images/agent, target claude) for this machine's architecture, as OrbStack's values name it.
+agent-image:
+	docker build --target claude -t angband/agent:dev images/agent
+
 # The chart's alerts: extracted from the rendered PrometheusRule, checked, and unit-tested with promtool against
 # sample series (test/rules/angband-authz.test.yaml).
 rules:
 	helm template angband $(CHART) -f deploy/values/orbstack.yaml | $(TOOL) yq 'select(.kind == "PrometheusRule") | .spec' > test/rules/rendered.rules.yaml
 	$(TOOL) promtool check rules test/rules/rendered.rules.yaml
-	$(TOOL) promtool test rules test/rules/angband-authz.test.yaml
+	$(TOOL) promtool test rules test/rules/angband-authz.test.yaml test/rules/angband-cache.test.yaml
 
 # End-to-end tests (plans/phase-5-e2e.md, docs/guide/08-testing.md).
 # Stage 1: a kind cluster with every provider faked (made-up credentials only), as CI runs it.

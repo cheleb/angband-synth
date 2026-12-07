@@ -32,7 +32,7 @@ spec:
         - {name: FAKE_FEDERATION_RULE_ID, value: fdrl_e2etest0001}
         - {name: FAKE_ORGANIZATION_ID, value: e2e-org-0001}
         - {name: FAKE_ISSUER, value: "__ISSUER__"}
-        - {name: FAKE_SUBJECT, value: "system:serviceaccount:angband-spike-egress:angband-authz"}
+        - {name: FAKE_SUBJECT, value: "system:serviceaccount:angband-egress:angband-authz"}
         ports: [{containerPort: 8443}]
         readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
         securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}

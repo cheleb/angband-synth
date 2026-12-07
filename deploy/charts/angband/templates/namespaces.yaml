@@ -1,5 +1,7 @@
 {{- if .Values.namespaces.create }}
-# Delete=false: removing the app (or the chart) must never delete a namespace, nor the manual Secrets in it.
+# Delete=false: deleting the Application never deletes a namespace, nor the manual Secrets in it.
+# Prune=false: neither does a sync after the namespace left git (a rename in the values): Delete=false alone doesn't
+# stop ArgoCD's prune. An old namespace is then deleted by hand, once empty.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -11,7 +13,7 @@ metadata:
     istio-injection: disabled           # agents stay outside the mesh
     angband.io/agents: "true"           # trust-manager writes the CA bundle here (pki)
   annotations:
-    argocd.argoproj.io/sync-options: Delete=false
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
     argocd.argoproj.io/sync-wave: "-1"
 ---
 apiVersion: v1
@@ -22,6 +24,6 @@ metadata:
     {{- include "angband.labels" . | nindent 4 }}
     angband.io/egress: "true"           # trust-manager writes the store CA here (secretStore)
   annotations:
-    argocd.argoproj.io/sync-options: Delete=false
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
     argocd.argoproj.io/sync-wave: "-1"
 {{- end }}

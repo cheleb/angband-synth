@@ -32,7 +32,8 @@ import (
 	"github.com/cheleb/angband-synth/internal/fakeupstream"
 )
 
-var served = []string{"api.github.com", "github.com", "api.anthropic.com", "httpbin.org"}
+var served = []string{"api.github.com", "github.com", "api.anthropic.com", "httpbin.org",
+	"repo1.maven.org", "repo.maven.apache.org", "repo.scala-sbt.org", "nexus.angband-e2e.test"}
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -84,6 +85,7 @@ func run(log *slog.Logger) error {
 		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot,
 		APIKey: read("api-key"), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
 		Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
+		MirrorCredential: read("mirror-read"),
 	}
 	if jwks := clusterJWKS(); jwks != nil {
 		cfg.JWKS = jwks

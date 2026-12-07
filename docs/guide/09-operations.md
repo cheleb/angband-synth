@@ -14,7 +14,7 @@ Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bo
 | 4 | `deploy/values/<env>.yaml`: namespaces, API server endpoint, provider hosts, image | operator, through git |
 | 5 | `scripts/render-argocd.sh <env> \| kubectl apply -f -`: the AppProject `angband` and two Applications, the CRD and the chart. ArgoCD then creates the namespaces, the gateway, the routes, angband-authz and the policies | cluster admin |
 | 6 | The secret store and External Secrets, then the values: `scripts/store.sh init`, `setup`, `put`, and the GitHub App's key into Transit with `import-app-key` ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
-| 7 | The catalog: `scripts/render-grants.sh \| kubectl apply -f -`. It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
+| 7 | The catalog: `scripts/render-grants.sh <env> \| kubectl apply -f -` (the template `deploy/catalog/grants.yaml`; the private IDs in `~/.config/angband-catalog/<kube context>/`). It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
 | 8 | Who may run agents: RoleBindings to `angband-agent-operator` and `angband-agent-logs` ([page 6](06-agents.md)); then agents with the CLI (`angband up <owner/repo>`) | cluster admin, then users |
 
 Steps 6–7 need the namespaces, so they come after step 5. Until they're done, angband-authz denies everything. The gateway certificate and the agents' CA bundle need no manual step: the chart asks cert-manager and trust-manager for them.
@@ -53,7 +53,7 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | The cluster's signing key rotated | `scripts/wif-rotate-jwks.sh` (re-uploads the inline JWKS to Anthropic) |
 | Add a provider host | add it to `providers` in `deploy/values/<env>.yaml` (`tokenEndpoint: true` if angband-authz mints tokens there); ArgoCD creates the ServiceEntry, route, DestinationRule and gateway server, and adds the host to the gateway certificate (measured: served about 4 minutes after the push). Still by hand: the catalog secret's `hosts`, the agents' `hostAliases` |
 | Run tests that change managed objects | pause auto-sync first (`kubectl -n argocd patch application angband --type=merge -p '{"spec":{"syncPolicy":{"automated":null}}}'`), or self-heal undoes the changes mid-run. Afterwards, re-apply `scripts/render-argocd.sh <env>`: ArgoCD restores everything |
-| Rotate the CA | automatic, by cron: `angband-rotate-ca run` every night does one step when due (every 180 days: a new CA, 2 days of overlap, the switch, then the old CA removed a day later). Check with `angband-rotate-ca status`; [`deploy/cert-manager/README.md`](../../deploy/cert-manager/README.md) |
+| Rotate the CA | automatic, by cron: `angband-rotate-ca run` every night does one step when due (every 180 days: a new CA, 2 days of overlap, the switch, then the old CA removed a day later). Check with `angband-rotate-ca status`; [`deploy/cert-manager/README.md`](../../deploy/cert-manager/README.md). A JVM build server running since before the new CA fails after the switch: restart it ([page 6](06-agents.md#trusting-the-ca-per-client)) |
 | Renew the gateway certificate | automatic (cert-manager: 30 days, renewed 10 days before, a new key each time). Force one with `cmctl renew -n <egress ns> angband-mitm`; istiod serves it with no gateway restart |
 | Upgrade Istio | [`deploy/istio/README.md`](../../deploy/istio/README.md), then restart the gateway so it gets the new proxy |
 | Stop federation entirely | delete the federation rule in Anthropic's Console or Admin API; federated secrets become unavailable |
@@ -62,7 +62,7 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 
 ## Alerts
 
-angband-authz pushes its metrics with OpenTelemetry. With the included backend ([`deploy/monitoring/`](../../deploy/monitoring/README.md)), the chart's `PrometheusRule` holds these four alerts, unit-tested with promtool (`make rules`). With another backend (Datadog, …), set `telemetry.prometheusRule: false` and recreate them from this table: it doesn't depend on Prometheus.
+angband-authz pushes its metrics with OpenTelemetry. With the included backend ([`deploy/monitoring/`](../../deploy/monitoring/README.md)), the chart's `PrometheusRule` holds these alerts (the last two only when a provider is cached: [the artifact cache](11-artifact-cache.md)), unit-tested with promtool (`make rules`). With another backend (Datadog, …), set `telemetry.prometheusRule: false` and recreate them from this table: it doesn't depend on Prometheus.
 
 Metric names below are as OpenTelemetry emits them; Prometheus shows them with `_` and a `_total` suffix on counters (`angband.authz.leaks` → `angband_authz_leaks_total`). Every counter is cumulative, per replica (`service.instance.id`, the pod name).
 
@@ -72,6 +72,8 @@ Metric names below are as OpenTelemetry emits them; Prometheus shows them with `
 | **AngbandDenyRateHigh** | warning | The share of `angband.authz.decisions` with `decision=deny` over 10 minutes is above 50 %, higher than the same share an hour before, with at least 0.05 checks/s; for 10 minutes | Break the denials down by `reason`: `no_grant` / `grant_expired` (a grant missing or expired), `grant_not_accepted` (a catalog change made grants invalid), `host_not_allowed` (an agent probing hosts) |
 | **AngbandMintFailures** | warning | `angband.authz.mints` with `result=error` increased in each 5-minute window, per `source`; for 5 minutes | Requests using those secrets are denied ("credential unavailable"). The log's `token exchange` / `installation token` errors say why: a revoked or rotated key, a wrong installation, the provider down |
 | **AngbandAuthzDown** | critical | No replica reported `angband.authz.up` = 1 in the last 2 minutes; for 1 minute. Replicas stopping cleanly report 0, so it fires after about 1.5 minutes when they're all stopped; after about 3 when they crashed | If no replica is serving, every agent request is denied. It also fires when metrics stop arriving (the collector or the backend down): check the pods first |
+| **AngbandCacheDown** | critical | angband-cache hasn't reported `angband.cache.up` = 1 in the last 2 minutes; for 1 minute | Agents' requests to the cached hosts fail (503), so builds needing a missing dependency fail. Check the pod (`app=angband-cache`) and its volume first |
+| **AngbandCacheUpstreamErrors** | warning | More than 10 % of `angband.cache.requests` have `result=error` over 10 minutes; for 10 minutes | Misses fail upstream (expired copies are still served). The log's `upstream failed` says why: Maven Central down, the pass-through listener refusing a host, a certificate |
 
 Details that matter when recreating them:
 - angband-authz creates the leak and mint-failure series at **zero** when it loads the catalog, so the first leak is an increase. A backend that only sees a series from its first non-zero value would miss it otherwise.
@@ -110,7 +112,7 @@ Details that matter when recreating them:
 | Identity by pod IP needs no source NAT between agents and the gateway | Recheck on the production network plugin |
 | Upstream attribution is per service account (Anthropic) or per App (GitHub) | Per-agent attribution exists only in our logs |
 | Measured on one quiet node | Recheck latency, start-up timing and IP preservation on the target cluster |
-| Not tested: the JVM truststore (Orca); other harnesses (`codex`, `opencode`, `pi`, `gemini`) | — |
+| Not tested: other harnesses (`codex`, `opencode`, `pi`, `gemini`) | `claude` and Orca are, on OrbStack (Orca: 2026-12-07, angband-orca's plan 1) |
 
 ## What changes for production
 

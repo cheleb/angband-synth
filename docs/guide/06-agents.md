@@ -2,7 +2,7 @@
 
 ## The agent pod
 
-Defined once in `spike/secret-injection/manifests/20-agent-pod.tmpl.yaml`. The long-lived StatefulSet is generated from it, so there's a single definition.
+Defined once, in `internal/agent` (`objects.go`), used by the CLI and the end-to-end tests. The image it runs must follow the **agent image contract** ([page 10](10-agent-images.md)).
 
 | Setting | Why |
 |---------|-----|
@@ -25,7 +25,20 @@ The CA file is the ConfigMap `angband-ca` (key `ca.crt`), written by trust-manag
 | git | `GIT_SSL_CAINFO` |
 | gh (Go) | `SSL_CERT_FILE` |
 | Node (Claude Code) | `NODE_OPTIONS=--use-openssl-ca` plus `SSL_CERT_FILE`. The `NODE_EXTRA_CA_CERTS` fallback wasn't needed. |
-| JVM (Orca, scala-cli, coursier) | needs a truststore. **Not tested yet.** |
+| JVM (sbt, Maven, Gradle, coursier, scala-cli, Orca) | `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/angband/ca.p12 -Djavax.net.ssl.trustStoreType=PKCS12`. Java ignores `SSL_CERT_FILE`; trust-manager writes the same CAs as PKCS12 (key `ca.p12`, no password) next to `ca.crt`. Every JVM prints `Picked up JAVA_TOOL_OPTIONS` on stderr: that's Java, not an error. **A native launcher isn't a JVM:** the `scala-cli` and `cs` binaries (GraalVM) ignore the variable and trust the CAs built into them. They must be given the same options on their command line (scala-cli `-D…`, cs `-J-D…`) to download anything: angband-orca's image does it in their wrappers |
+
+**A JVM reads its trust store once,** at its first TLS connection, and never again. During a rotation:
+
+| A JVM started… | After the switch |
+|----------------|------------------|
+| after the new CA reached the pod (the 2 days of overlap, or later) | keeps working: it holds both CAs |
+| before the new CA reached the pod, and still running at the switch | **fails** (`PKIX path validation failed`) until restarted |
+
+Short-lived JVMs (a `coursier fetch`, `mvn`, `scala-cli --server=false`, an Orca flow, a test run) are never in the
+second row. Build servers can be: **after a rotation, a build server failing with a certificate error is restarted**
+(`sbt shutdown`, `gradle --stop`, `bloop exit`); the next command starts a new one. Nothing restarts them for you.
+Tested on kind through a real rotation (two JVMs connecting every 5 s: the one started before the new CA failed from
+the switch on; the one started during the overlap never failed, nor after the old CA was removed; curl never failed).
 
 ## GitHub: git and gh
 
@@ -66,11 +79,14 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
 | `exec <agent> [-T] -- <cmd…>` | run a command in the clone; a terminal when stdin is one (`claude` interactive), the command's exit code returned |
 | `extend <agent> [--ttl 8h]` | push `expiresAt` to now + ttl |
 | `status [<agent>]` | every agent in the namespace (or one): repository, pod, grant, expiry, workspace |
+| `check <agent>` | the agent's image against the agent image contract, one line per rule ([page 10](10-agent-images.md)) |
 | `logs <agent> [--since 10m] [-f] [--json]` | angband-authz's records for that agent only, from every replica |
+| `cache stats \| ls [prefix] \| rm <prefix>\|--all` | angband-cache: its hosts and counts, what it holds, wiping a prefix. Needs the Role `angband-cache-admin` ([page 11](11-artifact-cache.md#browsing-and-wiping)) |
 | `down <agent> [--keep-workspace] [--yes]` | delete the StatefulSet: the pod, the grant (owner reference) and the volume (retention policy) go with it. It asks first |
 
 - **Which cluster: as kubectl.** `--kubeconfig`, else `$KUBECONFIG`, else `~/.kube/config`; the current context or `--context`; the namespace `-n`, else the context's, else `angband-agents`. `up`, `extend` and `down` print the context and namespace before changing anything.
 - **The defaults come from the cluster:** the chart's ConfigMap `angband-agents` (the image, the profiles, the CA bundle, the hosts for `hostAliases`, git's identity), so an ArgoCD sync updates every user. A profile's environment holds placeholders only: the CLI refuses any other value (`internal/agent`, unit-tested with Kubernetes' own Pod Security evaluator at `restricted`). A profile is a convenience, not a security boundary: what limits an agent is still the catalog's ceilings.
+- **A profile may set its workspace size** (`workspace: {size: 10Gi}`), for builds whose caches need room; the default is `agents.workspace.size` (1 Gi). It applies to agents created after the change: a StatefulSet's volume template can't change, so `down` then `up`. The field needs the ConfigMap's format version 2. The CLI reads versions 1 and 2, and an older CLI refuses version 2 ("upgrade angband").
 - **Who may run agents** is the cluster admin's decision. The chart defines two Roles and binds them to nobody: **`angband-agent-operator`** in the agents' namespace (grants, StatefulSets, pods and `pods/exec`, the workspace volumes, the defaults ConfigMap) and **`angband-agent-logs`** in the egress namespace (pod logs, for `logs`; the gateway Service, for `up`). A user needs both:
 
   ```

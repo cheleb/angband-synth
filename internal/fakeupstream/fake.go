@@ -35,6 +35,8 @@ type Config struct {
 	Audience         string    // the projected token's aud (default https://api.anthropic.com)
 	JWKS             KeySource // the cluster's signing keys
 	Now              func() time.Time
+	// A corporate repository manager (angband-cache's external backend, phase 7f)
+	MirrorCredential string // user:password it requires (Basic); "" = it refuses everything
 }
 
 // Fake is the handler for every name it serves; it routes by Host.
@@ -89,6 +91,12 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.anthropic(w, r)
 	case "httpbin.org":
 		echo(w, r)
+	case "repo1.maven.org", "repo.maven.apache.org":
+		maven(w, r, "/maven2/")
+	case "repo.scala-sbt.org":
+		maven(w, r, "/scalasbt/")
+	case "nexus.angband-e2e.test":
+		f.manager(w, r)
 	default:
 		http.Error(w, "fake upstream: unknown host "+host, http.StatusMisdirectedRequest)
 	}

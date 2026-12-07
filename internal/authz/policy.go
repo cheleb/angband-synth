@@ -3,6 +3,7 @@ package authz
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -21,7 +22,19 @@ type SecretSpec struct {
 	Hosts       []string    `json:"hosts"`
 	Surfaces    []string    `json:"surfaces"`
 	Source      *SourceSpec `json:"source,omitempty"`
+	// Inject: no placeholder; angband-authz sets the header itself on every request of an agent granted the secret
+	// to one of its hosts (a corporate repository manager's read account: plans/phase-7f-artifact-cache.md, 13).
+	Inject *InjectSpec `json:"inject,omitempty"`
 }
+
+// InjectSpec is the header an injected secret sets, overwriting whatever the agent sent.
+type InjectSpec struct {
+	Header string `json:"header"` // e.g. Authorization
+	Scheme string `json:"scheme"` // basic (the value is user:password), bearer, or none (the value as is)
+}
+
+// injectSchemes are the schemes an injected secret may use.
+var injectSchemes = map[string]bool{"basic": true, "bearer": true, "none": true}
 
 // SourceSpec says where a secret's value comes from. "file" (the default) reads the file named after
 // the secret. "anthropic-wif" (6b): workload identity federation, no stored value. "github-app" (7):
@@ -67,6 +80,9 @@ func checkTokenEndpoint(raw string, extra []string) error {
 		strings.Join(append(append([]string{}, defaultTokenHosts...), extra...), ", "))
 }
 
+// httpToken is a header name (RFC 9110 token, lowercase here).
+var httpToken = regexp.MustCompile(`^[a-z0-9!#$%&'*+.^_|~-]+$`)
+
 // Policy is an immutable snapshot of the secret catalog (with values or sources).
 type Policy struct {
 	Secrets []*Secret
@@ -87,15 +103,34 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 	sort.Strings(names)
 	for _, n := range names {
 		spec := f.Secrets[n]
-		if spec.Placeholder == "" || len(spec.Hosts) == 0 || len(spec.Surfaces) == 0 {
-			return nil, fmt.Errorf("secret %s: placeholder, hosts and surfaces are required", n)
-		}
-		if !anyPlaceholder.MatchString(spec.Placeholder) {
-			return nil, fmt.Errorf("secret %s: placeholder must contain ANGBAND_PH_", n)
+		var inject *InjectSpec
+		if spec.Inject != nil {
+			// No placeholder: the agent never sees anything of it, not even a stand-in.
+			if spec.Placeholder != "" || len(spec.Surfaces) != 0 || len(spec.Hosts) == 0 {
+				return nil, fmt.Errorf("secret %s: an injected secret has hosts, and no placeholder or surfaces", n)
+			}
+			h := strings.ToLower(spec.Inject.Header)
+			if !httpToken.MatchString(h) || strings.HasPrefix(h, ":") || h == "host" {
+				return nil, fmt.Errorf("secret %s: inject.header %q is not a header it may set", n, spec.Inject.Header)
+			}
+			if !injectSchemes[spec.Inject.Scheme] {
+				return nil, fmt.Errorf("secret %s: inject.scheme %q (basic, bearer or none)", n, spec.Inject.Scheme)
+			}
+			if spec.Source != nil && spec.Source.Type != "" && spec.Source.Type != "file" {
+				return nil, fmt.Errorf("secret %s: an injected secret's value comes from a file (source %s)", n, spec.Source.Type)
+			}
+			inject = &InjectSpec{Header: h, Scheme: spec.Inject.Scheme}
+		} else {
+			if spec.Placeholder == "" || len(spec.Hosts) == 0 || len(spec.Surfaces) == 0 {
+				return nil, fmt.Errorf("secret %s: placeholder, hosts and surfaces are required", n)
+			}
+			if !anyPlaceholder.MatchString(spec.Placeholder) {
+				return nil, fmt.Errorf("secret %s: placeholder must contain ANGBAND_PH_", n)
+			}
 		}
 		// A secret whose value can't be obtained is unavailable (requests using it are denied), not an error
 		// for the whole policy: one unloaded or unconfigured secret must not take every run down.
-		sec := &Secret{Name: n, Placeholder: spec.Placeholder, Hosts: spec.Hosts, Surfaces: spec.Surfaces}
+		sec := &Secret{Name: n, Placeholder: spec.Placeholder, Hosts: spec.Hosts, Surfaces: spec.Surfaces, Inject: inject}
 		typ := "file"
 		if spec.Source != nil && spec.Source.Type != "" {
 			typ = spec.Source.Type

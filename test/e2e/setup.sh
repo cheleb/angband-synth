@@ -16,7 +16,7 @@ CLUSTER=${E2E_CLUSTER:-angband-e2e}
 E2E_DIR=${E2E_DIR:-$ROOT/.scratch/e2e}
 export KUBECONFIG=$E2E_DIR/kubeconfig
 CREDS=$E2E_DIR/creds
-NS=angband-spike EGRESS=angband-spike-egress FAKE_NS=angband-e2e-upstream
+NS=angband-agents EGRESS=angband-egress FAKE_NS=angband-e2e-upstream
 # Pinned like the READMEs.
 CERT_MANAGER=v1.21.3 TRUST_MANAGER=v0.26.0 OPENBAO=0.30.8 ESO=2.15.0
 
@@ -37,23 +37,33 @@ ISSUER=$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)
 
 step "images"
 TAG=e2e
+BROKEN="angband-e2e-agent-broken-contract:$TAG angband-e2e-agent-broken-version:$TAG angband-e2e-agent-broken-trust:$TAG"
 if [[ ${E2E_PREBUILT:-} == 1 ]]; then
   # CI builds the images before this script, with a build cache kept between runs (.github/workflows/ci.yml).
-  docker image inspect angband-authz:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG >/dev/null
+  docker image inspect angband-authz:$TAG angband-cache:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN >/dev/null
 else
   # In parallel (the CI time budget: decision 10); each build's failure still stops the script.
   docker build -q -f images/angband-authz/Dockerfile -t angband-authz:$TAG . >/dev/null & b1=$!
   docker build -q -f images/angband-fake-upstream/Dockerfile -t angband-fake-upstream:$TAG . >/dev/null & b2=$!
-  docker build -q -f images/angband-e2e-agent/Dockerfile -t angband-e2e-agent:$TAG images/angband-e2e-agent >/dev/null & b3=$!
-  wait $b1 && wait $b2 && wait $b3
+  docker build -q -f images/angband-cache/Dockerfile -t angband-cache:$TAG . >/dev/null & b4=$!
+  docker build -q --target e2e -t angband-e2e-agent:$TAG images/agent >/dev/null & b3=$!   # images/agent without claude
+  wait $b1 && wait $b2 && wait $b3 && wait $b4
+  # The broken agents (angband check's negative controls): small layers on the e2e target, built after it.
+  for b in contract version trust; do docker build -q --target "broken-$b" -t "angband-e2e-agent-broken-$b:$TAG" images/agent >/dev/null; done
 fi
-kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG
+# A JDK (TestJavaTrust: Java's trust of the gateway), pinned by its multi-arch digest; Renovate bumps it.
+JDK=eclipse-temurin:21-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbccb6aa7966d569656d0
+# Built FROM it, not tagged: a pulled multi-arch image keeps its index, and kind load then looks for every platform's
+# layers ("content digest … not found", CI's Docker); a build holds this machine's platform only.
+docker image inspect angband-e2e-jdk:$TAG >/dev/null 2>&1 || echo "FROM $JDK" | docker build -q -t angband-e2e-jdk:$TAG - >/dev/null
+kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN angband-e2e-jdk:$TAG
 
 step "made-up credentials ($CREDS)"
 mkdir -p "$CREDS"; chmod 700 "$CREDS"
 rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom 2>/dev/null | head -c "$1"; }
 [[ -s $CREDS/github-token ]] || { umask 077; printf 'ghp_%s' "$(rnd 36)" > "$CREDS/github-token"; }
 [[ -s $CREDS/anthropic-api-key ]] || { umask 077; printf 'sk-ant-api03-%s' "$(rnd 64)" > "$CREDS/anthropic-api-key"; }
+[[ -s $CREDS/mirror-read ]] || { umask 077; printf 'e2e-reader:%s' "$(rnd 32)" > "$CREDS/mirror-read"; }   # the fake manager's account
 if [[ ! -s $CREDS/github-app.pem ]]; then
   (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CREDS/github-app.pem" 2>/dev/null)
 fi
@@ -81,6 +91,7 @@ kubectl -n $FAKE_NS create secret tls angband-fake-upstream-ca --cert="$CREDS/te
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n $FAKE_NS create secret generic angband-fake-upstream-creds --from-file=pat="$CREDS/github-token" \
   --from-file=api-key="$CREDS/anthropic-api-key" --from-file=app-public-key.pem="$CREDS/github-app.pub.pem" \
+  --from-file=mirror-read="$CREDS/mirror-read" \
   --dry-run=client -o yaml | kubectl apply -f -
 sed "s|__ISSUER__|$ISSUER|" test/e2e/manifests/fake-upstream.yaml | kubectl apply -f -
 # Its CA, for the gateway (a Secret: DestinationRule credentialName) and angband-authz (a ConfigMap).
@@ -104,6 +115,7 @@ helm upgrade --install external-secrets external-secrets/external-secrets --vers
   --set scopedNamespace=$EGRESS --wait
 scripts/store.sh put --env e2e GITHUB_TOKEN "$CREDS/github-token"
 scripts/store.sh put --env e2e ANTHROPIC_API_KEY "$CREDS/anthropic-api-key"
+scripts/store.sh put --env e2e E2E_MIRROR_READ "$CREDS/mirror-read"
 scripts/store.sh import-app-key --env e2e "$CREDS/github-app.pem"
 
 step "Angband (the chart, with helm: deploy/values/e2e.yaml)"
@@ -117,5 +129,6 @@ done
 helm upgrade --install angband deploy/charts/angband --namespace default -f deploy/values/e2e.yaml --set cluster.apiServer.ip="$API_IP"
 kubectl -n $EGRESS rollout status deploy/angband-authz --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-egress-gateway --timeout=180s
+kubectl -n $EGRESS rollout status deploy/angband-cache --timeout=180s
 
 step "ready: KUBECONFIG=$KUBECONFIG"

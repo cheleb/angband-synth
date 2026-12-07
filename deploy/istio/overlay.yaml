@@ -14,7 +14,7 @@ spec:
     # scripts/check-istio.sh checks it.
     - name: angband-authz
       envoyExtAuthzGrpc:
-        service: angband-authz.angband-spike-egress.svc.cluster.local
+        service: angband-authz.angband-egress.svc.cluster.local
         port: 9000
     # The egress gateway's access logs over OTLP/gRPC to the collector of deploy/monitoring/ (phase 4b), enabled by
     # the chart's Telemetry (telemetry.accessLogProvider). The stdout log stays. The format names no request header

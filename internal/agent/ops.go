@@ -127,8 +127,17 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	if err := c.waitReady(ctx, o.Name, 3*time.Minute); err != nil {
 		return err
 	}
-	// 4. The clone, once (the workspace persists). The URL and the directory are arguments, not script text.
-	script := `cd ` + WorkspaceDir + ` && { [ -d "$2/.git" ] || git clone -q "$1" "$2"; } && git -C "$2" log --oneline -1`
+	// 4. The image follows a contract version this package supports (docs/guide/10-agent-images.md), or nothing is
+	// cloned. The agent stays, for angband check; rerunning up after fixing the image resumes here.
+	v, err := c.Contract(ctx, o.Name)
+	if err != nil {
+		return err
+	}
+	c.say("agent %s: image follows contract version %d", o.Name, v)
+	// 5. The clone, once (the workspace persists). The URL and the directory are arguments, not script text. An empty
+	// repository clones too (an agent may push its first commit), with no commit to show.
+	script := `cd ` + WorkspaceDir + ` && { [ -d "$2/.git" ] || git clone -q "$1" "$2"; } && ` +
+		`if git -C "$2" rev-parse -q --verify HEAD >/dev/null; then git -C "$2" log --oneline -1; else echo "no commit yet (an empty repository)"; fi`
 	var out, errb strings.Builder
 	code, err := c.Exec(ctx, o.Name, ExecOptions{Command: []string{"sh", "-c", script, "sh", CloneURL(cfg, spec), o.Repo},
 		NoWorkdir: true, Stdout: &out, Stderr: &errb})

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/yaml"
@@ -24,8 +25,10 @@ const (
 	// ConfigMapName is the chart's ConfigMap with the agents' defaults, ConfigKey its key.
 	ConfigMapName = "angband-agents"
 	ConfigKey     = "config.yaml"
-	// ConfigVersion is the format this package reads; the ConfigMap says which one it holds.
-	ConfigVersion = 1
+	// ConfigVersion is the format the chart writes; the ConfigMap says which one it holds. This package reads it and
+	// every older one (MinConfigVersion): version 2 added a profile's workspace size.
+	ConfigVersion    = 2
+	MinConfigVersion = 1
 	// PlaceholderPrefix starts every value an agent may hold for a secret.
 	PlaceholderPrefix = "ANGBAND_PH_"
 )
@@ -73,14 +76,23 @@ type Workspace struct {
 	StorageClass string `json:"storageClass,omitempty"`
 }
 
-// Profile is what an agent's grant holds, and which placeholders its environment carries.
+// Profile is what an agent's grant holds, which placeholders its environment carries, and which image it runs.
 type Profile struct {
+	// Image, if set, replaces the default image (phase 7, decision 4: which images run is the cluster's choice).
+	Image   string   `json:"image,omitempty"`
 	Secrets []string `json:"secrets"`
 	Hosts   []string `json:"hosts"`
 	// RepoScoped are secrets narrowed to the agent's repository (AgentGrant scopes).
 	RepoScoped []string `json:"repoScoped,omitempty"`
 	// Env maps an environment variable to a placeholder (ANGBAND_PH_…), never to a value.
 	Env map[string]string `json:"env"`
+	// Workspace, if set, replaces the default workspace size (format version 2): a build's caches need more room.
+	Workspace *ProfileWorkspace `json:"workspace,omitempty"`
+}
+
+// ProfileWorkspace is what a profile may change of the workspace: its size.
+type ProfileWorkspace struct {
+	Size string `json:"size"`
 }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -91,8 +103,8 @@ func ParseConfig(data string) (*Config, error) {
 	if err := yaml.UnmarshalStrict([]byte(data), &c); err != nil {
 		return nil, fmt.Errorf("%s: %w", ConfigMapName, err)
 	}
-	if c.Version != ConfigVersion {
-		return nil, fmt.Errorf("%s: format version %d, this angband reads %d: upgrade angband (or the chart)", ConfigMapName, c.Version, ConfigVersion)
+	if c.Version < MinConfigVersion || c.Version > ConfigVersion {
+		return nil, fmt.Errorf("%s: format version %d, this angband reads %d to %d: upgrade angband (or the chart)", ConfigMapName, c.Version, MinConfigVersion, ConfigVersion)
 	}
 	var missing []string
 	for name, v := range map[string]string{"image": c.Image, "caBundle": c.CABundle, "gateway.namespace": c.Gateway.Namespace,
@@ -115,7 +127,11 @@ func ParseConfig(data string) (*Config, error) {
 		return nil, fmt.Errorf("%s: no profile", ConfigMapName)
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Profiles)) {
-		if err := c.Profiles[name].check(); err != nil {
+		p := c.Profiles[name]
+		if p.Workspace != nil && c.Version < 2 {
+			return nil, fmt.Errorf("%s: profile %s: workspace needs format version 2, this ConfigMap is version %d", ConfigMapName, name, c.Version)
+		}
+		if err := p.check(); err != nil {
 			return nil, fmt.Errorf("%s: profile %s: %w", ConfigMapName, name, err)
 		}
 	}
@@ -125,6 +141,11 @@ func ParseConfig(data string) (*Config, error) {
 func (p Profile) check() error {
 	if len(p.Hosts) == 0 {
 		return fmt.Errorf("no hosts")
+	}
+	if p.Workspace != nil {
+		if _, err := resource.ParseQuantity(p.Workspace.Size); err != nil {
+			return fmt.Errorf("workspace size %q: %w", p.Workspace.Size, err)
+		}
 	}
 	for _, s := range p.RepoScoped {
 		if !slices.Contains(p.Secrets, s) {
