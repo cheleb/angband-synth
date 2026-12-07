@@ -148,7 +148,9 @@ Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-product
 
 ### Phase 7: next
 
-**Plan:** [`plans/phase-7-next.md`](plans/phase-7-next.md) (decided 2026-12-05): 7a the agent image contract, 7b short-lived Job runs, 7c Gemini (the MVP is `claude` only), 7d forge triggers, 7e the production cluster. Orca is an agent image built in its own repository, `angband-orca`; **its plan 1 is done (2026-12-07):** the image, the profile `orca` on OrbStack, flows opening PRs (also in worktrees, several at once). **7a done (2026-12-05):** the agent image contract, version 1 ([`plans/phase-7a-image-contract.md`](plans/phase-7a-image-contract.md)).
+**Plan:** [`plans/phase-7-next.md`](plans/phase-7-next.md) (decided 2026-12-05): 7a the agent image contract, 7b short-lived Job runs, 7c Gemini (the MVP is `claude` only), 7d forge triggers, 7e the production cluster. Orca is an agent image built in its own repository, `angband-orca`; **its plan 1 is done (2026-12-07):** the image, the profile `orca` on OrbStack, flows opening PRs (also in worktrees, several at once). **7a done (2026-12-05):** the agent image contract, version 1 ([`plans/phase-7a-image-contract.md`](plans/phase-7a-image-contract.md)). **7f done (2026-12-07):** the artifact cache, with real builds through it ([`plans/phase-7f-stage-2.md`](plans/phase-7f-stage-2.md)).
+
+**The MVP is done (2026-12-07): "it works on my machine."** A person drives per-repo agents (`claude`, or Orca) through the CLI on OrbStack, with the real GitHub, Anthropic and Maven Central, and the same stack passes on kind against fakes in CI. Not in it: unattended runs (7d), a second harness (7c), a cloud cluster (7e).
 
 The topics:
 - Orca (JVM truststore, Orca image, short-lived Jobs using the same `AgentGrant`);
