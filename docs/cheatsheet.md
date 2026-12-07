@@ -19,9 +19,22 @@ tokens the scripts create are written under `~/.config/…`, never printed.
 | State of the two Applications | `kubectl -n argocd get application angband angband-crds` |
 | Which commit is synced, and is it healthy (compare with `git fetch && git rev-parse origin/master`) | `kubectl -n argocd get application angband -o jsonpath='{.status.sync.revision}  {.status.sync.status}  {.status.health.status}{"\n"}'` |
 | Check git now instead of waiting for the next poll (about 3 minutes) | `kubectl -n argocd annotate application angband argocd.argoproj.io/refresh=normal --overwrite` |
+| **Why the last sync failed** (its message) | `kubectl -n argocd get application angband -o jsonpath='{.status.operationState.phase}: {.status.operationState.message}{"\n"}'` |
+| Preview what applying the AppProject and Applications would change | `scripts/render-argocd.sh orbstack \| kubectl diff -f -` |
+| Apply them (ArgoCD never syncs the AppProject itself: a cluster admin applies it) | `scripts/render-argocd.sh orbstack \| kubectl apply -f -` |
+| Watch the sync | `kubectl -n argocd get application angband -w` |
+| Sync now: after a failed sync has used its 5 retries, ArgoCD doesn't try the same commit again by itself | `kubectl -n argocd patch application angband --type merge -p '{"operation":{"sync":{"revision":"master"}}}'` |
 
 A new resource kind must be allowed in the AppProject (`render-argocd.sh`, applied) **before** the commit that uses
-it reaches master, or the sync fails and gives up.
+it reaches master, or the sync fails and gives up. `TestArgoCDProjectAllowsEveryKind` (test/chart) fails on a kind
+the project doesn't allow.
+
+**What happens when it isn't** (2026-12-07): the cache's PersistentVolumeClaim wasn't allowed. From #45 on, every
+sync to OrbStack failed **as a whole**, with `resource :PersistentVolumeClaim is not permitted in project angband`.
+Nothing merged after it was deployed, while CI and kind (Helm, not ArgoCD) stayed green. The recovery, in order:
+merge the AppProject fix (#51); apply it (the `apply` row above, `diff` first); watch the sync; if it stays
+`OutOfSync`, sync now. **After each merge, check the synced commit** (the row comparing with `origin/master`), not
+only CI.
 
 ## Tests
 
