@@ -94,6 +94,30 @@ anyone may have written. So most of this plan is about **who may start a run, on
 
 One PR for step 2, one for 3–4, one for 5–6, one for 8; step 7 is yours to run.
 
+## Step 1, results
+
+**1a, the admission policy (2026-12-07, kind, Kubernetes 1.37).** A throwaway policy for a test ServiceAccount
+([`phase-7d/policy-sketch.yaml`](phase-7d/policy-sketch.yaml)), sent requests as that account with
+`--dry-run=server`. **31 cases, all as expected**, each refusal with its control (the same request as admin, or a
+nearby one that's allowed).
+- **Grants it creates:** refused with a secret outside the profiles, no `expiresAt`, an `expiresAt` past
+  `maxLifetime` (3h), a scope on a repository it doesn't watch or on two, a GitHub App secret without a scope, a name
+  that isn't a run's, or no `created-by` label. A run's grant is allowed.
+- **Updates:** only adding as owner the Job of the same name (another Job is refused). A changed spec (a secret added, the expiry pushed), another kind of owner,
+  dropping its label, or **adopting a grant it didn't create** are refused. **Deletes:** only its own.
+- **Jobs:** refused with another image (in an init container too), host namespaces, a `hostPath` volume, a privileged
+  container, or no `angband.io/issue` or `created-by` label. The namespace's Pod Security `restricted` covers the rest
+  of the pod.
+- **What CEL can do here:** read the request's user, lists from a ConfigMap (`paramRef`), the old object on
+  update and delete, and `creationTimestamp`, which stands in for "now", so an expiry can be bounded.
+- **What it can't:** look at other objects. It checks that a grant's owner is a Job **of the same name**, but not that
+  this Job exists and was created by the controller. The controller sets it, and a test checks it (decision 7).
+- **Found on the way:** the first version checked the `created-by` label on the *new* object, so an update could
+  adopt someone else's grant by adding the label. On update and delete, the rule now reads the old object. Also,
+  `creationTimestamp` is a string on a custom resource (`timestamp()` needed).
+
+**1b, GitHub's APIs:** to do. It needs a repository where test issues can be labelled and edited.
+
 ## Done when
 
 - [ ] A labelled issue on a test repository leads to a PR with no person involved (stage 2, Orca).
