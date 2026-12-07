@@ -64,6 +64,12 @@ anyone may have written. So most of this plan is about **who may start a run, on
 2. **Runs in `internal/agent`** (7b's step 1): one pod spec for the StatefulSet and the Job, the wrapper, the Job and
    its grant; unit tests (PSA `restricted`, arguments not shell, grant owner, limits, no ArgoCD markers).
    **CLI:** `runs`, `output`, `down` for runs; the Role gains Jobs and `pods/log`; ConfigMap format 3 with `runs`.
+   *As built:* `podSpec` shared by the StatefulSet and the Job; `runs.go` (the Job, its grant, the wrapper) and
+   `runops.go` (`StartRun`, `Runs`, `Output`, `DownRun`). The wrapper's failures exit 125 **and** write
+   `angband: <reason>` as the pod's termination message, so `runs` tells them from a command that exits 125 itself.
+   A caller's labels can't override Angband's or carry ArgoCD's marker. `down` asks before it looks the name up, as
+   it always did. Tests: unit (PSA `restricted`, the wrapper run by `sh` against a local repository, two mutations
+   that fail it) and e2e T102–T107 in stage 1.
 3. **The fake GitHub** grows issues, labels (add, remove, 404), issue events, comments, collaborator permissions and
    PR search, as narrowly as the controller uses them. Unit tests for each.
 4. **`angband-controller`:** the poller, the checks of decision 3, the claim, run creation through `internal/agent`,

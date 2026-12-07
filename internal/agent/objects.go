@@ -123,21 +123,23 @@ func Grant(c *Config, s Spec) (*v1alpha1.AgentGrant, error) {
 	return g, nil
 }
 
-// StatefulSet is the agent: one pod, not in the mesh, PSA restricted, trusting only Angband's CA, with a workspace
-// volume for the clone and HOME (kept across restarts, deleted with the agent).
-func StatefulSet(c *Config, s Spec) (*appsv1.StatefulSet, error) {
-	p, err := s.check(c)
-	if err != nil {
-		return nil, err
-	}
+// workspaceSize is the profile's workspace size, or the default.
+func workspaceSize(c *Config, p Profile) (resource.Quantity, error) {
 	want := c.Workspace.Size
 	if p.Workspace != nil {
 		want = p.Workspace.Size
 	}
 	size, err := resource.ParseQuantity(want)
 	if err != nil {
-		return nil, fmt.Errorf("workspace size %q: %w", want, err)
+		return resource.Quantity{}, fmt.Errorf("workspace size %q: %w", want, err)
 	}
+	return size, nil
+}
+
+// podSpec is the pod of an agent and of a run (one definition, so a change reaches both): not in the mesh, PSA
+// restricted, trusting only Angband's CA, placeholders only, the workspace at WorkspaceDir (a volume named
+// "workspace" the caller provides), running command.
+func podSpec(c *Config, p Profile, s Spec, command []string) corev1.PodSpec {
 	ca := caDir + "/ca.crt"
 	// Java ignores SSL_CERT_FILE: the same bundle, as PKCS12 (trust-manager writes both), for every JVM in the pod.
 	// A JVM reads it once, at its first TLS connection (docs/guide/06-agents.md, CA rotation).
@@ -162,7 +164,6 @@ func StatefulSet(c *Config, s Spec) (*appsv1.StatefulSet, error) {
 	if p.Image != "" {
 		image = p.Image
 	}
-	labels := Labels(s.Name)
 	pod := corev1.PodSpec{
 		AutomountServiceAccountToken: ptr.To(false),
 		EnableServiceLinks:           ptr.To(false),
@@ -174,8 +175,7 @@ func StatefulSet(c *Config, s Spec) (*appsv1.StatefulSet, error) {
 		TerminationGracePeriodSeconds: ptr.To[int64](10),
 		Containers: []corev1.Container{{
 			Name: Container, Image: image, ImagePullPolicy: corev1.PullPolicy(c.ImagePullPolicy), Env: env,
-			// Exit at once on SIGTERM (sleep as PID 1 would ignore it and hold the pod for the grace period).
-			Command:    []string{"sh", "-c", `mkdir -p ` + WorkspaceDir + `/home; trap "exit 0" TERM; sleep infinity & wait`},
+			Command:    command,
 			WorkingDir: WorkspaceDir,
 			SecurityContext: &corev1.SecurityContext{
 				AllowPrivilegeEscalation: ptr.To(false), ReadOnlyRootFilesystem: ptr.To(true),
@@ -192,6 +192,23 @@ func StatefulSet(c *Config, s Spec) (*appsv1.StatefulSet, error) {
 			{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		},
 	}
+	return pod
+}
+
+// StatefulSet is the agent: one pod, with a workspace volume for the clone and HOME (kept across restarts, deleted
+// with the agent).
+func StatefulSet(c *Config, s Spec) (*appsv1.StatefulSet, error) {
+	p, err := s.check(c)
+	if err != nil {
+		return nil, err
+	}
+	size, err := workspaceSize(c, p)
+	if err != nil {
+		return nil, err
+	}
+	labels := Labels(s.Name)
+	// Exit at once on SIGTERM (sleep as PID 1 would ignore it and hold the pod for the grace period).
+	pod := podSpec(c, p, s, []string{"sh", "-c", `mkdir -p ` + WorkspaceDir + `/home; trap "exit 0" TERM; sleep infinity & wait`})
 	claim := corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: "workspace", Labels: labels},
 		Spec: corev1.PersistentVolumeClaimSpec{

@@ -167,6 +167,10 @@ agents:
   forge: https://github.com             # repositories are cloned from <forge>/<owner>/<repo>
   git: {name: angband-agent, email: angband-agent@users.noreply.github.com}
   workspace: {size: 1Gi, storageClass: ""}   # the clone and HOME; "" = the cluster's default class
+  # Runs (plans/phase-7d-triggers.md): a command once, in a Job with its own grant and a fresh clone. deadline: the
+  # Job's activeDeadlineSeconds (its grant expires 5 minutes later); ttlAfterFinished: how long a finished run stays
+  # readable (angband runs, angband output) before Kubernetes deletes it, its pod and its grant.
+  runs: {deadline: 2h, ttlAfterFinished: 1h}
   # What a grant holds (angband up --profile). env maps variables to placeholders only: the CLI refuses anything
   # else. What actually limits an agent is still the catalog's ceilings, checked by angband-authz.
   # A profile may also set its workspace size (workspace: {size: 10Gi}), for builds whose caches need room. It applies

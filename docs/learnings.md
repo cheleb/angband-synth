@@ -527,3 +527,10 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **`kubectl patch --dry-run=server` prints "patched", without "(server dry run)".** `create` and `delete` say it, `patch` doesn't. A harness that looked for the suffix called two allowed patches refusals. Check what's printed in each case, and look at the object afterwards.
 - **An issue's `updated_at` isn't "edited".** It moves when a label changes too, so the controller's own label swap would look like an edit. GraphQL's `lastEditedAt` moves only with the body, and a title change is a `renamed` event. Find the field that means exactly what the rule says, and show it moving only when it should.
 - **A tool's error can hide its success.** `gh repo create` said the name already existed, and the repository had been created 40 seconds earlier, public. It wasn't clear whether that was another hand or the same call. Check the result itself (visibility, creation time), not only the message.
+
+## 25. Phase 7d, step 2: runs (2026-12-07)
+
+- **A wrapper's exit code can't be reserved, its reason can.** Any command may exit 125. The run's wrapper writes `angband: <reason>` to the pod's termination message when it fails, and `runs` reports the reason only when the message is there: a command's own 125 shows as just that.
+- **Shell redirections apply left to right.** `printf … > /dev/termination-log 2>/dev/null` still printed the error when the file wasn't writable: the `>` failed before `2>` was set. `2>/dev/null >/dev/termination-log` is the order that hides it.
+- **A layered check needs an exact test.** With the clone's own check removed, the wrapper still failed safely, on the next line (`cd`), and a test that looked for the word "clone" passed. Checking the exact reason made that mutation fail. Both layers stay, and the test now says which one acted.
+- **An old test keeps a promise the new code can break.** `down` looked the name up (agent or run?) before asking, and `TestDownAsks`, written for agents, failed: the CLI reached for the cluster before the user said yes. The question now covers both, and comes first.
