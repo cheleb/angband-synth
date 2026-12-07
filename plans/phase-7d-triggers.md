@@ -116,7 +116,23 @@ nearby one that's allowed).
   adopt someone else's grant by adding the label. On update and delete, the rule now reads the old object. Also,
   `creationTimestamp` is a string on a custom resource (`timestamp()` needed).
 
-**1b, GitHub's APIs:** to do. It needs a repository where test issues can be labelled and edited.
+**1b, GitHub's APIs (2026-12-07, a throwaway repository, `gh` as its admin).**
+- **Who put the label on:** `GET /repos/{o}/{r}/issues/{n}/events` lists `labeled` events with the label's name, the
+  actor and the time. Listing open issues by label (`?labels=…&state=open`) works for the poll.
+- **Permission:** `GET …/collaborators/{user}/permission` answered `admin` for the owner and `read` for an
+  outsider. Its `permission` field has only the old levels (`admin`, `write`, `read`, `none`); `role_name` has the
+  finer ones (`maintain`, `triage`). So the rule is **`permission` is `admin` or `write`**: GitHub documents that
+  `triage` reports `read` there, so a triager is refused. Not seen yet, with no second account: the fake covers
+  it in stage 1, and stage 2 checks it with a second account (Done when, line 2).
+- **"Edited after the label" needs GraphQL:** the issue's `updated_at` (REST) also moves when a **label** changes,
+  so it can't tell an edit from the controller's own label swap. Body edits aren't in the events either.
+  **`lastEditedAt`** (GraphQL) moved only with the body edit, and not with a later label change. A **title** change
+  is a `renamed` event in the events list. Decision 3's rule is therefore: **the label's time is after both
+  `lastEditedAt` and the last `renamed` event.**
+- **The claim:** removing a label returned `200`; removing it again returned `404`. Decision 4 holds as written.
+
+**Step 1 is done.** Decisions 3 and 4 hold, with one change to 3: GraphQL `lastEditedAt` and `renamed` events, not
+`updated_at`.
 
 ## Done when
 
