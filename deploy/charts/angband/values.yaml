@@ -3,7 +3,7 @@
 namespaces:
   agents: angband-agents      # agent pods and their AgentGrants
   egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets
-  create: true                # Namespace objects (never deleted by ArgoCD: Delete=false)
+  create: true                # Namespace objects (never deleted by ArgoCD: Delete=false,Prune=false)
 
 cluster:
   # The API server's endpoint (the kubernetes EndpointSlice), not the Service: NetworkPolicy is checked after
@@ -15,11 +15,27 @@ cluster:
   nonPublicCIDRs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
 
 # Hosts agents can reach (decrypted, checked by angband-authz). tokenEndpoint: angband-authz may also reach the host
-# for its own token traffic, passed through the gateway by SNI (port 8444).
+# for its own token traffic, passed through the gateway by SNI (port 8444). cache: the gateway sends the host's
+# requests to angband-cache, which fetches misses through that same pass-through listener (the cache block below).
+# caSecret: a Secret (key ca.crt) in the egress namespace that the gateway verifies the host's certificate against,
+# instead of the public CAs.
+#
+# Opt-in, instead of angband-cache: a corporate repository manager (Nexus, Artifactory), per host. The gateway
+# rewrites pathPrefix to the url's path on the manager; angband-authz adds its credential if the catalog has an
+# injected secret for the host (docs/guide/11-artifact-cache.md):
+# - host: repo1.maven.org
+#   cache:
+#     backend: external
+#     url: https://nexus.corp.example/repository/maven-central/
+#     pathPrefix: /maven2/          # the part of the agents' paths the url replaces (default /)
+#     caSecret: corp-ca             # optional: the manager's CA, a Secret with key ca.crt in the egress namespace
 providers:
 - {host: github.com}
 - {host: api.github.com, tokenEndpoint: true}
 - {host: api.anthropic.com, tokenEndpoint: true}
+- {host: repo1.maven.org, cache: true}         # Maven Central, as coursier, sbt and scala-cli name it
+- {host: repo.maven.apache.org, cache: true}   # Maven Central, as Maven and Gradle name it
+- {host: repo.scala-sbt.org, cache: true}      # sbt plugins (Ivy layout)
 
 gateway:
   service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
@@ -32,6 +48,28 @@ gateway:
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {cpu: "2", memory: 1Gi}
+
+# angband-cache (plans/phase-7f-artifact-cache.md): the shared artifact cache, deployed when a provider has cache:
+# true. One replica on a ReadWriteOnce volume; the admin API is reached through the API server's service proxy, by
+# people bound to the Role angband-cache-admin (bound to nobody here).
+cache:
+  name: angband-cache
+  image:
+    repository: ghcr.io/cheleb/angband-cache
+    tag: master
+    digest: ""                          # set it to pin: repository@digest wins over the tag
+    pullPolicy: IfNotPresent
+  size: 20Gi                            # the volume
+  storageClass: ""                      # "" = the cluster's default class
+  maxGi: 16                             # the cache's own bound, below the volume's size (LRU beyond it)
+  maxObjectMi: 1024                     # one artifact at most; larger ones are refused
+  notFoundTTL: 10m                      # how long a 404 is kept
+  # Private networks where external repository managers (backend: external) live: the gateway may reach them on
+  # their ports. Without it, managers must be public and on 443.
+  externalCIDRs: []
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 512Mi}
 
 authz:
   name: angband-authz
@@ -131,10 +169,12 @@ agents:
   workspace: {size: 1Gi, storageClass: ""}   # the clone and HOME; "" = the cluster's default class
   # What a grant holds (angband up --profile). env maps variables to placeholders only: the CLI refuses anything
   # else. What actually limits an agent is still the catalog's ceilings, checked by angband-authz.
+  # A profile may also set its workspace size (workspace: {size: 10Gi}), for builds whose caches need room. It applies
+  # to agents created after: a StatefulSet's volume template can't change.
   profiles:
     repo-rw:
       secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]
-      hosts: [github.com, api.github.com, api.anthropic.com]
+      hosts: [github.com, api.github.com, api.anthropic.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
       repoScoped: [GITHUB_APP_RW]       # narrowed to the agent's repository
       env:
         GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW

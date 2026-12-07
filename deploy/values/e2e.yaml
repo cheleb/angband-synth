@@ -1,11 +1,6 @@
 # The end-to-end tests, stage 1 (phase 5): a disposable kind cluster in CI, every provider faked
 # (cmd/angband-fake-upstream). Installed by test/e2e/setup.sh with helm, not ArgoCD. Nothing here is a real account
 # or credential: the IDs below are made up and the fake accepts exactly them.
-# The namespaces are the spike's, so the documented Istio overlay (deploy/istio/overlay.yaml) applies unchanged.
-namespaces:
-  agents: angband-spike
-  egress: angband-spike-egress
-
 cluster:
   apiServer: {ip: 172.18.0.2, port: 6443}   # kind's usual address; setup.sh sets the real one (--set)
 
@@ -15,6 +10,11 @@ providers:
 - {host: httpbin.org}                 # the echo host (leak tests)
 - {host: expired.badssl.com}          # an expired certificate (upstream verification test)
 - {host: api.anthropic.com, tokenEndpoint: true}
+- {host: repo1.maven.org, cache: true}
+- {host: repo.maven.apache.org, cache: true}
+- {host: repo.scala-sbt.org, cache: true}
+# TEST ONLY: the external backend (opt-in), a fake corporate manager that requires Basic auth (E2E_MIRROR_READ).
+- {host: mirror.angband-e2e.test, cache: {backend: external, url: "https://nexus.angband-e2e.test/repository/maven-central/", pathPrefix: /maven2/}}
 
 # TEST ONLY: every provider is the fake upstream, trusted through its test CA (testUpstreams in the chart's values).
 testUpstreams:
@@ -54,18 +54,37 @@ catalog:
         signer: {transit: {key: github-app-e2e}}
         repositories: [angband-spike, angband-spike-other]
         permissions: {contents: write}
+    # Injected: no placeholder; angband-authz sets it for agents granted it, on the mirror's requests only.
+    E2E_MIRROR_READ: {hosts: [mirror.angband-e2e.test], inject: {header: Authorization, scheme: basic}}
 
 # The test values come from the store, as everywhere (setup.sh puts them there).
 secretStore:
   env: e2e
   transit: {enabled: true}
-  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY]
+  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, E2E_MIRROR_READ]
 
 authz:
   image: {repository: angband-authz, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
+cache:
+  image: {repository: angband-cache, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
+  size: 1Gi
+  maxGi: 1
+  maxObjectMi: 64
 
-# The agents the CLI starts: the test image (no claude), loaded into kind by setup.sh.
+# The agents the CLI starts: images/agent's e2e target (no claude), loaded into kind by setup.sh.
 agents:
   image: angband-e2e-agent:e2e
   imagePullPolicy: Never
   git: {name: angband-e2e, email: angband-e2e@users.noreply.github.com}
+  # TEST ONLY: images/agent's broken-* targets, one contract rule broken each: angband check's negative controls
+  # (test/e2e, T88). The grant is repo-rw's: up clones the (private) test repository when the contract allows it.
+  profiles:
+    broken-contract: {image: "angband-e2e-agent-broken-contract:e2e", secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED], hosts: [github.com, api.github.com, api.anthropic.com],
+      repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
+    broken-version: {image: "angband-e2e-agent-broken-version:e2e", secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED], hosts: [github.com, api.github.com, api.anthropic.com],
+      repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
+    broken-trust: {image: "angband-e2e-agent-broken-trust:e2e", secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED], hosts: [github.com, api.github.com, api.anthropic.com],
+      repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
+    # TEST ONLY: repo-rw plus the fake corporate mirror and its injected read account (the external backend).
+    mirror: {secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED, E2E_MIRROR_READ], hosts: [github.com, api.github.com, api.anthropic.com, mirror.angband-e2e.test],
+      repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}

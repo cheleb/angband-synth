@@ -7,11 +7,11 @@ OUT=${1:-.scratch/e2e/logs}
 export KUBECONFIG=${KUBECONFIG:-$PWD/.scratch/e2e/kubeconfig}
 [[ $(kubectl config current-context) == kind-angband-e2e ]] || { echo "not the e2e cluster: refusing" >&2; exit 1; }
 mkdir -p "$OUT"
-for ns in angband-spike angband-spike-egress angband-e2e-upstream openbao external-secrets istio-system; do
+for ns in angband-agents angband-egress angband-e2e-upstream openbao external-secrets istio-system; do
   kubectl get all,networkpolicies,events -n "$ns" -o wide > "$OUT/$ns.txt" 2>&1
   for p in $(kubectl get pods -n "$ns" -o name 2>/dev/null); do
     kubectl logs -n "$ns" "$p" --all-containers --prefix --tail=-1 > "$OUT/$ns.${p#pod/}.log" 2>&1
   done
 done
-kubectl get agentgrants -n angband-spike -o yaml > "$OUT/agentgrants.yaml" 2>&1
+kubectl get agentgrants -n angband-agents -o yaml > "$OUT/agentgrants.yaml" 2>&1
 echo "logs in $OUT"

@@ -21,6 +21,7 @@ spec:
   - {group: "", kind: ServiceAccount}
   - {group: "", kind: Service}
   - {group: "", kind: ConfigMap}
+  - {group: "", kind: PersistentVolumeClaim}         # angband-cache's volume (kept on uninstall, never pruned)
   - {group: apps, kind: Deployment}
   - {group: policy, kind: PodDisruptionBudget}       # angband-authz: at least one replica through evictions
   - {group: rbac.authorization.k8s.io, kind: Role}

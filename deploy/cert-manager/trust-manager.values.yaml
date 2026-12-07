@@ -3,7 +3,7 @@ app:
   trust:
     namespace: cert-manager # where the CA Secrets are; the Bundle's sources are read only here
   # trust-manager may write ConfigMaps only in these namespaces: the agents' namespaces. Production default below;
-  # OrbStack: --set 'app.targetNamespaces={angband-spike}'. Adding a namespace is a helm upgrade.
+  # OrbStack too: --set 'app.targetNamespaces={angband-agents}'. Adding a namespace is a helm upgrade.
   targetNamespaces: [angband-agents]
 
 secretTargets:

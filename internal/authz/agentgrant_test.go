@@ -56,7 +56,7 @@ func scopedCatalog(t *testing.T) (*Policy, *atomic.Int32, map[string]string) {
 }
 
 func grant(name string, secrets []string, hosts []string, scopes map[string]Scope) *AgentGrant {
-	return &AgentGrant{Namespace: "angband-spike", Name: name, Generation: 1,
+	return &AgentGrant{Namespace: "angband-agents", Name: name, Generation: 1,
 		Spec: AgentGrantSpec{Secrets: secrets, Hosts: hosts, Scopes: scopes}}
 }
 
@@ -154,7 +154,7 @@ func grantObject(name string, gen int64, secrets ...string) *unstructured.Unstru
 	}
 	u := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "angband.io/v1alpha1", "kind": "AgentGrant",
-		"metadata": map[string]any{"name": name, "namespace": "angband-spike", "generation": gen},
+		"metadata": map[string]any{"name": name, "namespace": "angband-agents", "generation": gen},
 		"spec":     map[string]any{"secrets": s, "hosts": []any{"api.github.com"}},
 	}}
 	return u
@@ -176,7 +176,7 @@ func TestStatusWriter(t *testing.T) {
 	})
 	w := &StatusWriter{Dyn: dyn, Log: quiet(), Policy: func() *Policy { return p }, Now: time.Now}
 	get := func(n string) *unstructured.Unstructured {
-		u, err := dyn.Resource(AgentGrantGVR).Namespace("angband-spike").Get(context.Background(), n, metav1.GetOptions{})
+		u, err := dyn.Resource(AgentGrantGVR).Namespace("angband-agents").Get(context.Background(), n, metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -44,12 +44,12 @@ Set `app.targetNamespaces` to your agents' namespaces. trust-manager can write o
 helm install trust-manager oci://quay.io/jetstack/charts/trust-manager --version v0.26.0 \
   --namespace cert-manager \
   -f deploy/cert-manager/trust-manager.values.yaml \
-  --set 'app.targetNamespaces={angband-spike}'          # OrbStack; production: the default, angband-agents
+  --set 'app.targetNamespaces={angband-agents}'
 kubectl -n cert-manager rollout status deploy/trust-manager
 ```
 Check: `kubectl get crd bundles.trust.cert-manager.io` exists.
 
-The agents' namespaces must exist first: trust-manager makes a Role in each. On a fresh cluster, ArgoCD creates them. If it hasn't yet, create them before this step (`kubectl create namespace angband-spike`), and ArgoCD takes them over.
+The agents' namespaces must exist first: trust-manager makes a Role in each. On a fresh cluster, ArgoCD creates them. If it hasn't yet, create them before this step (`kubectl create namespace angband-agents`), and ArgoCD takes them over.
 
 **3. The CA**
 
@@ -63,7 +63,7 @@ Check: `scripts/rotate-ca.sh status` shows the issuer `Ready`, one CA (`*`, key 
 **4. Check everything**
 
 ```sh
-scripts/check-prereqs.sh --egress-namespace angband-spike-egress --agents-namespaces angband-spike   # OrbStack
+scripts/check-prereqs.sh --egress-namespace angband-egress --agents-namespaces angband-agents   # OrbStack
 ```
 Every line must start with `OK`. A `FAIL` line names the missing piece.
 
@@ -99,12 +99,12 @@ A run that was interrupted is completed by the next one. The stage is kept as an
    go build -o ~/bin/angband-rotate-ca ./cmd/angband-rotate-ca     # again after each update of this repo
    mkdir -p ~/.angband
    KUBECONFIG=~/.kube/angband-rotate-ca ~/bin/angband-rotate-ca run --dry-run \
-     --agents-namespaces angband-spike --egress-namespace angband-spike-egress   # OrbStack's namespaces
+     --agents-namespaces angband-agents --egress-namespace angband-egress   # OrbStack's namespaces
    ```
 4. The crontab line (`crontab -e`). cron runs with almost no environment, so use absolute paths:
    ```
    # Angband: advance the CA key rotation by at most one stage, every day at 03:17
-   17 3 * * * KUBECONFIG=/Users/<you>/.kube/angband-rotate-ca /Users/<you>/bin/angband-rotate-ca run --agents-namespaces angband-spike --egress-namespace angband-spike-egress >> /Users/<you>/.angband/rotate-ca.log 2>&1
+   17 3 * * * KUBECONFIG=/Users/<you>/.kube/angband-rotate-ca /Users/<you>/bin/angband-rotate-ca run --agents-namespaces angband-agents --egress-namespace angband-egress >> /Users/<you>/.angband/rotate-ca.log 2>&1
    ```
    On macOS, cron may need **Full Disk Access** (System Settings → Privacy & Security) to read files under your home directory. If the log stays empty after the run time, that's the likely cause.
 
@@ -129,7 +129,7 @@ Run it by hand with `--max-age 0`. It creates the new CA and starts the overlap;
   ```sh
   helm upgrade cert-manager oci://quay.io/jetstack/charts/cert-manager --version <new> -n cert-manager -f deploy/cert-manager/cert-manager.values.yaml
   helm upgrade trust-manager oci://quay.io/jetstack/charts/trust-manager --version <new> -n cert-manager \
-    -f deploy/cert-manager/trust-manager.values.yaml --set 'app.targetNamespaces={angband-spike}'
+    -f deploy/cert-manager/trust-manager.values.yaml --set 'app.targetNamespaces={angband-agents}'
   ```
 - Then run `scripts/check-prereqs.sh`, and update the tested versions at the top of this file.
 

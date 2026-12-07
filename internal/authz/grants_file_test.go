@@ -9,12 +9,22 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// The shipped catalog (testdata/catalog.yaml: the spike's 43-grants.yaml body, placeholder IDs only) parses with the real parser, and every shipped AgentGrant
-// is accepted against it (known secrets, scopes within their ceilings).
+// The shipped catalog (deploy/catalog/grants.yaml, placeholder IDs only, as rendered without the private files) parses
+// with the real parser, and every shipped AgentGrant is accepted against it (known secrets, scopes within their ceilings).
 func TestShippedGrantsParse(t *testing.T) {
-	catalog, err := os.ReadFile("testdata/catalog.yaml")
+	raw, err := os.ReadFile("../../deploy/catalog/grants.yaml")
 	if err != nil {
 		t.Fatal(err)
+	}
+	var cm struct {
+		Data map[string]string `json:"data"`
+	}
+	if err := yaml.Unmarshal(raw, &cm); err != nil {
+		t.Fatal(err)
+	}
+	catalog := []byte(cm.Data["grants.yaml"])
+	if len(catalog) == 0 {
+		t.Fatal("no grants.yaml in deploy/catalog/grants.yaml")
 	}
 	// With no files and no sources, every secret is unavailable, but known: enough to check the grants.
 	p, err := ParseGrants(catalog, func(string) (string, error) { return "", os.ErrNotExist }, Sources{})
@@ -33,7 +43,7 @@ func TestShippedGrantsParse(t *testing.T) {
 		}
 	}
 
-	raw, err := os.ReadFile("testdata/agentgrants.yaml")
+	raw, err = os.ReadFile("testdata/agentgrants.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

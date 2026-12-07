@@ -55,7 +55,7 @@ From the repo root, with your **admin** kubeconfig. cert-manager must already be
 
 ```sh
 kubectl config current-context        # orbstack, or kind-<name>: the cluster you mean
-kubectl get ns angband-spike-egress --show-labels | grep -c 'angband.io/egress=true'    # 1
+kubectl get ns angband-egress --show-labels | grep -c 'angband.io/egress=true'    # 1
 ```
 
 If your egress namespace has another name, add `--set 'prometheusOperator.namespaces.additional={<name>}'` to the install in step 2.
@@ -84,7 +84,7 @@ kubectl -n monitoring get prometheus,alertmanager           # both AVAILABLE Tru
 kubectl -n monitoring get pods                              # operator 1/1, prometheus-…-0 2/2, alertmanager-…-0 2/2
 kubectl -n monitoring get deploy kube-prometheus-stack-operator \
   -o jsonpath='{.spec.template.spec.containers[0].args}' | tr ',' '\n' | grep namespaces
-                                                            # --namespaces=monitoring,angband-spike-egress
+                                                            # --namespaces=monitoring,angband-egress
 ```
 
 **3. The OpenTelemetry Collector**

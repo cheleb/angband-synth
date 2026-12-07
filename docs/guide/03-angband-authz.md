@@ -22,8 +22,9 @@ angband-authz is an Envoy **ext_authz gRPC service** (Go, `spike/secret-injectio
    - in a header (**surface**) the secret allows (`authorization`, `x-api-key` …).
 
    Anything else → **leak**, 403, logged with `leak: true`.
-5. **Swap.** Replace each placeholder with the real value, obtained from its source ([page 4](04-credential-sources.md)) and narrowed to the agent's scope, if any. Re-encode `Basic` for git. Return the headers to overwrite.
-6. **Log** the decision as (agent, pod, host, method, path, secrets used). **Never a value.**
+5. **Swap.** Replace each placeholder with the real value, obtained from its source ([page 4](04-credential-sources.md)) and narrowed to the agent's scope, if any. Re-encode `Basic` for git.
+6. **Inject.** For each granted injected secret whose hosts include this one, set its header (overwriting the agent's, and any swap in that header). Two for one header → denied (`credential_unavailable`), rather than picking one. Return the headers to overwrite.
+7. **Log** the decision as (agent, pod, host, method, path, secrets used). **Never a value.**
 
 ## Caller identity by pod IP
 
@@ -61,10 +62,14 @@ secrets:
     surfaces: [authorization]
     source: {type: github-app, clientId: Iv23…, installationId: "…", privateKey: GITHUB_APP_PRIVATE_KEY,
              repositories: [repo-a, repo-b], permissions: {contents: write}}   # repositories = the ceiling
+  MIRROR_READ:                                     # injected: no placeholder (page 11)
+    hosts: [repo1.maven.org, repo.maven.apache.org]
+    inject: {header: Authorization, scheme: basic} # the value is user:password
 ```
 
 - **Who may get each secret is not here.** That's the AgentGrant ([page 5](05-grants.md)).
 - Static values come from files named after the secret, in the mounted Secret `angband-real-secrets` (written by External Secrets from the store). When the kubelet swaps in new files, angband-authz reloads them within 10 s, with no restart.
+- **Injected secrets** (`inject`) have no placeholder and no surfaces: angband-authz sets the header itself on every request of an agent granted the secret, to one of its hosts, overwriting what the agent sent. Schemes: `basic` (the value is `user:password`), `bearer`, `none` (the value as is). Values come from files only. They exist for a corporate repository manager's read account behind an external cache backend ([page 11](11-artifact-cache.md#a-corporate-repository-manager-instead)): the agent's tools must not be configured, and the agent must not hold anything of it.
 - **A bad catalog is rejected as a whole and the previous one is kept.** Strict parsing: unknown fields, a missing placeholder, hosts or surfaces, or settings of another source type are all errors.
 
 ## Failure behaviour

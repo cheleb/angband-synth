@@ -22,7 +22,7 @@ Defined in `deploy/istio/overlay.yaml` (the mesh settings) and the Angband chart
     extensionProviders:
     - name: angband-authz                 # may point at a service that doesn't exist yet
       envoyExtAuthzGrpc:
-        service: angband-authz.angband-spike-egress.svc.cluster.local
+        service: angband-authz.angband-egress.svc.cluster.local
         port: 9000
   ```
 - The gateway pod listens on **8080 and 8443**; its Service exposes 80 and 443. `Gateway` resources use the **Service** port (443). NetworkPolicies use the **pod** port (8443) ([page 7](07-network-lockdown.md)).
@@ -59,7 +59,7 @@ Defined in `deploy/istio/overlay.yaml` (the mesh settings) and the Angband chart
 ```yaml
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
-metadata: {name: angband-authz, namespace: angband-spike-egress}
+metadata: {name: angband-authz, namespace: angband-egress}
 spec:
   selector: {matchLabels: {istio: angband-egress}}
   action: CUSTOM

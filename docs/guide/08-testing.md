@@ -9,7 +9,7 @@ The suite is Go, in `test/e2e` (build tag `e2e`); every check keeps the spike's 
 | Stage | Where | Providers | Run |
 |---|---|---|---|
 | 1 | a kind cluster built by `test/e2e/setup.sh`, in CI on every pull request and on your laptop | faked (`cmd/angband-fake-upstream`): made-up credentials only, generated per cluster | `make e2e-cluster`, then `make e2e` |
-| 2 | OrbStack, on demand | the real GitHub and Anthropic, with your credentials (`~/.config/angband-spike`) | pause ArgoCD's auto-sync, then `make e2e-real` |
+| 2 | OrbStack, on demand | the real GitHub and Anthropic, with your credentials (`~/.config/angband-spike`) | pause ArgoCD's auto-sync, then `make e2e-real` (it refuses to start while the `angband` Application syncs automatically) |
 
 Stage 1 installs everything the documented way (istioctl, cert-manager, trust-manager, OpenBao, External Secrets), then the chart with `deploy/values/e2e.yaml`, whose `testUpstreams` switch points every provider host at the fake (a chart test rejects it in any other values file). Stage 2 adds what a fake can't prove: the `claude` CLI (T24, T25, T33, T63's `--continue`), gh's GraphQL porcelain, GitHub's real certificate on the pass-through listener (T69). Those are skipped in stage 1 with the reason. `make e2e E2E_ARGS='-run TestPhase7'` runs one phase (the NetworkPolicy probe always runs first, and every test needs it to have passed).
 

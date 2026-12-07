@@ -39,7 +39,7 @@ deploy/
   argocd/                AppProject and Applications (Angband now; cert-manager, trust-manager, secret store later)
   values/                orbstack.yaml, production.yaml
 test/e2e/                Go end-to-end tests (the spike's test cases as the specification)
-images/agent/            the agent image (harnesses, CA trust settings)
+images/agent/            the agent image, following the agent image contract (docs/guide/10-agent-images.md)
 docs/                    guide and learnings (existing)
 specs/                   design (existing)
 spike/                   frozen
@@ -139,7 +139,7 @@ Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-product
 
 ### Phase 6: the CLI
 
-**Plan:** [`plans/phase-6-cli.md`](plans/phase-6-cli.md) (decided 2026-12-05).
+**Plan:** [`plans/phase-6-cli.md`](plans/phase-6-cli.md) (decided 2026-12-05). **Done (2026-12-05):** the `angband` CLI, phase 9 through it in both stages; `agent.sh` retired.
 
 - Commands as in `agent.sh`: `up`, `exec`, `extend`, `status`, `down`, plus `logs` (this agent's decisions from angband-authz).
 - **First version:** the CLI talks to the Kubernetes API with the user's kubeconfig. It creates the StatefulSet and the `AgentGrant`, and runs commands through the `exec` subresource. The user needs the `agentgrant-admin` role.
@@ -148,7 +148,11 @@ Detailed plan: [`plans/phase-4-authz-production.md`](plans/phase-4-authz-product
 
 ### Phase 7: next
 
-Not planned in detail yet:
+**Plan:** [`plans/phase-7-next.md`](plans/phase-7-next.md) (decided 2026-12-05): 7a the agent image contract, 7b short-lived Job runs, 7c Gemini (the MVP is `claude` only), 7d forge triggers, 7e the production cluster. Orca is an agent image built in its own repository, `angband-orca`; **its plan 1 is done (2026-12-07):** the image, the profile `orca` on OrbStack, flows opening PRs (also in worktrees, several at once). **7a done (2026-12-05):** the agent image contract, version 1 ([`plans/phase-7a-image-contract.md`](plans/phase-7a-image-contract.md)). **7f done (2026-12-07):** the artifact cache, with real builds through it ([`plans/phase-7f-stage-2.md`](plans/phase-7f-stage-2.md)).
+
+**The MVP is done (2026-12-07): "it works on my machine."** A person drives per-repo agents (`claude`, or Orca) through the CLI on OrbStack, with the real GitHub, Anthropic and Maven Central, and the same stack passes on kind against fakes in CI. Not in it: unattended runs (7d), a second harness (7c), a cloud cluster (7e).
+
+The topics:
 - Orca (JVM truststore, Orca image, short-lived Jobs using the same `AgentGrant`);
 - forge triggers;
 - the other harnesses (`codex`, `opencode`, `pi`, `gemini`);
@@ -181,5 +185,5 @@ Zig's advantages, a small binary and fast start-up, matter little for a command 
 | 4 | Secret store | External Secrets Operator + Vault or a cloud secret manager | phase 3 |
 | 5 | CI cluster | kind (its default kindnet enforces NetworkPolicy, checked in phase 1), or k3d | phase 5 |
 | 6 | Image registry | GHCR | phase 0 |
-| 7 | Production target | Which cloud and network plugin; this decides the perimeter layer | before phase 7 |
+| 7 | Production target | **Decided (2026-12-05):** Scaleway Kapsule to test on; every vendor supported (only Kubernetes and stable Istio APIs in the core, vendor specifics in values) | phase 7 |
 | 8 | Observability beyond metrics | Optional: Grafana first; Loki and Tempo only if their storage and secret-safety questions are answered | phase 4b, if taken up |

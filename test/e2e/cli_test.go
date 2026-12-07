@@ -251,6 +251,72 @@ func cliChecks(t, top *testing.T, op user, repo, other string) {
 			t.Fatalf("expiresAt %q (want about 2 hours from now)", e)
 		}
 	})
+
+	t.Run("T87 check: the agent's image follows the contract", func(t *testing.T) {
+		r := op.run(t, "", "check", repo)
+		if r.code != 0 || failRows(r.stdout) != nil || !strings.Contains(r.stdout, "follows the agent image contract") {
+			t.Fatalf("%s", r)
+		}
+		for _, rule := range []string{"contract", "user", "tools", "writable", "trust: curl", "trust: git", "trust: gh"} {
+			if !regexpLine(r.stdout, `^`+regexp.QuoteMeta(rule)+`\s+pass\s`) {
+				t.Errorf("no passing %q rule: %s", rule, r)
+			}
+		}
+	})
+
+	// The negative controls of T87: images/agent's broken-* targets, one rule broken each (deploy/values/e2e.yaml).
+	// Each must fail on its own rule and no other; an image without a supported contract isn't cloned into.
+	t.Run("T88 check and up catch a broken image, on the right rule", func(t *testing.T) {
+		if E.real {
+			t.Skip("stage 1 only: the broken images are built for kind")
+		}
+		for _, c := range []struct{ profile, rule, upRefusal string }{
+			{"broken-contract", "contract", "declares no agent image contract"},
+			{"broken-version", "contract", "follows contract version 99"},
+			{"broken-trust", "trust: curl", ""},
+		} {
+			t.Run(c.profile, func(t *testing.T) {
+				name := "t88-" + strings.TrimPrefix(c.profile, "broken-")
+				t.Cleanup(func() { op.run(t, "", "down", name, "--yes") })
+				up := op.run(t, "", "up", owner+"/"+repo, "--name", name, "--profile", c.profile, "--ttl", "10m")
+				switch {
+				case c.upRefusal != "" && (up.code != 1 || !strings.Contains(up.stderr, c.upRefusal) || !strings.Contains(up.stderr, "angband check "+name)):
+					t.Fatalf("up: want a refusal (%q) pointing at check: %s", c.upRefusal, up)
+				case c.upRefusal != "" && op.run(t, "", "exec", name, "-T", "--", "test", "-d", agent.WorkspaceDir+"/"+repo).code == 0:
+					t.Fatal("up refused the image, but cloned the repository anyway")
+				case c.upRefusal == "" && up.code != 0:
+					t.Fatalf("up: %s", up)
+				}
+				r := op.run(t, "", "check", name)
+				if got := failRows(r.stdout); r.code != 1 || len(got) != 1 || got[0] != c.rule {
+					t.Fatalf("want exit 1 and exactly one failing rule, %q; got %v: %s", c.rule, got, r)
+				}
+			})
+		}
+	})
+}
+
+// failRows are the rules check reports as failed (its table: RULE, RESULT, DETAIL; rules may hold spaces).
+func failRows(out string) []string {
+	var rules []string
+	for _, m := range regexp.MustCompile(`(?m)^(.+?)\s+FAIL\s`).FindAllStringSubmatch(out, -1) {
+		rules = append(rules, m[1])
+	}
+	return rules
 }
 
 func regexpLine(s, re string) bool { return regexp.MustCompile(`(?m)` + re).MatchString(s) }
+
+// bindRole binds a Role in a namespace to the user, until the test ends.
+func (e *env) bindRole(t *testing.T, u user, ns, role string) {
+	t.Helper()
+	rb := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: u.name + "-" + role, Namespace: ns},
+		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "Role", Name: role},
+		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: u.name, Namespace: e.ns}},
+	}
+	if _, err := e.kc.RbacV1().RoleBindings(ns).Create(bg(t), rb, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.kc.RbacV1().RoleBindings(ns).Delete(bg(t), rb.Name, metav1.DeleteOptions{}) })
+}

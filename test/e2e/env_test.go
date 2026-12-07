@@ -73,11 +73,11 @@ func TestMain(m *testing.M) {
 }
 
 func setup() (*env, error) {
-	e := &env{real: *real, ns: "angband-spike", egress: "angband-spike-egress"}
+	e := &env{real: *real, ns: "angband-agents", egress: "angband-egress"}
 	ctxName, creds, repo, image := "kind-angband-e2e", "../../.scratch/e2e/creds", "angband-e2e/angband-spike", "angband-e2e-agent:e2e"
 	if e.real {
 		home, _ := os.UserHomeDir()
-		ctxName, creds, repo, image = "orbstack", filepath.Join(home, ".config/angband-spike"), "AngbandSpike/angband-spike", "angband-spike/agent:dev"
+		ctxName, creds, repo, image = "orbstack", filepath.Join(home, ".config/angband-spike"), "AngbandSpike/angband-spike", "angband/agent:dev"
 	}
 	e.creds = firstNonEmpty(*credsDir, creds)
 	e.repo = firstNonEmpty(*repoFlag, repo)
@@ -105,6 +105,11 @@ func setup() (*env, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	// Before changing anything: ArgoCD's self-heal would undo what the tests change (NetworkPolicies removed for a
+	// control, the catalog edited), mid-run, and the controls would fail for the wrong reason.
+	if err := autoSyncPaused(ctx, e.dyn); err != nil {
+		return nil, err
+	}
 	if err := e.applyFile(ctx, "manifests/agentgrants.yaml"); err != nil {
 		return nil, fmt.Errorf("grants: %w", err)
 	}
@@ -238,6 +243,7 @@ type agentOpts struct {
 	anthropicFederated bool   // ANTHROPIC_AUTH_TOKEN = the federated placeholder (else ANTHROPIC_API_KEY)
 	github             string // the GitHub placeholder (default ANGBAND_PH_GITHUB_TOKEN)
 	noLabel            bool   // no angband.io/agent label (an unknown caller)
+	image              string // another image than the agent's (the JDK of TestJavaTrust)
 }
 
 // agent makes sure an agent pod exists and is ready, and returns its name.
@@ -286,6 +292,7 @@ func (e *env) agentPod(t *testing.T, name, grant string, o agentOpts) *corev1.Po
 		{Name: "GIT_CONFIG_VALUE_0", Value: `!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f`},
 		anth,
 		{Name: "NODE_OPTIONS", Value: "--use-openssl-ca"}, {Name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", Value: "1"},
+		{Name: "JAVA_TOOL_OPTIONS", Value: "-Djavax.net.ssl.trustStore=/etc/angband/ca.p12 -Djavax.net.ssl.trustStoreType=PKCS12"}, // as internal/agent
 		{Name: "DISABLE_AUTOUPDATER", Value: "1"}, {Name: "USE_BUILTIN_RIPGREP", Value: "0"},
 		{Name: "GIT_AUTHOR_NAME", Value: "angband-e2e"}, {Name: "GIT_AUTHOR_EMAIL", Value: "angband-e2e@users.noreply.github.com"},
 		{Name: "GIT_COMMITTER_NAME", Value: "angband-e2e"}, {Name: "GIT_COMMITTER_EMAIL", Value: "angband-e2e@users.noreply.github.com"},
@@ -296,13 +303,14 @@ func (e *env) agentPod(t *testing.T, name, grant string, o agentOpts) *corev1.Po
 			AutomountServiceAccountToken: ptr.To(false),
 			EnableServiceLinks:           ptr.To(false),
 			HostAliases: []corev1.HostAlias{{IP: gw.Spec.ClusterIP,
-				Hostnames: []string{"github.com", "api.github.com", "httpbin.org", "expired.badssl.com", "api.anthropic.com"}}},
+				Hostnames: []string{"github.com", "api.github.com", "httpbin.org", "expired.badssl.com", "api.anthropic.com",
+					"repo1.maven.org", "repo.maven.apache.org", "repo.scala-sbt.org", "mirror.angband-e2e.test"}}},
 			SecurityContext: &corev1.PodSecurityContext{RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To[int64](10001),
 				RunAsGroup: ptr.To[int64](10001), FSGroup: ptr.To[int64](10001),
 				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
 			TerminationGracePeriodSeconds: ptr.To[int64](2),
 			Containers: []corev1.Container{{
-				Name: "agent", Image: e.agentImage, ImagePullPolicy: corev1.PullNever, Env: env,
+				Name: "agent", Image: firstNonEmpty(o.image, e.agentImage), ImagePullPolicy: corev1.PullNever, Env: env,
 				SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: ptr.To(false), ReadOnlyRootFilesystem: ptr.To(true),
 					Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}},
 				VolumeMounts: []corev1.VolumeMount{{Name: "ca", MountPath: "/etc/angband", ReadOnly: true},
@@ -314,6 +322,9 @@ func (e *env) agentPod(t *testing.T, name, grant string, o agentOpts) *corev1.Po
 				{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 			},
 		},
+	}
+	if o.image != "" { // not an agent image: its default command isn't a long sleep (the JDK's is jshell)
+		pod.Spec.Containers[0].Command = []string{"sleep", "86400"}
 	}
 	return pod
 }
@@ -501,6 +512,7 @@ func (e *env) detectorFiles() map[string]string {
 		"GITHUB_TOKEN":      filepath.Join(e.creds, "github-token"),
 		"ANTHROPIC_API_KEY": filepath.Join(e.creds, "anthropic-api-key"),
 		"GITHUB_APP_KEY":    filepath.Join(e.creds, "github-app.pem"),
+		"E2E_MIRROR_READ":   filepath.Join(e.creds, "mirror-read"), // stage 1 only: the fake manager's injected account
 	}
 }
 
@@ -538,3 +550,29 @@ func must(t *testing.T, what, s string) string {
 // bg is the context for cluster calls: not cancelled with the test, because cleanups make calls too (they run
 // after t.Context() is done). Every call has its own timeout from client-go's defaults or the caller.
 func bg(t testing.TB) context.Context { return context.WithoutCancel(t.Context()) }
+
+// argoApp is the Application that deploys the chart (deploy/argocd/applications.yaml).
+var argoApp = struct {
+	gvr             schema.GroupVersionResource
+	namespace, name string
+}{schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}, "argocd", "angband"}
+
+// autoSyncPaused refuses a cluster where ArgoCD would sync the chart during the run. No ArgoCD, or no such
+// Application (stage 1's kind cluster), is fine.
+func autoSyncPaused(ctx context.Context, dyn dynamic.Interface) error {
+	app, err := dyn.Resource(argoApp.gvr).Namespace(argoApp.namespace).Get(ctx, argoApp.name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("ArgoCD's Application %s/%s (is its auto-sync paused?): %w", argoApp.namespace, argoApp.name, err)
+	}
+	if auto, found, _ := unstructured.NestedFieldNoCopy(app.Object, "spec", "syncPolicy", "automated"); found && auto != nil {
+		return fmt.Errorf("ArgoCD's Application %s/%s syncs automatically: its self-heal would undo the tests' changes mid-run "+
+			"(NetworkPolicies removed for a control come back). Pause it first:\n"+
+			"  kubectl -n %s patch application %s --type merge -p '{\"spec\":{\"syncPolicy\":{\"automated\":null}}}'\n"+
+			"and afterwards, put it back: scripts/render-argocd.sh <env> | kubectl apply -f -",
+			argoApp.namespace, argoApp.name, argoApp.namespace, argoApp.name)
+	}
+	return nil
+}

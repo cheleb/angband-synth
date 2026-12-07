@@ -1,7 +1,7 @@
 # Cheatsheet
 
 The everyday commands, by topic. Run them from the repo root, with the right `kubectl` context. On OrbStack the
-namespaces are `angband-spike` (agents) and `angband-spike-egress` (gateway, angband-authz); the environment is
+namespaces are `angband-agents` (agents) and `angband-egress` (gateway, angband-authz); the environment is
 `orbstack` (`deploy/values/orbstack.yaml`). The why and the details are in [the guide](guide/README.md), mostly
 [page 9, operations](guide/09-operations.md).
 
@@ -17,9 +17,26 @@ tokens the scripts create are written under `~/.config/…`, never printed.
 | Resume auto-sync; ArgoCD restores everything from git | `scripts/render-argocd.sh orbstack \| kubectl apply -f -` |
 | Follow a branch instead of master (testing a PR) | `scripts/render-argocd.sh orbstack <branch> \| kubectl apply -f -` |
 | State of the two Applications | `kubectl -n argocd get application angband angband-crds` |
+| Which commit is synced, and is it healthy (compare with `git fetch && git rev-parse origin/master`) | `kubectl -n argocd get application angband -o jsonpath='{.status.sync.revision}  {.status.sync.status}  {.status.health.status}{"\n"}'` |
+| Check git now instead of waiting for the next poll (about 3 minutes) | `kubectl -n argocd annotate application angband argocd.argoproj.io/refresh=normal --overwrite` |
+| **Why the last sync failed** (its message) | `kubectl -n argocd get application angband -o jsonpath='{.status.operationState.phase}: {.status.operationState.message}{"\n"}'` |
+| Preview what applying the AppProject and Applications would change | `scripts/render-argocd.sh orbstack \| kubectl diff -f -` |
+| Apply them (ArgoCD never syncs the AppProject itself: a cluster admin applies it) | `scripts/render-argocd.sh orbstack \| kubectl apply -f -` |
+| Watch the sync | `kubectl -n argocd get application angband -w` |
+| Sync now: after a failed sync has used its 5 retries, ArgoCD doesn't try the same commit again by itself | `kubectl -n argocd patch application angband --type merge -p '{"operation":{"sync":{"revision":"master"}}}'` |
+| **Is angband-authz (or angband-cache) running master's code?** Their image is the moving tag `master`: a sync that doesn't change their spec restarts nothing, so the pods keep the image they pulled. Compare the running digest with GHCR's | `kubectl -n angband-egress get pods -l app=angband-authz -o jsonpath='{range .items[*]}{.status.containerStatuses[0].imageID}{"\n"}{end}'` and `docker buildx imagetools inspect ghcr.io/cheleb/angband-authz:master` |
+| Run master's code (pulls the tag again; two replicas and a disruption budget: no outage) | `kubectl -n angband-egress rollout restart deploy/angband-authz` |
 
 A new resource kind must be allowed in the AppProject (`render-argocd.sh`, applied) **before** the commit that uses
-it reaches master, or the sync fails and gives up.
+it reaches master, or the sync fails and gives up. `TestArgoCDProjectAllowsEveryKind` (test/chart) fails on a kind
+the project doesn't allow.
+
+**What happens when it isn't** (2026-12-07): the cache's PersistentVolumeClaim wasn't allowed. From #45 on, every
+sync to OrbStack failed **as a whole**, with `resource :PersistentVolumeClaim is not permitted in project angband`.
+Nothing merged after it was deployed, while CI and kind (Helm, not ArgoCD) stayed green. The recovery, in order:
+merge the AppProject fix (#51); apply it (the `apply` row above, `diff` first); watch the sync; if it stays
+`OutOfSync`, sync now. **After each merge, check the synced commit** (the row comparing with `origin/master`), not
+only CI.
 
 ## Tests
 
@@ -35,7 +52,7 @@ it reaches master, or the sync fails and gives up.
 | e2e stage 1: some tests only | `make e2e E2E_ARGS='-run TestPhase7'` |
 | e2e stage 1: delete the cluster | `test/e2e/setup.sh delete` |
 | e2e stage 1: dump state and logs after a failure | `test/e2e/dump-logs.sh <dir>` |
-| e2e stage 2, real GitHub and Anthropic on OrbStack (pause auto-sync first, resume after) | `make e2e-real` |
+| e2e stage 2, real GitHub and Anthropic on OrbStack (pause auto-sync first, resume after; it refuses to start otherwise) | `make e2e-real` |
 | Is NetworkPolicy enforced on this cluster? | `spike/secret-injection/scripts/netpol-probe.sh` |
 
 Stage 2 creates and closes an issue and a pull request in the test repo, and pushes branches it deletes again.
@@ -60,9 +77,32 @@ minted` with the new `key` fingerprint in angband-authz's log → delete the old
 
 | What | Command |
 |---|---|
-| Apply the catalog (stays manual while it holds private IDs) | `spike/secret-injection/scripts/render-grants.sh \| kubectl apply -f -` |
+| Apply the catalog (stays manual while it holds private IDs, in `~/.config/angband-catalog/<kube context>/`: `wif.env`, `github-app.env`) | `scripts/render-grants.sh orbstack \| kubectl apply -f -` |
+| A new repository for agents (the App's installation, then the catalog's ceiling) | [onboard-new-repo.md](onboard-new-repo.md) |
 | The cluster's signing key rotated: re-upload the JWKS to Anthropic | `spike/secret-injection/scripts/wif-rotate-jwks.sh` |
 | Stop federation entirely | delete the federation rule in Anthropic's Console |
+
+**Give the GitHub App a new permission** (for example, Pull requests: write, so agents can open PRs). A token can
+never have more than the App itself has, so the order matters: GitHub first, the catalog after.
+
+1. **The App asks for the permission.** On GitHub, open the App's settings: *Settings → Developer settings →
+   GitHub Apps → Edit* next to the App (an App owned by an organization: the organization's *Settings → Developer
+   settings → GitHub Apps*). Under *Permissions & events → Repository permissions*, set *Pull requests* to
+   *Read and write*, then *Save changes* at the bottom of the page.
+2. **The installation accepts it.** An installed App doesn't get a new permission until the account it's installed
+   on accepts it. On that account (here the organization holding `angband-spike`): *Settings → GitHub Apps*
+   (under *Integrations*) → *Configure* next to the App. A banner says the App is requesting updated permissions:
+   *Review request → Accept new permissions*. The owner also gets an email with the same link. Until then, tokens
+   keep the old permissions.
+3. **The catalog asks for it in each token.** In `deploy/catalog/grants.yaml`, add it to the
+   secret's `permissions`, e.g. `GITHUB_APP_RW`: `{contents: write, pull_requests: write}`. Then apply the catalog
+   (the first row of this table). angband-authz reloads it, with no restart.
+4. **Check.** Run something that uses the secret (`gh pr list` in an agent), then look at angband-authz's log:
+   `github app token minted` lists the token's `permissions`, which must now include `pull_requests:write`.
+
+Done in the wrong order (the catalog before GitHub), GitHub refuses every token that secret asks for: until step 2
+is done, its agents can't reach GitHub at all. If a call still fails with `Resource not accessible by integration`
+after these steps, the token lacks a permission: check the `permissions` in the log against what the call needs.
 
 ## CA and certificates
 
@@ -72,8 +112,8 @@ minted` with the new `key` fingerprint in angband-authz's log → delete the old
 | Rotation | automatic: the nightly cron, `angband-rotate-ca run`; log in `~/.angband/rotate-ca.log` |
 | Rebuild the cron binary (after updating the repo) | `go build -o ~/bin/angband-rotate-ca ./cmd/angband-rotate-ca` |
 | The cron job's kubeconfig | `scripts/rotate-ca-kubeconfig.sh` (writes `~/.kube/angband-rotate-ca`) |
-| Force a renewal of the gateway certificate (istiod serves it, no restart) | `cmctl renew -n angband-spike-egress angband-mitm` |
-| Check Istio, cert-manager, trust-manager and the CA | `scripts/check-prereqs.sh --egress-namespace angband-spike-egress --agents-namespaces angband-spike` |
+| Force a renewal of the gateway certificate (istiod serves it, no restart) | `cmctl renew -n angband-egress angband-mitm` |
+| Check Istio, cert-manager, trust-manager and the CA | `scripts/check-prereqs.sh --egress-namespace angband-egress --agents-namespaces angband-agents` |
 
 Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 
@@ -82,19 +122,27 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | What | Command |
 |---|---|
 | Install the CLI | `go install github.com/cheleb/angband-synth/cmd/angband@<version>` |
+| The cluster is ready for agents: the defaults and the two Roles (from the chart) | `kubectl -n angband-agents get configmap angband-agents && kubectl -n angband-agents get role angband-agent-operator && kubectl -n angband-egress get role angband-agent-logs` |
+| Build the agent image on OrbStack (images/agent, with claude; before the first `up`, and after each change to it) | `make agent-image` |
+| Which agent image `up` will use | `kubectl -n angband-agents get configmap angband-agents -o jsonpath='{.data.config\.yaml}' \| grep -E '^(image\|imagePullPolicy):'` |
 | Let someone run agents (cluster admin) | `kubectl -n <agents ns> create rolebinding <user>-agents --role angband-agent-operator --user <user>`, and in the egress namespace `--role angband-agent-logs` |
 | Start a per-repo agent (StatefulSet + workspace + grant) | `angband up <owner/repo> [--ttl 8h]` |
 | Run a command in it (interactive when in a terminal) | `angband exec <agent> -- <cmd…>` |
 | Extend its session | `angband extend <agent> [--ttl 8h]` |
 | Every agent, or one | `angband status [<agent>]` |
+| Does the agent's image follow the agent image contract? ([page 10](guide/10-agent-images.md)) | `angband check <agent>` |
 | What angband-authz decided for it | `angband logs <agent> [--since 10m] [-f]` |
 | Stop it (asks first) | `angband down <agent> [--keep-workspace]` |
+| **An Orca agent** (angband-orca's image, built with its `make image`; the App needs `pull_requests: write`, below) | `angband up <owner/repo> --profile orca`, then `angband exec <agent> -- orca run quick_tested "<task>"` |
+| Orca with the project's tests as a gate (`test` in `.orca/settings.properties`; Orca's built-in flows never run it): the PR opens only if they pass | `orca run quick_tested "<task>"` or `orca run implement_tested "<task>"` |
+| A bigger workspace for a profile's agents (builds' caches; new agents only: `down`, then `up`) | `workspace: {size: 10Gi}` under `agents.profiles.<name>` in the values |
+| Orca's worktrees (`orca run --worktree`; Orca never removes them) | `angband exec <agent> -- git worktree list`, then `git worktree remove .orca/worktrees/<key>` and `git branch -D <branch>` |
 
 `angband` picks the cluster as kubectl does (`--context`, `--kubeconfig`), and the namespace from `-n`, else the
-context's, else `angband-agents`: on OrbStack, `-n angband-spike` (or set it on the context once:
-`kubectl config set-context --current --namespace angband-spike`).
-| Revoke an agent at once (0.1 s) | `kubectl -n angband-spike delete agentgrant <agent>` |
-| Grants and whether they're accepted | `kubectl -n angband-spike get agentgrant` |
+context's, else `angband-agents`, the agents' namespace in every environment: no `-n` needed. A namespace set on
+the context wins: unset it (`kubectl config set-context --current --namespace=`) if it still names `angband-spike`.
+| Revoke an agent at once (0.1 s) | `kubectl -n angband-agents delete agentgrant <agent>` |
+| Grants and whether they're accepted | `kubectl -n angband-agents get agentgrant` |
 
 ## Istio
 
@@ -102,7 +150,7 @@ context's, else `angband-agents`: on OrbStack, `-n angband-spike` (or set it on 
 |---|---|
 | Install or update the mesh (cluster admin) | `istioctl install -f deploy/istio/overlay.yaml` |
 | Check it | `scripts/check-istio.sh` |
-| After an upgrade, give the gateway the new proxy | `kubectl -n angband-spike-egress rollout restart deploy/angband-egress-gateway` |
+| After an upgrade, give the gateway the new proxy | `kubectl -n angband-egress rollout restart deploy/angband-egress-gateway` |
 
 Details: [`deploy/istio/README.md`](../deploy/istio/README.md).
 
@@ -110,13 +158,28 @@ Details: [`deploy/istio/README.md`](../deploy/istio/README.md).
 
 | What | Command |
 |---|---|
-| angband-authz's log (JSON; denies: `"msg":"deny"`) | `kubectl -n angband-spike-egress logs -l app=angband-authz --tail=100` |
-| The gateway's access log | `kubectl -n angband-spike-egress logs -l istio=angband-egress --tail=100` |
+| angband-authz's log (JSON; denies: `"msg":"deny"`) | `kubectl -n angband-egress logs -l app=angband-authz --tail=100` |
+| The gateway's access log | `kubectl -n angband-egress logs -l istio=angband-egress --tail=100` |
 | Grafana's admin password, into a file (never on screen) | `kubectl -n monitoring get secret kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' \| base64 -d > ~/.config/angband-monitoring/$(kubectl config current-context)/grafana-admin-password` |
 | …then into the clipboard | `pbcopy < ~/.config/angband-monitoring/$(kubectl config current-context)/grafana-admin-password` |
 | Prometheus / Alertmanager UIs | `kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090` / `… svc/kube-prometheus-stack-alertmanager 9093` |
 
 Grafana's dashboard: **Angband / angband-authz**. Details: [`deploy/monitoring/README.md`](../deploy/monitoring/README.md).
+
+## The artifact cache
+
+Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md)). `P=/api/v1/namespaces/angband-egress/services/angband-cache:admin/proxy`
+
+| What | Command |
+|---|---|
+| Size, entries, hits and misses | `angband cache stats` |
+| What's cached under a prefix | `angband cache ls repo1.maven.org/maven2/org/scala-lang/` |
+| Wipe a prefix (the next request downloads again; it asks) | `angband cache rm repo1.maven.org/maven2/org/example/` |
+| Wipe everything | `angband cache rm --all` |
+| The same without the CLI | `kubectl get --raw "$P/stats"`, `kubectl delete --raw "$P/entries?prefix=…"` |
+| Its log (`cached`, `refused`, `upstream failed`) | `kubectl -n angband-egress logs -l app=angband-cache --tail=100` |
+| Make it bigger | `cache.maxGi` (always), and `cache.size` if the storage class allows expansion: [guide page 11](guide/11-artifact-cache.md#making-it-bigger) |
+| Can the volume grow in place? | `kubectl get storageclass` (column `ALLOWVOLUMEEXPANSION`; OrbStack's `local-path`: no, but it doesn't enforce the size) |
 
 ## When something is denied
 

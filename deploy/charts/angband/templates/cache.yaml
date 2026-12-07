@@ -1,0 +1,137 @@
+{{- $hosts := include "angband.cacheHosts" . | fromJsonArray }}
+{{- if $hosts }}
+{{- $ns := .Values.namespaces.egress -}}
+{{- $c := .Values.cache -}}
+{{- $labels := include "angband.labels" . -}}
+{{- $hostCfg := dict }}
+{{- range $hosts }}{{ $_ := set $hostCfg . dict }}{{ end }}
+{{- $config := dict "hosts" $hostCfg "notFoundTTL" $c.notFoundTTL "maxBytes" (mul (int64 $c.maxGi) 1073741824) "maxObjectBytes" (mul (int64 $c.maxObjectMi) 1048576) | toJson }}
+# angband-cache (plans/phase-7f-artifact-cache.md): the shared artifact cache. The gateway sends the cached hosts'
+# requests here; misses go out through the gateway's pass-through listener. Outside the mesh, like angband-authz.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+data:
+  config.json: {{ $config | quote }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep             # a cache is costly to refill: an uninstall leaves it
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false   # nor deleted by ArgoCD: the app's, or a prune
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $c.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $c.size }}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: 1                                 # one writer on a ReadWriteOnce volume
+  strategy: {type: Recreate}                  # the old pod releases the volume before the new one mounts it
+  selector: {matchLabels: {app: {{ $c.name }}}}
+  template:
+    metadata:
+      labels:
+        app: {{ $c.name }}
+        app.kubernetes.io/part-of: angband
+      annotations:
+        checksum/config: {{ $config | sha256sum }}   # a new configuration restarts the pod
+    spec:
+      serviceAccountName: {{ $c.name }}
+      automountServiceAccountToken: false     # it never calls the API server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: cache
+        image: {{ include "angband.cacheImage" . }}
+        imagePullPolicy: {{ $c.image.pullPolicy }}
+        ports:
+        - {name: http, containerPort: 8080}
+        - {name: admin, containerPort: 8081}
+        env:
+        - name: POD_NAME
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        - name: ANGBAND_EGRESS                # misses through the gateway (no direct internet)
+          value: {{ .Values.gateway.internalService }}.{{ $ns }}.svc.cluster.local:8444
+        {{- with include "angband.otlpEndpoint" . }}
+        - {name: ANGBAND_OTLP_ENDPOINT, value: {{ . | quote }}}
+        {{- end }}
+        {{- if .Values.testUpstreams.enabled }}
+        - {name: ANGBAND_EXTRA_ROOTS, value: /var/run/angband/test-upstream-ca/ca.crt}   # TEST ONLY: the fake's CA
+        {{- end }}
+        readinessProbe:
+          httpGet: {path: /healthz, port: admin}
+          periodSeconds: 5
+        resources: {{- toYaml $c.resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        volumeMounts:
+        - {name: config, mountPath: /etc/angband-cache, readOnly: true}
+        - {name: data, mountPath: /var/cache/angband}
+        {{- if .Values.testUpstreams.enabled }}
+        - {name: test-upstream-ca, mountPath: /var/run/angband/test-upstream-ca, readOnly: true}
+        {{- end }}
+      volumes:
+      - name: config
+        configMap: {name: {{ $c.name }}}
+      - name: data
+        persistentVolumeClaim: {claimName: {{ $c.name }}}
+      {{- if .Values.testUpstreams.enabled }}
+      - name: test-upstream-ca             # TEST ONLY: the fake upstream's CA (testUpstreams)
+        configMap: {name: {{ .Values.testUpstreams.caConfigMap }}, items: [{key: ca.crt, path: ca.crt}]}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: {app: {{ $c.name }}}
+  ports:
+  - {name: http, port: 8080, targetPort: http, appProtocol: http}
+  - {name: admin, port: 8081, targetPort: admin, appProtocol: http}
+---
+# Who may browse and wipe the cache (its admin API, through the API server's service proxy): get to browse, delete
+# to wipe. Bound to nobody here, like the CLI's Roles: bind it to the people who run the cache.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $c.name }}-admin
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: [services/proxy]
+  resourceNames: ["{{ $c.name }}:admin", "http:{{ $c.name }}:admin"]   # the admin port only
+  verbs: [get, delete]
+{{- end }}

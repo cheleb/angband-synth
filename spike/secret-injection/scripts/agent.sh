@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# RETIRED (2026-12-05): replaced by the angband CLI (cmd/angband; docs/guide/06-agents.md). Kept as the spike's
+# record, not run or maintained.
 # One long-lived agent per GitHub repo (phase 9): a StatefulSet (1 replica, workspace volume) and its AgentGrant.
 #
 #   scripts/agent.sh up <repo> [--ttl 8h]        grant → Accepted → StatefulSet → grant owned by it → clone
