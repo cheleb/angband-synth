@@ -1,6 +1,6 @@
 # Leaving the spike's namespace names
 
-**Status: decided (2026-12-07), every proposal accepted; done on OrbStack except federation (below).** Asked for before 7f stage 2.
+**Status: decided (2026-12-07), every proposal accepted; done on OrbStack.** Asked for before 7f stage 2.
 
 ## Goal
 
@@ -103,10 +103,17 @@ Not renamed: the test repository and its organization (`AngbandSpike/angband-spi
   - new IDs in `~/.config/angband-catalog/orbstack/wif.env`, then the catalog applied again;
   - a new issuer: its ID in `spike/secret-injection/wif.env` too, which `wif-rotate-jwks.sh` reads.
 
+  **Federation was back the same day:** the new IDs in `wif.env` and the catalog applied, a federated token was minted
+  for `angband-egress/angband-authz`, and `claude -p` answered through an agent.
+- **Stage 2 (`make e2e-real`) on OrbStack:** 123 passed, 4 skipped, and T2 failed once (an expired certificate:
+  refused with 503, but the line wasn't found in the gateway's log; its first try had no HTTP status at all). It passed
+  when phase 1 was run again. Its log lines were lost when a later test restarted the gateway, so the cause isn't
+  known: watch T2 on the next runs.
+
 ## Done when
 
 - [x] CI's e2e passes on kind with the new names.
-- [ ] On OrbStack, an agent started without `-n` reaches GitHub (App token) and Anthropic (federation), and a fetch
-      goes through the cache. (Federation: once the rule is replaced.)
-- [ ] `make e2e-real` passes on OrbStack. (Once federation is back.)
+- [x] On OrbStack, an agent started without `-n` reaches GitHub (App token) and Anthropic (federation), and a fetch
+      goes through the cache.
+- [x] `make e2e-real` passes on OrbStack (T2 on a rerun of phase 1).
 - [ ] No namespace named `angband-spike*` remains, and nothing live in the repo names one.
