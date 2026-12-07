@@ -96,7 +96,11 @@ func (f *Fake) anthropicAuth(r *http.Request) bool {
 		return f.cfg.APIKey != "" && k == f.cfg.APIKey
 	}
 	if r.Header.Get("Authorization") != "" {
-		_, ok := f.lookup(credential(r), "anthropic")
+		c := credential(r)
+		if f.cfg.OAuthToken != "" && c == f.cfg.OAuthToken { // a subscription's token: static, never minted here
+			return true
+		}
+		_, ok := f.lookup(c, "anthropic")
 		return ok
 	}
 	return false

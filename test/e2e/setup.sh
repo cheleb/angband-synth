@@ -63,6 +63,7 @@ mkdir -p "$CREDS"; chmod 700 "$CREDS"
 rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom 2>/dev/null | head -c "$1"; }
 [[ -s $CREDS/github-token ]] || { umask 077; printf 'ghp_%s' "$(rnd 36)" > "$CREDS/github-token"; }
 [[ -s $CREDS/anthropic-api-key ]] || { umask 077; printf 'sk-ant-api03-%s' "$(rnd 64)" > "$CREDS/anthropic-api-key"; }
+[[ -s $CREDS/claude-oauth ]] || { umask 077; printf 'sk-ant-oat01-%s' "$(rnd 64)" > "$CREDS/claude-oauth"; }   # a subscription's
 [[ -s $CREDS/mirror-read ]] || { umask 077; printf 'e2e-reader:%s' "$(rnd 32)" > "$CREDS/mirror-read"; }   # the fake manager's account
 if [[ ! -s $CREDS/github-app.pem ]]; then
   (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CREDS/github-app.pem" 2>/dev/null)
@@ -90,7 +91,7 @@ step "the fake upstream"
 kubectl -n $FAKE_NS create secret tls angband-fake-upstream-ca --cert="$CREDS/test-ca.crt" --key="$CREDS/test-ca.key" \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n $FAKE_NS create secret generic angband-fake-upstream-creds --from-file=pat="$CREDS/github-token" \
-  --from-file=api-key="$CREDS/anthropic-api-key" --from-file=app-public-key.pem="$CREDS/github-app.pub.pem" \
+  --from-file=api-key="$CREDS/anthropic-api-key" --from-file=claude-oauth="$CREDS/claude-oauth" --from-file=app-public-key.pem="$CREDS/github-app.pub.pem" \
   --from-file=mirror-read="$CREDS/mirror-read" \
   --dry-run=client -o yaml | kubectl apply -f -
 sed "s|__ISSUER__|$ISSUER|" test/e2e/manifests/fake-upstream.yaml | kubectl apply -f -
@@ -115,6 +116,7 @@ helm upgrade --install external-secrets external-secrets/external-secrets --vers
   --set scopedNamespace=$EGRESS --wait
 scripts/store.sh put --env e2e GITHUB_TOKEN "$CREDS/github-token"
 scripts/store.sh put --env e2e ANTHROPIC_API_KEY "$CREDS/anthropic-api-key"
+scripts/store.sh put --env e2e CLAUDE_OAUTH - < "$CREDS/claude-oauth"   # through stdin, as a person's token goes
 scripts/store.sh put --env e2e E2E_MIRROR_READ "$CREDS/mirror-read"
 scripts/store.sh import-app-key --env e2e "$CREDS/github-app.pem"
 

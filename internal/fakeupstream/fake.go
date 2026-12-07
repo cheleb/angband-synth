@@ -28,6 +28,7 @@ type Config struct {
 	GitRoot        string   // bare repositories: <GitRoot>/<owner>/<repo>.git ("" = no git)
 	// Anthropic
 	APIKey           string // the static key (ANTHROPIC_API_KEY)
+	OAuthToken       string // a Claude subscription's token (CLAUDE_OAUTH), as Bearer; "" = none accepted
 	FederationRuleID string
 	OrganizationID   string
 	Issuer           string    // the projected token's iss

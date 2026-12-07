@@ -27,6 +27,7 @@ catalog:
   secrets:
     GITHUB_TOKEN: {placeholder: ANGBAND_PH_GITHUB_TOKEN, hosts: [github.com, api.github.com], surfaces: [authorization]}
     ANTHROPIC_API_KEY: {placeholder: ANGBAND_PH_ANTHROPIC_API_KEY, hosts: [api.anthropic.com], surfaces: [x-api-key], source: {type: file}}
+    CLAUDE_OAUTH: {placeholder: ANGBAND_PH_CLAUDE_OAUTH, hosts: [api.anthropic.com], surfaces: [authorization], source: {type: file}}
     ANTHROPIC_FEDERATED:
       placeholder: ANGBAND_PH_ANTHROPIC_FEDERATED
       hosts: [api.anthropic.com]
@@ -61,7 +62,7 @@ catalog:
 secretStore:
   env: e2e
   transit: {enabled: true}
-  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, E2E_MIRROR_READ]
+  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, CLAUDE_OAUTH, E2E_MIRROR_READ]
 
 authz:
   image: {repository: angband-authz, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
@@ -85,6 +86,9 @@ agents:
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
     broken-trust: {image: "angband-e2e-agent-broken-trust:e2e", secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED], hosts: [github.com, api.github.com, api.anthropic.com],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
+    # repo-rw on a Claude subscription (plans/claude-subscription.md, T99/T100), as on OrbStack.
+    repo-rw-sub: {secrets: [GITHUB_APP_RW, CLAUDE_OAUTH], hosts: [github.com, api.github.com, api.anthropic.com],
+      repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW, CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH}}
     # TEST ONLY: repo-rw plus the fake corporate mirror and its injected read account (the external backend).
     mirror: {secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED, E2E_MIRROR_READ], hosts: [github.com, api.github.com, api.anthropic.com, mirror.angband-e2e.test],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}

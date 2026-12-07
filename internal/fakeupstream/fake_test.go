@@ -43,7 +43,7 @@ func testFake(t *testing.T, gitRoot string) *Fake {
 	return New(Config{
 		PAT: "ghp_fakepat", AppClientID: "Iv1.fakeclient", AppPublicKey: &appKey.PublicKey, InstallationID: "42",
 		Owner: "angband-e2e", Repos: []string{"repo-a", "repo-b"}, GitRoot: gitRoot,
-		APIKey: "sk-ant-api03-fakekey", FederationRuleID: "fdrl_fake0001", OrganizationID: "org-fake",
+		APIKey: "sk-ant-api03-fakekey", OAuthToken: "sk-ant-oat01-fakeoauth", FederationRuleID: "fdrl_fake0001", OrganizationID: "org-fake",
 		Issuer: "https://kubernetes.default.svc.cluster.local", Subject: "system:serviceaccount:angband-egress:angband-authz",
 		JWKS: StaticKeys{"k1": &clusterKey.PublicKey},
 	})
@@ -322,6 +322,13 @@ func TestMessages(t *testing.T) {
 	}
 	if code, _ := do(t, f, "POST", "https://api.anthropic.com/v1/messages/count_tokens", "", map[string]any{}); code != 401 {
 		t.Fatalf("count_tokens without a key: %d", code)
+	}
+	// A subscription's token, as Bearer; another one is refused.
+	if code, _ := do(t, f, "POST", "https://api.anthropic.com/v1/messages/count_tokens", "", map[string]any{"model": "m", "messages": []any{}}, "Authorization", "Bearer sk-ant-oat01-fakeoauth"); code != 200 {
+		t.Fatalf("count_tokens with the subscription's token: %d", code)
+	}
+	if code, _ := do(t, f, "POST", "https://api.anthropic.com/v1/messages/count_tokens", "", map[string]any{"model": "m", "messages": []any{}}, "Authorization", "Bearer sk-ant-oat01-other"); code != 401 {
+		t.Fatalf("count_tokens with another token: %d", code)
 	}
 	old := StreamDelay
 	StreamDelay = time.Millisecond

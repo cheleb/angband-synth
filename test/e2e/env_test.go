@@ -68,7 +68,7 @@ func TestMain(m *testing.M) {
 		os.Exit(2)
 	}
 	E = e
-	redactor, _ = NewDetector(e.detectorFiles()) // nil if no value file: then there's nothing to redact
+	redactor, _ = e.newDetector(context.Background()) // nil if no value at all: then there's nothing to redact
 	os.Exit(m.Run())
 }
 
@@ -516,10 +516,47 @@ func (e *env) detectorFiles() map[string]string {
 	}
 }
 
-// detector reads the values loaded in the cluster from the local credential files.
+// storeOnly are values that are in the secret store and nowhere else on this machine: a person's Claude
+// subscription token never goes to a file (plans/claude-subscription.md, decision 3). Stage 2 has no local file for
+// them, so the detector takes them from the cluster's Secret; stage 1's are made up by setup.sh, in a file.
+var storeOnly = map[string]string{"CLAUDE_OAUTH": "claude-oauth"}
+
+// newDetector: the values loaded in the cluster, from the local credential files, and the store-only ones without
+// a file from angband-real-secrets.
+func (e *env) newDetector(ctx context.Context) (*Detector, error) {
+	files := e.detectorFiles()
+	missing := false
+	for k, f := range storeOnly {
+		files[k] = filepath.Join(e.creds, f)
+		if _, err := os.Stat(files[k]); err != nil {
+			missing = true
+		}
+	}
+	d, err := NewDetector(files)
+	if err != nil || !missing {
+		return d, err
+	}
+	s, err := e.kc.CoreV1().Secrets(e.egress).Get(ctx, "angband-real-secrets", metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("leak detector: the store-only values: %w", err)
+	}
+	for k, f := range storeOnly {
+		if _, err := os.Stat(filepath.Join(e.creds, f)); err == nil {
+			continue
+		}
+		if v, ok := s.Data[k]; ok {
+			if err := d.AddValue(k, v); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return d, nil
+}
+
+// detector reads the values loaded in the cluster (newDetector).
 func (e *env) detector(t *testing.T) *Detector {
 	t.Helper()
-	d, err := NewDetector(e.detectorFiles())
+	d, err := e.newDetector(bg(t))
 	if err != nil {
 		t.Fatal(err)
 	}

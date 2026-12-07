@@ -1,6 +1,6 @@
 # Claude through a subscription, behind a placeholder
 
-**Status: decided (2026-12-07), every proposal accepted. Step 1 done; steps 2–4 in progress.** Asked for after the MVP: "let the user jump in the container and `/login` to the
+**Status: decided (2026-12-07), every proposal accepted. Steps 1–4 done; step 5 in progress.** Asked for after the MVP: "let the user jump in the container and `/login` to the
 Anthropic subscription". This plan does the same job without the container's `/login`, so the agent still holds only
 placeholders.
 
@@ -75,7 +75,13 @@ should work the same way.
 4. **The profiles:** `repo-rw-sub` and `orca-sub` in OrbStack's values (*done in the steps 2–4 PR*); `repo-rw-sub` in
    e2e's goes with step 5.
 5. **The tests:** e2e's store key and `repo-rw-sub` profile, the fake's static OAuth token, T99 and T100 in stage 1, T99 in stage 2. Stage 1 green in CI; you run
-   stage 2 on OrbStack (auto-sync paused).
+   stage 2 on OrbStack (auto-sync paused). *As built:* the fake reads its token from its credentials files
+   (`claude-oauth`, made up by `setup.sh`) like its other values, not from `FAKE_OAUTH_TOKEN`; `setup.sh` stores it
+   through `store.sh put … -`. T99 has three parts: the environment (a), a call allowed with `CLAUDE_OAUTH` (b:
+   `curl` against the fake, `claude -p` in stage 2), nothing real in the pod (c). **Not foreseen:** the tests' leak
+   detector learns values from local files, and a person's token has none (decision 3). Once OrbStack's Secret held
+   `CLAUDE_OAUTH`, stage 2's leak control (T15-) would have failed, and the redactor wouldn't have hidden that
+   token. The detector now takes store-only values without a local file from the cluster's Secret.
 6. **The docs:** a guide page `12-claude-subscription.md` (what it is, the two commands to set it up and to renew, the
    one-person-per-environment rule, unattended use not decided), a line in `04-credential-sources.md` and the
    cheatsheet, and the lessons in `docs/learnings.md`.
