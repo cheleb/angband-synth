@@ -103,6 +103,18 @@ anyone may have written. So most of this plan is about **who may start a run, on
    - a controller restart during a run: no second run, and the end is still reported;
    - the runs' Jobs and grants carry no ArgoCD marker;
    - the run's pod has no access after the end (7b's test).
+   *As built (steps 5–6):* `templates/controller.yaml` (off by default): its ServiceAccount, configuration, two Roles
+   (agents' namespace; the gateway Service in the egress one), its AgentGrant (`GITHUB_APP_TRIGGERS`, no expiry), the
+   Deployment (an agent to angband-authz), a NetworkPolicy adding the API server, and step 1's two policies with
+   their parameters computed from the trigger profiles. The chart refuses to render an interval under 15s, `maxRuns`
+   under 1, an unknown profile, or one holding `CLAUDE_OAUTH`. **The AppProject now allows the two policy kinds and
+   AgentGrant**: a cluster admin re-applies it (`scripts/render-argocd.sh`) before OrbStack turns the controller on.
+   e2e: the controller on against the fake (`maxRuns: 1`, a 15s poll, three triggers), `GITHUB_APP_RW` with
+   `pull_requests: write` as on OrbStack, T108–T115. The tests act on the fake through the API server's service proxy
+   (`X-Fake-Host`, `X-Fake-Authorization`: the proxy keeps neither Host nor Authorization). **Found by the e2e tests:**
+   an edit in the label's second passed (GitHub's times are to the second: now refused); the "Waiting" comment came
+   back after a restart (now read from the issue); `setup.sh` restarted none of the images it rebuilt.
+
 7. **Stage 2 on OrbStack:** `angband:implement` on an issue of `AngbandSpike/angband-scala` (with `profile: orca`,
    `implement_tested`) → a PR with passing tests, the issue labelled `angband:done`, 0 denies outside the profile.
    You label the issue; nothing else is done by hand. Then: a label from an account without `write` starts nothing.

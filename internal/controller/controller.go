@@ -90,11 +90,7 @@ func (c *Controller) Poll(ctx context.Context) error {
 					continue
 				}
 				if active >= c.Cfg.MaxRuns {
-					if !c.waiting[k] {
-						c.waiting[k] = true
-						errs = append(errs, c.GitHub.Comment(ctx, owner, repo, is.Number, fmt.Sprintf(
-							"Waiting: %d run(s) at once at most, all busy. This issue starts as soon as one ends.", c.Cfg.MaxRuns)))
-					}
+					errs = append(errs, c.tellWaiting(ctx, owner, repo, is.Number))
 					continue
 				}
 				started, err := c.consider(ctx, t, is)
@@ -113,6 +109,28 @@ func (c *Controller) Poll(ctx context.Context) error {
 }
 
 func key(owner, repo string, n int) string { return owner + "/" + repo + "#" + strconv.Itoa(n) }
+
+// waitingText starts the comment that tells an issue it waits for a free run.
+const waitingText = "Waiting: "
+
+// tellWaiting tells an issue it waits, once: remembered in this process, and after a restart read from the issue's
+// comments (the controller's own, by their text).
+func (c *Controller) tellWaiting(ctx context.Context, owner, repo string, n int) error {
+	k := key(owner, repo, n)
+	if c.waiting[k] {
+		return nil
+	}
+	comments, err := c.GitHub.Comments(ctx, owner, repo, n)
+	if err != nil {
+		return err
+	}
+	c.waiting[k] = true
+	if slices.ContainsFunc(comments, func(s string) bool { return strings.HasPrefix(s, waitingText) }) {
+		return nil
+	}
+	return c.GitHub.Comment(ctx, owner, repo, n, fmt.Sprintf(
+		waitingText+"%d run(s) at once at most, all busy. This issue starts as soon as one ends.", c.Cfg.MaxRuns))
+}
 
 // consider checks a labelled issue, claims it and starts its run; it says whether a run started.
 func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, error) {
@@ -159,7 +177,8 @@ func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, 
 	if err != nil {
 		return false, err
 	}
-	if edited.After(labelled.At) || renamed.After(labelled.At) {
+	// GitHub's times are to the second: an edit in the label's second may be after it. Never edited is zero.
+	if (!edited.IsZero() && !edited.Before(labelled.At)) || (!renamed.IsZero() && !renamed.Before(labelled.At)) {
 		return refuse("the issue was edited after the label was put on; put it on again to run what it says now")
 	}
 	// The claim: the label's removal is the lock (a 404: someone else has it).

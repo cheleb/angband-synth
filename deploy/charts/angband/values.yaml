@@ -185,6 +185,29 @@ agents:
         GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
         ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED
 
+# angband-controller (plans/phase-7d-triggers.md, docs/guide/13-triggers.md): an open issue labelled by someone with
+# write permission starts a run of a trigger's command, on the organization's access (a profile holding CLAUDE_OAUTH is
+# refused). Off by default, and no default trigger: an environment opts in. Its catalog secret (secret) must be a
+# github-app secret with issues: write and pull_requests: read, its ceiling covering the repositories; the App needs
+# issues: write first.
+controller:
+  enabled: false
+  name: angband-controller
+  image:
+    repository: ghcr.io/cheleb/angband-controller
+    tag: master
+    digest: ""                          # set it to pin: repository@digest wins over the tag
+    pullPolicy: IfNotPresent
+  pollInterval: 60s                     # at least 15s: one GitHub call per repository and trigger each time
+  maxRuns: 2                            # runs at once, cluster-wide (at least 1); past it, issues wait
+  deadline: ""                          # the runs' deadline; "" = agents.runs.deadline
+  repositories: []                      # owner/repo it watches
+  triggers: []                          # [{label, profile, command: [argument templates: {{.Task}}, {{.Number}}, …]}]
+  secret: GITHUB_APP_TRIGGERS
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
 # TEST ONLY (phase 5, the end-to-end tests): send every provider's traffic to a fake upstream instead of the real
 # host, which keeps its name and SNI. Off in every values file but deploy/values/e2e.yaml (test/chart checks it).
 testUpstreams:

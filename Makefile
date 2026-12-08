@@ -40,11 +40,12 @@ verify: generate
 	go -C tools mod tidy -diff
 
 # The Angband chart: lint and render with every values file, then validate against the Kubernetes and Istio
-# schemas (Istio's from the CRDs catalog). Strict: unknown fields fail.
+# schemas (Istio's from the CRDs catalog). Strict: unknown fields fail. AgentGrant is our own CRD, in no catalog:
+# skipped here, and decoded strictly into its Go type by test/chart (TestControllerOn) instead.
 CHART := deploy/charts/angband
 KUBE_VERSION ?= 1.36.0
 KUBECONFORM := $(TOOL) kubeconform -strict -summary -kubernetes-version $(KUBE_VERSION) \
-	-schema-location default \
+	-skip AgentGrant -schema-location default \
 	-schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
 chart:

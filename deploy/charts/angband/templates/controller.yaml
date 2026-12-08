@@ -1,0 +1,258 @@
+{{- if .Values.controller.enabled }}
+{{- /*
+angband-controller (plans/phase-7d-triggers.md): GitHub issues labelled by someone with write permission start runs.
+It runs in the agents' namespace as an agent: its GitHub calls go through the egress gateway with a placeholder (its
+AgentGrant below). Its Kubernetes rights are its Roles, narrowed by two ValidatingAdmissionPolicies: RBAC can't look
+inside a grant or a Job (the policies were tested case by case in step 1: plans/phase-7d/policy-sketch.yaml).
+*/ -}}
+{{- $c := .Values.controller -}}
+{{- $ns := .Values.namespaces.agents -}}
+{{- $egress := .Values.namespaces.egress -}}
+{{- $labels := include "angband.labels" . -}}
+{{- $user := printf "system:serviceaccount:%s:%s" $ns $c.name -}}
+{{- if not $c.repositories }}{{ fail "controller.repositories: at least one owner/repo to watch" }}{{ end }}
+{{- if not $c.triggers }}{{ fail "controller.triggers: at least one (there is no default)" }}{{ end }}
+{{- if lt (int $c.maxRuns) 1 }}{{ fail (printf "controller.maxRuns %v: at least 1" $c.maxRuns) }}{{ end }}
+{{- $pi := toString $c.pollInterval -}}
+{{- if not (regexMatch "^[0-9]+(s|m|h)$" $pi) }}{{ fail (printf "controller.pollInterval %q: a duration such as 60s or 2m" $pi) }}{{ end }}
+{{- if and (hasSuffix "s" $pi) (lt (int (trimSuffix "s" $pi)) 15) }}{{ fail (printf "controller.pollInterval %s: at least 15s" $pi) }}{{ end }}
+{{- $secrets := list -}}
+{{- $images := list -}}
+{{- range $c.triggers }}
+{{- if not (hasKey $.Values.agents.profiles .profile) }}{{ fail (printf "controller.triggers: label %s: no profile %s in agents.profiles" .label .profile) }}{{ end }}
+{{- $p := index $.Values.agents.profiles .profile }}
+{{- if has "CLAUDE_OAUTH" $p.secrets }}{{ fail (printf "controller.triggers: label %s: profile %s holds CLAUDE_OAUTH, a person's subscription: not for unattended runs" .label .profile) }}{{ end }}
+{{- $secrets = concat $secrets $p.secrets }}
+{{- $images = append $images (default $.Values.agents.image $p.image) }}
+{{- end }}
+{{- $repos := list -}}
+{{- range $c.repositories }}{{ $repos = append $repos (splitList "/" . | last) }}{{ end }}
+{{- $deadline := default .Values.agents.runs.deadline $c.deadline }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+data:
+  config.yaml: |
+    {{- $cfg := dict "pollInterval" $pi "maxRuns" (int $c.maxRuns) "repositories" $c.repositories "triggers" $c.triggers }}
+    {{- if $c.deadline }}{{ $_ := set $cfg "deadline" $c.deadline }}{{ end }}
+    {{- toYaml $cfg | nindent 4 }}
+---
+# The admission policies' parameters: what the trigger profiles may hold, from the values.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $c.name }}-policy
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+data:
+  secrets: {{ $secrets | uniq | sortAlpha | join "," | quote }}
+  repos: {{ $repos | uniq | sortAlpha | join "," | quote }}
+  images: {{ $images | uniq | sortAlpha | join "," | quote }}
+  deadline: {{ $deadline | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
+- {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, patch, delete]}
+- {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+- {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents], verbs: [get]}
+- {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create]}
+- {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [{{ $c.name }}], verbs: [get, update]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $c.name }}}
+subjects: [{kind: ServiceAccount, name: {{ $c.name }}, namespace: {{ $ns }}}]
+---
+# The gateway Service's address goes in a run's hostAliases.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $egress }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [services], resourceNames: [{{ .Values.gateway.service }}], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $egress }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $c.name }}}
+subjects: [{kind: ServiceAccount, name: {{ $c.name }}, namespace: {{ $ns }}}]
+---
+# The controller is an agent to angband-authz: this grant, its catalog secret (issues: write, pull_requests: read),
+# scoped to the repositories it watches. No expiry: it lives with the chart.
+apiVersion: angband.io/v1alpha1
+kind: AgentGrant
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  secrets: [{{ $c.secret }}]
+  hosts: [api.github.com]
+  scopes:
+    {{ $c.secret }}: {repositories: {{ toJson ($repos | uniq | sortAlpha) }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $c.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: {{ $c.name }}}}
+  template:
+    metadata:
+      labels:
+        app: {{ $c.name }}
+        angband.io/agent: {{ $c.name }}   # angband-authz's caller identity: the grant above
+    spec:
+      serviceAccountName: {{ $c.name }}
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: controller
+        image: {{ if $c.image.digest }}{{ $c.image.repository }}@{{ $c.image.digest }}{{ else }}{{ $c.image.repository }}:{{ $c.image.tag }}{{ end }}
+        imagePullPolicy: {{ $c.image.pullPolicy }}
+        env:
+        - {name: GITHUB_TOKEN, value: ANGBAND_PH_{{ $c.secret }}}   # a placeholder: angband-authz has the token
+        - {name: ANGBAND_GATEWAY, value: "{{ .Values.gateway.service }}.{{ $egress }}.svc.cluster.local:443"}
+        - {name: ANGBAND_CA, value: /etc/angband/ca.crt}
+        - {name: ANGBAND_AGENTS_NAMESPACE, value: {{ $ns }}}
+        - {name: ANGBAND_CONTROLLER_CONFIG, value: /etc/angband-controller/config.yaml}
+        - name: POD_NAME
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        resources: {{- toYaml $c.resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        volumeMounts:
+        - {name: config, mountPath: /etc/angband-controller, readOnly: true}
+        - {name: ca, mountPath: /etc/angband, readOnly: true}
+      volumes:
+      - {name: config, configMap: {name: {{ $c.name }}}}
+      - {name: ca, configMap: {name: angband-ca}}
+{{- if .Values.networkPolicies.enabled }}
+---
+# Agents reach the gateway and DNS only (networkpolicies.yaml); the controller also reaches the API server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $c.name }}-api-server
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app: {{ $c.name }}}}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+    ports: [{protocol: TCP, port: {{ .Values.cluster.apiServer.port }}}]
+{{- end }}
+---
+# What the controller's grants may hold: the trigger profiles' secrets, one watched repository, an expiry within the
+# deadline (CEL has no clock: creationTimestamp stands in for now), its own label; ownership read from the object as
+# it was on update and delete, so an update can't adopt someone else's grant.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $c.name }}-grants
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [angband.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [agentgrants]}
+  matchConditions:
+  - {name: controller, expression: "request.userInfo.username == '{{ $user }}'"}
+  variables:
+  - {name: write, expression: "request.operation != 'DELETE'"}
+  validations:
+  - {expression: "(request.operation == 'CREATE' ? object : oldObject).metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-controller'", message: "only grants it created"}
+  - {expression: "!variables.write || object.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-controller'", message: "the created-by label stays"}
+  - {expression: "!variables.write || has(object.spec.expiresAt)", message: "an expiresAt is required"}
+  - {expression: "!variables.write || timestamp(object.spec.expiresAt) <= timestamp(object.metadata.creationTimestamp) + duration(params.data.deadline) + duration('6m')", message: "expiresAt past the runs' deadline"}
+  - {expression: "!variables.write || object.spec.secrets.all(s, s in params.data.secrets.split(','))", message: "a secret outside the trigger profiles"}
+  - {expression: "!variables.write || object.metadata.name.matches('^[a-z0-9-]+-[a-z0-9]{5}$')", message: "not a run's name"}
+  - {expression: "!variables.write || object.spec.secrets.all(s, !s.startsWith('GITHUB_APP_') || (has(object.spec.scopes) && s in object.spec.scopes))", message: "a GitHub App secret without a scope"}
+  - {expression: "!variables.write || !has(object.spec.scopes) || object.spec.scopes.all(k, size(object.spec.scopes[k].repositories) == 1 && object.spec.scopes[k].repositories.all(r, r in params.data.repos.split(',')))", message: "a scope other than one watched repository"}
+  - {expression: "request.operation != 'UPDATE' || object.spec == oldObject.spec", message: "a grant's spec can't change"}
+  - {expression: "request.operation != 'UPDATE' || object.metadata.?ownerReferences.orValue([]).all(o, o.kind == 'Job' && o.apiVersion == 'batch/v1' && o.name == object.metadata.name)", message: "owned by its Job only"}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $c.name }}-grants
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $c.name }}-grants
+  validationActions: [Deny]
+  paramRef: {name: {{ $c.name }}-policy, namespace: {{ $ns }}, parameterNotFoundAction: Deny}
+  matchResources: {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns }}}}}
+---
+# What the controller's Jobs may run: a trigger profile's image, no host access, no privileged container, the issue's
+# label (Pod Security restricted, on the namespace, covers the rest of the pod).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $c.name }}-jobs
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [batch], apiVersions: ["*"], operations: [CREATE, DELETE], resources: [jobs]}
+  matchConditions:
+  - {name: controller, expression: "request.userInfo.username == '{{ $user }}'"}
+  variables:
+  - {name: j, expression: "request.operation == 'DELETE' ? oldObject : object"}
+  - {name: create, expression: "request.operation == 'CREATE'"}
+  - {name: pod, expression: "variables.j.spec.template.spec"}
+  validations:
+  - {expression: "variables.j.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-controller'", message: "only Jobs it created"}
+  - {expression: "!variables.create || has(object.metadata.labels) && 'angband.io/issue' in object.metadata.labels", message: "the issue label is required"}
+  - {expression: "!variables.create || (variables.pod.containers + variables.pod.?initContainers.orValue([])).all(c, c.image in params.data.images.split(','))", message: "an image outside the trigger profiles"}
+  - {expression: "!variables.create || !variables.pod.?hostNetwork.orValue(false) && !variables.pod.?hostPID.orValue(false) && !variables.pod.?hostIPC.orValue(false)", message: "host namespaces"}
+  - {expression: "!variables.create || variables.pod.?volumes.orValue([]).all(v, !has(v.hostPath))", message: "a hostPath volume"}
+  - {expression: "!variables.create || (variables.pod.containers + variables.pod.?initContainers.orValue([])).all(c, !c.?securityContext.?privileged.orValue(false))", message: "a privileged container"}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $c.name }}-jobs
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $c.name }}-jobs
+  validationActions: [Deny]
+  paramRef: {name: {{ $c.name }}-policy, namespace: {{ $ns }}, parameterNotFoundAction: Deny}
+  matchResources: {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns }}}}}
+{{- end }}

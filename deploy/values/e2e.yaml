@@ -54,7 +54,19 @@ catalog:
         installationId: "4242"
         signer: {transit: {key: github-app-e2e}}
         repositories: [angband-spike, angband-spike-other]
-        permissions: {contents: write}
+        permissions: {contents: write, pull_requests: write}   # as on OrbStack: triggered runs open PRs (T108)
+    # angband-controller's own (phase 7d): it reads and labels issues, comments, and lists PRs.
+    GITHUB_APP_TRIGGERS:
+      placeholder: ANGBAND_PH_GITHUB_APP_TRIGGERS
+      hosts: [api.github.com]
+      surfaces: [authorization]
+      source:
+        type: github-app
+        clientId: Iv1.e2etest
+        installationId: "4242"
+        signer: {transit: {key: github-app-e2e}}
+        repositories: [angband-spike, angband-spike-other]
+        permissions: {issues: write, pull_requests: read}
     # Injected: no placeholder; angband-authz sets it for agents granted it, on the mirror's requests only.
     E2E_MIRROR_READ: {hosts: [mirror.angband-e2e.test], inject: {header: Authorization, scheme: basic}}
 
@@ -92,3 +104,25 @@ agents:
     # TEST ONLY: repo-rw plus the fake corporate mirror and its injected read account (the external backend).
     mirror: {secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED, E2E_MIRROR_READ], hosts: [github.com, api.github.com, api.anthropic.com, mirror.angband-e2e.test],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
+
+# angband-controller (phase 7d, T108-T115): the fake GitHub's issues start runs. maxRuns 1 and the shortest interval,
+# so the tests see a wait and don't wait long. The commands are the tests', not Orca.
+controller:
+  enabled: true
+  image: {repository: angband-controller, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
+  pollInterval: 15s
+  maxRuns: 1
+  deadline: 10m
+  repositories: [angband-e2e/angband-spike]
+  triggers:
+  # Pushes a branch and opens a PR (the App's, so the end's comment lists it); the issue's number and title are
+  # arguments, never script text.
+  - label: "angband:e2e"
+    profile: repo-rw
+    command: [sh, -c, 'b="t108-$1-$(date +%s)" && git switch -q -c "$b" && git commit -q --allow-empty -m "run for #$1" && git push -q origin "$b" && gh api "repos/$3/pulls" -f title="$2" -f head="$b" -f base=main --silent && echo opened', sh, "{{.Number}}", "{{.Title}}", "{{.Owner}}/{{.Repo}}"]
+  - label: "angband:e2e-fail"
+    profile: repo-rw
+    command: [sh, -c, "exit 7"]
+  - label: "angband:e2e-sleep"
+    profile: repo-rw
+    command: [sleep, "75"]

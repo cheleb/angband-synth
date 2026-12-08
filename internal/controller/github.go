@@ -186,6 +186,19 @@ func (g *GitHub) Comment(ctx context.Context, owner, repo string, n int, body st
 	return g.do(ctx, http.MethodPost, fmt.Sprintf("%s/issues/%d/comments", repoPath(owner, repo), n), map[string]string{"body": body}, nil)
 }
 
+// Comments are the bodies of an issue's comments, oldest first (the first 100).
+func (g *GitHub) Comments(ctx context.Context, owner, repo string, n int) ([]string, error) {
+	var raw []struct{ Body string }
+	if err := g.do(ctx, http.MethodGet, fmt.Sprintf("%s/issues/%d/comments?per_page=100", repoPath(owner, repo), n), nil, &raw); err != nil {
+		return nil, err
+	}
+	out := make([]string, len(raw))
+	for i, r := range raw {
+		out[i] = r.Body
+	}
+	return out, nil
+}
+
 // BotPullsSince are the URLs of the pull requests a bot (the App) opened on the repository since a time: the run's
 // PRs, best effort (the App's PRs from another run at the same time would show too).
 func (g *GitHub) BotPullsSince(ctx context.Context, owner, repo string, since time.Time) ([]string, error) {
