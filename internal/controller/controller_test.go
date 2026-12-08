@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -355,5 +356,28 @@ triggers: [{label: "angband:implement", profile: orca, command: [orca, run, "{{.
 	delete(agents.Profiles, "orca")
 	if err := cfg.Check(agents); err == nil {
 		t.Error("an unknown profile: accepted")
+	}
+}
+
+// WaitForGateway: a gateway that listens only after a while is waited for; one that never does is given up on.
+func TestWaitForGateway(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	if _, err := WaitForGateway(context.Background(), addr, time.Second); err == nil {
+		t.Fatal("nothing listening: no error")
+	}
+	go func() {
+		time.Sleep(700 * time.Millisecond)
+		if l, err := net.Listen("tcp", addr); err == nil {
+			t.Cleanup(func() { l.Close() })
+		}
+	}()
+	waited, err := WaitForGateway(context.Background(), addr, 10*time.Second)
+	if err != nil || waited < 500*time.Millisecond {
+		t.Errorf("a late listener: waited %s, %v", waited, err)
 	}
 }

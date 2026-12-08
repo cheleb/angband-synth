@@ -120,17 +120,28 @@ func RunGrant(c *Config, r RunSpec) (*v1alpha1.AgentGrant, error) {
 
 // wrapper runs before the command, in the run's container: the contract, then the clone, then exec. Its arguments,
 // never script text: $0 the contract file, $1 the supported versions, $2 the clone URL, $3 the directory, then the
-// command. (An init container can't clone: angband-authz maps Running pods only.) The clone is tried up to five times,
-// 10 s in all: a new pod's network may not be ready at its first instant (OrbStack refused the first connection of a
-// run, "after 0 ms", in 7d's step 7).
+// command. (An init container can't clone: angband-authz maps Running pods only.)
+//
+// A new pod's network may not be ready at its first instant (OrbStack refused a run's first connection "after 0 ms",
+// in 7d's step 7), and Kubernetes has no portable signal for it. So the wrapper waits for the network, not for a
+// guess: a clone that fails on the connection itself (git's "Failed to connect", "Could not resolve host", …) is
+// tried again each second, for up to ANGBAND_NETWORK_WAIT seconds (30); any other failure (a missing repository, a
+// refused token) is reported at once, with git's own first line.
 const wrapper = `fail() { echo "angband: $*" >&2; printf 'angband: %s' "$*" 2>/dev/null >/dev/termination-log; exit 125; }
 v=$(head -n 1 "$0" 2>/dev/null | tr -d ' \r')
 case " $1 " in *" $v "*) ;; *) fail "the image's agent image contract (${v:-none}, $0) is not one this run supports ($1)" ;; esac
 mkdir -p "$HOME" || fail "no HOME ($HOME)"
-n=1; until git clone -q "$2" "` + WorkspaceDir + `/$3"; do
-  [ $n -ge 5 ] && fail "clone $2 failed"
-  rm -rf "` + WorkspaceDir + `/$3"; sleep $n; n=$((n+1))
+net='failed to connect|could not connect|couldn.t connect|connection refused|could not resolve host|connection timed out'
+w=${ANGBAND_NETWORK_WAIT:-30}; t=0; e=/tmp/angband-clone.err
+until git clone -q "$2" "` + WorkspaceDir + `/$3" 2>"$e"; do
+  rm -rf "` + WorkspaceDir + `/$3"
+  if grep -q -i -E "$net" "$e"; then
+    [ $t -lt $w ] && { sleep 1; t=$((t+1)); continue; }
+    cat "$e" >&2; fail "clone $2 failed: the network wasn't ready after ${w}s"
+  fi
+  cat "$e" >&2; fail "clone $2 failed: $(head -n 1 "$e")"
 done
+[ $t -gt 0 ] && echo "angband: the network was ready after ${t}s" >&2
 cd "` + WorkspaceDir + `/$3" || fail "no clone"
 shift 3
 exec "$@"`

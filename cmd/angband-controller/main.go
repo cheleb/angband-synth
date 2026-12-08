@@ -69,7 +69,13 @@ func main() {
 	if cfg.Deadline != "" {
 		deadline, _ = time.ParseDuration(cfg.Deadline) // checked by ParseConfig
 	}
-	httpc, err := controller.GatewayClient(env("ANGBAND_GATEWAY", "angband-egress.angband-egress.svc.cluster.local:443"), env("ANGBAND_CA", "/etc/angband/ca.crt"))
+	gateway := env("ANGBAND_GATEWAY", "angband-egress.angband-egress.svc.cluster.local:443")
+	if waited, err := controller.WaitForGateway(ctx, gateway, 30*time.Second); err != nil {
+		log.Warn("network", "err", err)
+	} else if waited > time.Second {
+		log.Info("network ready", "after", waited.Round(time.Millisecond).String())
+	}
+	httpc, err := controller.GatewayClient(gateway, env("ANGBAND_CA", "/etc/angband/ca.crt"))
 	if err != nil {
 		fatal("gateway", err)
 	}
