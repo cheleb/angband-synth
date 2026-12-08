@@ -12,7 +12,8 @@ import (
 
 // testConfig is the chart's default (deploy/charts/angband/values.yaml), with an image.
 const testConfig = `
-version: 2
+version: 3
+runs: {deadline: 2h, ttlAfterFinished: 1h}
 image: example.org/agent:1
 imagePullPolicy: IfNotPresent
 caBundle: angband-ca
@@ -33,6 +34,9 @@ profiles:
       ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED
 `
 
+// noRuns is testConfig without runs (format 3), for the older versions.
+var noRuns = strings.Replace(testConfig, "runs: {deadline: 2h, ttlAfterFinished: 1h}\n", "", 1)
+
 func mustConfig(t *testing.T, s string) *Config {
 	t.Helper()
 	c, err := ParseConfig(s)
@@ -49,8 +53,8 @@ func spec() Spec {
 
 func TestParseConfigRefuses(t *testing.T) {
 	for name, c := range map[string]struct{ from, to, want string }{
-		"a newer version":    {"version: 2", "version: 3", "format version 3"},
-		"no version":         {"version: 2", "version: 0", "format version 0"},
+		"a newer version":    {"version: 3", "version: 4", "format version 4"},
+		"no version":         {"version: 3", "version: 0", "format version 0"},
 		"a bad profile size": {"    repoScoped:", "    workspace: {size: lots}\n    repoScoped:", `workspace size "lots"`},
 
 		"no image":            {"image: example.org/agent:1", `image: ""`, "missing image"},
@@ -89,7 +93,7 @@ func TestParseConfigRefuses(t *testing.T) {
 
 // Version 1, the format before a profile could set its workspace size, is still read: an older chart with this CLI.
 func TestParseConfigVersion1(t *testing.T) {
-	c, err := ParseConfig(strings.Replace(testConfig, "version: 2\n", "version: 1\n", 1))
+	c, err := ParseConfig(strings.Replace(noRuns, "version: 3\n", "version: 1\n", 1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +101,7 @@ func TestParseConfigVersion1(t *testing.T) {
 		t.Errorf("version %d, profile workspace %v", c.Version, c.Profiles["repo-rw"].Workspace)
 	}
 	// But not with a field version 1 doesn't have.
-	v1 := strings.Replace(testConfig, "version: 2\n", "version: 1\n", 1)
+	v1 := strings.Replace(noRuns, "version: 3\n", "version: 1\n", 1)
 	v1 = strings.Replace(v1, "    repoScoped:", "    workspace: {size: 10Gi}\n    repoScoped:", 1)
 	if _, err := ParseConfig(v1); err == nil || !strings.Contains(err.Error(), "workspace needs format version 2, this ConfigMap is version 1") {
 		t.Errorf("a profile's workspace in version 1: %v", err)

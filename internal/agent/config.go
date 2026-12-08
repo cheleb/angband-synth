@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,8 +27,8 @@ const (
 	ConfigMapName = "angband-agents"
 	ConfigKey     = "config.yaml"
 	// ConfigVersion is the format the chart writes; the ConfigMap says which one it holds. This package reads it and
-	// every older one (MinConfigVersion): version 2 added a profile's workspace size.
-	ConfigVersion    = 2
+	// every older one (MinConfigVersion): version 2 added a profile's workspace size, version 3 the runs' defaults.
+	ConfigVersion    = 3
 	MinConfigVersion = 1
 	// PlaceholderPrefix starts every value an agent may hold for a secret.
 	PlaceholderPrefix = "ANGBAND_PH_"
@@ -50,6 +51,39 @@ type Config struct {
 	Git       GitIdentity        `json:"git"`
 	Workspace Workspace          `json:"workspace"`
 	Profiles  map[string]Profile `json:"profiles"`
+	// Runs are the defaults of runs (format version 3); without them, DefaultRunDeadline and DefaultRunTTL.
+	Runs *RunDefaults `json:"runs,omitempty"`
+}
+
+// RunDefaults are a run's limits (Go durations, such as 2h): its deadline, and how long a finished run stays
+// readable before Kubernetes deletes it with its pod and grant.
+type RunDefaults struct {
+	Deadline         string `json:"deadline"`
+	TTLAfterFinished string `json:"ttlAfterFinished"`
+}
+
+// The runs' defaults when the ConfigMap has none (an older chart).
+const (
+	DefaultRunDeadline = 2 * time.Hour
+	DefaultRunTTL      = time.Hour
+)
+
+// RunDeadline is the default deadline of a run.
+func (c *Config) RunDeadline() time.Duration {
+	if c.Runs == nil {
+		return DefaultRunDeadline
+	}
+	d, _ := time.ParseDuration(c.Runs.Deadline) // checked by ParseConfig
+	return d
+}
+
+// RunTTL is how long a finished run stays.
+func (c *Config) RunTTL() time.Duration {
+	if c.Runs == nil {
+		return DefaultRunTTL
+	}
+	d, _ := time.ParseDuration(c.Runs.TTLAfterFinished)
+	return d
 }
 
 // Ref names an object in a namespace.
@@ -125,6 +159,16 @@ func ParseConfig(data string) (*Config, error) {
 	}
 	if len(c.Profiles) == 0 {
 		return nil, fmt.Errorf("%s: no profile", ConfigMapName)
+	}
+	if c.Runs != nil {
+		if c.Version < 3 {
+			return nil, fmt.Errorf("%s: runs needs format version 3, this ConfigMap is version %d", ConfigMapName, c.Version)
+		}
+		for name, v := range map[string]string{"runs.deadline": c.Runs.Deadline, "runs.ttlAfterFinished": c.Runs.TTLAfterFinished} {
+			if d, err := time.ParseDuration(v); err != nil || d <= 0 {
+				return nil, fmt.Errorf("%s: %s %q: want a positive duration, such as 2h", ConfigMapName, name, v)
+			}
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Profiles)) {
 		p := c.Profiles[name]

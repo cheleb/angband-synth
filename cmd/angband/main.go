@@ -53,7 +53,9 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   status [<agent>]    the agents in the namespace, or one
   check <agent>       check the agent's image against the agent image contract
   logs <agent>        angband-authz's decisions for the agent               --since -f --json
-  down <agent>        delete the agent, its grant and its workspace          --keep-workspace --yes
+  down <agent|run>    delete the agent, its grant and its workspace; or stop a run --keep-workspace --yes
+  runs [<run>]        the runs in the namespace (started by angband-controller), or one
+  output <run>        the run's output                                       -f
   cache stats         angband-cache: size, entries, hosts, hits and misses  --egress-namespace
   cache ls [prefix]   what angband-cache holds under <host>/<path>          --limit
   cache rm <prefix>   wipe it: the next request downloads again             --all --yes
@@ -150,6 +152,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "down":
 		fs.BoolVar(&keep, "keep-workspace", false, "keep the workspace volume (the clone and HOME)")
 		fs.BoolVar(&yes, "yes", false, "don't ask for confirmation")
+	case "output":
+		fs.BoolVar(&follow, "f", false, "follow: until the run ends")
 	case "logs":
 		fs.StringVar(&since, "since", "10m", "how far back")
 		fs.BoolVar(&follow, "f", false, "follow: print new decisions as they come")
@@ -166,7 +170,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return 2
 	}
-	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2}}
+	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2},
+		"runs": {0, 1}, "output": {1, 1}}
 	n, ok := want[cmd]
 	if !ok {
 		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)
@@ -277,11 +282,55 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "cache":
 		return c.cache(ctx, ac, pos, egressNS, limit, yes, all)
+	case "runs":
+		var one string
+		if len(pos) == 1 {
+			one = pos[0]
+		}
+		l, err := ac.Runs(ctx, one)
+		if err != nil {
+			return c.fail(err)
+		}
+		w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "RUN\tREPOSITORY\tSTATE\tSTARTED\tDURATION\tEXIT")
+		for _, r := range l {
+			started, exit := "-", "-"
+			if !r.Started.IsZero() {
+				started = r.Started.Local().Format(time.DateTime)
+			}
+			if r.ExitCode != nil {
+				exit = fmt.Sprint(*r.ExitCode)
+				if r.Reason != "" {
+					exit += " (" + r.Reason + ")"
+				}
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.Repo, r.State, started, r.Duration, exit)
+		}
+		_ = w.Flush()
+		return 0
+	case "output":
+		return c.fail(ac.Output(ctx, pos[0], follow, stdout))
 	case "down":
 		c.target(ac)
-		if !yes && !c.confirm(fmt.Sprintf("delete agent %s, its grant%s?", pos[0], map[bool]string{false: " and its workspace", true: ""}[keep])) {
+		// Asked before anything reaches the cluster: an agent or a run goes the same way, with its grant.
+		q := fmt.Sprintf("delete %s: an agent with its grant%s, or a run with its pod and grant?", pos[0], map[bool]string{false: " and workspace", true: ""}[keep])
+		if !yes && !c.confirm(q) {
 			fmt.Fprintln(stderr, "angband: nothing deleted")
 			return 1
+		}
+		isRun, err := ac.IsRun(ctx, pos[0])
+		if err != nil {
+			return c.fail(err)
+		}
+		if isRun {
+			if keep {
+				return c.fail(fmt.Errorf("run %s: --keep-workspace is for agents (a run's workspace goes with its pod): nothing deleted", pos[0]))
+			}
+			if err := ac.DownRun(ctx, pos[0]); err != nil {
+				return c.fail(err)
+			}
+			fmt.Fprintf(stdout, "run %s down\n", pos[0])
+			return 0
 		}
 		if err := ac.Down(ctx, pos[0], keep); err != nil {
 			return c.fail(err)

@@ -1,0 +1,213 @@
+package agent
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/pod-security-admission/api"
+	"k8s.io/pod-security-admission/policy"
+)
+
+func runSpec() RunSpec {
+	s := spec()
+	s.Name = "angband-spike-k3x9q"
+	return RunSpec{Spec: s, Deadline: 2 * time.Hour, TTL: time.Hour, Command: []string{"make", "test"},
+		Labels: map[string]string{"angband.io/issue": "AngbandSpike.angband-spike.7"}}
+}
+
+func TestRunName(t *testing.T) {
+	re := regexp.MustCompile(`^angband-spike-[a-z0-9]{5}$`)
+	a, err := RunName("angband-spike")
+	if err != nil || !re.MatchString(a) {
+		t.Fatalf("%q, %v", a, err)
+	}
+	if b, _ := RunName("angband-spike"); b == a {
+		t.Errorf("two runs, one name: %s", a)
+	}
+	long, err := RunName(strings.Repeat("a", 60) + "-")
+	if err != nil || len(long) > 50 || CheckName(long) != nil {
+		t.Errorf("a long base: %q, %v", long, err)
+	}
+}
+
+// TestJob checks the run's pod as the agent's (TestStatefulSet): Kubernetes' Pod Security evaluator, placeholders
+// only; and what makes it a run: one pod never restarted, its deadline, its time to live, its fresh workspace, its
+// labels, and no ArgoCD marker anywhere.
+func TestJob(t *testing.T) {
+	c := mustConfig(t, testConfig)
+	j, err := Job(c, runSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := j.Spec.Template
+	ev, err := policy.NewEvaluator(policy.DefaultChecks(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restricted := api.LevelVersion{Level: api.LevelRestricted, Version: api.LatestVersion()}
+	for _, r := range ev.EvaluatePod(restricted, &pod.ObjectMeta, &pod.Spec) {
+		if !r.Allowed {
+			t.Errorf("not PSA restricted: %s: %s", r.ForbiddenReason, r.ForbiddenDetail)
+		}
+	}
+	if *j.Spec.BackoffLimit != 0 || pod.Spec.RestartPolicy != corev1.RestartPolicyNever {
+		t.Error("a run is one pod, never restarted")
+	}
+	if *j.Spec.ActiveDeadlineSeconds != 7200 || *j.Spec.TTLSecondsAfterFinished != 3600 {
+		t.Errorf("deadline %d, ttl %d", *j.Spec.ActiveDeadlineSeconds, *j.Spec.TTLSecondsAfterFinished)
+	}
+	var ws *corev1.Volume
+	for i, v := range pod.Spec.Volumes {
+		if v.Name == "workspace" {
+			ws = &pod.Spec.Volumes[i]
+		}
+		if v.Secret != nil || v.Projected != nil || v.CSI != nil {
+			t.Errorf("volume %s can carry a secret", v.Name)
+		}
+	}
+	if ws == nil || ws.EmptyDir == nil || ws.EmptyDir.SizeLimit.String() != "1Gi" {
+		t.Errorf("workspace %+v: want an emptyDir of the workspace size", ws)
+	}
+	for _, l := range []map[string]string{j.Labels, pod.Labels} {
+		if l[LabelAgent] != "angband-spike-k3x9q" || l[LabelRun] != "true" || l["angband.io/issue"] != "AngbandSpike.angband-spike.7" {
+			t.Errorf("labels %v", l)
+		}
+	}
+	cmd := pod.Spec.Containers[0].Command
+	if cmd[0] != "sh" || cmd[4] != "1" || cmd[5] != "https://github.com/AngbandSpike/angband-spike" || cmd[6] != "angband-spike" ||
+		!slices.Equal(cmd[7:], []string{"make", "test"}) {
+		t.Errorf("command %q: the wrapper, then the contract versions, the clone URL, the directory and the command", cmd)
+	}
+	g, err := RunGrant(c, runSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Labels[LabelRun] != "true" || g.Name != j.Name || g.Spec.Scopes["GITHUB_APP_RW"].Repositories[0] != "angband-spike" {
+		t.Errorf("grant %+v", g.ObjectMeta)
+	}
+	// Phase 7, decision 7: nothing built here carries ArgoCD's tracking marker (ArgoCD would prune it at its next sync).
+	sts, err := StatefulSet(c, spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag, _ := Grant(c, spec())
+	for name, meta := range map[string][2]map[string]string{"job": {j.Labels, j.Annotations}, "job pod": {pod.Labels, pod.Annotations},
+		"run grant": {g.Labels, g.Annotations}, "statefulset": {sts.Labels, sts.Annotations},
+		"agent pod": {sts.Spec.Template.Labels, sts.Spec.Template.Annotations}, "agent grant": {ag.Labels, ag.Annotations}} {
+		for _, m := range argoMarkers {
+			if _, ok := meta[0][m]; ok {
+				t.Errorf("%s: label %s", name, m)
+			}
+			if _, ok := meta[1][m]; ok {
+				t.Errorf("%s: annotation %s", name, m)
+			}
+		}
+	}
+}
+
+func TestJobRefuses(t *testing.T) {
+	c := mustConfig(t, testConfig)
+	for name, edit := range map[string]func(*RunSpec){
+		"no command":           func(r *RunSpec) { r.Command = nil },
+		"no deadline":          func(r *RunSpec) { r.Deadline = 0 },
+		"Angband's label":      func(r *RunSpec) { r.Labels = map[string]string{LabelAgent: "other"} },
+		"ArgoCD's marker":      func(r *RunSpec) { r.Labels = map[string]string{"app.kubernetes.io/instance": "angband"} },
+		"an unknown profile":   func(r *RunSpec) { r.Profile = "admin" },
+		"the Job's own label":  func(r *RunSpec) { r.Labels = map[string]string{LabelJobName: "x"} },
+		"the run label, unset": func(r *RunSpec) { r.Labels = map[string]string{LabelRun: "false"} },
+	} {
+		r := runSpec()
+		edit(&r)
+		if _, err := Job(c, r); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+		if _, err := RunGrant(c, r); err == nil {
+			t.Errorf("%s: grant accepted", name)
+		}
+	}
+	if _, err := Job(c, runSpec()); err != nil {
+		t.Fatalf("the control was refused: %v", err)
+	}
+}
+
+func TestParseConfigRuns(t *testing.T) {
+	c := mustConfig(t, testConfig)
+	if c.RunDeadline() != 2*time.Hour || c.RunTTL() != time.Hour {
+		t.Errorf("%s, %s", c.RunDeadline(), c.RunTTL())
+	}
+	old := mustConfig(t, strings.Replace(noRuns, "version: 3\n", "version: 2\n", 1))
+	if old.RunDeadline() != DefaultRunDeadline || old.RunTTL() != DefaultRunTTL {
+		t.Error("an older ConfigMap gets the defaults")
+	}
+	for name, s := range map[string]string{
+		"runs in version 2":   strings.Replace(testConfig, "version: 3\n", "version: 2\n", 1),
+		"a bad deadline":      strings.Replace(testConfig, "deadline: 2h", "deadline: soon", 1),
+		"a negative lifetime": strings.Replace(testConfig, "ttlAfterFinished: 1h", "ttlAfterFinished: -1h", 1),
+	} {
+		if _, err := ParseConfig(s); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// TestWrapper runs the run's wrapper with sh, against a local repository, the workspace in a temporary directory:
+// the contract first, then the clone, then the command in the clone, its exit code its own; the wrapper's failures
+// exit ExitWrapper; the command's arguments stay arguments.
+func TestWrapper(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "origin")
+	for _, args := range [][]string{{"init", "-q", repo}, {"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	contract := filepath.Join(dir, "contract")
+	if err := os.WriteFile(contract, []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(t *testing.T, contractFile, versions string, command ...string) (int, string) {
+		t.Helper()
+		ws := t.TempDir()
+		script := strings.ReplaceAll(wrapper, WorkspaceDir, ws)
+		args := append([]string{"-c", script, contractFile, versions, repo, "repo"}, command...)
+		cmd := exec.Command("sh", args...)
+		cmd.Env = append(os.Environ(), "HOME="+filepath.Join(ws, "home"))
+		out, err := cmd.CombinedOutput()
+		code := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return code, string(out)
+	}
+	if code, out := run(t, contract, "1", "sh", "-c", `git log --oneline -1 >/dev/null && basename "$PWD" && exit 7`); code != 7 || strings.TrimSpace(out) != "repo" {
+		t.Errorf("the command in the clone: exit %d, %q (want 7, repo)", code, out)
+	}
+	if code, out := run(t, contract, "1", "printf", "%s|", "$(echo injected)", "a b"); code != 0 || out != "$(echo injected)|a b|" {
+		t.Errorf("arguments: %q (want them untouched)", out)
+	}
+	if code, out := run(t, filepath.Join(dir, "none"), "1", "true"); code != ExitWrapper || !strings.Contains(out, "contract (none") {
+		t.Errorf("no contract: exit %d, %q", code, out)
+	}
+	if code, out := run(t, contract, "2 3", "true"); code != ExitWrapper || !strings.Contains(out, "contract (1,") {
+		t.Errorf("an unsupported version: exit %d, %q", code, out)
+	}
+	if code, _ := run(t, contract, "1 2", "true"); code != 0 {
+		t.Errorf("a supported version among several: exit %d", code)
+	}
+	repo = filepath.Join(dir, "missing")
+	if code, out := run(t, contract, "1", "true"); code != ExitWrapper || !strings.Contains(out, "angband: clone "+repo+" failed") {
+		t.Errorf("a failed clone: exit %d, %q", code, out)
+	}
+}
