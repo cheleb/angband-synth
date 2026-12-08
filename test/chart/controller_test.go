@@ -1,9 +1,14 @@
 package chart
 
 import (
+	"encoding/json"
 	"os/exec"
 	"strings"
 	"testing"
+
+	"sigs.k8s.io/yaml"
+
+	"github.com/cheleb/angband-synth/api/v1alpha1"
 )
 
 const e2eValues = "../../deploy/values/e2e.yaml"
@@ -57,6 +62,12 @@ func TestControllerOn(t *testing.T) {
 		t.Errorf("GITHUB_TOKEN = %q, want the placeholder", env["GITHUB_TOKEN"])
 	}
 	g := kinds["AgentGrant/angband-controller/angband-agents"]
+	// kubeconform has no schema for our CRD (make chart skips it): its Go type, strictly, instead.
+	raw, _ := json.Marshal(g)
+	var typed v1alpha1.AgentGrant
+	if err := yaml.UnmarshalStrict(raw, &typed); err != nil {
+		t.Errorf("the controller's grant doesn't decode strictly as an AgentGrant: %v", err)
+	}
 	if s := dig(g, "spec", "secrets"); str(dig(s, 0)) != "GITHUB_APP_TRIGGERS" || len(s.([]any)) != 1 ||
 		str(dig(g, "spec", "scopes", "GITHUB_APP_TRIGGERS", "repositories", 0)) != "angband-spike" || dig(g, "spec", "expiresAt") != nil {
 		t.Errorf("grant %v", dig(g, "spec"))
