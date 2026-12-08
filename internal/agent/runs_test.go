@@ -122,6 +122,8 @@ func TestJobRefuses(t *testing.T) {
 		"an unknown profile":   func(r *RunSpec) { r.Profile = "admin" },
 		"the Job's own label":  func(r *RunSpec) { r.Labels = map[string]string{LabelJobName: "x"} },
 		"the run label, unset": func(r *RunSpec) { r.Labels = map[string]string{LabelRun: "false"} },
+		"ArgoCD's annotation":  func(r *RunSpec) { r.Annotations = map[string]string{"argocd.argoproj.io/tracking-id": "x"} },
+		"the repo annotation":  func(r *RunSpec) { r.Annotations = map[string]string{AnnotationRepo: "other/repo"} },
 	} {
 		r := runSpec()
 		edit(&r)

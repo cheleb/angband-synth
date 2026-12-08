@@ -173,6 +173,16 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/angband-cache:${{ github.sha }}
             ghcr.io/${{ github.repository_owner }}/angband-cache:master
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/angband-controller/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: REVISION=${{ github.sha }}
+          push: ${{ github.event_name == 'push' }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/angband-controller:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/angband-controller:master
 
   # The agent image (images/agent), every target up to claude, on each architecture's own runner: no emulation.
   # Built, not pushed (plans/phase-7a-image-contract.md, decision 9).

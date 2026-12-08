@@ -26,6 +26,7 @@ type RunOptions struct {
 	Deadline    time.Duration
 	Command     []string
 	Labels      map[string]string // extra labels (the controller's)
+	Annotations map[string]string // extra annotations on the Job (the controller's)
 }
 
 // StartRun starts a run and returns its name: the grant first, Accepted before the pod starts, then the Job, which
@@ -56,7 +57,7 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 	r := RunSpec{
 		Spec: Spec{Name: name, Namespace: c.Namespace, Owner: o.Owner, Repo: o.Repo, Profile: o.Profile,
 			ExpiresAt: time.Now().Add(o.Deadline + GrantMargin), GatewayIP: gw.Spec.ClusterIP},
-		Deadline: o.Deadline, TTL: cfg.RunTTL(), Command: o.Command, Labels: o.Labels,
+		Deadline: o.Deadline, TTL: cfg.RunTTL(), Command: o.Command, Labels: o.Labels, Annotations: o.Annotations,
 	}
 	grant, err := RunGrant(cfg, r)
 	if err != nil {
@@ -104,6 +105,8 @@ type RunStatus struct {
 	Duration   time.Duration
 	ExitCode   *int32 // the command's, or ExitWrapper; nil while it runs
 	Reason     string // the wrapper's reason, when it failed before the command
+	// Labels and Annotations are the Job's (the controller's own among them).
+	Labels, Annotations map[string]string
 }
 
 // Runs is the state of every run in the namespace (name == "") or of one, oldest first.
@@ -119,7 +122,7 @@ func (c *Client) Runs(ctx context.Context, name string) ([]RunStatus, error) {
 	slices.SortFunc(jobs.Items, func(a, b batchv1.Job) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
 	var out []RunStatus
 	for _, j := range jobs.Items {
-		st := RunStatus{Name: j.Name, Repo: j.Annotations[AnnotationRepo], State: "Pending"}
+		st := RunStatus{Name: j.Name, Repo: j.Annotations[AnnotationRepo], State: "Pending", Labels: j.Labels, Annotations: j.Annotations}
 		if j.Status.StartTime != nil {
 			st.Started = j.Status.StartTime.Time
 			end := time.Now()

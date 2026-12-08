@@ -1,0 +1,234 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+// GitHub is the controller's GitHub client: the REST calls and the one GraphQL query plans/phase-7d-triggers.md
+// (step 1) checked, nothing else. Its token is a placeholder: angband-authz puts the real one in at the gateway.
+type GitHub struct {
+	BaseURL string // https://api.github.com
+	Token   string // GITHUB_TOKEN: a placeholder
+	HTTP    *http.Client
+}
+
+// apiError is GitHub's answer to a failed call.
+type apiError struct {
+	Status int
+	Msg    string
+}
+
+func (e *apiError) Error() string { return fmt.Sprintf("github: %d %s", e.Status, e.Msg) }
+
+func (g *GitHub) do(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(g.BaseURL, "/")+path, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+g.Token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := g.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode/100 != 2 {
+		var m struct{ Message string }
+		_ = json.Unmarshal(b, &m)
+		if m.Message == "" {
+			m.Message = strings.TrimSpace(string(b[:min(len(b), 200)]))
+		}
+		return &apiError{Status: resp.StatusCode, Msg: m.Message}
+	}
+	if out != nil {
+		return json.Unmarshal(b, out)
+	}
+	return nil
+}
+
+func repoPath(owner, repo string) string {
+	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+}
+
+// LabelledIssues are the open issues carrying a label (pull requests left out: GitHub lists them as issues too).
+func (g *GitHub) LabelledIssues(ctx context.Context, owner, repo, label string) ([]Issue, error) {
+	var raw []struct {
+		Number      int
+		Title, Body string
+		HTMLURL     string    `json:"html_url"`
+		PullRequest *struct{} `json:"pull_request"`
+	}
+	q := url.Values{"labels": {label}, "state": {"open"}, "per_page": {"100"}}
+	if err := g.do(ctx, http.MethodGet, repoPath(owner, repo)+"/issues?"+q.Encode(), nil, &raw); err != nil {
+		return nil, err
+	}
+	var out []Issue
+	for _, r := range raw {
+		if r.PullRequest == nil {
+			out = append(out, Issue{Owner: owner, Repo: repo, Number: r.Number, Title: r.Title, Body: r.Body, URL: r.HTMLURL})
+		}
+	}
+	return out, nil
+}
+
+// Event is one entry of an issue's events: a label put on or taken off, or a title change.
+type Event struct {
+	Event, Label, Actor string
+	At                  time.Time
+}
+
+// Events are an issue's events, oldest first.
+func (g *GitHub) Events(ctx context.Context, owner, repo string, n int) ([]Event, error) {
+	var raw []struct {
+		Event     string
+		Actor     struct{ Login string }
+		Label     struct{ Name string }
+		CreatedAt time.Time `json:"created_at"`
+	}
+	if err := g.do(ctx, http.MethodGet, fmt.Sprintf("%s/issues/%d/events?per_page=100", repoPath(owner, repo), n), nil, &raw); err != nil {
+		return nil, err
+	}
+	out := make([]Event, len(raw))
+	for i, r := range raw {
+		out[i] = Event{Event: r.Event, Label: r.Label.Name, Actor: r.Actor.Login, At: r.CreatedAt}
+	}
+	return out, nil
+}
+
+// LastEdited is when the issue's body was last edited (GraphQL's lastEditedAt), zero if never. The REST API's
+// updated_at also moves with a label, so it can't tell (plans/phase-7d-triggers.md, step 1).
+func (g *GitHub) LastEdited(ctx context.Context, owner, repo string, n int) (time.Time, error) {
+	in := map[string]any{
+		"query":     "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){lastEditedAt}}}",
+		"variables": map[string]any{"owner": owner, "name": repo, "number": n},
+	}
+	var out struct {
+		Data struct {
+			Repository *struct {
+				Issue *struct {
+					LastEditedAt *time.Time `json:"lastEditedAt"`
+				}
+			}
+		}
+		Errors []struct{ Message string }
+	}
+	if err := g.do(ctx, http.MethodPost, "/graphql", in, &out); err != nil {
+		return time.Time{}, err
+	}
+	if len(out.Errors) > 0 || out.Data.Repository == nil || out.Data.Repository.Issue == nil {
+		msg := "no such issue"
+		if len(out.Errors) > 0 {
+			msg = out.Errors[0].Message
+		}
+		return time.Time{}, fmt.Errorf("github graphql: %s#%d: %s", owner+"/"+repo, n, msg)
+	}
+	if t := out.Data.Repository.Issue.LastEditedAt; t != nil {
+		return *t, nil
+	}
+	return time.Time{}, nil
+}
+
+// Permission is the user's permission on the repository: admin, write, read or none (GitHub's permission field,
+// where maintain reads write and triage reads read).
+func (g *GitHub) Permission(ctx context.Context, owner, repo, user string) (string, error) {
+	var out struct{ Permission string }
+	err := g.do(ctx, http.MethodGet, repoPath(owner, repo)+"/collaborators/"+url.PathEscape(user)+"/permission", nil, &out)
+	if e, ok := err.(*apiError); ok && e.Status == http.StatusNotFound {
+		return "none", nil
+	}
+	return out.Permission, err
+}
+
+// RemoveLabel takes a label off; it says whether this call removed it (false: it wasn't there, someone else took it).
+func (g *GitHub) RemoveLabel(ctx context.Context, owner, repo string, n int, label string) (bool, error) {
+	err := g.do(ctx, http.MethodDelete, fmt.Sprintf("%s/issues/%d/labels/%s", repoPath(owner, repo), n, url.PathEscape(label)), nil, nil)
+	if e, ok := err.(*apiError); ok && e.Status == http.StatusNotFound {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// AddLabel puts a label on.
+func (g *GitHub) AddLabel(ctx context.Context, owner, repo string, n int, label string) error {
+	return g.do(ctx, http.MethodPost, fmt.Sprintf("%s/issues/%d/labels", repoPath(owner, repo), n), map[string]any{"labels": []string{label}}, nil)
+}
+
+// Comment comments on the issue.
+func (g *GitHub) Comment(ctx context.Context, owner, repo string, n int, body string) error {
+	return g.do(ctx, http.MethodPost, fmt.Sprintf("%s/issues/%d/comments", repoPath(owner, repo), n), map[string]string{"body": body}, nil)
+}
+
+// BotPullsSince are the URLs of the pull requests a bot (the App) opened on the repository since a time: the run's
+// PRs, best effort (the App's PRs from another run at the same time would show too).
+func (g *GitHub) BotPullsSince(ctx context.Context, owner, repo string, since time.Time) ([]string, error) {
+	var raw []struct {
+		HTMLURL   string    `json:"html_url"`
+		CreatedAt time.Time `json:"created_at"`
+		User      struct{ Type string }
+	}
+	q := url.Values{"state": {"all"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {"30"}}
+	if err := g.do(ctx, http.MethodGet, repoPath(owner, repo)+"/pulls?"+q.Encode(), nil, &raw); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, p := range raw {
+		if p.User.Type == "Bot" && !p.CreatedAt.Before(since.Truncate(time.Second)) {
+			out = append(out, p.HTMLURL)
+		}
+	}
+	return out, nil
+}
+
+// GatewayClient is the controller's HTTP client: every connection goes to the egress gateway (gateway, host:port),
+// and TLS keeps the URL's host name and verifies it against Angband's CA (caFile) only, as an agent's would. The
+// gateway then routes by SNI, and angband-authz puts the token in place of the placeholder.
+func GatewayClient(gateway, caFile string) (*http.Client, error) {
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("the gateway's CA: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("the gateway's CA (%s): no certificate", caFile)
+	}
+	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	t := &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return d.DialContext(ctx, network, gateway)
+		},
+		ForceAttemptHTTP2:   true,
+		MaxIdleConns:        4,
+		IdleConnTimeout:     90 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second,
+	}
+	return &http.Client{Transport: t, Timeout: 30 * time.Second}, nil
+}

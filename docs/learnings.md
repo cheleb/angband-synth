@@ -534,3 +534,10 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Shell redirections apply left to right.** `printf … > /dev/termination-log 2>/dev/null` still printed the error when the file wasn't writable: the `>` failed before `2>` was set. `2>/dev/null >/dev/termination-log` is the order that hides it.
 - **A layered check needs an exact test.** With the clone's own check removed, the wrapper still failed safely, on the next line (`cd`), and a test that looked for the word "clone" passed. Checking the exact reason made that mutation fail. Both layers stay, and the test now says which one acted.
 - **An old test keeps a promise the new code can break.** `down` looked the name up (agent or run?) before asking, and `TestDownAsks`, written for agents, failed: the CLI reached for the cluster before the user said yes. The question now covers both, and comes first.
+
+## 26. Phase 7d, steps 3–4: the fake's issues and angband-controller (2026-12-08)
+
+- **A fake's clock and a real signature don't mix.** A test fixed the fake's clock at 10:00 to check timestamps, and the App's JWT, signed with the real time, came out "issued in the future": refused. The clock now starts at the real time, and the test checks times relative to it.
+- **A mutation that doesn't compile proves nothing.** Turning the edit check into `if false` left two variables unused: the package didn't build, and the grep for failing tests found none, which looked like a surviving mutant. `if false && (…)` keeps it compiling, and the test then failed as it should.
+- **A label value is a name with a length.** The run's issue as `<owner>.<repo>.<n>` can pass 63 characters; the number alone is the label, the repository an annotation.
+- **Ask for what you list.** Reporting a run's PRs needs `pull_requests: read`, which the plan's secret didn't hold. The App had write already, so only the catalog asks for more; the other way round, GitHub refuses every token of the secret (lesson 20).

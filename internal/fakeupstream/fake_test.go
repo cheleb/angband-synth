@@ -91,7 +91,7 @@ func TestInstallationToken(t *testing.T) {
 		"wrong issuer":             {appJWT(t, appKey, "Iv1.other", 9*time.Minute), url, nil, 401},
 		"expired":                  {appJWT(t, appKey, "Iv1.fakeclient", -time.Minute), url, nil, 401},
 		"too long":                 {appJWT(t, appKey, "Iv1.fakeclient", 30*time.Minute), url, nil, 401},
-		"permission the App lacks": {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, map[string]any{"permissions": map[string]string{"issues": "write"}}, 422},
+		"permission the App lacks": {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, map[string]any{"permissions": map[string]string{"administration": "write"}}, 422},
 		"contents write":           {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), url, map[string]any{"permissions": map[string]string{"contents": "write"}}, 201},
 		"unknown installation":     {appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), "https://api.github.com/app/installations/7/access_tokens", nil, 404},
 	} {
