@@ -3,7 +3,7 @@
 //
 // It serves HTTPS on :8443 with leaf certificates it issues at start-up from the test CA (FAKE_CA_DIR/tls.crt,
 // tls.key): one for the served names, and an already expired one for FAKE_EXPIRED_HOST (the upstream-verification
-// test). Credentials are test values from FAKE_SECRETS_DIR (pat, api-key, claude-oauth, app-public-key.pem).
+// test). Credentials are test values from FAKE_SECRETS_DIR (pat, api-key, claude-oauth, triage-token, app-public-key.pem).
 package main
 
 import (
@@ -86,6 +86,10 @@ func run(log *slog.Logger) error {
 		APIKey: read("api-key"), OAuthToken: read("claude-oauth"), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
 		Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
 		MirrorCredential: read("mirror-read"),
+	}
+	// angband-controller's tests (phase 7d): a person who may label issues (triage) but not start runs.
+	if tok := read("triage-token"); tok != "" {
+		cfg.Users = map[string]fakeupstream.User{tok: {Login: "angband-triager", Permission: "triage"}}
 	}
 	if jwks := clusterJWKS(); jwks != nil {
 		cfg.JWKS = jwks

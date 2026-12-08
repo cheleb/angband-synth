@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,7 @@ type RunSpec struct {
 	TTL            time.Duration // how long the finished Job stays
 	Command        []string
 	Labels         map[string]string // extra labels (the controller's), on the Job, its pod and its grant
+	Annotations    map[string]string // extra annotations (the controller's), on the Job
 	ContractValues []int             // the contract versions the wrapper accepts (default ContractVersions)
 }
 
@@ -85,6 +87,11 @@ func (r RunSpec) check(c *Config) (Profile, error) {
 			if k == m {
 				return Profile{}, fmt.Errorf("run %s: label %s would make ArgoCD own the run", r.Name, k)
 			}
+		}
+	}
+	for k := range r.Annotations {
+		if k == AnnotationRepo || slices.Contains(argoMarkers, k) {
+			return Profile{}, fmt.Errorf("run %s: annotation %s is not the caller's", r.Name, k)
 		}
 	}
 	return p, nil
@@ -148,10 +155,13 @@ func Job(c *Config, r RunSpec) (*batchv1.Job, error) {
 	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "workspace",
 		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &size}}})
 	labels := r.runLabels()
+	annotations := map[string]string{}
+	maps.Copy(annotations, r.Annotations)
+	annotations[AnnotationRepo] = r.Owner + "/" + r.Repo
 	return &batchv1.Job{
 		TypeMeta: metav1.TypeMeta{APIVersion: "batch/v1", Kind: "Job"},
 		ObjectMeta: metav1.ObjectMeta{Name: r.Name, Namespace: r.Namespace, Labels: labels,
-			Annotations: map[string]string{AnnotationRepo: r.Owner + "/" + r.Repo}},
+			Annotations: annotations},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            ptr.To[int32](0),
 			ActiveDeadlineSeconds:   ptr.To(int64(r.Deadline / time.Second)),

@@ -26,6 +26,7 @@ type RunOptions struct {
 	Deadline    time.Duration
 	Command     []string
 	Labels      map[string]string // extra labels (the controller's)
+	Annotations map[string]string // extra annotations on the Job (the controller's)
 }
 
 // StartRun starts a run and returns its name: the grant first, Accepted before the pod starts, then the Job, which
@@ -56,7 +57,7 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 	r := RunSpec{
 		Spec: Spec{Name: name, Namespace: c.Namespace, Owner: o.Owner, Repo: o.Repo, Profile: o.Profile,
 			ExpiresAt: time.Now().Add(o.Deadline + GrantMargin), GatewayIP: gw.Spec.ClusterIP},
-		Deadline: o.Deadline, TTL: cfg.RunTTL(), Command: o.Command, Labels: o.Labels,
+		Deadline: o.Deadline, TTL: cfg.RunTTL(), Command: o.Command, Labels: o.Labels, Annotations: o.Annotations,
 	}
 	grant, err := RunGrant(cfg, r)
 	if err != nil {
@@ -99,11 +100,13 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 // RunStatus is one run's state.
 type RunStatus struct {
 	Name, Repo string
-	State      string // Pending, Running, Succeeded, Failed, or DeadlineExceeded
+	State      string // Pending, Running, Ending (the pod is done, the Job not yet), Succeeded, Failed, or DeadlineExceeded
 	Started    time.Time
 	Duration   time.Duration
 	ExitCode   *int32 // the command's, or ExitWrapper; nil while it runs
 	Reason     string // the wrapper's reason, when it failed before the command
+	// Labels and Annotations are the Job's (the controller's own among them).
+	Labels, Annotations map[string]string
 }
 
 // Runs is the state of every run in the namespace (name == "") or of one, oldest first.
@@ -119,7 +122,7 @@ func (c *Client) Runs(ctx context.Context, name string) ([]RunStatus, error) {
 	slices.SortFunc(jobs.Items, func(a, b batchv1.Job) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
 	var out []RunStatus
 	for _, j := range jobs.Items {
-		st := RunStatus{Name: j.Name, Repo: j.Annotations[AnnotationRepo], State: "Pending"}
+		st := RunStatus{Name: j.Name, Repo: j.Annotations[AnnotationRepo], State: "Pending", Labels: j.Labels, Annotations: j.Annotations}
 		if j.Status.StartTime != nil {
 			st.Started = j.Status.StartTime.Time
 			end := time.Now()
@@ -128,8 +131,12 @@ func (c *Client) Runs(ctx context.Context, name string) ([]RunStatus, error) {
 			}
 			st.Duration = end.Sub(st.Started).Truncate(time.Second)
 		}
-		if p, err := c.runPod(ctx, j.Name); err == nil {
-			st.State = podPhaseState(p)
+		p, err := c.runPod(ctx, j.Name)
+		if err != nil {
+			p = nil
+		}
+		st.State = runState(&j, p)
+		if p != nil {
 			for _, cs := range p.Status.ContainerStatuses {
 				if t := cs.State.Terminated; cs.Name == Container && t != nil {
 					st.ExitCode = ptr.To(t.ExitCode)
@@ -137,19 +144,6 @@ func (c *Client) Runs(ctx context.Context, name string) ([]RunStatus, error) {
 						st.Reason = strings.TrimPrefix(t.Message, "angband: ")
 					}
 				}
-			}
-		}
-		for _, cond := range j.Status.Conditions {
-			if cond.Status != corev1.ConditionTrue {
-				continue
-			}
-			switch {
-			case cond.Type == batchv1.JobComplete:
-				st.State = "Succeeded"
-			case cond.Type == batchv1.JobFailed && cond.Reason == batchv1.JobReasonDeadlineExceeded:
-				st.State = "DeadlineExceeded"
-			case cond.Type == batchv1.JobFailed:
-				st.State = "Failed"
 			}
 		}
 		out = append(out, st)
@@ -160,14 +154,33 @@ func (c *Client) Runs(ctx context.Context, name string) ([]RunStatus, error) {
 	return out, nil
 }
 
-func podPhaseState(p *corev1.Pod) string {
+// runState is a run's state. Only the Job says a run has ended, and how: Kubernetes stops the pod first and sets the
+// Job's conditions a moment later (FailureTarget or SuccessCriteriaMet first, then Failed or Complete). A finished
+// pod the Job hasn't judged yet is Ending, never Failed: at the deadline, the pod's Failed comes before the Job's
+// DeadlineExceeded.
+func runState(j *batchv1.Job, p *corev1.Pod) string {
+	for _, cond := range j.Status.Conditions {
+		if cond.Status != corev1.ConditionTrue {
+			continue
+		}
+		switch cond.Type {
+		case batchv1.JobComplete, batchv1.JobSuccessCriteriaMet:
+			return "Succeeded"
+		case batchv1.JobFailed, batchv1.JobFailureTarget:
+			if cond.Reason == batchv1.JobReasonDeadlineExceeded {
+				return "DeadlineExceeded"
+			}
+			return "Failed"
+		}
+	}
+	if p == nil {
+		return "Pending"
+	}
 	switch p.Status.Phase {
 	case corev1.PodRunning:
 		return "Running"
-	case corev1.PodSucceeded:
-		return "Succeeded"
-	case corev1.PodFailed:
-		return "Failed"
+	case corev1.PodSucceeded, corev1.PodFailed:
+		return "Ending"
 	}
 	return podState(p)
 }

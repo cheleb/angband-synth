@@ -19,9 +19,10 @@ import (
 // Config is what the fake accepts. Values are test values generated per run, never real credentials.
 type Config struct {
 	// GitHub
-	PAT            string         // the static token (GITHUB_TOKEN)
-	AppClientID    string         // the App JWT's iss
-	AppPublicKey   *rsa.PublicKey // verifies the App JWT
+	PAT            string          // the static token (GITHUB_TOKEN): the owner, an admin
+	Users          map[string]User // other people, by token (angband-controller's tests: a triager)
+	AppClientID    string          // the App JWT's iss
+	AppPublicKey   *rsa.PublicKey  // verifies the App JWT
 	InstallationID string
 	Owner          string   // the installation's account
 	Repos          []string // the installation's repositories (names, without owner)
@@ -44,8 +45,9 @@ type Config struct {
 type Fake struct {
 	cfg    Config
 	mu     sync.Mutex
-	tokens map[string]issued // installation and federated tokens it minted
-	issues map[string][]issue
+	tokens map[string]issued  // installation and federated tokens it minted
+	issues map[string][]issue // by owner/repo (issues.go)
+	pulls  map[string][]pull
 	git    http.Handler
 }
 
@@ -56,13 +58,6 @@ type issued struct {
 	expires time.Time
 }
 
-type issue struct {
-	Number int    `json:"number"`
-	Title  string `json:"title"`
-	Body   string `json:"body"`
-	URL    string `json:"html_url"`
-}
-
 // New returns the fake. cfg.Now defaults to time.Now.
 func New(cfg Config) *Fake {
 	if cfg.Now == nil {
@@ -71,7 +66,7 @@ func New(cfg Config) *Fake {
 	if cfg.Audience == "" {
 		cfg.Audience = "https://api.anthropic.com"
 	}
-	f := &Fake{cfg: cfg, tokens: map[string]issued{}, issues: map[string][]issue{}}
+	f := &Fake{cfg: cfg, tokens: map[string]issued{}, issues: map[string][]issue{}, pulls: map[string][]pull{}}
 	if cfg.GitRoot != "" {
 		f.git = gitHandler(cfg.GitRoot)
 	}

@@ -49,7 +49,9 @@ func (f *Fake) githubAPI(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by integration"))
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"login": f.cfg.Owner, "type": "User"})
+		writeJSON(w, http.StatusOK, map[string]any{"login": who.login(f), "type": "User"})
+	case r.Method == http.MethodPost && p == "graphql":
+		f.graphql(w, r, who)
 	case len(seg) >= 3 && seg[0] == "repos":
 		owner, repo := seg[1], seg[2]
 		if owner != f.cfg.Owner || !slices.Contains(f.cfg.Repos, repo) || !who.sees(repo) {
@@ -65,6 +67,7 @@ func (f *Fake) githubAPI(w http.ResponseWriter, r *http.Request) {
 // caller is who a GitHub request authenticates as: the PAT (every repository) or an installation token (its scope).
 type caller struct {
 	app   bool
+	user  string // a User's login ("" with the PAT: the owner)
 	repos []string
 	perms map[string]string
 }
@@ -87,6 +90,9 @@ func (f *Fake) githubCaller(r *http.Request) (caller, bool) {
 	if tok == f.cfg.PAT {
 		return caller{}, true
 	}
+	if u, ok := f.cfg.Users[tok]; ok {
+		return caller{user: u.Login}, true
+	}
 	if t, ok := f.lookup(tok, "github"); ok {
 		return caller{app: true, repos: t.repos, perms: t.perms}, true
 	}
@@ -95,42 +101,12 @@ func (f *Fake) githubCaller(r *http.Request) (caller, bool) {
 
 func (f *Fake) repoAPI(w http.ResponseWriter, r *http.Request, who caller, owner, repo string, rest []string) {
 	full := owner + "/" + repo
+	if f.issuesAPI(w, r, who, owner, repo, rest) {
+		return
+	}
 	switch {
 	case len(rest) == 0 && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, map[string]any{"full_name": full, "name": repo, "private": true, "default_branch": "main"})
-	case len(rest) == 1 && rest[0] == "issues" && r.Method == http.MethodPost:
-		if !who.can("issues", "write") {
-			writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by integration"))
-			return
-		}
-		var in struct{ Title, Body string }
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil || in.Title == "" {
-			writeJSON(w, http.StatusUnprocessableEntity, ghError("Validation Failed"))
-			return
-		}
-		f.mu.Lock()
-		n := len(f.issues[full]) + 1
-		is := issue{Number: n, Title: in.Title, Body: in.Body, URL: fmt.Sprintf("https://github.com/%s/issues/%d", full, n)}
-		f.issues[full] = append(f.issues[full], is)
-		f.mu.Unlock()
-		writeJSON(w, http.StatusCreated, is)
-	case len(rest) == 2 && rest[0] == "issues" && r.Method == http.MethodGet:
-		n, _ := strconv.Atoi(rest[1])
-		f.mu.Lock()
-		list := f.issues[full]
-		f.mu.Unlock()
-		if n < 1 || n > len(list) {
-			writeJSON(w, http.StatusNotFound, ghError("Not Found"))
-			return
-		}
-		writeJSON(w, http.StatusOK, list[n-1])
-	case len(rest) == 2 && (rest[0] == "issues" || rest[0] == "pulls") && r.Method == http.MethodPatch:
-		perm := map[string]string{"issues": "issues", "pulls": "pull_requests"}[rest[0]]
-		if !who.can(perm, "write") {
-			writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by integration"))
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"number": rest[1], "state": "closed"}) // the cleanup's close
 	case len(rest) == 1 && rest[0] == "pulls" && r.Method == http.MethodPost:
 		if !who.can("pull_requests", "write") {
 			writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by integration"))
@@ -147,7 +123,8 @@ func (f *Fake) repoAPI(w http.ResponseWriter, r *http.Request, who caller, owner
 			writeJSON(w, http.StatusUnprocessableEntity, ghError("Validation Failed: Head ref must be a branch"))
 			return
 		}
-		writeJSON(w, http.StatusCreated, map[string]any{"number": 1, "title": in.Title, "html_url": "https://github.com/" + full + "/pull/1"})
+		n := f.addPull(full, in.Title, in.Head, who)
+		writeJSON(w, http.StatusCreated, map[string]any{"number": n, "title": in.Title, "html_url": fmt.Sprintf("https://github.com/%s/pull/%d", full, n)})
 	default:
 		writeJSON(w, http.StatusNotFound, ghError("Not Found"))
 	}
@@ -190,7 +167,8 @@ func (f *Fake) installationToken(w http.ResponseWriter, r *http.Request, id stri
 		}
 		repos = in.Repositories
 	}
-	// The App's own permissions (like the real test App): no issues. A token can ask for less, never more.
+	// The App's own permissions (like the real test App's, with issues: write for angband-controller, phase 7d). A
+	// token can ask for less, never more.
 	perms := maps.Clone(AppPermissions)
 	if len(in.Permissions) > 0 {
 		for k, v := range in.Permissions {
@@ -211,7 +189,7 @@ func (f *Fake) installationToken(w http.ResponseWriter, r *http.Request, id stri
 }
 
 // AppPermissions is what the fake App is installed with.
-var AppPermissions = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
+var AppPermissions = map[string]string{"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"}
 
 func ghError(msg string) map[string]string {
 	return map[string]string{"message": msg, "documentation_url": "https://docs.github.com/rest", "status": ""}

@@ -74,6 +74,17 @@ anyone may have written. So most of this plan is about **who may start a run, on
    PR search, as narrowly as the controller uses them. Unit tests for each.
 4. **`angband-controller`:** the poller, the checks of decision 3, the claim, run creation through `internal/agent`,
    watching the Jobs, comments and labels at the end, the Lease, telemetry. Unit tests against the fake.
+   *As built (steps 3–4):* the fake's issue API (`internal/fakeupstream/issues.go`; the fake App has `issues: write`,
+   as the real one will; a triager by token). `internal/controller`: its configuration, a GitHub client of only the
+   calls step 1 checked, the poll, `KubeRuns` on `internal/agent`, `cmd/angband-controller` (a Lease, the gateway
+   client), `images/angband-controller` and its CI publish. Two changes from the decisions: **the PRs are listed with
+   `GET /pulls`** (a Bot's, created since the run started), not search, so **`GITHUB_APP_TRIGGERS` also asks
+   `pull_requests: read`** (the App has write: nothing to change on GitHub); and **the issue's label is its number**
+   (`angband.io/issue: "7"`, the repository in `angband.io/repo`), as `<owner>.<repo>.<n>` can pass 63 characters.
+   **Metrics are not built yet** (decision 11): they come with the chart (step 5); logs are JSON on stdout. Unit tests
+   against the fake, and three mutations (a `read` labeller accepted, edits ignored, a lost claim ignored) that each
+   fail them.
+
 5. **The chart:** Deployment, ServiceAccount, Role, the ValidatingAdmissionPolicy and its binding, the controller's
    grant, `controller.*` values (off by default), the catalog's `GITHUB_APP_TRIGGERS` (after you've added
    `issues: write` to the App). Chart tests: the policy's rules, no default triggers, the controller's
