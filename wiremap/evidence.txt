@@ -18,7 +18,7 @@ service angband-cache {
 service angband-controller {
   at deploy/charts/angband/values.yaml | name: angband-controller
   on go at go.mod | go 1.27.4
-  call angband-egress-gateway at cmd/angband-controller/main.go | controller.GatewayClient(env("ANGBAND_GATEWAY"
+  call angband-egress-gateway at cmd/angband-controller/main.go | httpc, err := controller.GatewayClient(gateway, env("ANGBAND_CA", "/etc/angband/ca.crt"))
   call angband-egress-gateway at deploy/charts/angband/values.yaml | service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
 }
 service angband-egress-gateway {
