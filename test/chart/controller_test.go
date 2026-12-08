@@ -17,7 +17,8 @@ const e2eValues = "../../deploy/values/e2e.yaml"
 // placeholder, its own grant), its policies' parameters come from the trigger profiles, and the values it can't run
 // with don't render.
 func TestControllerOffByDefault(t *testing.T) {
-	for _, v := range []string{"../../deploy/values/orbstack.yaml", "../../deploy/values/kind.yaml"} {
+	// kind.yaml says nothing of the controller: the chart's default shows (OrbStack opts in, since step 7).
+	for _, v := range []string{"../../deploy/values/kind.yaml"} {
 		for _, o := range renderRaw(t, v, "--set", "cluster.apiServer.ip=10.0.0.1") {
 			if n, _ := dig(o, "metadata", "name").(string); strings.HasPrefix(n, "angband-controller") {
 				t.Errorf("%s: %s %s rendered with the controller off", v, o["kind"], n)

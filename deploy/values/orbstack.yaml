@@ -28,6 +28,17 @@ secretStore:
 authz:
   image: {pullPolicy: Always}
 
+# angband-controller (phase 7d): an issue of angband-scala labelled angband:implement by someone with write permission
+# runs Orca's implement_tested flow on it (its PR opens only if the tests pass), on the organization's access.
+controller:
+  enabled: true
+  image: {pullPolicy: Always}           # master moves with each merge, like angband-authz's
+  repositories: [AngbandSpike/angband-scala]
+  triggers:
+  - label: "angband:implement"
+    profile: orca
+    command: [orca, run, implement_tested, "{{.Task}}"]
+
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
 telemetry:
   otlpEndpoint: otel-collector-opentelemetry-collector.monitoring.svc:4317
