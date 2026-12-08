@@ -120,12 +120,17 @@ func RunGrant(c *Config, r RunSpec) (*v1alpha1.AgentGrant, error) {
 
 // wrapper runs before the command, in the run's container: the contract, then the clone, then exec. Its arguments,
 // never script text: $0 the contract file, $1 the supported versions, $2 the clone URL, $3 the directory, then the
-// command. (An init container can't clone: angband-authz maps Running pods only.)
+// command. (An init container can't clone: angband-authz maps Running pods only.) The clone is tried up to five times,
+// 10 s in all: a new pod's network may not be ready at its first instant (OrbStack refused the first connection of a
+// run, "after 0 ms", in 7d's step 7).
 const wrapper = `fail() { echo "angband: $*" >&2; printf 'angband: %s' "$*" 2>/dev/null >/dev/termination-log; exit 125; }
 v=$(head -n 1 "$0" 2>/dev/null | tr -d ' \r')
 case " $1 " in *" $v "*) ;; *) fail "the image's agent image contract (${v:-none}, $0) is not one this run supports ($1)" ;; esac
 mkdir -p "$HOME" || fail "no HOME ($HOME)"
-git clone -q "$2" "` + WorkspaceDir + `/$3" || fail "clone $2 failed"
+n=1; until git clone -q "$2" "` + WorkspaceDir + `/$3"; do
+  [ $n -ge 5 ] && fail "clone $2 failed"
+  rm -rf "` + WorkspaceDir + `/$3"; sleep $n; n=$((n+1))
+done
 cd "` + WorkspaceDir + `/$3" || fail "no clone"
 shift 3
 exec "$@"`

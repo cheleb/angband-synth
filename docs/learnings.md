@@ -552,3 +552,8 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Server-side apply remembers who wrote a field.** A test edits the catalog's ConfigMap; the next `helm upgrade` refused to take the field back (a conflict with the test's field manager). The setup forces the chart's values (`--force-conflicts`): the chart is the truth there.
 - **A proxy keeps neither your Host nor your Authorization.** The API server's service proxy authenticates with Authorization and sets its own Host; the tests' calls to the fake carry both as `X-Fake-*` headers, a door that only the fake (a test fixture) has.
 - **Run the CI target, not the part you changed.** `go test ./test/chart` passed; CI's `make chart` also lints and validates with kubeconform, which has no schema for our own CRD, and the chart had never rendered an AgentGrant before. kubeconform now skips that one kind, and the chart test decodes it strictly into its Go type (a misspelled field fails it: checked).
+
+## 28. Phase 7d, step 7: the first triggered run on OrbStack (2026-12-08)
+
+- **A new pod's network may not be ready at its first instant.** The first triggered run failed at once: its clone got "Failed to connect to github.com port 443 after 0 ms", and angband-authz never saw a request. The controller's very first poll had failed the same way, the same second its pod started. A long-lived agent clones later (through `exec`, once ready), and kind's network was ready in time, so neither showed it. The run's wrapper now tries the clone up to five times (10 s in all).
+- **A failed Job has no completion time.** `runs` showed the failed run as 12 minutes long, counted to now; its end is its Failed condition's time.
