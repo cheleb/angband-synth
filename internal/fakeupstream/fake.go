@@ -74,6 +74,14 @@ func New(cfg Config) *Fake {
 }
 
 func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The tests' own calls, through the API server's service proxy (angband-controller's e2e tests act as the owner
+	// or a triager): the proxy keeps neither Host nor Authorization, so they come as X-Fake-Host and
+	// X-Fake-Authorization. A test fixture's door, never a real deployment's.
+	if h := r.Header.Get("X-Fake-Host"); h != "" {
+		r.Host = h
+		r.Header.Set("Authorization", r.Header.Get("X-Fake-Authorization"))
+		r.URL.Path = "/" + strings.TrimPrefix(r.URL.Path, "/")
+	}
 	host := r.Host
 	if i := strings.LastIndexByte(host, ':'); i > 0 && !strings.Contains(host[i:], "]") {
 		host = host[:i]

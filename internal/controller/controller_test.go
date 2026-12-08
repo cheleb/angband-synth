@@ -237,6 +237,7 @@ func TestEditedAfterLabel(t *testing.T) {
 			w := newWorld(t, 2)
 			n := w.issue("Add a test", "the task")
 			w.label("ghp_owner", n, "angband:implement")
+			w.clock = w.clock.Add(-time.Minute) // the edit in the label's second (GitHub's times are to the second: CI's T110)
 			w.as("ghp_owner", "PATCH", fmt.Sprintf("/issues/%d", n), edit)
 			w.poll()
 			if len(w.runs.started) != 0 {
@@ -268,6 +269,12 @@ func TestMaxRuns(t *testing.T) {
 	}
 	if c := w.comments(b); len(c) != 1 || !strings.Contains(c[0], "Waiting") {
 		t.Errorf("the waiting issue: %q (want one comment)", c)
+	}
+	// A restarted controller (a new process, nothing in memory) doesn't tell it again (CI's T111 with T114).
+	w.c.waiting = nil
+	w.poll()
+	if c := w.comments(b); len(c) != 1 {
+		t.Errorf("after a restart: %d comments, want still 1", len(c))
 	}
 	w.runs.end("angband-spike-run1", false, 7)
 	w.poll()

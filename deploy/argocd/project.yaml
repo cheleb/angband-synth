@@ -1,6 +1,6 @@
 # The AppProject for Angband. Applied by a cluster admin (scripts/render-argocd.sh). It limits what Angband's
 # Applications can touch: this repo only, the Angband namespaces only, and of cluster-scoped kinds only
-# Namespaces, CRDs and the CA Bundle. Istio (istio-system) and the ClusterIssuers are out of reach: they're
+# Namespaces, CRDs, the CA Bundle and angband-controller's admission policies. Istio (istio-system) and the ClusterIssuers are out of reach: they're
 # prerequisites (deploy/istio, deploy/cert-manager).
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
@@ -17,6 +17,10 @@ spec:
   - {group: "", kind: Namespace}
   - {group: apiextensions.k8s.io, kind: CustomResourceDefinition}
   - {group: trust.cert-manager.io, kind: Bundle}     # writes only where trust-manager may (its targetNamespaces)
+  # angband-controller (phase 7d): what its grants and Jobs may hold, bound to its ServiceAccount only. Cluster-scoped
+  # by Kubernetes' design: whoever can change this repository can change them, as for the CRD.
+  - {group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicy}
+  - {group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicyBinding}
   namespaceResourceWhitelist:
   - {group: "", kind: ServiceAccount}
   - {group: "", kind: Service}
@@ -37,3 +41,4 @@ spec:
   - {group: external-secrets.io, kind: ExternalSecret}
   - {group: monitoring.coreos.com, kind: PrometheusRule}   # angband-authz's alerts (deploy/monitoring/)
   - {group: telemetry.istio.io, kind: Telemetry}           # the gateway's access logs over OTLP (phase 4b)
+  - {group: angband.io, kind: AgentGrant}                   # angband-controller's own (its GitHub access); runs' are not ArgoCD's

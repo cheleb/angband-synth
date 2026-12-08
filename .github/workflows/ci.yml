@@ -260,6 +260,14 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          file: images/angband-controller/Dockerfile
+          tags: angband-controller:e2e
+          load: true
+          cache-from: type=gha,scope=e2e-controller
+          cache-to: type=gha,scope=e2e-controller,mode=max
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
           file: images/angband-fake-upstream/Dockerfile
           tags: angband-fake-upstream:e2e
           load: true
