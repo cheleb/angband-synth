@@ -184,6 +184,20 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Make it bigger | `cache.maxGi` (always), and `cache.size` if the storage class allows expansion: [guide page 11](guide/11-artifact-cache.md#making-it-bigger) |
 | Can the volume grow in place? | `kubectl get storageclass` (column `ALLOWVOLUMEEXPANSION`; OrbStack's `local-path`: no, but it doesn't enforce the size) |
 
+## Triggers (angband-controller: labelled issues start runs; [page 13](guide/13-triggers.md))
+
+| What | Command |
+|---|---|
+| Start a run from an issue (as someone with `write`) | put the trigger label on it (OrbStack: `angband:implement` on `angband-scala`) |
+| Run it again (after `angband:done`, `angband:failed`, or a refusal) | remove the outcome label, put the trigger label on again |
+| The runs, their state and exit codes | `angband runs [<run>]` |
+| A run's output (stays an hour after it ends) | `angband output <run> [-f]` |
+| Stop a run (its pod and grant go with it) | `angband down <run>` |
+| What the controller decided | `kubectl -n angband-agents logs deploy/angband-controller` (`run started`, `refused`, `run reported`) |
+| Its GitHub calls, as angband-authz saw them | `angband logs angband-controller` |
+| A new controller image (the tag `master` moves): **after** CI published it | `kubectl -n angband-agents rollout restart deploy/angband-controller` |
+| Its grant, and whether angband-authz accepted it | `kubectl -n angband-agents get agentgrant angband-controller -o jsonpath='{.status.conditions}'` |
+
 ## When something is denied
 
 Read `reason` in angband-authz's log, then the troubleshooting table in [page 9](guide/09-operations.md#troubleshooting):

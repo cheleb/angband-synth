@@ -8,12 +8,14 @@ such as `angband-orca`'s, without Angband knowing what's inside them.
 
 | Rule | Why | Checked by `angband check` as |
 |---|---|---|
-| **It declares the version** in `/usr/share/angband/contract` (the number alone), plus the OCI label `io.angband.contract` | `up` reads the file before cloning, and refuses an image without it or with a version it doesn't support | `contract` |
+| **It declares the version** in `/usr/share/angband/contract` (the number alone), plus the OCI label `io.angband.contract` | `up` reads the file before cloning, and refuses an image without it or with a version it doesn't support; a run's wrapper does the same, and exits 125 without cloning ([page 6](06-agents.md#runs)) | `contract` |
 | **It runs as UID and GID 10001** (non-root) | The pod's security context sets them (PSA `restricted`), and files the image needs must be readable by that user | `user` |
 | **`sh`, `mkdir`, `sleep` and `git` are present** | The pod's command is `sh -c 'mkdir …; trap "exit 0" TERM; sleep infinity & wait'`, which **replaces the image's entrypoint**; `up` clones with `git` | `tools` |
 | **It needs nothing writable outside `/workspace` and `/tmp`** | The root filesystem is read-only. `HOME` is `/workspace/home`, on the workspace volume | `writable` |
 | **Every HTTPS client trusts the mounted CA, taken from the environment** | The agent reaches the internet only through the gateway, whose certificates come from Angband's CA alone. The CA is mounted at `/etc/angband/ca.crt` and named by `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, for Node, `NODE_OPTIONS=--use-openssl-ca`, and for Java, `JAVA_TOOL_OPTIONS` naming `/etc/angband/ca.p12` | `trust: <client>`, for `curl`, `git`, `gh`, `node` and `java` (a JDK: the probe is a source file) when present |
 | **Credentials are placeholders, sent in headers** | The pod's environment holds `ANGBAND_PH_…` names, never values; the gateway swaps them in headers only | not checked (documented): a tool that puts its key in a URL or a body doesn't work |
+
+**What a run's wrapper uses** ([page 6](06-agents.md#runs)): a POSIX `sh` with `head`, `tr`, `grep` and `mkdir`, and `git`. Every image built on Debian or Alpine has them; an image without them can still be a long-lived agent, but not a run.
 
 **Not in the contract:** the base distribution, the architecture, the harnesses (`claude` and others) and their
 settings, and any tool beyond `git`. A harness's own settings (`DISABLE_AUTOUPDATER` for `claude`, for example) belong
