@@ -1,6 +1,6 @@
 # Phase 7d: forge triggers
 
-**Status: decided (2026-12-07), every proposal accepted; the polling interval and `maxRuns` are configurable.** Part of [`plans/phase-7-next.md`](phase-7-next.md) (decision 9). It brings back
+**Status: done (2026-12-08).** Decided 2026-12-07, every proposal accepted; the polling interval and `maxRuns` are configurable. Guide: [`docs/guide/13-triggers.md`](../docs/guide/13-triggers.md). Part of [`plans/phase-7-next.md`](phase-7-next.md) (decision 9). It brings back
 7b's runs ([`plans/phase-7b-runs.md`](phase-7b-runs.md)), postponed until triggers were wanted.
 
 ## Goal
@@ -118,6 +118,14 @@ anyone may have written. So most of this plan is about **who may start a run, on
 7. **Stage 2 on OrbStack:** `angband:implement` on an issue of `AngbandSpike/angband-scala` (with `profile: orca`,
    `implement_tested`) → a PR with passing tests, the issue labelled `angband:done`, 0 denies outside the profile.
    You label the issue; nothing else is done by hand. Then: a label from an account without `write` starts nothing.
+   *As done (2026-12-08):* issue #4 of `angband-scala`, labelled by its owner. The first two runs failed their clone
+   "after 0 ms": a new pod's network wasn't ready at its first instant (the controller's first poll too). #75 retried
+   the clone, #77 replaced that with a wait on connection errors only, and the controller waits for the gateway
+   before its first poll. The third run (`angband-scala-lkcxp`): its first clone attempt refused, the second cloned;
+   Orca's `implement_tested` built and tested with sbt, opened a PR, exit 0 in 2m17s, `angband:done` with the PR in
+   the comment. angband-authz: 812 requests allowed (Anthropic 36, GitHub 14, Maven Central 762 through the cache),
+   0 denied. **Not done:** a label from an account without `write` on real GitHub (no second account); the fake
+   covers it (T109).
 8. **Docs:** a guide page `13-triggers.md` (what starts a run, who may, what comes back, the rights, polling now and
    webhooks with 7e); page 6 (runs next to agents); the cheatsheet; `docs/learnings.md`.
 
@@ -165,12 +173,15 @@ nearby one that's allowed).
 
 ## Done when
 
-- [ ] A labelled issue on a test repository leads to a PR with no person involved (stage 2, Orca).
-- [ ] A label from someone without `write`, or on an issue edited after it, starts nothing, and says why.
-- [ ] The controller's rights are tested as narrowly as the CLI's: every refusal in step 6 has its control.
-- [ ] Runs follow 7b: their own pod and grant, no access after the end, the deadline holds, nothing left behind.
-- [ ] No real credential in the controller or the runs: placeholders only, as everywhere.
-- [ ] Nothing in Angband refers to Orca outside OrbStack's values.
+- [x] A labelled issue on a test repository leads to a PR with no person involved (stage 2, Orca: step 7).
+- [x] A label from someone without `write`, or on an issue edited after it, starts nothing, and says why (T109,
+  T110 against the fake; not yet on real GitHub, which needs a second account).
+- [x] The controller's rights are tested as narrowly as the CLI's: every refusal in step 6 has its control (T113).
+- [x] Runs follow 7b: their own pod and grant, no access after the end, the deadline holds, nothing left behind
+  (T102–T107).
+- [x] No real credential in the controller or the runs: placeholders only, as everywhere (chart test; the
+  controller's env holds `ANGBAND_PH_GITHUB_APP_TRIGGERS`).
+- [x] Nothing in Angband refers to Orca outside OrbStack's values.
 
 ## Not in this plan
 

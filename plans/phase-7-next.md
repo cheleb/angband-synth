@@ -123,8 +123,8 @@ Each gets its own plan, which can change these outlines.
 ## Done when
 
 - [x] 7a: the agent image contract is written down and tested; the image is out of `spike/` (2026-12-05).
-- [ ] 7b: commands run as Jobs, each with its own grant. (Postponed: part of 7d, if triggers are wanted.)
+- [x] 7b: commands run as Jobs, each with its own grant. (Built inside 7d: no `angband run` from the CLI yet.)
 - [ ] angband-orca: Orca runs through the gateway, as an agent and as a run.
 - [ ] 7c: `gemini` works with placeholders.
-- [ ] 7d: a GitHub event starts a run, with no person involved.
+- [x] 7d: a GitHub event starts a run, with no person involved (2026-12-08: [`plans/phase-7d-triggers.md`](phase-7d-triggers.md); webhooks with 7e).
 - [ ] 7e: the platform runs on Scaleway Kapsule, with a guide page per vendor.

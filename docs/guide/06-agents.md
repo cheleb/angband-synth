@@ -69,7 +69,7 @@ No fallback was needed for any client: no special placeholder formats, no altern
 
 ## Long-lived agents, one per repo
 
-Agents are **long-lived workers, one per GitHub repo**, driven from a CLI. A StatefulSet with one replica and a workspace volume keeps the clone, the dependencies, the caches and Claude's conversations between tasks and across pod restarts. (Short-lived Job pods for autonomous tasks fit the same grant model; they aren't built yet.)
+Agents are **long-lived workers, one per GitHub repo**, driven from a CLI. A StatefulSet with one replica and a workspace volume keeps the clone, the dependencies, the caches and Claude's conversations between tasks and across pod restarts. Short-lived **runs** (below) use the same pod and grant model, one Job per task.
 
 The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/cheleb/angband-synth/cmd/angband@<version>`):
 
@@ -82,12 +82,14 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
 | `check <agent>` | the agent's image against the agent image contract, one line per rule ([page 10](10-agent-images.md)) |
 | `logs <agent> [--since 10m] [-f] [--json]` | angband-authz's records for that agent only, from every replica |
 | `cache stats \| ls [prefix] \| rm <prefix>\|--all` | angband-cache: its hosts and counts, what it holds, wiping a prefix. Needs the Role `angband-cache-admin` ([page 11](11-artifact-cache.md#browsing-and-wiping)) |
-| `down <agent> [--keep-workspace] [--yes]` | delete the StatefulSet: the pod, the grant (owner reference) and the volume (retention policy) go with it. It asks first |
+| `down <agent> [--keep-workspace] [--yes]` | delete the StatefulSet: the pod, the grant (owner reference) and the volume (retention policy) go with it. It asks first. Given a run's name, it stops the run (below) |
+| `runs [<run>]` | the runs in the namespace (or one): repository, state, start, duration, exit code, and the wrapper's reason when it failed before the command |
+| `output <run> [-f]` | the run's output (its pod's log); `-f` follows it to the end |
 
 - **Which cluster: as kubectl.** `--kubeconfig`, else `$KUBECONFIG`, else `~/.kube/config`; the current context or `--context`; the namespace `-n`, else the context's, else `angband-agents`. `up`, `extend` and `down` print the context and namespace before changing anything.
 - **The defaults come from the cluster:** the chart's ConfigMap `angband-agents` (the image, the profiles, the CA bundle, the hosts for `hostAliases`, git's identity), so an ArgoCD sync updates every user. A profile's environment holds placeholders only: the CLI refuses any other value (`internal/agent`, unit-tested with Kubernetes' own Pod Security evaluator at `restricted`). A profile is a convenience, not a security boundary: what limits an agent is still the catalog's ceilings.
-- **A profile may set its workspace size** (`workspace: {size: 10Gi}`), for builds whose caches need room; the default is `agents.workspace.size` (1 Gi). It applies to agents created after the change: a StatefulSet's volume template can't change, so `down` then `up`. The field needs the ConfigMap's format version 2. The CLI reads versions 1 and 2, and an older CLI refuses version 2 ("upgrade angband").
-- **Who may run agents** is the cluster admin's decision. The chart defines two Roles and binds them to nobody: **`angband-agent-operator`** in the agents' namespace (grants, StatefulSets, pods and `pods/exec`, the workspace volumes, the defaults ConfigMap) and **`angband-agent-logs`** in the egress namespace (pod logs, for `logs`; the gateway Service, for `up`). A user needs both:
+- **A profile may set its workspace size** (`workspace: {size: 10Gi}`), for builds whose caches need room; the default is `agents.workspace.size` (1 Gi). It applies to agents created after the change: a StatefulSet's volume template can't change, so `down` then `up`. The field needs the ConfigMap's format version 2; the runs' defaults (`runs: {deadline, ttlAfterFinished}`) need version 3. The CLI reads versions 1 to 3, and an older CLI refuses a newer one ("upgrade angband").
+- **Who may run agents** is the cluster admin's decision. The chart defines two Roles and binds them to nobody: **`angband-agent-operator`** in the agents' namespace (grants, StatefulSets, Jobs, pods, `pods/exec` and `pods/log`, the workspace volumes, the defaults ConfigMap) and **`angband-agent-logs`** in the egress namespace (pod logs, for `logs`; the gateway Service, for `up`). A user needs both:
 
   ```
   kubectl -n <agents ns> create rolebinding <user>-agents --role angband-agent-operator --user <user>
@@ -112,3 +114,31 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
 | Two tasks at once share a workspace and an identity | one task at a time per repo (a lock in the CLI), or one agent per repo and branch |
 | Different rights per task | change the grant between tasks (tokens are cached per scope) |
 | Knowing which task did what | task IDs from the CLI; the gateway and authz logs carry the agent |
+
+## Runs
+
+A **run** is a command run once, in its own pod, with its own grant, on a fresh clone: what an unattended task needs
+([page 13](13-triggers.md): angband-controller starts them from labelled issues). It's a **Job** built from the same
+pod spec as a long-lived agent (one definition in `internal/agent`), with these differences:
+
+| | A long-lived agent | A run |
+|--|--|--|
+| Workload | StatefulSet, one replica | Job, one pod, never restarted (`backoffLimit: 0`) |
+| Workspace | a volume, kept across restarts | an `emptyDir` of the profile's size, gone with the pod |
+| Clone | through `exec`, once the pod is ready | by the pod's **wrapper**, at start |
+| Grant | owned by the StatefulSet; `expiresAt` from `--ttl` | owned by the Job; expires 5 minutes after the run's deadline |
+| End | `down` | its deadline (`activeDeadlineSeconds`, `runs.deadline`: 2 h); the finished Job stays `runs.ttlAfterFinished` (1 h) for `runs` and `output`, then Kubernetes deletes it, its pod and its grant |
+| Name | the repository's | `<agent name>-<5 random characters>`: two runs of a repository run side by side |
+
+**The wrapper** runs before the command, with its arguments, never script text:
+
+1. **the contract:** the image's version must be one this Angband supports;
+2. **the clone**, into `/workspace/<repo>`, in the main container (angband-authz maps Running pods only: an init
+   container couldn't use the grant). A clone that fails on the connection itself is tried again each second for up
+   to 30 s: a new pod's network may not be ready at its first instant ([page 13](13-triggers.md#a-new-pods-network));
+3. **`exec` the command** in the clone: its exit code is the run's.
+
+The wrapper's own failures exit **125** and write `angband: <reason>` as the pod's termination message; `runs` shows
+the reason only when it's there, so a command that exits 125 itself isn't taken for the wrapper. **Only the Job says a
+run ended:** at the deadline Kubernetes stops the pod before setting the Job's condition, so a finished pod the Job
+hasn't judged yet reads `Ending`. A run's pod loses all access as it stops (angband-authz maps Running pods only, T104).
