@@ -7,6 +7,9 @@ service angband-authz on go {
 service angband-cache on go {
   call angband-egress-gateway
 }
+service angband-controller on go {
+  call angband-egress-gateway
+}
 service angband-egress-gateway {
   call angband-authz
   call angband-cache
@@ -27,10 +30,12 @@ external repo1.maven.org outside
 group angband {
   member angband-authz
   member angband-cache
+  member angband-controller
   member angband-egress-gateway
 }
 group angband-agents {
   member angband-agent
+  member angband-controller
 }
 group angband-egress {
   member angband-authz

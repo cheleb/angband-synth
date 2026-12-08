@@ -48,3 +48,17 @@ data:
           privateKey: GITHUB_APP_PRIVATE_KEY
           repositories: [angband-spike, angband-spike-other, angband-scala]   # ceiling: an AgentGrant scopes it to its repo
           permissions: {contents: write, pull_requests: write}
+      # angband-controller's own (phase 7d, docs/guide/13-triggers.md): it reads and labels issues, comments, and
+      # lists PRs. The App needs issues: write first (accepted on the installation), or every token of this secret
+      # is refused.
+      GITHUB_APP_TRIGGERS:
+        placeholder: ANGBAND_PH_GITHUB_APP_TRIGGERS
+        hosts: [api.github.com]
+        surfaces: [authorization]
+        source:
+          type: github-app
+          clientId: __GH_APP_CLIENT_ID__
+          installationId: "__GH_APP_INSTALLATION_ID__"
+          privateKey: GITHUB_APP_PRIVATE_KEY
+          repositories: [angband-spike, angband-spike-other, angband-scala]   # ceiling: the controller's grant scopes it
+          permissions: {issues: write, pull_requests: read}

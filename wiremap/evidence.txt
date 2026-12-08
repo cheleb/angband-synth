@@ -15,6 +15,12 @@ service angband-cache {
   call angband-egress-gateway at internal/cache/run.go | proxy := NewProxy(cfg, store, UpstreamClient(o.Egress, t), log, stats)
   call angband-egress-gateway at deploy/charts/angband/values.yaml | internalService: angband-egress-internal
 }
+service angband-controller {
+  at deploy/charts/angband/values.yaml | name: angband-controller
+  on go at go.mod | go 1.27.4
+  call angband-egress-gateway at cmd/angband-controller/main.go | controller.GatewayClient(env("ANGBAND_GATEWAY"
+  call angband-egress-gateway at deploy/charts/angband/values.yaml | service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
+}
 service angband-egress-gateway {
   at deploy/charts/angband/values.yaml | deployment: angband-egress-gateway
   call angband-authz at deploy/charts/angband/templates/authz.yaml | provider: {name: {{ .Values.authz.name }}}
