@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/pod-security-admission/api"
 	"k8s.io/pod-security-admission/policy"
@@ -211,5 +212,35 @@ func TestWrapper(t *testing.T) {
 	repo = filepath.Join(dir, "missing")
 	if code, out := run(t, contract, "1", "true"); code != ExitWrapper || !strings.Contains(out, "angband: clone "+repo+" failed") {
 		t.Errorf("a failed clone: exit %d, %q", code, out)
+	}
+}
+
+// TestRunState: only the Job says a run ended. The race CI found (T105): at the deadline the pod is Failed before the
+// Job's condition says DeadlineExceeded; the run must read Ending then, never Failed.
+func TestRunState(t *testing.T) {
+	cond := func(typ batchv1.JobConditionType, reason string) *batchv1.Job {
+		return &batchv1.Job{Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: typ, Status: corev1.ConditionTrue, Reason: reason}}}}
+	}
+	pod := func(ph corev1.PodPhase) *corev1.Pod { return &corev1.Pod{Status: corev1.PodStatus{Phase: ph}} }
+	none := &batchv1.Job{}
+	for name, c := range map[string]struct {
+		j    *batchv1.Job
+		p    *corev1.Pod
+		want string
+	}{
+		"no pod yet":                         {none, nil, "Pending"},
+		"running":                            {none, pod(corev1.PodRunning), "Running"},
+		"the pod failed, the Job not yet":    {none, pod(corev1.PodFailed), "Ending"},
+		"the pod succeeded, the Job not yet": {none, pod(corev1.PodSucceeded), "Ending"},
+		"the deadline, first signal":         {cond(batchv1.JobFailureTarget, batchv1.JobReasonDeadlineExceeded), pod(corev1.PodFailed), "DeadlineExceeded"},
+		"the deadline":                       {cond(batchv1.JobFailed, batchv1.JobReasonDeadlineExceeded), nil, "DeadlineExceeded"},
+		"a failure, first signal":            {cond(batchv1.JobFailureTarget, batchv1.JobReasonBackoffLimitExceeded), pod(corev1.PodFailed), "Failed"},
+		"a failure":                          {cond(batchv1.JobFailed, batchv1.JobReasonBackoffLimitExceeded), pod(corev1.PodFailed), "Failed"},
+		"a success, first signal":            {cond(batchv1.JobSuccessCriteriaMet, ""), pod(corev1.PodSucceeded), "Succeeded"},
+		"a success":                          {cond(batchv1.JobComplete, ""), nil, "Succeeded"},
+	} {
+		if got := runState(c.j, c.p); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
 	}
 }
