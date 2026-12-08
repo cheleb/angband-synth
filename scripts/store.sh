@@ -55,6 +55,9 @@ store_ca() {
 # A port-forward to the store; sets URL.
 connect() {
   store_ca
+  # The log exists before the background job opens it: the loop below may read it first (set -e: a missing file ends
+  # the script; it did, once, in CI).
+  : > "$work/pf.log"
   kubectl -n "$NS" port-forward "svc/$SVC" 0:8200 > "$work/pf.log" 2>&1 & pf=$!
   local port=
   for _ in $(seq 1 50); do

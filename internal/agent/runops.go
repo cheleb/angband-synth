@@ -126,8 +126,8 @@ func (c *Client) Runs(ctx context.Context, name string) ([]RunStatus, error) {
 		if j.Status.StartTime != nil {
 			st.Started = j.Status.StartTime.Time
 			end := time.Now()
-			if j.Status.CompletionTime != nil {
-				end = j.Status.CompletionTime.Time
+			if t := runEnd(&j); !t.IsZero() {
+				end = t
 			}
 			st.Duration = end.Sub(st.Started).Truncate(time.Second)
 		}
@@ -152,6 +152,19 @@ func (c *Client) Runs(ctx context.Context, name string) ([]RunStatus, error) {
 		return nil, fmt.Errorf("no run %s in %s", name, c.Namespace)
 	}
 	return out, nil
+}
+
+// runEnd is when the Job ended: its completion time, or for a failed Job (which has none) its condition's time.
+func runEnd(j *batchv1.Job) time.Time {
+	if j.Status.CompletionTime != nil {
+		return j.Status.CompletionTime.Time
+	}
+	for _, c := range j.Status.Conditions {
+		if c.Status == corev1.ConditionTrue && (c.Type == batchv1.JobFailed || c.Type == batchv1.JobFailureTarget) {
+			return c.LastTransitionTime.Time
+		}
+	}
+	return time.Time{}
 }
 
 // runState is a run's state. Only the Job says a run has ended, and how: Kubernetes stops the pod first and sets the

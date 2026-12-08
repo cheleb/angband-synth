@@ -12,6 +12,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/pod-security-admission/api"
 	"k8s.io/pod-security-admission/policy"
 )
@@ -209,10 +210,22 @@ func TestWrapper(t *testing.T) {
 	if code, _ := run(t, contract, "1 2", "true"); code != 0 {
 		t.Errorf("a supported version among several: exit %d", code)
 	}
+	// A repository that answers only from the second try on (a new pod's network not ready yet: 7d's step 7).
+	late, src := filepath.Join(dir, "late"), repo
+	go func() {
+		time.Sleep(1500 * time.Millisecond)
+		_ = exec.Command("git", "clone", "-q", "--bare", src, late).Run()
+	}()
+	saved := repo
+	repo = late
+	if code, out := run(t, contract, "1", "sh", "-c", "git log --oneline -1 >/dev/null && echo cloned"); code != 0 || !strings.Contains(out, "cloned") {
+		t.Errorf("a clone that works on a later try: exit %d, %q", code, out)
+	}
 	repo = filepath.Join(dir, "missing")
 	if code, out := run(t, contract, "1", "true"); code != ExitWrapper || !strings.Contains(out, "angband: clone "+repo+" failed") {
 		t.Errorf("a failed clone: exit %d, %q", code, out)
 	}
+	repo = saved
 }
 
 // TestRunState: only the Job says a run ended. The race CI found (T105): at the deadline the pod is Failed before the
@@ -242,5 +255,21 @@ func TestRunState(t *testing.T) {
 		if got := runState(c.j, c.p); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
+	}
+}
+
+// A failed Job has no completion time: its end is its Failed condition's (step 7's run showed 12 minutes for 4 s).
+func TestRunEnd(t *testing.T) {
+	at := metav1.NewTime(time.Date(2026, 12, 8, 19, 15, 46, 0, time.UTC))
+	failed := &batchv1.Job{Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, LastTransitionTime: at}}}}
+	if got := runEnd(failed); !got.Equal(at.Time) {
+		t.Errorf("failed: %s, want %s", got, at.Time)
+	}
+	done := &batchv1.Job{Status: batchv1.JobStatus{CompletionTime: &at}}
+	if got := runEnd(done); !got.Equal(at.Time) {
+		t.Errorf("complete: %s", got)
+	}
+	if got := runEnd(&batchv1.Job{}); !got.IsZero() {
+		t.Errorf("running: %s, want zero", got)
 	}
 }
