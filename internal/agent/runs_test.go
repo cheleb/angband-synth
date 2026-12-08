@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -179,13 +181,14 @@ func TestWrapper(t *testing.T) {
 	if err := os.WriteFile(contract, []byte("1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	var env []string // extra environment for the next runs
 	run := func(t *testing.T, contractFile, versions string, command ...string) (int, string) {
 		t.Helper()
 		ws := t.TempDir()
 		script := strings.ReplaceAll(wrapper, WorkspaceDir, ws)
 		args := append([]string{"-c", script, contractFile, versions, repo, "repo"}, command...)
 		cmd := exec.Command("sh", args...)
-		cmd.Env = append(os.Environ(), "HOME="+filepath.Join(ws, "home"))
+		cmd.Env = append(append(os.Environ(), "HOME="+filepath.Join(ws, "home")), env...)
 		out, err := cmd.CombinedOutput()
 		code := 0
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -210,22 +213,49 @@ func TestWrapper(t *testing.T) {
 	if code, _ := run(t, contract, "1 2", "true"); code != 0 {
 		t.Errorf("a supported version among several: exit %d", code)
 	}
-	// A repository that answers only from the second try on (a new pod's network not ready yet: 7d's step 7).
-	late, src := filepath.Join(dir, "late"), repo
+	// The network wait (7d's step 7: a new pod's network not ready at its first instant). A failure that isn't the
+	// connection's is reported at once, with git's own line; a connection that fails is tried again each second.
+	saved := repo
+	repo = filepath.Join(dir, "missing")
+	start := time.Now()
+	if code, out := run(t, contract, "1", "true"); code != ExitWrapper || !strings.Contains(out, "angband: clone "+repo+" failed: fatal:") ||
+		!strings.Contains(out, "does not exist") || time.Since(start) > 3*time.Second {
+		t.Errorf("a missing repository: exit %d in %s, %q (want at once, with git's reason)", code, time.Since(start), out)
+	}
+	// A server that isn't listening yet: refused connections, then a clone once it listens (git's dumb HTTP over a
+	// file server: no network needed).
+	bare := filepath.Join(dir, "served.git")
+	for _, args := range [][]string{{"clone", "-q", "--bare", saved, bare}, {"-C", bare, "update-server-info"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	repo = "http://" + addr + "/served.git"
+	env = []string{"ANGBAND_NETWORK_WAIT=3"}
+	start = time.Now()
+	if code, out := run(t, contract, "1", "true"); code != ExitWrapper || !strings.Contains(out, "the network wasn't ready after 3s") || time.Since(start) < 3*time.Second {
+		t.Errorf("nothing listening: exit %d in %s, %q (want a wait of 3s, then the reason)", code, time.Since(start), out)
+	}
+	env = []string{"ANGBAND_NETWORK_WAIT=20"}
+	srv := &http.Server{Handler: http.FileServer(http.Dir(dir))}
 	go func() {
 		time.Sleep(1500 * time.Millisecond)
-		_ = exec.Command("git", "clone", "-q", "--bare", src, late).Run()
+		if l, err := net.Listen("tcp", addr); err == nil {
+			_ = srv.Serve(l)
+		}
 	}()
-	saved := repo
-	repo = late
-	if code, out := run(t, contract, "1", "sh", "-c", "git log --oneline -1 >/dev/null && echo cloned"); code != 0 || !strings.Contains(out, "cloned") {
-		t.Errorf("a clone that works on a later try: exit %d, %q", code, out)
+	t.Cleanup(func() { _ = srv.Close() })
+	if code, out := run(t, contract, "1", "sh", "-c", "git log --oneline -1 >/dev/null && echo cloned"); code != 0 || !strings.Contains(out, "cloned") ||
+		!strings.Contains(out, "the network was ready after") {
+		t.Errorf("a server that starts listening late: exit %d, %q", code, out)
 	}
-	repo = filepath.Join(dir, "missing")
-	if code, out := run(t, contract, "1", "true"); code != ExitWrapper || !strings.Contains(out, "angband: clone "+repo+" failed") {
-		t.Errorf("a failed clone: exit %d, %q", code, out)
-	}
-	repo = saved
+	repo, env = saved, nil
 }
 
 // TestRunState: only the Job says a run ended. The race CI found (T105): at the deadline the pod is Failed before the

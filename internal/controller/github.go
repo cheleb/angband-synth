@@ -245,3 +245,24 @@ func GatewayClient(gateway, caFile string) (*http.Client, error) {
 	}
 	return &http.Client{Transport: t, Timeout: 30 * time.Second}, nil
 }
+
+// WaitForGateway waits until a TCP connection to the gateway opens, at most d: a new pod's network may not be ready
+// at its first instant (7d's step 7: the controller's first poll was refused "after 0 ms"). It says how long it
+// waited, or that it gave up (the polls then report their own errors).
+func WaitForGateway(ctx context.Context, addr string, d time.Duration) (time.Duration, error) {
+	start := time.Now()
+	for {
+		c, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", addr)
+		if err == nil {
+			c.Close()
+			return time.Since(start), nil
+		}
+		if time.Since(start) >= d || ctx.Err() != nil {
+			return time.Since(start), fmt.Errorf("the gateway (%s) not reachable after %s: %w", addr, d, err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
