@@ -28,7 +28,7 @@ secretStore:
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:4d5301c8298c4ef7483678cda5d0c04bd27dc698ac09388ea98a38908f43606d}
+  image: {pullPolicy: Always, digest: sha256:8bfa35c63a7e60abc6b19477071e4539fdf931b7099b0fcbac08fc070e8b7cbd}
 cache:
   image: {digest: sha256:4d33edb67bee2439a7527b2a6a09ee926b16e2ca0164df35f43a98f124aae1d3}
 
@@ -36,7 +36,7 @@ cache:
 # runs Orca's implement_tested flow on it (its PR opens only if the tests pass), on the organization's access.
 controller:
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:edc84ef77171176e4c1ee760584dbcf2654ea88c933448e729d2530fd2f6ceff}
+  image: {pullPolicy: Always, digest: sha256:081904a2fd00bc853e912d38d1ff6d449339e938c9f45538eb8e511adf87492e}
   repositories: [AngbandSpike/angband-scala]
   triggers:
   - label: "angband:implement"
