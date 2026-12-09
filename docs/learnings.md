@@ -559,3 +559,8 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **A failed Job has no completion time.** `runs` showed the failed run as 12 minutes long, counted to now; its end is its Failed condition's time.
 - **A background job's redirection happens in the background.** `cmd > file &` creates the file when the job starts, not when the line runs. `store.sh` read that file at once, under `set -e`; once in CI, the read came first, and the missing file ended the setup. Create the file before starting the job.
 - **Wait for the thing, not for a while.** A fixed delay guesses (too short on a slow node, waste on a fast one), and retrying the whole step hides real errors behind five attempts. Kubernetes has no portable signal for "this pod's network is ready", but the failure itself says which it is: git and libcurl name connection failures. Waiting only on those keeps a missing repository or a refused token a fast, clear failure. Tested both ways: never waiting fails the late-server case, always waiting makes a missing repository take 30 s.
+
+## 29. Image digests (2026-12-09)
+
+- **A label can make every build new.** Our images carry their commit (`REVISION`), so two builds of the same code have different digests. Pinning digests then needs builds that happen only when an image's inputs change, or a digest PR's own merge would build, change the digest, and open the next PR forever.
+- **A PR opened with `GITHUB_TOKEN` starts no workflow; a dispatch does.** GitHub's guard against recursive runs covers the events `GITHUB_TOKEN` creates, with `workflow_dispatch` (and `repository_dispatch`) as the exceptions. The bot opens its PR, then dispatches CI on its branch: the run's checks attach to the PR's commit, with no extra credential.
