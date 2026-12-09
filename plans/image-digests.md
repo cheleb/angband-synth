@@ -74,12 +74,17 @@ old digest is replaced by the new one where it stands; a test (`--files-only`) c
 
 ## Done when
 
-- [ ] A merge that changes angband-controller's code ends, with no command, in a PR updating its digest in
-      OrbStack's values; that PR's checks run; merging it rolls the controller out, with the new image.
+- [x] A merge that changes angband-controller's code ends, with no command, in a PR updating its digest in
+      OrbStack's values; that PR's checks run; merging it rolls the controller out, with the new image. #86's merge
+      (run 48296451735) opened #90, once the repository allowed Actions to create PRs (its first attempt was refused:
+      page 9); #90's dispatched run checked it; merged, OrbStack runs the three new digests, and #90's own merge built
+      nothing (run 48303120174).
 - [x] A documentation-only merge, and the digest PR's own merge, build no image and open no PR: #81's merge (CI, a
       script, plans) and #82's (values, docs: like a digest PR's) skipped all three builds and the `digests` job (runs
       48231893792, 48237545320).
-- [ ] An image left on its tag isn't touched by the bot, and still follows `master` at a restart.
+- [ ] An image left on its tag isn't touched by the bot, and still follows `master` at a restart. Half seen: #90
+      changed only `deploy/values/orbstack.yaml`; the chart's defaults and e2e's values, on tags, were left as they
+      were. The restart isn't checked yet.
 - [ ] Two merges before the digest PR is merged leave one PR, with the latest digests.
 
 ## Not in this plan

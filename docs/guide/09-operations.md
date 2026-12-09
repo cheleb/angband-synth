@@ -77,6 +77,12 @@ angband-authz, angband-controller and angband-cache are published by CI as `ghcr
   the tag. It writes the new digest in place of the old one, so the file's layout doesn't move.
 - **One bot PR at most**, always with the latest digests. CI runs on it through a dispatch (a PR opened with
   `GITHUB_TOKEN` starts no workflow). You merge it.
+- **The repository must allow it**: Settings → Actions → General → Workflow permissions, "Allow GitHub Actions to
+  create and approve pull requests" (`gh api -X PUT repos/<owner>/<repo>/actions/permissions/workflow -f
+  default_workflow_permissions=read -F can_approve_pull_request_reviews=true`). Without it, the `digests` job pushes
+  its branch and fails on "GitHub Actions is not permitted to create or approve pull requests"; once it's set,
+  re-run the job (`gh run rerun <run> --failed`). The bot's PR also starts a `pull_request` run that waits for an
+  approval ("action_required"): ignore it, the dispatched run is the one whose checks count.
 
 ## Alerts
 
