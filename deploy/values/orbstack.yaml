@@ -28,7 +28,7 @@ secretStore:
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:b962239404eb15bbf4bc130c6fe33ef29b380acd75ed5604abc078239cbc1998}
+  image: {pullPolicy: Always, digest: sha256:0836e694f9496c42393ceea1b95aedece9ce2b488aeb1be8e26fdcec58ba5f16}
 cache:
   image: {digest: sha256:0ccb0541aacfb433043102bb07d446ef4a20c0351047b4ff30ba834e6be2459e}
 logs:
