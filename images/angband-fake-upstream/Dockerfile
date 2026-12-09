@@ -1,7 +1,7 @@
 # angband-fake-upstream: the end-to-end tests' fake GitHub, Anthropic and echo host (phase 5, stage 1). A test
 # fixture: built in CI and loaded into kind, never published. Build from the repo root:
 #   docker build -f images/angband-fake-upstream/Dockerfile .
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS build
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
