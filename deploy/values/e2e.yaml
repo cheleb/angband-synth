@@ -92,17 +92,14 @@ agents:
   # TEST ONLY: images/agent's broken-* targets, one contract rule broken each: angband check's negative controls
   # (test/e2e, T88). The grant is repo-rw's: up clones the (private) test repository when the contract allows it.
   profiles:
-    broken-contract: {image: "angband-e2e-agent-broken-contract:e2e", secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED], hosts: [github.com, api.github.com, api.anthropic.com],
+    broken-contract: {image: "angband-e2e-agent-broken-contract:e2e", secrets: [GITHUB_APP_RW], hosts: [github.com, api.github.com],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
-    broken-version: {image: "angband-e2e-agent-broken-version:e2e", secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED], hosts: [github.com, api.github.com, api.anthropic.com],
+    broken-version: {image: "angband-e2e-agent-broken-version:e2e", secrets: [GITHUB_APP_RW], hosts: [github.com, api.github.com],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
-    broken-trust: {image: "angband-e2e-agent-broken-trust:e2e", secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED], hosts: [github.com, api.github.com, api.anthropic.com],
+    broken-trust: {image: "angband-e2e-agent-broken-trust:e2e", secrets: [GITHUB_APP_RW], hosts: [github.com, api.github.com],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
-    # repo-rw on a Claude subscription (plans/claude-subscription.md, T99/T100), as on OrbStack.
-    repo-rw-sub: {secrets: [GITHUB_APP_RW, CLAUDE_OAUTH], hosts: [github.com, api.github.com, api.anthropic.com],
-      repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW, CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH}}
     # TEST ONLY: repo-rw plus the fake corporate mirror and its injected read account (the external backend).
-    mirror: {secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED, E2E_MIRROR_READ], hosts: [github.com, api.github.com, api.anthropic.com, mirror.angband-e2e.test],
+    mirror: {secrets: [GITHUB_APP_RW, E2E_MIRROR_READ], hosts: [github.com, api.github.com, mirror.angband-e2e.test],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
 
 # angband-controller (phase 7d, T108-T115): the fake GitHub's issues start runs. maxRuns 1 and the shortest interval,

@@ -100,7 +100,8 @@ func TestControllerRefusedValues(t *testing.T) {
 		"not a duration":             {"controller.pollInterval=soon"},
 		"no repositories":            {"controller.repositories=null"},
 		"an unknown profile":         {"controller.triggers[0].profile=admin"},
-		"a subscription, unattended": {"controller.triggers[0].profile=repo-rw-sub"},
+		"a subscription, unattended": {"controller.credentials.anthropic=personal"},
+		"a subscription as default":  {"agents.credentials.anthropic.default=personal,controller.credentials=null"},
 	} {
 		args := append([]string{"template", "angband", "../../deploy/charts/angband", "-f", e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1"}, "--set", set[0])
 		if out, err := exec.Command("helm", args...).CombinedOutput(); err == nil {

@@ -53,6 +53,7 @@ type UpOptions struct {
 	Name        string // default Name(Repo)
 	Profile     string // default "repo-rw"
 	TTL         time.Duration
+	Credentials map[string]string // provider → choice (format 4); a provider left out gets its default
 }
 
 // DefaultProfile is the profile up uses without --profile.
@@ -81,7 +82,7 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 		return fmt.Errorf("the egress gateway's Service (its address goes in the agent's hostAliases): %w", err)
 	}
 	spec := Spec{Name: o.Name, Namespace: c.Namespace, Owner: o.Owner, Repo: o.Repo, Profile: o.Profile,
-		ExpiresAt: time.Now().Add(o.TTL), GatewayIP: gw.Spec.ClusterIP}
+		ExpiresAt: time.Now().Add(o.TTL), GatewayIP: gw.Spec.ClusterIP, Credentials: o.Credentials}
 	grant, err := Grant(cfg, spec)
 	if err != nil {
 		return err

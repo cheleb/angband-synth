@@ -27,6 +27,7 @@ type RunOptions struct {
 	Command     []string
 	Labels      map[string]string // extra labels (the controller's)
 	Annotations map[string]string // extra annotations on the Job (the controller's)
+	Credentials map[string]string // provider → choice (format 4); a provider left out gets its default
 }
 
 // StartRun starts a run and returns its name: the grant first, Accepted before the pod starts, then the Job, which
@@ -56,7 +57,7 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 	}
 	r := RunSpec{
 		Spec: Spec{Name: name, Namespace: c.Namespace, Owner: o.Owner, Repo: o.Repo, Profile: o.Profile,
-			ExpiresAt: time.Now().Add(o.Deadline + GrantMargin), GatewayIP: gw.Spec.ClusterIP},
+			ExpiresAt: time.Now().Add(o.Deadline + GrantMargin), GatewayIP: gw.Spec.ClusterIP, Credentials: o.Credentials},
 		Deadline: o.Deadline, TTL: cfg.RunTTL(), Command: o.Command, Labels: o.Labels, Annotations: o.Annotations,
 	}
 	grant, err := RunGrant(cfg, r)

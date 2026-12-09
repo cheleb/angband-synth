@@ -16,9 +16,10 @@ agent:  claude  (CLAUDE_CODE_OAUTH_TOKEN=ANGBAND_PH_CLAUDE_OAUTH)
 
 - **The catalog secret `CLAUDE_OAUTH`** is a `file` secret, allowed only on `api.anthropic.com`, only in
   `authorization`. Sent anywhere else, its placeholder is denied and counted as a leak, like any other.
-- **The profiles `repo-rw-sub` and `orca-sub`** are `repo-rw` and `orca` with `CLAUDE_OAUTH` instead of
-  `ANTHROPIC_FEDERATED`, and `CLAUDE_CODE_OAUTH_TOKEN` instead of `ANTHROPIC_AUTH_TOKEN`. Federation stays available:
-  each agent gets one or the other, through its profile.
+- **The credential `anthropic: personal`** (chart value `agents.credentials`, phase 7g) adds `CLAUDE_OAUTH` and
+  `CLAUDE_CODE_OAUTH_TOKEN` to the agent's grant and environment, in place of `federated`'s `ANTHROPIC_FEDERATED`
+  and `ANTHROPIC_AUTH_TOKEN`. It's chosen apart from the profile: any profile, either credential. Federation stays
+  the default.
 - **What Claude Code does with it** (Claude Code 2.1.332, checked on OrbStack, then by T99 in stage 2):
   - it accepts the placeholder as is: there's no local check of the token's format;
   - it sends it only to `api.anthropic.com`, as `Authorization: Bearer`, on `/api/claude_code/settings`,
@@ -47,7 +48,7 @@ Once per environment, by the person whose subscription it is:
    ```
 3. **The environment opts in** (OrbStack does already). In `deploy/values/<env>.yaml`:
    - add `CLAUDE_OAUTH` to `secretStore.keys`;
-   - add the `-sub` profiles (copy them from `deploy/values/orbstack.yaml`).
+   - nothing else: the chart's `agents.credentials` has the `personal` choice.
 
    The catalog (`deploy/catalog/grants.yaml`) has the secret for every environment; it's "unavailable" until the
    value is there. **Order matters:** the value in the store first, then the key in the values. A key listed before
@@ -55,7 +56,7 @@ Once per environment, by the person whose subscription it is:
 
 Then:
 ```sh
-angband up <owner/repo> --profile repo-rw-sub
+angband up <owner/repo> --anthropic personal        # any profile: --profile orca --anthropic personal
 ```
 
 ## Renewing
@@ -69,9 +70,10 @@ within a minute, and angband-authz picks it up with no restart: wait for `secret
 - **One subscription per environment.** In a shared cluster, anyone who may create an AgentGrant could use it.
   That's why the chart's defaults don't include it and an environment opts in. Subscriptions per person belong
   with a multi-user cluster (phase 7e), and aren't designed yet.
-- **A profile never sets both `CLAUDE_CODE_OAUTH_TOKEN` and an API credential** (`ANTHROPIC_AUTH_TOKEN` or
+- **An agent never holds both `CLAUDE_CODE_OAUTH_TOKEN` and an API credential** (`ANTHROPIC_AUTH_TOKEN` or
   `ANTHROPIC_API_KEY`). Given both, Claude Code uses both, each for some of its calls, and every call succeeds,
-  so only the log would show it. The CLI refuses such a profile (T101).
+  so only the log would show it. Since 7g an agent gets exactly one Anthropic credential, and a profile naming a
+  credential's secret or variable is refused (T101).
 - **Interactive agents only, for now.** A subscription is a person's, for their own use. Whether unattended runs
   (phase 7d) may use it depends on the subscription's terms; 7d's plan must decide it explicitly.
 
@@ -83,7 +85,7 @@ within a minute, and angband-authz picks it up with no restart: wait for `secret
 | T99b | A call succeeds, logged as allowed with `CLAUDE_OAUTH` and no deny: `curl` against the fake (stage 1), `claude -p` against the real API (stage 2) |
 | T99c | No real value in the pod's environment or files |
 | T100 | The placeholder sent to `api.github.com` is denied as a leak |
-| T101 | The CLI refuses a profile with both kinds of credential (unit test) |
+| T101 | The CLI refuses a profile naming a credential's secret or variable (unit test) |
 
 Stage 2 skips T99 and T100 in an environment without `CLAUDE_OAUTH`. The tests' leak detector learns most values
 from local files. A subscription's token has none, so it reads that one from the cluster's Secret.

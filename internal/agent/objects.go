@@ -38,6 +38,8 @@ type Spec struct {
 	Profile   string
 	ExpiresAt time.Time
 	GatewayIP string // the gateway Service's ClusterIP, for hostAliases
+	// Credentials choose, per provider, the credential added to the profile (format 4; default: the provider's).
+	Credentials map[string]string
 }
 
 var (
@@ -92,7 +94,8 @@ func (s Spec) check(c *Config) (Profile, error) {
 	if !ok {
 		return Profile{}, fmt.Errorf("no profile %q (the cluster has %s)", s.Profile, strings.Join(slices.Sorted(maps.Keys(c.Profiles)), ", "))
 	}
-	return p, nil
+	// The profile plus one credential per provider: the grant and the environment are built from both.
+	return c.Credentials.with(p, s.Credentials)
 }
 
 // Grant is the agent's AgentGrant: the profile's secrets and hosts, the repo-scoped secrets narrowed to its

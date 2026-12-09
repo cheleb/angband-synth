@@ -14,13 +14,14 @@ import (
 
 // KubeRuns are runs in the cluster, through internal/agent: the same Jobs and grants as every run.
 type KubeRuns struct {
-	Agents *agent.Client
+	Agents      *agent.Client
+	Credentials map[string]string // the runs' credentials (Config.Credentials)
 }
 
 // Start starts a run for the issue (its labels and annotations say which).
 func (k *KubeRuns) Start(ctx context.Context, owner, repo, profile string, command []string, deadline time.Duration, labels, annotations map[string]string) (string, error) {
 	return k.Agents.StartRun(ctx, agent.RunOptions{Owner: owner, Repo: repo, Profile: profile, Deadline: deadline, Command: command,
-		Labels: labels, Annotations: annotations})
+		Labels: labels, Annotations: annotations, Credentials: k.Credentials})
 }
 
 // List is every run the controller started that still exists (Kubernetes deletes a finished one after its TTL).
