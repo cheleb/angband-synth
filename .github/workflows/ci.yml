@@ -29,6 +29,9 @@ jobs:
   # it lints, renders and validates every values file, and nothing else reads them. A dispatch is classified like a
   # pull request, its branch against master (the digest PR's checks come from one); a dispatch on master, with no
   # change against master, runs everything.
+  # On a push, the tests are skipped when the merged PR's last successful run tested this very tree: a squash merge onto
+  # the master that run was merged with (the tested step). Master moved since, a fork's PR, or anything unreadable:
+  # everything runs. The images are still built (image), only not tested twice.
   # It also says which of our images to build (plans/image-digests.md): only those whose inputs changed, since every
   # build has a new digest (its commit is a label), and a digest PR's merge must not build again.
   changes:
@@ -36,10 +39,13 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      actions: read # the base step: this branch's last successful run
+      actions: read # the base step: this branch's last successful run; the tested step: the PR's run and its artifact
     outputs:
       code: ${{ steps.files.outputs.code }}
-      chart: ${{ steps.files.outputs.chart }}
+      # The checks (test, verify, vuln, chart, e2e, agent-image): what changed, unless it was tested as it is.
+      test: ${{ steps.files.outputs.code == 'true' && steps.tested.outputs.tested != 'true' }}
+      chart: ${{ steps.files.outputs.chart == 'true' && steps.tested.outputs.tested != 'true' }}
+      tested: ${{ steps.tested.outputs.tested == 'true' }}
       authz: ${{ steps.images.outputs.authz }}
       cache: ${{ steps.images.outputs.cache }}
       controller: ${{ steps.images.outputs.controller }}
@@ -136,11 +142,45 @@ jobs:
           else
             printf 'code=true\nchart=true\n' >> "$GITHUB_OUTPUT"
           fi
+      # A pull request's run tests the PR merged into master as it is then (the checked-out merge commit): its tree,
+      # for the push that merges it.
+      - name: the tree this run tests
+        if: github.event_name == 'pull_request'
+        run: git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: tested-tree
+          path: ${{ runner.temp }}/tested-tree
+          retention-days: 30
+      # On a push: did the merged PR's last successful run test this tree? A squash merge onto an unmoved master makes
+      # the same tree as that run's merge commit, so its checks would only run again.
+      - id: tested
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          test_all() { echo "$1: the checks run"; exit 0; }
+          pr=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '[.[] | select(.merged_at != null)][0].number // empty') || pr=""
+          [ -n "$pr" ] || test_all "no merged PR for $SHA"
+          # This repository's branches only: a fork's PR runs its own workflow file.
+          head=$(gh api "repos/$REPO/pulls/$pr" --jq "select(.head.repo.full_name == \"$REPO\") | .head.sha") || head=""
+          [ -n "$head" ] || test_all "#$pr: not a branch of $REPO"
+          run=$(gh run list -R "$REPO" --workflow ci.yml --event pull_request --commit "$head" --status success --limit 1 \
+            --json databaseId --jq '.[0].databaseId // empty') || run=""
+          [ -n "$run" ] || test_all "#$pr: no successful run of its head $head"
+          gh run download "$run" -R "$REPO" -n tested-tree -D "$RUNNER_TEMP/tested" || test_all "#$pr: run $run has no tested-tree"
+          got=$(cat "$RUNNER_TEMP/tested/tested-tree") want=$(git rev-parse "$SHA^{tree}")
+          [ "$got" = "$want" ] || test_all "#$pr: run $run tested tree $got, this is $want (master moved since)"
+          echo "#$pr: run $run tested this tree ($want): the checks are skipped, the images built"
+          echo tested=true >> "$GITHUB_OUTPUT"
 
   test:
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.test == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -159,7 +199,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.test == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -176,7 +216,7 @@ jobs:
   vuln:
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.test == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -223,7 +263,11 @@ jobs:
   image:
     runs-on: ubuntu-latest
     needs: [changes, test, verify]
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'schedule'
+    # After test and verify, or without them when the merged PR's run tested this tree (they're skipped then: hence
+    # !cancelled(), else a skipped need skips this job).
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code == 'true' && github.event_name != 'schedule' &&
+      ((needs.test.result == 'success' && needs.verify.result == 'success') || needs.changes.outputs.tested == 'true')
     permissions:
       contents: read
       packages: write # used only on master (push: below)
@@ -299,7 +343,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: image
     if: >-
-      github.event_name == 'push' &&
+      !cancelled() && needs.image.result == 'success' && github.event_name == 'push' &&
       (needs.image.outputs.authz != '' || needs.image.outputs.cache != '' || needs.image.outputs.controller != '' || needs.image.outputs.logs != '')
     permissions:
       contents: write      # the branch bot/image-digests
@@ -325,7 +369,7 @@ jobs:
   # Built, not pushed (plans/phase-7a-image-contract.md, decision 9).
   agent-image:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'schedule'
+    if: needs.changes.outputs.test == 'true' && github.event_name != 'schedule'
     strategy:
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
@@ -350,7 +394,7 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'schedule'
+    if: needs.changes.outputs.test == 'true' && github.event_name != 'schedule'
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
