@@ -74,6 +74,13 @@ angband-authz, angband-controller and angband-cache are published by CI as `ghcr
   packages its command imports (`go list -deps`; `scripts/image-changed.sh`), test files and Markdown aside. A change
   to `internal/agent` rebuilds angband-controller, not angband-authz. Every build has a new digest (its commit is a label), so a digest PR's own merge must build
   nothing. The weekly run builds all three.
+- **A new image is private at first.** GitHub makes a new container package private, and a cluster that pulls
+  without credentials gets `denied` (ImagePullBackOff). After CI first publishes it, open the package's settings
+  (`https://github.com/users/<owner>/packages/container/<image>/settings`) and change its visibility to public.
+  GitHub's API can't do it. angband-logs needed it (7g step 2b).
+- **CI compares a push with the last successful run on the branch**, not with the previous push. Only one run per
+  branch may wait: a newer push replaces it, and its changes would otherwise be built by no one (#76's new Go version
+  was skipped that way).
 - **The bot updates only digests that are set**: pinning an image once opts it in; emptying its digest returns it to
   the tag. It writes the new digest in place of the old one, so the file's layout doesn't move.
 - **One bot PR at most**, always with the latest digests. CI runs on it through a dispatch (a PR opened with

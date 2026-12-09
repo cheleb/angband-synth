@@ -32,6 +32,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read # the base step: this branch's last successful run
     outputs:
       code: ${{ steps.files.outputs.code }}
       authz: ${{ steps.images.outputs.authz }}
@@ -47,16 +48,32 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+      # On a push, what to compare against: the last commit of this branch whose CI succeeded, not the previous push.
+      # A pending run is replaced by a newer push's (one pending run per concurrency group), and then its commit's
+      # changes would be compared by no one: #76's new Go version was never built. Since the last success, every
+      # change is counted. No such run (or none readable): the previous push.
+      - id: base
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          last=$(gh run list -R "$REPO" --workflow ci.yml --branch "$BRANCH" --event push --status success --limit 1 \
+            --json headSha --jq '.[0].headSha // empty') || last=""
+          echo "sha=${last:-$BEFORE}" >> "$GITHUB_OUTPUT"
+          echo "comparing from ${last:-$BEFORE} (${last:+the last successful run}${last:-the previous push})"
       - id: images
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ steps.base.outputs.sha || github.event.before }}
           SHA: ${{ github.sha }}
         run: |
-          # The changed files: a pull request's; on a push, between the previous and the pushed commit; on a
+          # The changed files: a pull request's; on a push, since the base step's commit; on a
           # dispatch, the branch against master. The schedule, a new branch, or a list that can't be read (or is
           # cut at GitHub's 300 files) builds every image.
           all() { for i in authz cache controller logs; do echo "$i=true" >> "$GITHUB_OUTPUT"; done; exit 0; }
@@ -81,10 +98,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ steps.base.outputs.sha || github.event.before }}
           SHA: ${{ github.sha }}
         run: |
-          # A pull request's files, or a push's (between the previous and the pushed commit). The schedule, a
+          # A pull request's files, or a push's (since the base step's commit). The schedule, a
           # dispatch, a new branch, or a list that can't be read run everything.
           everything() { echo "$1: running everything"; echo code=true >> "$GITHUB_OUTPUT"; exit 0; }
           # A renamed file counts under both names: a Go file moved into docs/ is still a code change.
