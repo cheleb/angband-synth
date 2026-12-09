@@ -40,6 +40,11 @@ service angband-egress-gateway {
   call repo1.maven.org at deploy/charts/angband/templates/routing.yaml | route: [{destination: {host: {{ . }}, port: {number: 443}}}]
   call repo1.maven.org at deploy/values/orbstack.yaml | - {host: repo1.maven.org, cache: true}
 }
+job angband-run {
+  at internal/agent/runs.go | func Job(c *Config, r RunSpec) (*batchv1.Job, error) {
+  call angband-egress-gateway at internal/agent/objects.go | HostAliases:                  []corev1.HostAlias{{IP: s.GatewayIP, Hostnames: slices.Clone(c.Hosts)}},
+  call angband-egress-gateway at deploy/charts/angband/values.yaml | service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
+}
 external api.anthropic.com {
 }
 external api.github.com {

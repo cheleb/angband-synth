@@ -20,6 +20,9 @@ service angband-egress-gateway {
   call repo.scala-sbt.org
   call repo1.maven.org
 }
+job angband-run {
+  call angband-egress-gateway
+}
 external api.anthropic.com outside
 external api.github.com outside
 external github.com outside
@@ -36,6 +39,7 @@ group angband {
 group angband-agents {
   member angband-agent
   member angband-controller
+  member angband-run
 }
 group angband-egress {
   member angband-authz
