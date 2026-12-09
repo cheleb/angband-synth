@@ -31,6 +31,8 @@ authz:
   image: {pullPolicy: Always, digest: sha256:8bfa35c63a7e60abc6b19477071e4539fdf931b7099b0fcbac08fc070e8b7cbd}
 cache:
   image: {digest: sha256:4d33edb67bee2439a7527b2a6a09ee926b16e2ca0164df35f43a98f124aae1d3}
+logs:
+  image: {digest: sha256:f067d77bfac36742a82c9a49ebeeb2b18c21baec0fb56813715d9dc207a411b3}
 
 # angband-controller (phase 7d): an issue of angband-scala labelled angband:implement by someone with write permission
 # runs Orca's implement_tested flow on it (its PR opens only if the tests pass), on the organization's access.
