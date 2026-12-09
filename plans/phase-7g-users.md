@@ -69,6 +69,11 @@ secrets) should only have to write the same things this plan writes by hand.
    ConfigMap read by the CLI, angband-authz across namespaces, the NetworkPolicies and Bundle by label. Chart tests per
    user. **`angband-logs`** (decision 13): the service, its proxy route, the CLI's `logs` through it, `pods/log` taken
    away from users.
+   **Split in two.** 2a (#93): the users, their namespaces and RBAC, angband-authz across namespaces by label, the
+   `angband-user` preference. Each user's namespace must also be in trust-manager's `targetNamespaces` (a fixed list
+   where it may write): listed in the values' comment and the cheatsheet, checked by `angband-check-prereqs`. Until
+   2b, users are bound to `angband-agent-logs` in the egress namespace (needed for the gateway's address and `logs`).
+   2b: `angband-logs`.
 3. **Personal secrets** (decisions 5, 8–9): `scope: user` in the catalog, the per-user ExternalSecrets and Secrets,
    the projected volume, `store.sh setup-user` and `put --user`.
 4. **Runs as the labeller** (decisions 10–12): the trigger policy, the mapping, runs in the user's namespace, the

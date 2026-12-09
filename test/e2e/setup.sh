@@ -17,6 +17,9 @@ E2E_DIR=${E2E_DIR:-$ROOT/.scratch/e2e}
 export KUBECONFIG=$E2E_DIR/kubeconfig
 CREDS=$E2E_DIR/creds
 NS=angband-agents EGRESS=angband-egress FAKE_NS=angband-e2e-upstream
+# Every agents' namespace: the shared one and each user's (phase 7g), for trust-manager's CA bundle.
+AGENT_NAMESPACES=("$NS")
+while IFS= read -r id; do [ -n "$id" ] && AGENT_NAMESPACES+=("angband-u-$id"); done < <(yq '.users[].id' deploy/values/e2e.yaml)
 # Pinned like the READMEs.
 CERT_MANAGER=v1.21.3 TRUST_MANAGER=v0.26.0 OPENBAO=0.30.8 ESO=2.15.0
 
@@ -77,7 +80,7 @@ if [[ ! -s $CREDS/test-ca.key ]]; then
 fi
 
 step "namespaces"
-for n in $NS $EGRESS $FAKE_NS openbao; do kubectl get ns $n >/dev/null 2>&1 || kubectl create namespace $n; done
+for n in "${AGENT_NAMESPACES[@]}" $EGRESS $FAKE_NS openbao; do kubectl get ns $n >/dev/null 2>&1 || kubectl create namespace $n; done
 
 step "Istio (deploy/istio/README.md)"
 istioctl install -y -f deploy/istio/overlay.yaml
@@ -86,7 +89,7 @@ step "cert-manager and trust-manager (deploy/cert-manager/README.md)"
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version $CERT_MANAGER \
   --namespace cert-manager --create-namespace -f deploy/cert-manager/cert-manager.values.yaml --wait
 helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager --version $TRUST_MANAGER \
-  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$NS,$EGRESS}" --wait
+  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$(IFS=,; echo "${AGENT_NAMESPACES[*]}"),$EGRESS}" --wait
 kubectl get clusterissuer angband-ca >/dev/null 2>&1 || scripts/rotate-ca.sh init
 
 step "the fake upstream"
@@ -129,9 +132,9 @@ scripts/store.sh import-app-key --env e2e "$CREDS/github-app.pem"
 
 step "Angband (the chart, with helm: deploy/values/e2e.yaml)"
 kubectl apply --server-side -f deploy/crds/
-# The chart owns its two namespaces (labels included); they exist already (the store and trust-manager needed them),
-# so mark them for helm to adopt, as ArgoCD does.
-for n in $NS $EGRESS; do
+# The chart owns its namespaces (labels included): the shared agents' one, each user's, the egress one. They exist
+# already (the store and trust-manager needed them), so mark them for helm to adopt, as ArgoCD does.
+for n in "${AGENT_NAMESPACES[@]}" $EGRESS; do
   kubectl label ns $n app.kubernetes.io/managed-by=Helm --overwrite >/dev/null
   kubectl annotate ns $n meta.helm.sh/release-name=angband meta.helm.sh/release-namespace=default --overwrite >/dev/null
 done

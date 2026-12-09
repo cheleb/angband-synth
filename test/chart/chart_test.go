@@ -596,8 +596,13 @@ func TestAgentsConfig(t *testing.T) {
 				case "Role":
 					roles[name] = true
 				case "RoleBinding":
-					if r, _ := dig(o, "roleRef", "name").(string); r == "angband-agent-operator" || r == "angband-agent-logs" || r == "agentgrant-admin" {
-						t.Errorf("RoleBinding %s binds %s: who runs agents is the admin's decision", name, r)
+					// Who runs agents is the admin's decision: by hand in the shared namespace, through the users
+					// list in a user's own (TestUsers). Never agentgrant-admin.
+					ns, _ := dig(o, "metadata", "namespace").(string)
+					r, _ := dig(o, "roleRef", "name").(string)
+					perUser := strings.HasPrefix(ns, "angband-u-") || strings.HasPrefix(name, "angband-agent-logs-") // a listed user's
+					if r == "agentgrant-admin" || (r == "angband-agent-operator" || r == "angband-agent-logs") && !perUser {
+						t.Errorf("RoleBinding %s/%s binds %s: who runs agents is the admin's decision", ns, name, r)
 					}
 				}
 			}

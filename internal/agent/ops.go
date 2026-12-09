@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -77,6 +78,22 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	if err != nil {
 		return err
 	}
+	// The credentials: a flag first, then the user's own preference (angband-user), then the cluster's default.
+	prefs, err := UserCredentials(ctx, c.KC, c.Namespace, cfg.Credentials)
+	if err != nil {
+		return err
+	}
+	chosen := maps.Clone(o.Credentials)
+	if chosen == nil {
+		chosen = map[string]string{}
+	}
+	for _, prov := range slices.Sorted(maps.Keys(prefs)) {
+		if _, flag := chosen[prov]; !flag {
+			chosen[prov] = prefs[prov]
+			c.say("credential %s=%s (your preference, ConfigMap %s)", prov, prefs[prov], UserConfigMapName)
+		}
+	}
+	o.Credentials = chosen
 	gw, err := c.KC.CoreV1().Services(cfg.Gateway.Namespace).Get(ctx, cfg.Gateway.Name, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("the egress gateway's Service (its address goes in the agent's hostAliases): %w", err)

@@ -1,24 +1,26 @@
 {{- $labels := include "angband.labels" . -}}
-# angband-authz reads pods (pod IP → agent) and AgentGrants in the agents' namespace, and writes only the grants'
-# status. It reads the catalog ConfigMap in its own namespace, and mints tokens for its own ServiceAccount.
+{{- $agentNamespaces := include "angband.agentNamespaces" . | fromJsonArray -}}
+# angband-authz reads the agents' namespaces (labelled angband.io/agents), pods (pod IP → agent) and AgentGrants, and
+# writes only the grants' status. Cluster-wide, so that a new user's namespace needs no restart (7g decision 4); it
+# trusts pods and grants only in the labelled namespaces, which only a cluster admin can label. It reads the catalog
+# ConfigMap in its own namespace, and mints tokens for its own ServiceAccount.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
+kind: ClusterRole
 metadata:
   name: angband-authz-pods
-  namespace: {{ .Values.namespaces.agents }}
   labels: {{- $labels | nindent 4 }}
 rules:
+- {apiGroups: [""], resources: [namespaces], verbs: [get, list, watch]}
 - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
 - {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch]}
 - {apiGroups: [angband.io], resources: [agentgrants/status], verbs: [update]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
+kind: ClusterRoleBinding
 metadata:
   name: angband-authz-pods
-  namespace: {{ .Values.namespaces.agents }}
   labels: {{- $labels | nindent 4 }}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-pods}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: angband-authz-pods}
 subjects:
 - {kind: ServiceAccount, name: {{ .Values.authz.name }}, namespace: {{ .Values.namespaces.egress }}}
 ---
@@ -84,23 +86,24 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-l
 subjects:
 - {kind: ServiceAccount, name: {{ .Values.authz.name }}, namespace: {{ .Values.namespaces.egress }}}
 ---
+{{- range $agentNamespaces }}
 # What the control plane (the CLI for now) needs to manage agents' grants. Bound to nobody here.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: agentgrant-admin
-  namespace: {{ .Values.namespaces.agents }}
+  namespace: {{ .name }}
   labels: {{- $labels | nindent 4 }}
 rules:
 - {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
 ---
-# What a person running agents with the CLI (angband) needs in the agents' namespace. Bound to nobody here: who may
-# run agents is the cluster admin's decision (a RoleBinding per person or group).
+# What a person running agents with the CLI (angband) needs in an agents' namespace. In the shared one, bound to nobody
+# here (a RoleBinding per person or group, the cluster admin's decision); in a user's, bound to that user below.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: angband-agent-operator
-  namespace: {{ .Values.namespaces.agents }}
+  namespace: {{ .name }}
   labels: {{- $labels | nindent 4 }}
 rules:
 - {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
@@ -110,9 +113,58 @@ rules:
 - {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, delete]}   # runs
 - {apiGroups: [""], resources: [pods/log], verbs: [get]}                              # a run's output
 - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list, delete]}
-- {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents], verbs: [get]}
+- {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents, angband-user], verbs: [get]}
 - {apiGroups: [""], resources: [events], verbs: [list]}
 ---
+{{- end }}
+{{- range include "angband.users" . | fromJsonArray }}
+# A user's own preferences (7g decision 15): the ConfigMap angband-user in their namespace, theirs to write.
+# create can't be limited to a name (it isn't known before the object exists): a user may create other ConfigMaps in
+# their own namespace, but change none but this one.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-user
+  namespace: {{ .namespace }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [configmaps], verbs: [create]}
+- {apiGroups: [""], resources: [configmaps], resourceNames: [angband-user], verbs: [get, update, patch, delete]}
+---
+# The user drives their own namespace's agents and runs, and no one else's (7g decision 3).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-agent-operator
+  namespace: {{ .namespace }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-agent-operator}
+subjects:
+- {{ include "angband.userSubject" . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-user
+  namespace: {{ .namespace }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-user}
+subjects:
+- {{ include "angband.userSubject" . }}
+---
+# angband logs and the gateway's address, in the egress namespace. Until angband-logs (7g step 2b), pods/log there
+# shows every user's decisions (hosts and paths, never values): a known limit, which that service closes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-agent-logs-{{ .id }}
+  namespace: {{ $.Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-agent-logs}
+subjects:
+- {{ include "angband.userSubject" . }}
+---
+{{- end }}
 # The CLI's logs command: angband-authz's decisions. pods/log can't be narrowed to angband-authz's pods (their
 # names change), so it also reads the gateway's access log; both hold decisions and paths, never values. The
 # gateway Service's ClusterIP (the agents' hostAliases) is read here too. Bound to nobody here.
