@@ -17,17 +17,37 @@ import (
 
 // Secret is one credential the gateway can inject.
 type Secret struct {
-	Name        string           // e.g. GITHUB_TOKEN
-	Placeholder string           // e.g. ANGBAND_PH_GITHUB_TOKEN (may carry a prefix such as ghp_)
-	Kind        string           // the source type: file, anthropic-wif, github-app
-	Value       string           // real value; never logged
-	Hosts       []string         // allowed destination hosts (path.Match patterns, e.g. "*.github.com")
-	Surfaces    []string         // allowed request headers (lowercase), e.g. ["authorization"]
-	Unavailable string           // non-empty: the value couldn't be obtained (why); requests using it are denied
-	Source      CredentialSource // nil: static Value (source "file"); else the value is fetched when used
-	Scopable    bool             // github-app: an AgentGrant may narrow it to some repositories
-	Ceiling     []string         // github-app: the repositories any agent may get (empty: the whole installation)
-	Inject      *InjectSpec      // non-nil: no placeholder; set as this header for granted agents on its hosts
+	Name        string            // e.g. GITHUB_TOKEN
+	Placeholder string            // e.g. ANGBAND_PH_GITHUB_TOKEN (may carry a prefix such as ghp_)
+	Kind        string            // the source type: file, anthropic-wif, github-app
+	Value       string            // real value; never logged
+	Hosts       []string          // allowed destination hosts (path.Match patterns, e.g. "*.github.com")
+	Surfaces    []string          // allowed request headers (lowercase), e.g. ["authorization"]
+	Unavailable string            // non-empty: the value couldn't be obtained (why); requests using it are denied
+	Source      CredentialSource  // nil: static Value (source "file"); else the value is fetched when used
+	Scopable    bool              // github-app: an AgentGrant may narrow it to some repositories
+	Ceiling     []string          // github-app: the repositories any agent may get (empty: the whole installation)
+	Inject      *InjectSpec       // non-nil: no placeholder; set as this header for granted agents on its hosts
+	Personal    bool              // scope user: the value is the agent's user's, from PerUser (Value is unused)
+	PerUser     map[string]string // a personal secret's values, by user id; never logged
+}
+
+// forUser is a personal secret as one user's agents see it: their value, or unavailable. Others are returned as is.
+func (s *Secret) forUser(user string) *Secret {
+	if !s.Personal {
+		return s
+	}
+	c := *s
+	c.PerUser = nil
+	switch v, ok := s.PerUser[user]; {
+	case user == "":
+		c.Unavailable = "a personal secret, and the agent's namespace has no user"
+	case !ok:
+		c.Unavailable = "no value of this personal secret for user " + user
+	default:
+		c.Value = v
+	}
+	return &c
 }
 
 // resolve returns the real value, from Value or from the Source. Errors mean the request is denied.

@@ -132,6 +132,10 @@ secretStore:
   externalSecret: true
   refreshInterval: 1m
   keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, GITHUB_APP_PRIVATE_KEY]   # without GITHUB_APP_PRIVATE_KEY once it is in Transit
+  # Personal secrets (the catalog's scope: user, such as CLAUDE_OAUTH): each user's own value, at
+  # angband/<env>/users/<id>/<KEY> (scripts/store.sh put --user), synced into Secret angband-user-<id>-<key> in the
+  # egress namespace and mounted by angband-authz as users/<id>/<KEY>. Never also in keys.
+  personalKeys: []
   # The GitHub App's key in the store's Transit engine (scripts/store.sh import-app-key): the store signs the App's
   # JWTs and angband-authz never holds the key. The catalog then says signer: {transit: {key: github-app-<env>}}.
   transit:

@@ -6,13 +6,21 @@
 #   scripts/store.sh setup --env E --egress-namespace NS
 #                                            once per environment, idempotent: the KV engine, Kubernetes auth,
 #                                            ESO's read-only role, and a writer token for `put`
+#   scripts/store.sh setup-user --env E --user ID
+#                                            once per user, idempotent: a policy writing only angband/E/users/ID/*
+#                                            and its token, a file to hand to the user (plans/phase-7g-users.md, 9)
 #   scripts/store.sh put --env E KEY FILE    store FILE's content as KEY (GITHUB_TOKEN, ANTHROPIC_API_KEY, ...)
 #                                            FILE "-": from a prompt that doesn't echo (a terminal), or from stdin
-#   scripts/store.sh delete --env E KEY      remove KEY and all its versions (a value no longer used)
+#   scripts/store.sh put --env E --user ID KEY FILE
+#                                            a user's personal value (the catalog's scope: user, e.g. CLAUDE_OAUTH),
+#                                            with the user's token if it is here, else the environment's writer
+#   scripts/store.sh delete --env E [--user ID] KEY
+#                                            remove KEY and all its versions (a value no longer used)
 #   scripts/store.sh import-app-key --env E FILE
 #                                            the GitHub App's private key (PEM) into Transit as github-app-E: a new
 #                                            key, or a new version of it (a rotation). Not exportable; only signs.
-#   scripts/store.sh status [--env E]        sealed or not, and the key names stored (never the values)
+#   scripts/store.sh status [--env E [--user ID]]
+#                                            sealed or not, and the key names stored (never the values)
 #
 # The store is reached through `kubectl port-forward`, over TLS verified against the store CA (read from its
 # CertificateRequest: the CA's Secret, which holds its key, is never read). Secrets never appear on a command line
@@ -42,6 +50,18 @@ cleanup() { [[ -n $pf ]] && kill "$pf" 2>/dev/null; rm -rf "$work"; }
 trap cleanup EXIT
 
 writer() { echo "$DIR/writer-$1.header"; }
+user_writer() { echo "$DIR/writer-$1-user-$2.header"; }
+
+# The path under the mount and the token for put, delete and status: the environment's, or a user's (their own
+# token if it is here: the file an admin handed to them; else the environment's writer, an admin's).
+target() {
+  PREFIX=$ENV W=$(writer "$ENV")
+  if [[ -n $USER_ID ]]; then
+    PREFIX=$ENV/users/$USER_ID
+    [[ -s $(user_writer "$ENV" "$USER_ID") ]] && W=$(user_writer "$ENV" "$USER_ID")
+  fi
+  [[ -s $W ]] || die "no writer token for $ENV${USER_ID:+ or user $USER_ID}: run setup${USER_ID:+ (or setup-user)}"
+}
 
 # The store CA, from the newest CertificateRequest of the Certificate angband-store-ca.
 store_ca() {
@@ -79,10 +99,11 @@ api() {
 health() { curl -sS --cacert "$work/ca.crt" "$URL/v1/sys/health?sealedcode=200&uninitcode=200"; }
 
 env_args() {
-  ENV= EGRESS=
+  ENV= EGRESS= USER_ID=
   while (($#)); do
     case $1 in
       --env) ENV=$2; shift 2 ;;
+      --user) USER_ID=$2; shift 2 ;;
       --egress-namespace) EGRESS=$2; shift 2 ;;
       *) REST+=("$1"); shift ;;
     esac
@@ -93,6 +114,9 @@ cmd=${1:-}; shift || true
 REST=()
 env_args "$@"
 set -- "${REST[@]+"${REST[@]}"}"
+# A user's id (a lowercase UUID, as in the chart's users list): it is a path segment in the store.
+[[ -z $USER_ID || $USER_ID =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
+  || die "--user: a lowercase UUID (the id in the chart's users list)"
 
 case $cmd in
 init)
@@ -165,8 +189,28 @@ path \"$TRANSIT/keys/github-app-$ENV\" { capabilities = [\"read\"] }" '{policy: 
     echo "writer token: $w (mode 600, not printed)"
   fi
   ;;
+setup-user)
+  [[ -n $ENV && -n $USER_ID ]] || die "usage: setup-user --env E --user ID"
+  [[ -s $ROOT ]] || die "no root token at $ROOT"
+  connect
+  # Only this user's values: write, list and delete under angband/E/users/ID/, nothing else (not even reading them
+  # back: a value goes in, never out).
+  pol=angband-$ENV-user-$USER_ID
+  jq -n --arg p "path \"$MOUNT/data/$ENV/users/$USER_ID/*\" { capabilities = [\"create\", \"update\"] }
+path \"$MOUNT/metadata/$ENV/users/$USER_ID/*\" { capabilities = [\"list\", \"delete\"] }
+path \"$MOUNT/metadata/$ENV/users/$USER_ID\" { capabilities = [\"list\"] }" '{policy: $p}' \
+    | api PUT "sys/policies/acl/$pol" "$ROOT" >/dev/null
+  echo "policy $pol: writes $MOUNT/$ENV/users/$USER_ID/* only"
+  w=$(user_writer "$ENV" "$USER_ID")
+  if [[ ! -s $w ]] || ! api GET auth/token/lookup-self "$w" >/dev/null 2>&1; then
+    jq -n --arg pol "$pol" '{policies: [$pol], period: "744h", no_parent: true, display_name: "angband-user"}' \
+      | api POST auth/token/create-orphan "$ROOT" | jq -r '"X-Vault-Token: " + .auth.client_token' > "$w"
+    echo "the user's token: $w (mode 600, not printed). Hand it to them, to the same path on their machine; they then"
+    echo "  scripts/store.sh put --env $ENV --user $USER_ID KEY -"
+  fi
+  ;;
 put)
-  [[ -n $ENV && $# == 2 ]] || die "usage: put --env E KEY FILE"
+  [[ -n $ENV && $# == 2 ]] || die "usage: put --env E [--user ID] KEY FILE"
   key=$1 file=$2
   [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die "KEY: upper case, digits and _ only"
   if [[ $file == - ]]; then
@@ -180,23 +224,23 @@ put)
     printf %s "$value" > "$work/value"; unset value; file=$work/value
   fi
   [[ -s $file ]] || die "$file is empty or missing"
-  w=$(writer "$ENV"); [[ -s $w ]] || die "no writer token for $ENV: run setup"
+  target
   connect
-  v=$(jq -n --rawfile v "$file" '{data: {value: $v}}' | api POST "$MOUNT/data/$ENV/$key" "$w" | jq -r .data.version)
-  echo '{}' | api POST auth/token/renew-self "$w" >/dev/null
-  echo "$ENV/$key: version $v"
+  v=$(jq -n --rawfile v "$file" '{data: {value: $v}}' | api POST "$MOUNT/data/$PREFIX/$key" "$W" | jq -r .data.version)
+  echo '{}' | api POST auth/token/renew-self "$W" >/dev/null
+  echo "$PREFIX/$key: version $v"
   ;;
 delete)
-  [[ -n $ENV && $# == 1 ]] || die "usage: delete --env E KEY"
+  [[ -n $ENV && $# == 1 ]] || die "usage: delete --env E [--user ID] KEY"
   key=$1
   [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die "KEY: upper case, digits and _ only"
-  w=$(writer "$ENV"); [[ -s $w ]] || die "no writer token for $ENV: run setup"
+  target
   connect
-  api LIST "$MOUNT/metadata/$ENV" "$w" 2>/dev/null | jq -e --arg k "$key" '.data.keys | index($k)' >/dev/null \
-    || die "$ENV/$key: not found"
-  api DELETE "$MOUNT/metadata/$ENV/$key" "$w" >/dev/null
-  echo '{}' | api POST auth/token/renew-self "$w" >/dev/null
-  echo "$ENV/$key: deleted, with all its versions"
+  api LIST "$MOUNT/metadata/$PREFIX" "$W" 2>/dev/null | jq -e --arg k "$key" '.data.keys | index($k)' >/dev/null \
+    || die "$PREFIX/$key: not found"
+  api DELETE "$MOUNT/metadata/$PREFIX/$key" "$W" >/dev/null
+  echo '{}' | api POST auth/token/renew-self "$W" >/dev/null
+  echo "$PREFIX/$key: deleted, with all its versions"
   ;;
 import-app-key)
   [[ -n $ENV && $# == 1 ]] || die "usage: import-app-key --env E FILE"
@@ -231,9 +275,9 @@ status)
   connect
   health | jq -r '"initialized \(.initialized), sealed \(.sealed), version \(.version)"'
   if [[ -n $ENV ]]; then
-    w=$(writer "$ENV"); [[ -s $w ]] || die "no writer token for $ENV: run setup"
-    echo "keys in $MOUNT/$ENV/: $(api LIST "$MOUNT/metadata/$ENV" "$w" 2>/dev/null | jq -r '.data.keys | join(" ")' || echo none)"
+    target
+    echo "keys in $MOUNT/$PREFIX/: $(api LIST "$MOUNT/metadata/$PREFIX" "$W" 2>/dev/null | jq -r '.data.keys | join(" ")' || echo none)"
   fi
   ;;
-*) sed -n '2,17p' "$0" >&2; exit 2 ;;
+*) sed -n '2,23p' "$0" >&2; exit 2 ;;
 esac

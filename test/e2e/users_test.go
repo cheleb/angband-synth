@@ -3,6 +3,9 @@
 package e2e
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +24,7 @@ import (
 const (
 	aliceID = "a11ce000-0000-4000-8000-000000000001"
 	bobID   = "b0b00000-0000-4000-8000-000000000002"
+	carolID = "ca401000-0000-4000-8000-000000000003" // no personal value in the store
 )
 
 // chartUser is a user of the chart's list: their ServiceAccount (the kube subject the values name), with no binding
@@ -167,4 +171,87 @@ func TestUsers(t *testing.T) {
 			t.Errorf("a forged token: %d %v %s", code, err, body)
 		}
 	})
+}
+
+// Personal secrets (plans/phase-7g-users.md, step 3, decisions 5, 8 and 9): one catalog entry, CLAUDE_OAUTH, and each
+// user's own value. T99 is Alice's (TestSubscription).
+func TestPersonalSecrets(t *testing.T) {
+	bob, _ := chartUser(t, "e2e-bob", bobID)
+	const name = "t117"
+	bobNS := "angband-u-" + bobID
+	t.Cleanup(func() { bob.run(t, "", "down", name, "--yes") })
+
+	t.Run("T117a Bob's agent, with the same credential choice as Alice's, gets Bob's value", func(t *testing.T) {
+		if r := bob.run(t, "", "up", E.repo, "--name", name, "--anthropic", "personal", "--ttl", "20m"); r.code != 0 {
+			t.Fatalf("up as Bob: %s", r)
+		}
+		pod := "agent-" + name + "-0"
+		h := E.curlIn(t, bobNS, pod, fmt.Sprintf(`-m 30 -H "Authorization: Bearer $CLAUDE_CODE_OAUTH_TOKEN" -H '%s' -H 'content-type: application/json' -d '{"model":"%s","messages":[]}' https://api.anthropic.com/v1/messages/count_tokens`, anthropicVersion, model))
+		if h.code != 200 || !strings.Contains(h.body, `"subscriber":"bob"`) {
+			t.Fatalf("count_tokens from Bob's agent: %d %q", h.code, trunc(h.body, 200))
+		}
+	})
+
+	t.Run("T117b a user with no value: refused, saying what to do", func(t *testing.T) {
+		carol, _ := chartUser(t, "e2e-carol", carolID)
+		t.Cleanup(func() { carol.run(t, "", "down", "t117b", "--yes") })
+		r := carol.run(t, "", "up", E.repo, "--name", "t117b", "--anthropic", "personal", "--ttl", "5m")
+		if out := r.stdout + r.stderr; r.code == 0 || !strings.Contains(out, "NoPersonalValue") ||
+			!strings.Contains(out, "no CLAUDE_OAUTH for user "+carolID+": store it with scripts/store.sh put --env <env> --user "+carolID) {
+			t.Fatalf("Carol, without a value: %s", r)
+		}
+		if _, err := E.kc.AppsV1().StatefulSets("angband-u-"+carolID).Get(bg(t), "agent-t117b", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Errorf("an agent started anyway: %v", err)
+		}
+	})
+
+	t.Run("T117c personal in the shared namespace: refused (no one's value)", func(t *testing.T) {
+		op := newUser(t, t, "angband-e2e-shared", true)
+		t.Cleanup(func() { op.run(t, "", "down", "t117c", "--yes") })
+		r := op.run(t, "", "up", E.repo, "--name", "t117c", "--anthropic", "personal", "--ttl", "5m")
+		if out := r.stdout + r.stderr; r.code == 0 || !strings.Contains(out, "namespace "+E.ns+" has no user") {
+			t.Fatalf("personal in %s: %s", E.ns, r)
+		}
+	})
+
+	t.Run("T117d a user's store token writes their own values only", func(t *testing.T) {
+		tok := userStoreToken(t, aliceID)
+		put := func(id string) result {
+			return E.exec(t, "openbao", "openbao-0", "sh", "-c", fmt.Sprintf(
+				"BAO_TOKEN=%s bao kv put -address=https://127.0.0.1:8200 -tls-skip-verify -mount=angband e2e/users/%s/E2E_PROBE value=x 2>&1", tok, id))
+		}
+		if r := put(aliceID); r.exit != 0 { // the control: her own path
+			t.Fatalf("Alice's token on her own path: %s", r.stdout)
+		}
+		t.Cleanup(func() {
+			E.exec(t, "openbao", "openbao-0", "sh", "-c", fmt.Sprintf(
+				"BAO_TOKEN=%s bao kv metadata delete -address=https://127.0.0.1:8200 -tls-skip-verify -mount=angband e2e/users/%s/E2E_PROBE", tok, aliceID))
+		})
+		if r := put(bobID); r.exit == 0 || !strings.Contains(r.stdout, "permission denied") {
+			t.Errorf("Alice's token wrote Bob's value: %s", r.stdout)
+		}
+	})
+}
+
+// userStoreToken is the token scripts/store.sh setup-user wrote for a user (setup.sh runs it for Alice).
+func userStoreToken(t *testing.T, id string) string {
+	t.Helper()
+	raw, err := clientcmd.NewDefaultClientConfigLoadingRules().Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := os.Getenv("STORE_DIR")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".config", "angband-store", raw.CurrentContext)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "writer-e2e-user-"+id+".header"))
+	if err != nil {
+		t.Fatalf("the user's store token (setup.sh: store.sh setup-user): %v", err)
+	}
+	tok, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "X-Vault-Token: ")
+	if !ok || tok == "" {
+		t.Fatal("the user's store token: not a header file")
+	}
+	return tok
 }

@@ -25,7 +25,13 @@ type SecretSpec struct {
 	// Inject: no placeholder; angband-authz sets the header itself on every request of an agent granted the secret
 	// to one of its hosts (a corporate repository manager's read account: plans/phase-7f-artifact-cache.md, 13).
 	Inject *InjectSpec `json:"inject,omitempty"`
+	// Scope "user": a personal secret (plans/phase-7g-users.md, decision 5), such as a Claude subscription. Its value
+	// is each user's own, from users/<id>/<NAME>; an agent gets the value of its namespace's user, never another's.
+	Scope string `json:"scope,omitempty"`
 }
+
+// ScopeUser marks a personal secret.
+const ScopeUser = "user"
 
 // InjectSpec is the header an injected secret sets, overwriting whatever the agent sent.
 type InjectSpec struct {
@@ -52,6 +58,8 @@ type Sources struct {
 	Transit   func(key string) AppSigner // nil: no secret store configured in this process
 	// ExtraTokenHosts adds hosts that token endpoints may use (from the Deployment, never from the grants).
 	ExtraTokenHosts []string
+	// UserValues returns a personal secret's values by user id (nil: none in this process).
+	UserValues func(name string) map[string]string
 }
 
 // defaultTokenHosts are the only hosts angband-authz sends identity material (a ServiceAccount JWT, an App JWT) to.
@@ -85,7 +93,8 @@ var httpToken = regexp.MustCompile(`^[a-z0-9!#$%&'*+.^_|~-]+$`)
 
 // Policy is an immutable snapshot of the secret catalog (with values or sources).
 type Policy struct {
-	Secrets []*Secret
+	Secrets  []*Secret
+	personal bool // some secret is personal: each request takes its user's values
 }
 
 // ParseGrants builds a Policy. readValue returns the real value of a secret by name.
@@ -136,6 +145,26 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 			typ = spec.Source.Type
 		}
 		sec.Kind = typ
+		switch spec.Scope {
+		case "":
+		case ScopeUser:
+			// Only a stored value can be someone's own: a minted token is the organization's.
+			if typ != "file" {
+				return nil, fmt.Errorf("secret %s: a personal secret (scope user) has a file source, not %s", n, typ)
+			}
+			sec.Personal, sec.PerUser, p.personal = true, map[string]string{}, true
+			if src.UserValues != nil {
+				for id, v := range src.UserValues(n) {
+					if v = NormalizeValue(v); v != "" && UserID.MatchString(id) {
+						sec.PerUser[id] = v
+					}
+				}
+			}
+			p.Secrets = append(p.Secrets, sec)
+			continue
+		default:
+			return nil, fmt.Errorf("secret %s: scope %q (user, or none)", n, spec.Scope)
+		}
 		hasWIF := spec.Source != nil && spec.Source.WIFConfig != (WIFConfig{})
 		hasApp := spec.Source != nil && !spec.Source.GitHubAppConfig.isZero()
 		if (hasWIF && typ != "anthropic-wif") || (hasApp && typ != "github-app") {

@@ -21,11 +21,12 @@ testUpstreams:
   enabled: true
   address: angband-fake-upstream.angband-e2e-upstream.svc.cluster.local
 
-# Two users (plans/phase-7g-users.md): their kube subjects are ServiceAccounts the tests make (test/e2e/users_test.go),
+# Three users (plans/phase-7g-users.md): their kube subjects are ServiceAccounts the tests make (test/e2e/users_test.go),
 # named as Kubernetes authenticates them. setup.sh adds their namespaces to trust-manager's targetNamespaces.
 users:
 - {id: a11ce000-0000-4000-8000-000000000001, github: e2e-alice, kube: {user: "system:serviceaccount:angband-agents:e2e-alice"}}
 - {id: b0b00000-0000-4000-8000-000000000002, github: e2e-bob, kube: {user: "system:serviceaccount:angband-agents:e2e-bob"}}
+- {id: ca401000-0000-4000-8000-000000000003, github: e2e-carol, kube: {user: "system:serviceaccount:angband-agents:e2e-carol"}}   # no personal value
 
 # The catalog, as on OrbStack, with the fake's made-up IDs (the fake checks them).
 catalog:
@@ -33,7 +34,8 @@ catalog:
   secrets:
     GITHUB_TOKEN: {placeholder: ANGBAND_PH_GITHUB_TOKEN, hosts: [github.com, api.github.com], surfaces: [authorization]}
     ANTHROPIC_API_KEY: {placeholder: ANGBAND_PH_ANTHROPIC_API_KEY, hosts: [api.anthropic.com], surfaces: [x-api-key], source: {type: file}}
-    CLAUDE_OAUTH: {placeholder: ANGBAND_PH_CLAUDE_OAUTH, hosts: [api.anthropic.com], surfaces: [authorization], source: {type: file}}
+    # Each user's own (7g step 3): Alice's and Bob's are in the store, Carol has none.
+    CLAUDE_OAUTH: {placeholder: ANGBAND_PH_CLAUDE_OAUTH, hosts: [api.anthropic.com], surfaces: [authorization], source: {type: file}, scope: user}
     ANTHROPIC_FEDERATED:
       placeholder: ANGBAND_PH_ANTHROPIC_FEDERATED
       hosts: [api.anthropic.com]
@@ -80,7 +82,8 @@ catalog:
 secretStore:
   env: e2e
   transit: {enabled: true}
-  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, CLAUDE_OAUTH, E2E_MIRROR_READ]
+  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, E2E_MIRROR_READ]
+  personalKeys: [CLAUDE_OAUTH]
 
 authz:
   image: {repository: angband-authz, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh

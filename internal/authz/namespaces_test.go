@@ -25,6 +25,15 @@ func TestNamespaces(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, !want, want)
 		}
 	}
+	const alice = "a11ce000-0000-4000-8000-000000000001"
+	s.Upsert(ns("angband-u-a", map[string]string{AgentNamespaceLabel: "true", UserLabel: alice}, false))
+	s.Upsert(ns("angband-u-x", map[string]string{AgentNamespaceLabel: "true", UserLabel: "../" + alice}, false))
+	s.Upsert(ns("elsewhere", map[string]string{UserLabel: alice}, false))
+	for name, want := range map[string]string{"angband-u-a": alice, "angband-agents": "", "angband-u-x": "", "elsewhere": ""} {
+		if got := s.User(name); got != want {
+			t.Errorf("User(%s) = %q, want %q", name, got, want)
+		}
+	}
 	s.Upsert(ns("angband-u-1", nil, false)) // the label removed
 	s.Upsert(ns("angband-agents", map[string]string{AgentNamespaceLabel: "true"}, true))
 	if s.Has("angband-u-1") || s.Has("angband-agents") {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,6 +30,9 @@ func (k *kubeletDir) write(values map[string]string) string {
 		k.t.Fatal(err)
 	}
 	for key, v := range values {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(k.dir, ts, key)), 0o755); err != nil {
+			k.t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(k.dir, ts, key), []byte(v), 0o644); err != nil {
 			k.t.Fatal(err)
 		}
@@ -37,7 +41,12 @@ func (k *kubeletDir) write(values map[string]string) string {
 	return ts
 }
 
+// swap links each top-level name (users, for users/<id>/<KEY>) to ..data/<name>, as the kubelet does.
 func (k *kubeletDir) swap(ts string, values map[string]string) {
+	top := map[string]bool{}
+	for key := range values {
+		top[strings.SplitN(key, "/", 2)[0]] = true
+	}
 	tmp := filepath.Join(k.dir, "..data_tmp")
 	_ = os.Remove(tmp)
 	if err := os.Symlink(ts, tmp); err != nil {
@@ -49,12 +58,12 @@ func (k *kubeletDir) swap(ts string, values map[string]string) {
 	entries, _ := os.ReadDir(k.dir)
 	for _, e := range entries {
 		if e.Name()[0] != '.' {
-			if _, keep := values[e.Name()]; !keep {
+			if !top[e.Name()] {
 				_ = os.Remove(filepath.Join(k.dir, e.Name()))
 			}
 		}
 	}
-	for key := range values {
+	for key := range top {
 		link := filepath.Join(k.dir, key)
 		if _, err := os.Lstat(link); err != nil {
 			if err := os.Symlink(filepath.Join(kubeletDataLink, key), link); err != nil {
