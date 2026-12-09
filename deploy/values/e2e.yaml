@@ -123,6 +123,7 @@ controller:
   - label: "angband:e2e-fail"
     profile: repo-rw
     command: [sh, -c, "exit 7"]
+  # Long enough to outlast the second issue's "waiting" (one poll) and a controller restart (T114): ~35 s.
   - label: "angband:e2e-sleep"
     profile: repo-rw
-    command: [sleep, "75"]
+    command: [sleep, "45"]

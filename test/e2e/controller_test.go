@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -64,13 +65,18 @@ func (e *env) newIssue(t *testing.T, title string) int {
 	t.Cleanup(func() {
 		e.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", e.repo, out.Number), map[string]string{"state": "closed"})
 	})
+	bornMu.Lock()
 	bornOf[out.Number] = born
+	bornMu.Unlock()
 	return out.Number
 }
 
 // When each issue was made: a fake restarted since an earlier run numbers its issues from 1 again, so a Job counts
 // for an issue only if it's newer than the issue.
-var bornOf = map[int]time.Time{}
+var (
+	bornOf = map[int]time.Time{}
+	bornMu sync.Mutex // T108–T110 run in parallel
+)
 
 func (e *env) labelIssue(t *testing.T, who string, n int, label string) {
 	e.gh(t, who, "POST", fmt.Sprintf("/repos/%s/issues/%d/labels", e.repo, n), map[string]any{"labels": []string{label}})
@@ -129,7 +135,10 @@ func (e *env) issueJobs(t *testing.T, n int) []batchv1.Job {
 	}
 	var out []batchv1.Job
 	for _, j := range l.Items {
-		if j.CreationTimestamp.After(bornOf[n]) {
+		bornMu.Lock()
+		born := bornOf[n]
+		bornMu.Unlock()
+		if j.CreationTimestamp.After(born) {
 			out = append(out, j)
 		}
 	}
@@ -145,35 +154,43 @@ func TestController(t *testing.T) {
 	}
 	var t108 int
 
-	t.Run("T108 a label by a writer: a run, its PR, its end on the issue", func(t *testing.T) {
-		t108 = E.newIssue(t, "T108 a triggered run")
-		E.labelIssue(t, owner, t108, "angband:e2e")
-		s := E.waitIssue(t, t108, 3*time.Minute, "done", func(s issueState) bool { return slices.Contains(s.labels, "angband:done") })
-		if !slices.Equal(s.labels, []string{"angband:done"}) || !hasComment(s, "Started run `") || !hasComment(s, "succeeded") || !hasComment(s, "/pull/") {
-			t.Fatalf("labels %v, comments %q: want done, started, succeeded with its PR", s.labels, s.comments)
-		}
-		if j := E.issueJobs(t, t108); len(j) != 1 {
-			t.Fatalf("%d Jobs for the issue, want 1", len(j))
-		}
-	})
+	// T108–T110 in parallel: only T108 starts a run (T109 and T110 are refused), and each waits for a poll. The group
+	// ends before T111, which needs no other run (maxRuns 1).
+	t.Run("labels", func(t *testing.T) {
+		t.Run("T108 a label by a writer: a run, its PR, its end on the issue", func(t *testing.T) {
+			t.Parallel()
+			t108 = E.newIssue(t, "T108 a triggered run")
+			E.labelIssue(t, owner, t108, "angband:e2e")
+			s := E.waitIssue(t, t108, 3*time.Minute, "done", func(s issueState) bool { return slices.Contains(s.labels, "angband:done") })
+			if !slices.Equal(s.labels, []string{"angband:done"}) || !hasComment(s, "Started run `") || !hasComment(s, "succeeded") || !hasComment(s, "/pull/") {
+				t.Fatalf("labels %v, comments %q: want done, started, succeeded with its PR", s.labels, s.comments)
+			}
+			if j := E.issueJobs(t, t108); len(j) != 1 {
+				t.Fatalf("%d Jobs for the issue, want 1", len(j))
+			}
+		})
 
-	t.Run("T109 a label by a triager: refused, the label removed, and why", func(t *testing.T) {
-		n := E.newIssue(t, "T109 labelled by a triager")
-		E.labelIssue(t, triage, n, "angband:e2e")
-		s := E.waitIssue(t, n, time.Minute, "refused", func(s issueState) bool { return hasComment(s, "Not started") })
-		if len(s.labels) != 0 || !hasComment(s, "@angband-triager") || !hasComment(s, "`read` permission") || len(E.issueJobs(t, n)) != 0 {
-			t.Fatalf("labels %v, comments %q, jobs %d", s.labels, s.comments, len(E.issueJobs(t, n)))
-		}
-	})
+		t.Run("T109 a label by a triager: refused, the label removed, and why", func(t *testing.T) {
+			t.Parallel()
+			n := E.newIssue(t, "T109 labelled by a triager")
+			E.labelIssue(t, triage, n, "angband:e2e")
+			s := E.waitIssue(t, n, time.Minute, "refused", func(s issueState) bool { return hasComment(s, "Not started") })
+			if len(s.labels) != 0 || !hasComment(s, "@angband-triager") || !hasComment(s, "`read` permission") || len(E.issueJobs(t, n)) != 0 {
+				t.Fatalf("labels %v, comments %q, jobs %d", s.labels, s.comments, len(E.issueJobs(t, n)))
+			}
+		})
 
-	t.Run("T110 an issue edited after its label: refused", func(t *testing.T) {
-		n := E.newIssue(t, "T110 edited after the label")
-		E.labelIssue(t, owner, n, "angband:e2e")
-		E.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", E.repo, n), map[string]string{"body": "something else to do"})
-		s := E.waitIssue(t, n, time.Minute, "refused", func(s issueState) bool { return hasComment(s, "Not started") })
-		if len(s.labels) != 0 || !hasComment(s, "edited after the label") || len(E.issueJobs(t, n)) != 0 {
-			t.Fatalf("labels %v, comments %q, jobs %d", s.labels, s.comments, len(E.issueJobs(t, n)))
-		}
+		t.Run("T110 an issue edited after its label: refused", func(t *testing.T) {
+			t.Parallel()
+			n := E.newIssue(t, "T110 edited after the label")
+			E.labelIssue(t, owner, n, "angband:e2e")
+			E.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", E.repo, n), map[string]string{"body": "something else to do"})
+			s := E.waitIssue(t, n, time.Minute, "refused", func(s issueState) bool { return hasComment(s, "Not started") })
+			if len(s.labels) != 0 || !hasComment(s, "edited after the label") || len(E.issueJobs(t, n)) != 0 {
+				t.Fatalf("labels %v, comments %q, jobs %d", s.labels, s.comments, len(E.issueJobs(t, n)))
+			}
+		})
+
 	})
 
 	t.Run("T111 maxRuns 1: the second issue waits, then runs; T112 its failure is on the issue; T114 a controller restart mid-run", func(t *testing.T) {
