@@ -24,8 +24,8 @@ tokens the scripts create are written under `~/.config/…`, never printed.
 | Apply them (ArgoCD never syncs the AppProject itself: a cluster admin applies it) | `scripts/render-argocd.sh orbstack \| kubectl apply -f -` |
 | Watch the sync | `kubectl -n argocd get application angband -w` |
 | Sync now: after a failed sync has used its 5 retries, ArgoCD doesn't try the same commit again by itself | `kubectl -n argocd patch application angband --type merge -p '{"operation":{"sync":{"revision":"master"}}}'` |
-| **Is angband-authz (or angband-cache) running master's code?** Their image is the moving tag `master`: a sync that doesn't change their spec restarts nothing, so the pods keep the image they pulled. Compare the running digest with GHCR's | `kubectl -n angband-egress get pods -l app=angband-authz -o jsonpath='{range .items[*]}{.status.containerStatuses[0].imageID}{"\n"}{end}'` and `docker buildx imagetools inspect ghcr.io/cheleb/angband-authz:master` |
-| Run master's code (pulls the tag again; two replicas and a disruption budget: no outage) | `kubectl -n angband-egress rollout restart deploy/angband-authz` |
+| **Is angband-authz (or angband-cache) running master's code?** Pinned by digest (OrbStack: [page 9](guide/09-operations.md#our-images-by-digest-or-by-tag)): it runs what the values say; a pending bot PR (`bot/image-digests`) means newer images wait for your merge. On the tag (`digest: ""`), a sync that doesn't change the spec restarts nothing, so the pods keep the image they pulled: compare the running digest with GHCR's | `kubectl -n angband-egress get pods -l app=angband-authz -o jsonpath='{range .items[*]}{.status.containerStatuses[0].imageID}{"\n"}{end}'` and `docker buildx imagetools inspect ghcr.io/cheleb/angband-authz:master` |
+| On the tag: run master's code, **after** CI published it (pulls the tag again; two replicas and a disruption budget: no outage). Pinned: merge the bot's PR instead | `kubectl -n angband-egress rollout restart deploy/angband-authz` |
 
 A new resource kind must be allowed in the AppProject (`render-argocd.sh`, applied) **before** the commit that uses
 it reaches master, or the sync fails and gives up. `TestArgoCDProjectAllowsEveryKind` (test/chart) fails on a kind
@@ -195,7 +195,7 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Stop a run (its pod and grant go with it) | `angband down <run>` |
 | What the controller decided | `kubectl -n angband-agents logs deploy/angband-controller` (`run started`, `refused`, `run reported`) |
 | Its GitHub calls, as angband-authz saw them | `angband logs angband-controller` |
-| A new controller image (the tag `master` moves): **after** CI published it | `kubectl -n angband-agents rollout restart deploy/angband-controller` |
+| A new controller image: pinned (OrbStack), merge the bot's PR; on the tag, restart **after** CI published it | `gh pr list --head bot/image-digests`, or `kubectl -n angband-agents rollout restart deploy/angband-controller` |
 | Its grant, and whether angband-authz accepted it | `kubectl -n angband-agents get agentgrant angband-controller -o jsonpath='{.status.conditions}'` |
 
 ## When something is denied
