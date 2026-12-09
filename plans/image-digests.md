@@ -1,6 +1,6 @@
 # Image digests: a PR when CI publishes, or the tag
 
-**Status: decided (2026-12-09), every proposal accepted. Steps 1–2 in progress.** Asked for after 7d: a restart of angband-controller pulled the previous `master`
+**Status: built (2026-12-09), the "done when" to check at the next change to one of the images.** Decided the same day, every proposal accepted; decision 7 changed in step 3 (below). Asked for after 7d: a restart of angband-controller pulled the previous `master`
 image because CI hadn't published the new one yet.
 
 ## Goal
@@ -65,11 +65,19 @@ or its body updated; CI dispatched on the branch. Tested: the selection shell ag
 values-only push builds nothing; a command's change builds its image; `internal/` all three; a new branch, the
 schedule all), and the script's dry run (pinned and changed; not pinned; same digest; a bad digest).
 
+*As built (steps 3–4):* **decision 7 changed, by your choice:** what ran on OrbStack was older than master's code
+(angband-authz and angband-cache hadn't restarted since several merges: the problem this plan solves), so the first
+pin is GHCR's current `master` for all three, and the merge rolls them out once. **The script writes in place:** `yq
+-i` reformatted the whole values file (blank lines, list indentation, comment spacing), so `yq` only reads, and the
+old digest is replaced by the new one where it stands; a test (`--files-only`) changed exactly one line. Docs: page 9
+("Our images: by digest, or by tag") and the cheatsheet.
+
 ## Done when
 
 - [ ] A merge that changes angband-controller's code ends, with no command, in a PR updating its digest in
       OrbStack's values; that PR's checks run; merging it rolls the controller out, with the new image.
-- [ ] A documentation-only merge, and the digest PR's own merge, build no image and open no PR.
+- [ ] A documentation-only merge, and the digest PR's own merge, build no image and open no PR. *Half seen:* #81's
+      merge (CI, a script, plans: no image input) skipped all three builds and the `digests` job (run 48231893792).
 - [ ] An image left on its tag isn't touched by the bot, and still follows `master` at a restart.
 - [ ] Two merges before the digest PR is merged leave one PR, with the latest digests.
 

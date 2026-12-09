@@ -60,6 +60,24 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | Look at angband-authz | Grafana's **Angband / angband-authz** dashboard: log in as in [`deploy/monitoring/README.md`](../../deploy/monitoring/README.md) (step 4), the password read into a file, never onto the screen |
 | See what is exported | logs (angband-authz's and the gateway's access logs) and metrics go over OTLP to the collector. Until a log store exists (phase 4b part 2), the collector only counts log records (`debug/logs` in its log); `kubectl logs` remains where to read them. To see records' content for a while: `--set 'config.exporters.debug/logs.verbosity=detailed'` on the collector's `helm upgrade`, then back to `basic` |
 
+## Our images: by digest, or by tag
+
+angband-authz, angband-controller and angband-cache are published by CI as `ghcr.io/cheleb/<image>:master` (and
+`:<commit>`). Each environment chooses, **per image**, how it follows them (`plans/image-digests.md`):
+
+| Mode | In `deploy/values/<env>.yaml` | A merge that changes the image reaches the cluster… |
+|------|-------------------------------|------------------------------------------------------|
+| **Digest** (OrbStack) | `<image>.image.digest: sha256:…` | through **a PR** CI opens after publishing (`bot/image-digests`, "images: pin the digests CI published"), with the old and new digest and the commits between. Merging it changes the Deployment: ArgoCD rolls it out, only once the image exists |
+| **Tag** | `digest: ""` (the chart's default): `tag: master` | at the next restart, by hand, **after** CI has published (`gh run watch` on master's run, then `kubectl rollout restart`): a sync doesn't change the spec, so it restarts nothing |
+
+- **CI builds an image only when its inputs change** (`go.mod`, `go.sum`, `api/`, `internal/`, `cmd/<image>/`,
+  `images/<image>/`): every build has a new digest (its commit is a label), so a digest PR's own merge must build
+  nothing. The weekly run builds all three.
+- **The bot updates only digests that are set**: pinning an image once opts it in; emptying its digest returns it to
+  the tag. It writes the new digest in place of the old one, so the file's layout doesn't move.
+- **One bot PR at most**, always with the latest digests. CI runs on it through a dispatch (a PR opened with
+  `GITHUB_TOKEN` starts no workflow). You merge it.
+
 ## Alerts
 
 angband-authz pushes its metrics with OpenTelemetry. With the included backend ([`deploy/monitoring/`](../../deploy/monitoring/README.md)), the chart's `PrometheusRule` holds these alerts (the last two only when a provider is cached: [the artifact cache](11-artifact-cache.md)), unit-tested with promtool (`make rules`). With another backend (Datadog, …), set `telemetry.prometheusRule: false` and recreate them from this table: it doesn't depend on Prometheus.
