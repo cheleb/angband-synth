@@ -73,7 +73,9 @@ secrets) should only have to write the same things this plan writes by hand.
    `angband-user` preference. Each user's namespace must also be in trust-manager's `targetNamespaces` (a fixed list
    where it may write): listed in the values' comment and the cheatsheet, checked by `angband-check-prereqs`. Until
    2b, users are bound to `angband-agent-logs` in the egress namespace (needed for the gateway's address and `logs`).
-   2b: `angband-logs`.
+   2b (#95): `angband-logs`, its own image; decisions now carry the pod's namespace; `angband-agent-logs` loses
+   `pods/log` and gains the service's proxy; a caller with a client certificate (no token to pass on) reads directly,
+   which only an admin may.
 3. **Personal secrets** (decisions 5, 8–9): `scope: user` in the catalog, the per-user ExternalSecrets and Secrets,
    the projected volume, `store.sh setup-user` and `put --user`.
 4. **Runs as the labeller** (decisions 10–12): the trigger policy, the mapping, runs in the user's namespace, the

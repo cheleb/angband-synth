@@ -83,7 +83,7 @@ func (s *server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 	d := Authorize(s.policy.Load(), grant, time.Now(), agent, host, headers)
 	recordDecision(ctx, d)
 
-	attrs := []any{"source", source, "pod", podInfo.Name, "agent", agent, "host", host, "method", httpReq.GetMethod(), "path", logPath(httpReq.GetPath())}
+	attrs := []any{"source", source, "namespace", podInfo.Namespace, "pod", podInfo.Name, "agent", agent, "host", host, "method", httpReq.GetMethod(), "path", logPath(httpReq.GetPath())}
 	if !d.Allow {
 		s.log.Warn("deny", append(attrs, "leak", d.Leak, "reason", d.Reason, "detail", d.Detail)...)
 		return &authv3.CheckResponse{

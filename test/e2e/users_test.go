@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/logsvc"
 )
 
 // Users (plans/phase-7g-users.md, step 2): the two users of deploy/values/e2e.yaml, each with a namespace of their own.
@@ -134,6 +135,36 @@ func TestUsers(t *testing.T) {
 		}
 		if s := secrets(); !strings.Contains(s, "ANTHROPIC_FEDERATED") || strings.Contains(s, "CLAUDE_OAUTH") {
 			t.Errorf("with --anthropic federated, the grant holds %s", s)
+		}
+	})
+
+	t.Run("T116d angband logs: a user sees their own agents' decisions, and nothing of another's", func(t *testing.T) {
+		// The control: Alice, her agent (its clone in T116a went through the gateway).
+		r := alice.run(t, "", "logs", name, "--since", "30m", "--json")
+		if r.code != 0 || !strings.Contains(r.stdout, `"msg":"allow"`) || !strings.Contains(r.stdout, aliceNS) {
+			t.Fatalf("Alice's logs of her agent: %s", r)
+		}
+		// Bob asks about Alice's namespace: angband-logs' access review refuses.
+		if r := bob.run(t, "", "-n", aliceNS, "logs", name, "--since", "30m"); r.code == 0 || strings.Contains(r.stdout, "allow") ||
+			!strings.Contains(r.stderr+r.stdout, "forbidden") {
+			t.Errorf("Bob reads Alice's decisions: %s", r)
+		}
+		// Neither reads angband-authz's pods' logs directly any more (7g decision 13).
+		pods, err := E.kc.CoreV1().Pods(E.egress).List(bg(t), metav1.ListOptions{LabelSelector: "app=angband-authz"})
+		if err != nil || len(pods.Items) == 0 {
+			t.Fatalf("angband-authz's pods: %v", err)
+		}
+		if _, err := aliceKC.CoreV1().Pods(E.egress).GetLogs(pods.Items[0].Name, &corev1.PodLogOptions{}).DoRaw(bg(t)); !apierrors.IsForbidden(err) {
+			t.Errorf("Alice reads angband-authz's log directly: %v", err)
+		}
+		// A token that isn't one, sent through the proxy by someone allowed to reach the service (the admin).
+		res := E.kc.CoreV1().RESTClient().Get().Namespace(E.egress).Resource("services").Name("angband-logs:http").
+			SubResource("proxy").Suffix(logsvc.Path).Param("namespace", aliceNS).SetHeader(logsvc.TokenHeader, "forged").Do(bg(t))
+		var code int
+		res.StatusCode(&code)
+		// client-go's error on this path says "unknown"; the body is angband-logs' own Status.
+		if body, err := res.Raw(); code != 403 || !strings.Contains(string(body), "not a valid token") || strings.Contains(string(body), `"msg":"allow"`) {
+			t.Errorf("a forged token: %d %v %s", code, err, body)
 		}
 	})
 }

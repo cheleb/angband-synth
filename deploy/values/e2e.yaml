@@ -108,6 +108,9 @@ agents:
     mirror: {secrets: [GITHUB_APP_RW, E2E_MIRROR_READ], hosts: [github.com, api.github.com, mirror.angband-e2e.test],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
 
+logs:
+  image: {repository: angband-logs, tag: e2e, pullPolicy: Never}    # built and loaded into kind by setup.sh
+
 # angband-controller (phase 7d, T108-T115): the fake GitHub's issues start runs. maxRuns 1 and the shortest interval,
 # so the tests see a wait and don't wait long. The commands are the tests', not Orca.
 controller:
