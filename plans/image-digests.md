@@ -1,0 +1,71 @@
+# Image digests: a PR when CI publishes, or the tag
+
+**Status: proposed (2026-12-09).** Asked for after 7d: a restart of angband-controller pulled the previous `master`
+image because CI hadn't published the new one yet.
+
+## Goal
+
+An environment chooses, per image, how its Angband images follow `master`:
+
+- **digest** (pinned): after CI publishes a new image, it opens a PR that writes the image's digest into that
+  environment's values. Merging the PR changes the Deployment's spec, so ArgoCD rolls it out by itself, and only
+  once the image exists. What runs is what git says.
+- **tag** (as today): the values keep `tag: master` and no digest. A merged change reaches the cluster at the next
+  restart, done by hand **after** CI has published (the cheatsheet says how).
+
+The images: **angband-authz, angband-controller and angband-cache**, the three CI publishes as `master`.
+
+## What exists (checked 2026-12-09)
+
+- **The chart already has the switch.** Each image has `repository`, `tag: master` and `digest: ""`: a digest, when
+  set, wins over the tag (`repository@digest`). No values file sets one today.
+- **CI rebuilds every image on every push to master**, even documentation only (the `changes` job answers
+  `code=true` for any push), and pushes `:master` and `:<sha>`. Each image carries its commit as a label
+  (`REVISION`), so **every build has a new digest**, even with the same code.
+- **That makes a loop:** a digest PR merged → a push → a rebuild → a new digest → another PR, forever. It has to be
+  broken first (decision 2).
+- **A PR opened with `GITHUB_TOKEN` starts no workflow** (GitHub's rule against recursive runs), so the bot's PR would
+  have no checks. **`workflow_dispatch` is the exception:** a dispatch made with `GITHUB_TOKEN` does start a run.
+- **`master` has no branch protection:** no check is required today. `e2e` is meant to become one (after a week of
+  green, from about 2026-12-11), so the bot's PR must get its checks.
+- **On OrbStack**, angband-authz and angband-controller use `pullPolicy: Always`; ArgoCD follows `master`.
+
+## Decisions
+
+| # | Question | Proposed |
+|---|----------|----------|
+| 1 | **Which images** | angband-authz, angband-controller **and angband-cache**: the three `master` images. The e2e images (local tags) and the agent images (built on your machine) are out. |
+| 2 | **Break the loop: build only what changed** | On a push to master, CI rebuilds an image **only when its inputs changed** since the previous push (`git diff` between `github.event.before` and the pushed commit): `go.mod`, `go.sum`, `api/`, `internal/`, `cmd/<image>/`, `images/<image>/`. A digest PR touches only `deploy/values/`: no build, no new digest, no PR. The weekly schedule and a manual run still build everything. |
+| 3 | **Who opts in, per image** | A values file opts an image in by **pinning it once** (a non-empty `digest`). The bot updates only the digests that are already set: an environment, or an image, left on `digest: ""` stays on the tag, untouched. OrbStack opts in for all three in step 3. |
+| 4 | **The PR** | One job, `digests`, after the images are pushed on master. It reads each pushed image's digest (`build-push-action`'s output: the multi-arch index), writes it with `yq` into each opted-in values file, and opens or updates **one PR** on a fixed branch, `bot/image-digests`, force-pushed. A second push before the merge replaces the PR's content: one pending PR at most, always the latest. Its body lists the old and new digest of each image, the commits since the last pinned one, and the CI run. No change, no PR. |
+| 5 | **Its checks** | The job opens the PR with `GITHUB_TOKEN`, then **dispatches CI on the bot's branch** (`gh workflow run ci.yml --ref bot/image-digests`; CI gains `workflow_dispatch:`). The run's checks attach to the PR's commit, so a required check can pass. A dispatched run never pushes images (that's `push` only). **Rejected:** a personal token or another App just to open PRs, a credential to keep for no gain. |
+| 6 | **Merging** | **By you**, as every PR here. Auto-merge can come later, as a repository setting, once the checks are required: nothing in this plan depends on it. |
+| 7 | **The first pin** | Step 3 writes OrbStack's current digests by hand (what runs now), so the opt-in starts from a known state, not from the next build. |
+| 8 | **The tag, documented** | Guide page 9 and the cheatsheet: the two modes, how to switch (set or empty a digest), and for the tag, the restart **after** CI has published: `gh run watch` on master's run, then `kubectl rollout restart`. |
+
+## Steps
+
+1. **CI: build only what changed** (decision 2). The `changes` job gains one output per image, computed on push from
+   the diff, `true` for the schedule and a dispatch. Each build step is conditional on its image. Checked with a
+   documentation-only push (nothing built) and a push changing `cmd/angband-controller` (only it built).
+2. **CI: the `digests` job** (decisions 4–5) and `workflow_dispatch:` on CI. A dry run on a branch first (it prints
+   the PR it would open).
+3. **OrbStack opts in** (decision 7): the three digests in `deploy/values/orbstack.yaml`, from GHCR's current
+   `master`. ArgoCD then runs exactly those; the pods restart once.
+4. **Docs** (decision 8), and the lessons in `docs/learnings.md`.
+
+Steps 1–2 in one PR, 3 and 4 in another.
+
+## Done when
+
+- [ ] A merge that changes angband-controller's code ends, with no command, in a PR updating its digest in
+      OrbStack's values; that PR's checks run; merging it rolls the controller out, with the new image.
+- [ ] A documentation-only merge, and the digest PR's own merge, build no image and open no PR.
+- [ ] An image left on its tag isn't touched by the bot, and still follows `master` at a restart.
+- [ ] Two merges before the digest PR is merged leave one PR, with the latest digests.
+
+## Not in this plan
+
+- Auto-merge (decision 6), Renovate for our own images, and signing or verifying images (cosign): later, if wanted.
+- Digests for the upstream images in the chart's prerequisites (Istio, cert-manager, OpenBao): they're pinned by
+  version, by their own charts.
