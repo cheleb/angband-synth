@@ -65,6 +65,11 @@ or its body updated; CI dispatched on the branch. Tested: the selection shell ag
 values-only push builds nothing; a command's change builds its image; `internal/` all three; a new branch, the
 schedule all), and the script's dry run (pinned and changed; not pinned; same digest; a bad digest).
 
+*Refined after #86* (whose `internal/agent` and `internal/controller` change rebuilt all three images, so the bot
+pinned two new digests for unchanged binaries): an image's Go inputs are now the module's packages its command
+imports (`go list -deps ./cmd/angband-<image>`, at the checked-out commit), by directory, test files and Markdown
+aside: `scripts/image-changed.sh`, which the `changes` job runs per image. On #86's files: controller only.
+
 *As built (steps 3–4):* **decision 7 changed, by your choice:** what ran on OrbStack was older than master's code
 (angband-authz and angband-cache hadn't restarted since several merges: the problem this plan solves), so the first
 pin is GHCR's current `master` for all three, and the merge rolls them out once. **The script writes in place:** `yq

@@ -70,8 +70,9 @@ angband-authz, angband-controller and angband-cache are published by CI as `ghcr
 | **Digest** (OrbStack) | `<image>.image.digest: sha256:…` | through **a PR** CI opens after publishing (`bot/image-digests`, "images: pin the digests CI published"), with the old and new digest and the commits between. Merging it changes the Deployment: ArgoCD rolls it out, only once the image exists |
 | **Tag** | `digest: ""` (the chart's default): `tag: master` | at the next restart, by hand, **after** CI has published (`gh run watch` on master's run, then `kubectl rollout restart`): a sync doesn't change the spec, so it restarts nothing |
 
-- **CI builds an image only when its inputs change** (`go.mod`, `go.sum`, `api/`, `internal/`, `cmd/<image>/`,
-  `images/<image>/`): every build has a new digest (its commit is a label), so a digest PR's own merge must build
+- **CI builds an image only when its inputs change**: `go.mod`, `go.sum`, `images/<image>/`, and the module's
+  packages its command imports (`go list -deps`; `scripts/image-changed.sh`), test files and Markdown aside. A change
+  to `internal/agent` rebuilds angband-controller, not angband-authz. Every build has a new digest (its commit is a label), so a digest PR's own merge must build
   nothing. The weekly run builds all three.
 - **The bot updates only digests that are set**: pinning an image once opts it in; emptying its digest returns it to
   the tag. It writes the new digest in place of the old one, so the file's layout doesn't move.

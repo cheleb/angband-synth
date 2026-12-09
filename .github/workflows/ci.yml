@@ -38,6 +38,14 @@ jobs:
       cache: ${{ steps.images.outputs.cache }}
       controller: ${{ steps.images.outputs.controller }}
     steps:
+      # The code, for go list: which of the module's packages each image is built from (scripts/image-changed.sh).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
       - id: images
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,12 +67,12 @@ jobs:
             *) all ;;
           esac
           [ "$(printf '%s\n' "$files" | grep -c .)" -lt 300 ] || all
+          # An image's inputs: go.mod, go.sum, its images/ folder, and the module's packages its command imports. A
+          # change to a package it doesn't import (internal/agent for angband-authz) builds nothing.
           for i in authz cache controller; do
-            if printf '%s\n' "$files" | grep -Eq "^(go\.mod|go\.sum|api/|internal/|cmd/angband-$i/|images/angband-$i/)"; then
-              echo "$i=true" >> "$GITHUB_OUTPUT"; echo "$i: inputs changed"
-            else
-              echo "$i=false" >> "$GITHUB_OUTPUT"; echo "$i: unchanged, not built"
-            fi
+            built=$(printf '%s\n' "$files" | scripts/image-changed.sh "$i") || all
+            echo "$i=$built" >> "$GITHUB_OUTPUT"
+            if [ "$built" = true ]; then echo "$i: inputs changed"; else echo "$i: unchanged, not built"; fi
           done
       - id: files
         env:
