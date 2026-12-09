@@ -609,3 +609,8 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **An admission policy can hold an object to its namespace.** `namespaceObject` gives CEL the namespace's labels, so "a run's user label is its namespace's user" is one expression. A controller bug can then never put Bob's label on a run in Alice's namespace. Binding the policy by the agents' label instead of by a name means a new user's namespace needs no change to it.
 - **A fallback should only cover the case it names.** `labeller-or-federated` could also have run a user federated when their own choice is refused. That would quietly swap the credential they chose for one they didn't, so only "not a user" falls back.
 - **Not every error is the user's to fix.** A preference that isn't one of the cluster's choices is the user's mistake, so the run is refused with a comment. An API failure while reading that preference is the cluster's, so it is tried again at the next poll and the label stays. The two are told apart by type (`PreferenceError`), not by message.
+
+## 35. Phase 7g, step 6: a page that collects (2026-12-10)
+
+- **Docs written step by step scatter.** Each step of 7g documented itself where it touched: the namespaces on page 6, personal secrets on page 12, labeller runs on page 13. Together they never said what a user is, or what one user can't do to another. A page of its own (14) collects those answers and links to the details; the other pages point to it.
+- **A model check nobody runs drifts.** `wiremap check` failed on four anchors that still quoted `go 1.27.4`, a line #99 had changed a day earlier. No CI job runs the check, so only the next person to open the model found it.

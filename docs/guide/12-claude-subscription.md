@@ -46,6 +46,10 @@ value, never another's, whatever its grant says: one catalog entry, one `--anthr
 - **Unlike the environment's keys,** a missing personal value stops nothing else: each user's key has its own
   ExternalSecret.
 
+A triggered run may use its author's subscription only when it runs as them (`runAs: labeller`) and the cluster
+allows it (`controller.allowPersonal: true`): [page 13](13-triggers.md#whose-run-it-is). Users overall:
+[page 14](14-users.md).
+
 OrbStack still uses the environment's `CLAUDE_OAUTH` (below) until you're a user there (7g step 6).
 
 ## Why not `/login` in the container

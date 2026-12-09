@@ -118,6 +118,9 @@ secrets) should only have to write the same things this plan writes by hand.
    - a user's `angband-user` preference picks the default credential; the flag overrides it.
 6. **Docs:** a guide page on users; pages 6, 12 and 13 updated; the cheatsheet; `docs/learnings.md`. The Wiremap
    model: user namespaces as groups.
+   **Docs done** (page 14, "Users"; pages 6, 9, 12 and 13 link to it; the cheatsheet). **The Wiremap model waits for
+   OrbStack's first user:** its topology is OrbStack's values, which have no `users` yet, so there is no user
+   namespace to make a group of. Its `go 1.27.4` anchors, stale since #99, now say `go 1.27.5`.
 
 Step 1 alone first; then 2–3; then 4–5; then 6.
 
