@@ -56,37 +56,16 @@ agents:
   imagePullPolicy: Never
   git: {name: angband-spike, email: angband-spike@users.noreply.github.com}
   profiles:
-    # Orca (github.com/cheleb/angband-orca, plan 1): repo-rw's grant on the Orca image, built on this machine with
+    # Orca (github.com/cheleb/angband-orca, plan 1): repo-rw's grant on the Orca image (its Anthropic credential is
+    # chosen apart: angband up --anthropic personal for your subscription), built on this machine with
     # `make image` there. Its flows run claude, gh and git, and its builds (sbt, scala-cli, cs) download through the
     # artifact cache: 10Gi for their caches in HOME (7f stage 2).
     orca:
       image: angband/orca:dev
       workspace: {size: 10Gi}
-      secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]
-      hosts: [github.com, api.github.com, api.anthropic.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
+      secrets: [GITHUB_APP_RW]
+      hosts: [github.com, api.github.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
       repoScoped: [GITHUB_APP_RW]
       env:
         GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
         GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
-        ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED
-    # The same two on your Claude subscription instead of the organization's API access (plans/claude-subscription.md):
-    # CLAUDE_OAUTH for ANTHROPIC_FEDERATED, CLAUDE_CODE_OAUTH_TOKEN for ANTHROPIC_AUTH_TOKEN. Never both variables in one
-    # profile: Claude Code would use the two, each for some calls (the CLI refuses it).
-    repo-rw-sub:
-      secrets: [GITHUB_APP_RW, CLAUDE_OAUTH]
-      hosts: [github.com, api.github.com, api.anthropic.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
-      repoScoped: [GITHUB_APP_RW]
-      env:
-        GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
-        GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
-        CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH
-    orca-sub:
-      image: angband/orca:dev
-      workspace: {size: 10Gi}
-      secrets: [GITHUB_APP_RW, CLAUDE_OAUTH]
-      hosts: [github.com, api.github.com, api.anthropic.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
-      repoScoped: [GITHUB_APP_RW]
-      env:
-        GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
-        GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
-        CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH

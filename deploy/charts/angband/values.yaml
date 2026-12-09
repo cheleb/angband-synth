@@ -171,23 +171,33 @@ agents:
   # Job's activeDeadlineSeconds (its grant expires 5 minutes later); ttlAfterFinished: how long a finished run stays
   # readable (angband runs, angband output) before Kubernetes deletes it, its pod and its grant.
   runs: {deadline: 2h, ttlAfterFinished: 1h}
-  # What a grant holds (angband up --profile). env maps variables to placeholders only: the CLI refuses anything
-  # else. What actually limits an agent is still the catalog's ceilings, checked by angband-authz.
+  # Credentials, chosen apart from the profile (plans/phase-7g-users.md, decisions 6-7): for each provider, exactly
+  # one choice is added to every agent's and run's grant and environment, the default unless another is asked for
+  # (angband up --anthropic personal, or --credential anthropic=personal; runs: controller.credentials). A profile may
+  # not name a credential's secret or variable: the CLI refuses it.
+  credentials:
+    anthropic:
+      default: federated
+      choices:
+        federated: {secret: ANTHROPIC_FEDERATED, env: {ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED}, hosts: [api.anthropic.com]}   # the organization's
+        personal: {secret: CLAUDE_OAUTH, env: {CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH}, hosts: [api.anthropic.com]}        # a person's subscription
+  # What a grant holds besides its credentials (angband up --profile): what the agent may touch, and its tools. env
+  # maps variables to placeholders only: the CLI refuses anything else. What actually limits an agent is still the
+  # catalog's ceilings, checked by angband-authz.
   # A profile may also set its workspace size (workspace: {size: 10Gi}), for builds whose caches need room. It applies
   # to agents created after: a StatefulSet's volume template can't change.
   profiles:
     repo-rw:
-      secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]
-      hosts: [github.com, api.github.com, api.anthropic.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
+      secrets: [GITHUB_APP_RW]
+      hosts: [github.com, api.github.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
       repoScoped: [GITHUB_APP_RW]       # narrowed to the agent's repository
       env:
         GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
         GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
-        ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED
 
 # angband-controller (plans/phase-7d-triggers.md, docs/guide/13-triggers.md): an open issue labelled by someone with
-# write permission starts a run of a trigger's command, on the organization's access (a profile holding CLAUDE_OAUTH is
-# refused). Off by default, and no default trigger: an environment opts in. Its catalog secret (secret) must be a
+# write permission starts a run of a trigger's command, on the organization's access (credentials below; a person's
+# subscription is refused, asked for or as the default). Off by default, and no default trigger: an environment opts in. Its catalog secret (secret) must be a
 # github-app secret with issues: write and pull_requests: read, its ceiling covering the repositories; the App needs
 # issues: write first.
 controller:
@@ -204,6 +214,7 @@ controller:
   repositories: []                      # owner/repo it watches
   triggers: []                          # [{label, profile, command: [argument templates: {{.Task}}, {{.Number}}, …]}]
   secret: GITHUB_APP_TRIGGERS
+  credentials: {anthropic: federated}   # the runs' credentials (agents.credentials); never CLAUDE_OAUTH
   resources:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 128Mi}

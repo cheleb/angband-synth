@@ -27,8 +27,9 @@ const (
 	ConfigMapName = "angband-agents"
 	ConfigKey     = "config.yaml"
 	// ConfigVersion is the format the chart writes; the ConfigMap says which one it holds. This package reads it and
-	// every older one (MinConfigVersion): version 2 added a profile's workspace size, version 3 the runs' defaults.
-	ConfigVersion    = 3
+	// every older one (MinConfigVersion): version 2 added a profile's workspace size, version 3 the runs' defaults,
+	// version 4 the credentials (credentials.go).
+	ConfigVersion    = 4
 	MinConfigVersion = 1
 	// PlaceholderPrefix starts every value an agent may hold for a secret.
 	PlaceholderPrefix = "ANGBAND_PH_"
@@ -53,6 +54,8 @@ type Config struct {
 	Profiles  map[string]Profile `json:"profiles"`
 	// Runs are the defaults of runs (format version 3); without them, DefaultRunDeadline and DefaultRunTTL.
 	Runs *RunDefaults `json:"runs,omitempty"`
+	// Credentials are chosen apart from the profile (format version 4): credentials.go.
+	Credentials Credentials `json:"credentials,omitempty"`
 }
 
 // RunDefaults are a run's limits (Go durations, such as 2h): its deadline, and how long a finished run stays
@@ -170,8 +173,19 @@ func ParseConfig(data string) (*Config, error) {
 			}
 		}
 	}
+	if len(c.Credentials) > 0 {
+		if c.Version < 4 {
+			return nil, fmt.Errorf("%s: credentials needs format version 4, this ConfigMap is version %d", ConfigMapName, c.Version)
+		}
+		if err := c.Credentials.check(); err != nil {
+			return nil, fmt.Errorf("%s: %w", ConfigMapName, err)
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.Profiles)) {
 		p := c.Profiles[name]
+		if err := c.Credentials.checkProfile(p); err != nil {
+			return nil, fmt.Errorf("%s: profile %s: %w", ConfigMapName, name, err)
+		}
 		if p.Workspace != nil && c.Version < 2 {
 			return nil, fmt.Errorf("%s: profile %s: workspace needs format version 2, this ConfigMap is version %d", ConfigMapName, name, c.Version)
 		}
@@ -204,15 +218,6 @@ func (p Profile) check() error {
 		// Only placeholders: whatever a profile says, an agent can't be given a value this way.
 		if !strings.HasPrefix(v, PlaceholderPrefix) || !envName.MatchString(v) {
 			return fmt.Errorf("env %s: %q is not a placeholder (%s…)", k, v, PlaceholderPrefix)
-		}
-	}
-	// Claude Code given a subscription's token and an API credential uses both, each for some of its calls (seen in
-	// plans/claude-subscription.md, step 1): a profile says which one, never both.
-	if _, sub := p.Env["CLAUDE_CODE_OAUTH_TOKEN"]; sub {
-		for _, api := range []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"} {
-			if _, both := p.Env[api]; both {
-				return fmt.Errorf("env: CLAUDE_CODE_OAUTH_TOKEN with %s (Claude Code would use both): keep one", api)
-			}
 		}
 	}
 	return nil

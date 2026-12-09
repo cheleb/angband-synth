@@ -129,7 +129,7 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | Which agent image `up` will use | `kubectl -n angband-agents get configmap angband-agents -o jsonpath='{.data.config\.yaml}' \| grep -E '^(image\|imagePullPolicy):'` |
 | Let someone run agents (cluster admin) | `kubectl -n <agents ns> create rolebinding <user>-agents --role angband-agent-operator --user <user>`, and in the egress namespace `--role angband-agent-logs` |
 | Start a per-repo agent (StatefulSet + workspace + grant) | `angband up <owner/repo> [--ttl 8h]` |
-| The same, with `claude` on your Claude subscription instead of federation ([page 12](guide/12-claude-subscription.md)) | `angband up <owner/repo> --profile repo-rw-sub` (Orca: `--profile orca-sub`) |
+| The same, with `claude` on your Claude subscription instead of federation ([page 12](guide/12-claude-subscription.md)) | `angband up <owner/repo> --anthropic personal` (Orca: `--profile orca --anthropic personal`) |
 | Run a command in it (interactive when in a terminal) | `angband exec <agent> -- <cmd…>` |
 | Extend its session | `angband extend <agent> [--ttl 8h]` |
 | Every agent, or one | `angband status [<agent>]` |

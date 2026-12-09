@@ -38,7 +38,7 @@ angband-controller ── poll (every pollInterval) ──▶ gateway ──▶ 
 | **The text is at most 32 KiB** | It becomes one argument of the command |
 | **One run per issue: the label is the lock** | The controller removes the trigger label before anything else (a 404: someone else took it), then adds `angband:running`. At the end, `angband:done` or `angband:failed`. Labelling again starts a new run |
 | **At most `controller.maxRuns` at once** (2 by default), cluster-wide | Past it, an issue waits, and is told so once (even across a controller restart) |
-| **No subscription** | A trigger whose profile holds `CLAUDE_OAUTH` is refused, by the chart and by the controller: unattended runs use the organization's access ([page 12](12-claude-subscription.md)) |
+| **No subscription** | The runs' Anthropic credential (`controller.credentials`, else the cluster's default) can't be `CLAUDE_OAUTH`: refused by the chart and by the controller, and profiles can't hold it at all (7g): unattended runs use the organization's access ([page 12](12-claude-subscription.md)) |
 
 **The command is a list of arguments, never shell text.** Each argument is a template that fills in one whole
 argument: `{{.Task}}` (the title, a blank line, the body), `{{.Number}}`, `{{.Title}}`, `{{.URL}}`, `{{.Owner}}`,
@@ -87,8 +87,8 @@ control (the same request as an admin) in T113. CEL has no clock: the policy bou
        command: [orca, run, implement_tested, "{{.Task}}"]
    ```
 
-   The chart refuses to render an interval under 15 s, `maxRuns` under 1, an unknown profile, or one holding
-   `CLAUDE_OAUTH`.
+   The chart refuses to render an interval under 15 s, `maxRuns` under 1, an unknown profile, or runs whose
+   Anthropic credential (`controller.credentials`, else the default) is `CLAUDE_OAUTH`.
 5. **The label** exists on the repository. Then put it on an issue, as someone with `write`.
 
 **A new controller image under the same tag** (`master`) isn't picked up by a sync: the Deployment's spec doesn't

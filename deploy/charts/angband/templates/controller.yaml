@@ -25,6 +25,14 @@ inside a grant or a Job (the policies were tested case by case in step 1: plans/
 {{- $secrets = concat $secrets $p.secrets }}
 {{- $images = append $images (default $.Values.agents.image $p.image) }}
 {{- end }}
+{{- /* The runs' credentials, as resolved (asked for, else the default): never a person's subscription. */ -}}
+{{- range $prov, $pr := .Values.agents.credentials }}
+{{- $choice := default $pr.default (index ($c.credentials | default dict) $prov) }}
+{{- if not (hasKey $pr.choices $choice) }}{{ fail (printf "controller.credentials.%s: %s is not one of agents.credentials.%s.choices" $prov $choice $prov) }}{{ end }}
+{{- $cr := index $pr.choices $choice }}
+{{- if eq $cr.secret "CLAUDE_OAUTH" }}{{ fail (printf "controller.credentials.%s: %s is CLAUDE_OAUTH, a person's subscription: not for unattended runs" $prov $choice) }}{{ end }}
+{{- $secrets = append $secrets $cr.secret }}
+{{- end }}
 {{- $repos := list -}}
 {{- range $c.repositories }}{{ $repos = append $repos (splitList "/" . | last) }}{{ end }}
 {{- $deadline := default .Values.agents.runs.deadline $c.deadline }}
@@ -43,7 +51,7 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 data:
   config.yaml: |
-    {{- $cfg := dict "pollInterval" $pi "maxRuns" (int $c.maxRuns) "repositories" $c.repositories "triggers" $c.triggers }}
+    {{- $cfg := dict "pollInterval" $pi "maxRuns" (int $c.maxRuns) "repositories" $c.repositories "triggers" $c.triggers "credentials" $c.credentials }}
     {{- if $c.deadline }}{{ $_ := set $cfg "deadline" $c.deadline }}{{ end }}
     {{- toYaml $cfg | nindent 4 }}
 ---

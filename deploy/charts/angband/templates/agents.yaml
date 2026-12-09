@@ -2,7 +2,8 @@
 {{- $hosts := list -}}
 {{- range .Values.providers }}{{ $hosts = append $hosts .host }}{{ end -}}
 # The agents' defaults, read by the CLI (angband up) from the agents' namespace: internal/agent.Config. version is
-# the format (2: a profile may set its workspace size; 3: the runs' defaults): the CLI refuses one it doesn't know.
+# the format (2: a profile may set its workspace size; 3: the runs' defaults; 4: the credentials): the CLI refuses one
+# it doesn't know.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -12,7 +13,7 @@ metadata:
 data:
   config.yaml: |
     {{- dict
-      "version" 3
+      "version" 4
       "image" .Values.agents.image
       "imagePullPolicy" .Values.agents.imagePullPolicy
       "caBundle" "angband-ca"
@@ -24,4 +25,5 @@ data:
       "workspace" .Values.agents.workspace
       "profiles" .Values.agents.profiles
       "runs" .Values.agents.runs
+      "credentials" .Values.agents.credentials
       | toYaml | nindent 4 }}

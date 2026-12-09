@@ -13,7 +13,8 @@ import (
 )
 
 // A Claude subscription behind a placeholder (plans/claude-subscription.md, step 5): T99 and T100; T101 is a unit
-// test of internal/agent. An agent started by the CLI on the profile repo-rw-sub. Stage 1 against the fake's
+// test of internal/agent. An agent started by the CLI with --anthropic personal (7g: the credential is chosen
+// apart from the profile). Stage 1 against the fake's
 // made-up token; stage 2 runs claude against the real api.anthropic.com, and is skipped in an environment without a
 // subscription (CLAUDE_OAUTH isn't in its store: decision 6).
 
@@ -32,7 +33,7 @@ func TestSubscription(t *testing.T) {
 	op := newUser(t, t, "angband-e2e-sub", true)
 	const name = "t99"
 	t.Cleanup(func() { op.run(t, "", "down", name, "--yes") })
-	if r := op.run(t, "", "up", E.repo, "--name", name, "--profile", "repo-rw-sub", "--ttl", "20m"); r.code != 0 {
+	if r := op.run(t, "", "up", E.repo, "--name", name, "--anthropic", "personal", "--ttl", "20m"); r.code != 0 {
 		t.Fatalf("up: %s", r)
 	}
 	pod := "agent-" + name + "-0"

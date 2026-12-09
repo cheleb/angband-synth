@@ -60,6 +60,11 @@ secrets) should only have to write the same things this plan writes by hand.
    `--anthropic` in the CLI, profiles cleaned, the `-sub` profiles removed, e2e values updated. Unit tests: the
    composition, the refusals, format 4. e2e: T99 via `--anthropic personal` instead of `repo-rw-sub`. Small on its own,
    and useful even if the rest waits.
+   **Built** (#86) with one change: the chart's map is `agents.credentials.<provider>` (`anthropic` its only provider,
+   `default` and `choices`), and the CLI takes `--credential provider=choice` with `--anthropic` as its shorthand, so
+   a later harness (7c) adds a provider in values, not code. Wherever this plan says `agents.anthropic`, read
+   `agents.credentials.anthropic`. The controller's runs get `controller.credentials` (default: the cluster's), and
+   both the chart and the controller refuse a subscription once the choice is resolved.
 2. **Users and their namespaces** (decisions 1–4, 15): the list, the rendered namespaces and Roles, the `angband-user`
    ConfigMap read by the CLI, angband-authz across namespaces, the NetworkPolicies and Bundle by label. Chart tests per
    user. **`angband-logs`** (decision 13): the service, its proxy route, the CLI's `logs` through it, `pods/log` taken

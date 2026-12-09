@@ -14,8 +14,8 @@ data:
       GITHUB_TOKEN: {placeholder: ANGBAND_PH_GITHUB_TOKEN, hosts: [github.com, api.github.com], surfaces: [authorization]}
       ANTHROPIC_API_KEY: {placeholder: ANGBAND_PH_ANTHROPIC_API_KEY, hosts: [api.anthropic.com], surfaces: [x-api-key], source: {type: file}}
       # A person's Claude subscription (plans/claude-subscription.md): the token of `claude setup-token`, put in the
-      # store by `scripts/store.sh put --env E CLAUDE_OAUTH -`. Agents get it as CLAUDE_CODE_OAUTH_TOKEN (profiles
-      # *-sub). Unavailable in an environment whose secretStore.keys doesn't list it.
+      # store by `scripts/store.sh put --env E CLAUDE_OAUTH -`. Agents get it as CLAUDE_CODE_OAUTH_TOKEN with
+      # `angband up --anthropic personal`. Unavailable in an environment whose secretStore.keys doesn't list it.
       CLAUDE_OAUTH: {placeholder: ANGBAND_PH_CLAUDE_OAUTH, hosts: [api.anthropic.com], surfaces: [authorization], source: {type: file}}
       ANTHROPIC_FEDERATED:
         placeholder: ANGBAND_PH_ANTHROPIC_FEDERATED

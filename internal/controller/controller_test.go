@@ -357,6 +357,26 @@ triggers: [{label: "angband:implement", profile: orca, command: [orca, run, "{{.
 	if err := cfg.Check(agents); err == nil {
 		t.Error("an unknown profile: accepted")
 	}
+	// 7g: the runs' credentials, as resolved. A subscription as the cluster's default is refused unless the controller
+	// asks for another choice; asking for it is refused too.
+	agents.Profiles["orca"] = agent.Profile{Secrets: []string{"GITHUB_APP_RW"}}
+	agents.Credentials = agent.Credentials{"anthropic": {Default: "personal", Choices: map[string]agent.Credential{
+		"federated": {Secret: "ANTHROPIC_FEDERATED"}, "personal": {Secret: "CLAUDE_OAUTH"}}}}
+	if err := cfg.Check(agents); err == nil || !strings.Contains(err.Error(), "anthropic=personal is CLAUDE_OAUTH") {
+		t.Errorf("a personal default, nothing asked: %v", err)
+	}
+	cfg.Credentials = map[string]string{"anthropic": "federated"}
+	if err := cfg.Check(agents); err != nil {
+		t.Errorf("the control, federated asked for: %v", err)
+	}
+	cfg.Credentials = map[string]string{"anthropic": "personal"}
+	if err := cfg.Check(agents); err == nil {
+		t.Error("personal asked for: accepted")
+	}
+	cfg.Credentials = map[string]string{"gemini": "x"}
+	if err := cfg.Check(agents); err == nil {
+		t.Error("an unknown provider: accepted")
+	}
 }
 
 // WaitForGateway: a gateway that listens only after a while is waited for; one that never does is given up on.

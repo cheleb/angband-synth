@@ -153,7 +153,7 @@ func TestParseConfigRuns(t *testing.T) {
 		t.Error("an older ConfigMap gets the defaults")
 	}
 	for name, s := range map[string]string{
-		"runs in version 2":   strings.Replace(testConfig, "version: 3\n", "version: 2\n", 1),
+		"runs in version 2":   strings.Replace(noRuns, "version: 3\n", "version: 2\nruns: {deadline: 2h, ttlAfterFinished: 1h}\n", 1),
 		"a bad deadline":      strings.Replace(testConfig, "deadline: 2h", "deadline: soon", 1),
 		"a negative lifetime": strings.Replace(testConfig, "ttlAfterFinished: 1h", "ttlAfterFinished: -1h", 1),
 	} {
@@ -301,5 +301,79 @@ func TestRunEnd(t *testing.T) {
 	}
 	if got := runEnd(&batchv1.Job{}); !got.IsZero() {
 		t.Errorf("running: %s, want zero", got)
+	}
+}
+
+// TestCredentials (7g decision 6): one credential per provider is added to the profile, the default or the one asked
+// for; the grant and the environment get it, a run's as an agent's.
+func TestCredentials(t *testing.T) {
+	c := mustConfig(t, testConfig)
+	envOf := func(spec corev1.PodSpec) map[string]string {
+		m := map[string]string{}
+		for _, e := range spec.Containers[0].Env {
+			m[e.Name] = e.Value
+		}
+		return m
+	}
+	for name, cc := range map[string]struct {
+		asked             map[string]string
+		secret, variable  string
+		notSecret, notVar string
+	}{
+		"the default": {nil, "ANTHROPIC_FEDERATED", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_OAUTH", "CLAUDE_CODE_OAUTH_TOKEN"},
+		"federated":   {map[string]string{"anthropic": "federated"}, "ANTHROPIC_FEDERATED", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_OAUTH", "CLAUDE_CODE_OAUTH_TOKEN"},
+		"personal":    {map[string]string{"anthropic": "personal"}, "CLAUDE_OAUTH", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_FEDERATED", "ANTHROPIC_AUTH_TOKEN"},
+	} {
+		s := spec()
+		s.Credentials = cc.asked
+		g, err := Grant(c, s)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		sts, err := StatefulSet(c, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := runSpec()
+		r.Credentials = cc.asked
+		j, err := Job(c, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, env := range []map[string]string{envOf(sts.Spec.Template.Spec), envOf(j.Spec.Template.Spec)} {
+			if env[cc.variable] == "" || env[cc.notVar] != "" || env["GITHUB_TOKEN"] != "ANGBAND_PH_GITHUB_APP_RW" {
+				t.Errorf("%s: env %v: want %s and not %s", name, env, cc.variable, cc.notVar)
+			}
+		}
+		if !slices.Contains(g.Spec.Secrets, cc.secret) || slices.Contains(g.Spec.Secrets, cc.notSecret) || !slices.Contains(g.Spec.Secrets, "GITHUB_APP_RW") ||
+			!slices.Contains(g.Spec.Hosts, "api.anthropic.com") {
+			t.Errorf("%s: grant %v %v", name, g.Spec.Secrets, g.Spec.Hosts)
+		}
+	}
+	for name, asked := range map[string]map[string]string{
+		"an unknown choice":   {"anthropic": "sso"},
+		"an unknown provider": {"gemini": "personal"},
+	} {
+		s := spec()
+		s.Credentials = asked
+		if _, err := Grant(c, s); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// An older ConfigMap (no credentials): the profile as it is, and a credential asked for is refused, saying why.
+	old := mustConfig(t, strings.Replace(noRuns, "version: 3\n", "version: 3\n", 1))
+	s := spec()
+	if g, err := Grant(old, s); err != nil || slices.Contains(g.Spec.Secrets, "ANTHROPIC_FEDERATED") {
+		t.Errorf("format 3, nothing asked: %v, %v", g, err)
+	}
+	s.Credentials = map[string]string{"anthropic": "personal"}
+	if _, err := Grant(old, s); err == nil || !strings.Contains(err.Error(), "upgrade the chart") {
+		t.Errorf("format 3, a credential asked for: %v", err)
+	}
+	if _, err := ParseCredentialFlags([]string{"anthropic"}); err == nil {
+		t.Error("--credential anthropic: accepted")
+	}
+	if _, err := ParseCredentialFlags([]string{"anthropic=a", "anthropic=b"}); err == nil {
+		t.Error("--credential twice: accepted")
 	}
 }

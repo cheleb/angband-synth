@@ -82,7 +82,7 @@ func main() {
 	c := &controller.Controller{
 		Cfg:      cfg,
 		GitHub:   &controller.GitHub{BaseURL: env("ANGBAND_GITHUB_API", "https://api.github.com"), Token: os.Getenv("GITHUB_TOKEN"), HTTP: httpc},
-		Runs:     &controller.KubeRuns{Agents: &agent.Client{KC: kc, Dyn: dyn, REST: rc, Namespace: ns}},
+		Runs:     &controller.KubeRuns{Agents: &agent.Client{KC: kc, Dyn: dyn, REST: rc, Namespace: ns}, Credentials: cfg.Credentials},
 		Log:      log,
 		Deadline: deadline,
 	}

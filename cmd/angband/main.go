@@ -48,6 +48,7 @@ const DefaultNamespace = "angband-agents"
 const usage = `usage: angband [global flags] <command> [flags] [args]
 
   up <owner/repo>     start an agent for the repository (or resume a start)   --name --profile --ttl
+                      --anthropic federated|personal (or --credential provider=choice, repeatable)
   exec <agent> -- …   run a command in the agent, in its clone               -T (no terminal)
   extend <agent>      push the agent's grant expiry to now + ttl             --ttl
   status [<agent>]    the agents in the namespace, or one
@@ -140,6 +141,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var (
 		name, profile, since  string
 		ttl                   = fs.Duration("ttl", 8*time.Hour, "up, extend: how long the agent's grant lasts from now")
+		creds                 stringList
+		anthropic             string
 		keep, yes, follow, js bool
 		noTTY, all            bool
 		limit                 int
@@ -149,6 +152,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "up":
 		fs.StringVar(&name, "name", "", "the agent's name (default: the repository's, lower-cased)")
 		fs.StringVar(&profile, "profile", agent.DefaultProfile, "what the agent's grant holds (the cluster's angband-agents profiles)")
+		fs.Var(&creds, "credential", "a credential chosen apart from the profile, as provider=choice (repeatable)")
+		fs.StringVar(&anthropic, "anthropic", "", "the Anthropic credential: federated (the organization's) or personal (your subscription); default: the cluster's")
 	case "down":
 		fs.BoolVar(&keep, "keep-workspace", false, "keep the workspace volume (the clone and HOME)")
 		fs.BoolVar(&yes, "yes", false, "don't ask for confirmation")
@@ -198,9 +203,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err != nil {
 			return c.fail(err)
 		}
+		if anthropic != "" {
+			creds = append(creds, "anthropic="+anthropic)
+		}
+		chosen, err := agent.ParseCredentialFlags(creds)
+		if err != nil {
+			return c.fail(err)
+		}
 		c.target(ac)
 		ac.Progress = func(f string, a ...any) { fmt.Fprintf(stdout, f+"\n", a...) }
-		return c.fail(ac.Up(ctx, agent.UpOptions{Owner: owner, Repo: repo, Name: name, Profile: profile, TTL: *ttl}))
+		return c.fail(ac.Up(ctx, agent.UpOptions{Owner: owner, Repo: repo, Name: name, Profile: profile, TTL: *ttl, Credentials: chosen}))
 	case "exec":
 		return c.exec(ctx, ac, pos[0], tail, noTTY)
 	case "extend":
@@ -547,3 +559,9 @@ func human(b int64) string {
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
 }
+
+// stringList is a repeatable string flag.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ",") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }

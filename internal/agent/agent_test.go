@@ -12,8 +12,14 @@ import (
 
 // testConfig is the chart's default (deploy/charts/angband/values.yaml), with an image.
 const testConfig = `
-version: 3
+version: 4
 runs: {deadline: 2h, ttlAfterFinished: 1h}
+credentials:
+  anthropic:
+    default: federated
+    choices:
+      federated: {secret: ANTHROPIC_FEDERATED, env: {ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED}, hosts: [api.anthropic.com]}
+      personal: {secret: CLAUDE_OAUTH, env: {CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH}, hosts: [api.anthropic.com]}
 image: example.org/agent:1
 imagePullPolicy: IfNotPresent
 caBundle: angband-ca
@@ -25,17 +31,20 @@ git: {name: angband-agent, email: angband-agent@users.noreply.github.com}
 workspace: {size: 1Gi}
 profiles:
   repo-rw:
-    secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]
-    hosts: [github.com, api.github.com, api.anthropic.com]
+    secrets: [GITHUB_APP_RW]
+    hosts: [github.com, api.github.com]
     repoScoped: [GITHUB_APP_RW]
     env:
       GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
       GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
-      ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED
 `
 
-// noRuns is testConfig without runs (format 3), for the older versions.
-var noRuns = strings.Replace(testConfig, "runs: {deadline: 2h, ttlAfterFinished: 1h}\n", "", 1)
+// noRuns is testConfig as format 3: no credentials (and its tests remove runs too), for the older versions.
+var noRuns = func() string {
+	s := strings.Replace(testConfig, "runs: {deadline: 2h, ttlAfterFinished: 1h}\n", "", 1)
+	i, j := strings.Index(s, "credentials:\n"), strings.Index(s, "image:")
+	return strings.Replace(s[:i]+s[j:], "version: 4\n", "version: 3\n", 1)
+}()
 
 func mustConfig(t *testing.T, s string) *Config {
 	t.Helper()
@@ -53,8 +62,8 @@ func spec() Spec {
 
 func TestParseConfigRefuses(t *testing.T) {
 	for name, c := range map[string]struct{ from, to, want string }{
-		"a newer version":    {"version: 3", "version: 4", "format version 4"},
-		"no version":         {"version: 3", "version: 0", "format version 0"},
+		"a newer version":    {"version: 4", "version: 5", "format version 5"},
+		"no version":         {"version: 4", "version: 0", "format version 0"},
 		"a bad profile size": {"    repoScoped:", "    workspace: {size: lots}\n    repoScoped:", `workspace size "lots"`},
 
 		"no image":            {"image: example.org/agent:1", `image: ""`, "missing image"},
@@ -63,9 +72,11 @@ func TestParseConfigRefuses(t *testing.T) {
 		"a command in env":    {"GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW", "GH_TOKEN: ANGBAND_PH_X;rm", "not a placeholder"},
 		"a bad variable name": {"GH_TOKEN: ANGBAND", "GH-TOKEN: ANGBAND", "not a variable name"},
 		"scoped, not granted": {"repoScoped: [GITHUB_APP_RW]", "repoScoped: [GITHUB_TOKEN]", "not one of its secrets"},
-		// T101: a subscription's token with an API credential: Claude Code would use both, each for some calls.
-		"subscription and API token": {"      GH_TOKEN:", "      CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH\n      GH_TOKEN:", "CLAUDE_CODE_OAUTH_TOKEN with ANTHROPIC_AUTH_TOKEN"},
-		"subscription and API key":   {"ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED", "ANTHROPIC_API_KEY: ANGBAND_PH_ANTHROPIC_API_KEY\n      CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH", "CLAUDE_CODE_OAUTH_TOKEN with ANTHROPIC_API_KEY"},
+		// T101 (7g): a profile can't name a credential's secret or variable: the credential is chosen apart.
+		"a credential's secret":              {"    secrets: [GITHUB_APP_RW]", "    secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]", "secret ANTHROPIC_FEDERATED is a anthropic credential"},
+		"a credential's variable":            {"      GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW\n", "      GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW\n      CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH\n", "env CLAUDE_CODE_OAUTH_TOKEN belongs to a anthropic credential"},
+		"a default that isn't a choice":      {"default: federated", "default: sso", `default "sso" is not one of its choices`},
+		"a credential that's no placeholder": {"{ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED}", "{ANTHROPIC_AUTH_TOKEN: sk-ant-real}", "is not a placeholder"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := strings.Replace(testConfig, c.from, c.to, 1)
@@ -81,9 +92,9 @@ func TestParseConfigRefuses(t *testing.T) {
 	if _, err := ParseConfig(testConfig); err != nil {
 		t.Fatalf("the control (the config unchanged) was refused: %v", err)
 	}
-	sub := strings.Replace(testConfig, "ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED", "CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH", 1)
-	if _, err := ParseConfig(sub); err != nil {
-		t.Fatalf("the subscription alone was refused: %v", err)
+	// Credentials in an older format: refused (an older chart can't have them).
+	if _, err := ParseConfig(strings.Replace(testConfig, "version: 4\n", "version: 3\n", 1)); err == nil || !strings.Contains(err.Error(), "credentials needs format version 4") {
+		t.Errorf("credentials in version 3: %v", err)
 	}
 	noProfile := testConfig[:strings.Index(testConfig, "profiles:")] + "profiles: {}\n"
 	if _, err := ParseConfig(noProfile); err == nil || !strings.Contains(err.Error(), "no profile") {
