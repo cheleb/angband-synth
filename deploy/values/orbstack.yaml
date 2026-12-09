@@ -38,7 +38,7 @@ logs:
 # runs Orca's implement_tested flow on it (its PR opens only if the tests pass), on the organization's access.
 controller:
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:5cb92080e82d33a23b9cac09cd37637194b358808887027b8a542e2c5ce2843b}
+  image: {pullPolicy: Always, digest: sha256:dd6cd4766a40a247cdb1fb63cea3b93fbe9f0384cbb2f2b659603ccb0ddc325e}
   repositories: [AngbandSpike/angband-scala]
   triggers:
   - label: "angband:implement"
