@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cheleb/angband-synth/internal/agent"
 )
 
 // The labels and annotations on a run the controller started (its Job, pod and grant).
@@ -16,6 +19,7 @@ const (
 	LabelCreatedBy     = "angband.io/created-by"
 	CreatedBy          = "angband-controller"
 	LabelIssue         = "angband.io/issue" // the issue's number; the repository is the run's angband.io/repo
+	LabelUser          = "angband.io/user"  // the user a labeller's run acts as (their id; the namespace's own label)
 	AnnotationTrigger  = "angband.io/trigger"
 	AnnotationReported = "angband.io/reported" // "true" once the run's end is on the issue
 )
@@ -23,6 +27,7 @@ const (
 // Run is a run the controller started, as it needs it.
 type Run struct {
 	Name        string
+	Namespace   string // "" in the tests: the shared one
 	Owner, Repo string
 	Issue       int
 	Trigger     string
@@ -35,11 +40,25 @@ type Run struct {
 	Reported    bool
 }
 
+// Start says which run to start, and where.
+type Start struct {
+	Namespace           string // "": the shared agents' namespace
+	Owner, Repo         string
+	Profile             string
+	Command             []string
+	Deadline            time.Duration
+	Labels, Annotations map[string]string
+	Credentials         map[string]string // provider → choice; nil: the controller's own (Config.Credentials)
+}
+
 // Runs is how the controller starts and watches runs (internal/agent in the cluster, a fake in the tests).
 type Runs interface {
-	Start(ctx context.Context, owner, repo, profile string, command []string, deadline time.Duration, labels, annotations map[string]string) (string, error)
+	Start(ctx context.Context, s Start) (string, error)
 	List(ctx context.Context) ([]Run, error)
-	MarkReported(ctx context.Context, name string) error
+	MarkReported(ctx context.Context, r Run) error
+	// Preferences are a user's own credential choices (the angband-user ConfigMap in their namespace): provider →
+	// choice, none if they have none.
+	Preferences(ctx context.Context, namespace string) (map[string]string, error)
 }
 
 // Controller is one poll after another.
@@ -49,8 +68,10 @@ type Controller struct {
 	Runs     Runs
 	Log      *slog.Logger
 	Deadline time.Duration // 0: the agents' ConfigMap's
-	Now      func() time.Time
-	waiting  map[string]bool // issues told they wait for a free run (once each, per process)
+	// Credentials are the cluster's (the agents' ConfigMap's): a labeller's run resolves its author's choices with them.
+	Credentials agent.Credentials
+	Now         func() time.Time
+	waiting     map[string]bool // issues told they wait for a free run (once each, per process)
 }
 
 // Poll reports the runs that ended, then starts runs for the labelled issues, within MaxRuns.
@@ -181,6 +202,14 @@ func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, 
 	if (!edited.IsZero() && !edited.Before(labelled.At)) || (!renamed.IsZero() && !renamed.Before(labelled.At)) {
 		return refuse("the issue was edited after the label was put on; put it on again to run what it says now")
 	}
+	// Whose identity the run acts with (plans/phase-7g-users.md, decision 10).
+	as, why, err := c.runAs(ctx, t, labelled.Actor)
+	if err != nil {
+		return false, err
+	}
+	if why != "" {
+		return refuse(why)
+	}
 	// The claim: the label's removal is the lock (a 404: someone else has it).
 	removed, err := c.GitHub.RemoveLabel(ctx, o, r, n, t.Label)
 	if err != nil || !removed {
@@ -191,21 +220,90 @@ func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, 
 	}
 	command, err := t.Render(is)
 	if err == nil {
+		labels := map[string]string{LabelCreatedBy: CreatedBy, LabelIssue: strconv.Itoa(n)}
+		if as.user.ID != "" {
+			labels[LabelUser] = as.user.ID
+		}
 		var name string
-		name, err = c.Runs.Start(ctx, o, r, t.Profile, command, c.Deadline,
-			map[string]string{LabelCreatedBy: CreatedBy, LabelIssue: strconv.Itoa(n)},
-			map[string]string{AnnotationTrigger: t.Label})
+		name, err = c.Runs.Start(ctx, Start{Namespace: as.namespace, Owner: o, Repo: r, Profile: t.Profile, Command: command,
+			Deadline: c.Deadline, Labels: labels, Annotations: map[string]string{AnnotationTrigger: t.Label}, Credentials: as.credentials})
 		if err == nil {
-			c.Log.Info("run started", "run", name, "repo", o+"/"+r, "issue", n, "label", t.Label, "by", labelled.Actor)
+			c.Log.Info("run started", "run", name, "repo", o+"/"+r, "issue", n, "label", t.Label, "by", labelled.Actor,
+				"runAs", t.RunAs, "user", as.user.ID, "namespace", as.namespace)
+			where := ""
+			if as.user.ID != "" {
+				where = fmt.Sprintf(", as @%s, in their namespace", labelled.Actor)
+			}
 			return true, c.GitHub.Comment(ctx, o, r, n, fmt.Sprintf(
-				"Started run `%s` (label `%s`, put on by @%s). People with access to the cluster: `angband output %s -f`.",
-				name, t.Label, labelled.Actor, name))
+				"Started run `%s` (label `%s`, put on by @%s%s). People with access to the cluster: `angband output %s -f`.",
+				name, t.Label, labelled.Actor, where, name))
 		}
 	}
-	c.Log.Warn("run not started", "repo", o+"/"+r, "issue", n, "err", err)
+	c.Log.Warn("run not started", "repo", o+"/"+r, "issue", n, "user", as.user.ID, "err", err)
 	_, _ = c.GitHub.RemoveLabel(ctx, o, r, n, LabelRunning)
 	return false, errors.Join(err, c.GitHub.AddLabel(ctx, o, r, n, LabelFailed),
-		c.GitHub.Comment(ctx, o, r, n, "The run couldn't start: "+trim(err.Error(), 300)))
+		c.GitHub.Comment(ctx, o, r, n, "The run couldn't start: "+trim(hideID(err.Error(), as.user.ID), 300)))
+}
+
+// target is where a run goes and what it acts as.
+type target struct {
+	namespace   string            // "": the shared one
+	user        User              // zero: no one
+	credentials map[string]string // nil: the controller's
+}
+
+// runAs is a trigger's policy applied to the label's author: the run's target, or why it is refused (a comment on the
+// issue). An error is the cluster's (tried again at the next poll).
+func (c *Controller) runAs(ctx context.Context, t *Trigger, actor string) (target, string, error) {
+	if t.RunAs == RunAsFederated {
+		return target{}, "", nil
+	}
+	u, ok := c.Cfg.UserOf(actor)
+	if !ok {
+		if t.RunAs == RunAsLabellerOrFederated {
+			return target{}, "", nil
+		}
+		return target{}, fmt.Sprintf("the label `%s` runs as the person who put it on, and @%s is not one of this cluster's users", t.Label, actor), nil
+	}
+	ns := agent.UserNamespace(u.ID)
+	prefs, err := c.Runs.Preferences(ctx, ns)
+	if pe := (*PreferenceError)(nil); errors.As(err, &pe) {
+		// A preference that isn't one of the cluster's choices is the user's to fix: refused, not retried.
+		return target{}, fmt.Sprintf("@%s's preferences can't be used: %s", actor, hideID(pe.Error(), u.ID)), nil
+	}
+	if err != nil {
+		return target{}, "", err
+	}
+	// Every provider resolved, as the run will have it: the user's choice, else the cluster's default.
+	creds := map[string]string{}
+	for _, prov := range slices.Sorted(maps.Keys(c.Credentials)) {
+		pr := c.Credentials[prov]
+		choice := prefs[prov]
+		if choice == "" {
+			choice = pr.Default
+		}
+		creds[prov] = choice
+		if pr.Choices[choice].Secret == SubscriptionSecret && !c.Cfg.AllowPersonal {
+			return target{}, fmt.Sprintf("@%s's credential is %s=%s, a personal subscription, and this cluster doesn't let a "+
+				"triggered run use one (controller.allowPersonal)", actor, prov, choice), nil
+		}
+	}
+	return target{namespace: ns, user: u, credentials: creds}, "", nil
+}
+
+// PreferenceError is a user's preference the controller can't use (not one of the cluster's choices): the user's to
+// fix, so the run is refused rather than tried again.
+type PreferenceError struct{ Err error }
+
+func (e *PreferenceError) Error() string { return e.Err.Error() }
+func (e *PreferenceError) Unwrap() error { return e.Err }
+
+// hideID keeps a user's id out of an issue's comment (a public repository's, maybe): their handle names them there.
+func hideID(s, id string) string {
+	if id == "" {
+		return s
+	}
+	return strings.ReplaceAll(s, id, "<id>")
 }
 
 // report puts a run's end on its issue: a comment (the outcome, its PRs; never its output) and the label.
@@ -238,7 +336,7 @@ func (c *Controller) report(ctx context.Context, r Run) error {
 		return err
 	}
 	c.Log.Info("run reported", "run", r.Name, "repo", r.Owner+"/"+r.Repo, "issue", r.Issue, "outcome", label)
-	return c.Runs.MarkReported(ctx, r.Name)
+	return c.Runs.MarkReported(ctx, r)
 }
 
 func trim(s string, n int) string {

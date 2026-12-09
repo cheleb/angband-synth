@@ -170,3 +170,10 @@ func UserCredentials(ctx context.Context, kc kubernetes.Interface, namespace str
 	}
 	return out, nil
 }
+
+// UserNamespacePrefix starts a user's namespace: angband-u-<id> (plans/phase-7g-users.md, decision 2; the chart's
+// angband.users).
+const UserNamespacePrefix = "angband-u-"
+
+// UserNamespace is a user's namespace.
+func UserNamespace(id string) string { return UserNamespacePrefix + id }

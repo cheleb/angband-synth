@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"text/template"
@@ -27,9 +28,29 @@ const (
 	MaxTask = 32 << 10
 	// MinPollInterval keeps a few watched repositories well within the installation's API limit.
 	MinPollInterval = 15 * time.Second
-	// SubscriptionSecret is a person's Claude subscription: never for unattended runs (decision 10).
+	// SubscriptionSecret is a person's Claude subscription: never for unattended runs (decision 10), unless the run
+	// acts as its owner and the cluster allows it (plans/phase-7g-users.md, decision 10: allowPersonal).
 	SubscriptionSecret = "CLAUDE_OAUTH"
 )
+
+// A trigger's policy: whose identity its runs act with (plans/phase-7g-users.md, decision 10).
+const (
+	// RunAsFederated: the organization's, in the shared agents' namespace, with Config.Credentials (7d's runs).
+	RunAsFederated = "federated"
+	// RunAsLabeller: the label's author, who must be a user: in their namespace, with their own default credentials.
+	RunAsLabeller = "labeller"
+	// RunAsLabellerOrFederated: the label's author if they're a user, else federated.
+	RunAsLabellerOrFederated = "labeller-or-federated"
+)
+
+// userID is a user's id: a lowercase UUID (the chart's users[].id).
+var userID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// User is one of the chart's users, as the controller needs it: who a label's author is.
+type User struct {
+	ID     string `json:"id"`
+	GitHub string `json:"github"`
+}
 
 // Config is the controller's ConfigMap (deploy/charts/angband, controller.* in the values).
 type Config struct {
@@ -42,6 +63,11 @@ type Config struct {
 	// Credentials are the runs' credentials, provider → choice (the agents' ConfigMap's format 4); a provider left out
 	// gets its default. Never a person's subscription (decision 10 of 7d).
 	Credentials map[string]string `json:"credentials,omitempty"`
+	// Users are the chart's users: a label's author is matched to one by GitHub handle, ignoring case.
+	Users []User `json:"users,omitempty"`
+	// AllowPersonal lets a labeller's run use its author's subscription (their preference): whether the subscription's
+	// terms allow it is the cluster admin's call. Without it, such a run is refused.
+	AllowPersonal bool `json:"allowPersonal,omitempty"`
 }
 
 // Trigger is a label that starts a run: with this profile, this command. Each argument of the command is a template
@@ -50,7 +76,9 @@ type Trigger struct {
 	Label   string   `json:"label"`
 	Profile string   `json:"profile"`
 	Command []string `json:"command"`
-	args    []*template.Template
+	// RunAs is whose identity its runs act with: RunAsFederated (the default), RunAsLabeller, RunAsLabellerOrFederated.
+	RunAs string `json:"runAs,omitempty"`
+	args  []*template.Template
 }
 
 // Issue is what a command's templates may use.
@@ -96,6 +124,21 @@ func ParseConfig(data []byte) (*Config, error) {
 	if len(c.Triggers) == 0 {
 		return nil, fmt.Errorf("controller config: no triggers")
 	}
+	ids, handles := map[string]bool{}, map[string]bool{}
+	for i, u := range c.Users {
+		switch h := strings.ToLower(u.GitHub); {
+		case !userID.MatchString(u.ID):
+			return nil, fmt.Errorf("controller config: users[%d].id %q: want a lowercase UUID", i, u.ID)
+		case ids[u.ID]:
+			return nil, fmt.Errorf("controller config: users[%d].id %s: twice", i, u.ID)
+		case h == "":
+			return nil, fmt.Errorf("controller config: users[%d] (%s): no github handle", i, u.ID)
+		case handles[h]:
+			return nil, fmt.Errorf("controller config: users[%d] (%s): github %s is another user's", i, u.ID, u.GitHub)
+		default:
+			ids[u.ID], handles[h] = true, true
+		}
+	}
 	labels := map[string]bool{}
 	for i := range c.Triggers {
 		t := &c.Triggers[i]
@@ -108,6 +151,18 @@ func ParseConfig(data []byte) (*Config, error) {
 			return nil, fmt.Errorf("controller config: label %s is the controller's own", t.Label)
 		}
 		labels[t.Label] = true
+		switch t.RunAs {
+		case "":
+			t.RunAs = RunAsFederated
+		case RunAsFederated, RunAsLabellerOrFederated:
+		case RunAsLabeller:
+			if len(c.Users) == 0 {
+				return nil, fmt.Errorf("controller config: trigger %s: runAs %s, but there are no users", t.Label, t.RunAs)
+			}
+		default:
+			return nil, fmt.Errorf("controller config: trigger %s: runAs %q: want %s, %s or %s", t.Label, t.RunAs,
+				RunAsFederated, RunAsLabeller, RunAsLabellerOrFederated)
+		}
 		for _, a := range t.Command {
 			tpl, err := template.New("arg").Option("missingkey=error").Parse(a)
 			if err != nil {
@@ -120,6 +175,34 @@ func ParseConfig(data []byte) (*Config, error) {
 		}
 	}
 	return &c, nil
+}
+
+// UserOf is the user a GitHub handle is, ignoring case (GitHub's handles are).
+func (c *Config) UserOf(login string) (User, bool) {
+	for _, u := range c.Users {
+		if strings.EqualFold(u.GitHub, login) {
+			return u, true
+		}
+	}
+	return User{}, false
+}
+
+// Labeller says whether a trigger may run as its label's author: the controller then works in the users'
+// namespaces too.
+func (c *Config) Labeller() bool {
+	return slices.ContainsFunc(c.Triggers, func(t Trigger) bool { return t.RunAs != RunAsFederated })
+}
+
+// Namespaces are the namespaces the controller's runs may be in: the shared one, then each user's when a trigger
+// may run as its labeller.
+func (c *Config) Namespaces(shared string) []string {
+	out := []string{shared}
+	if c.Labeller() {
+		for _, u := range c.Users {
+			out = append(out, agent.UserNamespace(u.ID))
+		}
+	}
+	return out
 }
 
 // Check holds the triggers against the cluster's profiles and credentials: each profile must exist, and neither a

@@ -195,6 +195,8 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 |---|---|
 | Start a run from an issue (as someone with `write`) | put the trigger label on it (OrbStack: `angband:implement` on `angband-scala`) |
 | Run it again (after `angband:done`, `angband:failed`, or a refusal) | remove the outcome label, put the trigger label on again |
+| A trigger whose runs act as the label's author, in their namespace | `runAs: labeller` (or `labeller-or-federated`) on the trigger; their subscription only with `controller.allowPersonal: true` |
+| A labeller's run, from the user's own context (their namespace) | `angband runs`, `angband output <run> -f` |
 | The runs, their state and exit codes | `angband runs [<run>]` |
 | A run's output (stays an hour after it ends) | `angband output <run> [-f]` |
 | Stop a run (its pod and grant go with it) | `angband down <run>` |

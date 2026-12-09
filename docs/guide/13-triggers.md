@@ -38,7 +38,29 @@ angband-controller ── poll (every pollInterval) ──▶ gateway ──▶ 
 | **The text is at most 32 KiB** | It becomes one argument of the command |
 | **One run per issue: the label is the lock** | The controller removes the trigger label before anything else (a 404: someone else took it), then adds `angband:running`. At the end, `angband:done` or `angband:failed`. Labelling again starts a new run |
 | **At most `controller.maxRuns` at once** (2 by default), cluster-wide | Past it, an issue waits, and is told so once (even across a controller restart) |
-| **No subscription** | The runs' Anthropic credential (`controller.credentials`, else the cluster's default) can't be `CLAUDE_OAUTH`: refused by the chart and by the controller, and profiles can't hold it at all (7g): unattended runs use the organization's access ([page 12](12-claude-subscription.md)) |
+| **No subscription, unless the run is its owner's and allowed** | A federated run's Anthropic credential (`controller.credentials`, else the cluster's default) can't be `CLAUDE_OAUTH`: refused by the chart and by the controller, and profiles can't hold it at all (7g): unattended runs use the organization's access ([page 12](12-claude-subscription.md)). A labeller's run (below) may use its author's own subscription only with `controller.allowPersonal: true` |
+
+## Whose run it is
+
+A trigger's **`runAs`** says whose identity its runs act with ([plan 7g](../../plans/phase-7g-users.md), decision 10):
+
+| `runAs` | Where the run goes, and its credentials |
+|---------|------------------------------------------|
+| **`federated`** (the default) | The shared agents' namespace, as no one, with `controller.credentials` (the organization's): the runs above |
+| **`labeller`** | The label's author, who must be one of the chart's `users` (their GitHub handle, ignoring case): **in their namespace** ([page 6](06-agents.md)), with **their own default credentials** (their `angband-user` preference, else the cluster's default). Anyone else's label is refused, with a comment |
+| **`labeller-or-federated`** | The author's, as `labeller`, if they're a user; anyone else's (still with `write`), federated |
+
+- **A personal subscription is refused unless allowed.** If the author's preference is their subscription
+  (`anthropic: personal`), the run is refused, saying so, unless `controller.allowPersonal: true`. **Whether a
+  subscription may serve a triggered run is for you to check against its terms.** With it allowed, angband-authz
+  gives the run the author's own value, as for their agents ([page 4](04-credential-sources.md)); with no value
+  stored, the run fails to start with the `store.sh` command to run.
+- **A labeller's run carries the user's label** (`angband.io/user`, their id) on its Job and grant. The policies
+  check it is the namespace's own, and none in the shared namespace.
+- **The issue never shows a user's id:** "as @alice, in their namespace". A refusal that would name it (angband-authz's
+  message) shows `<id>` instead.
+- **A preference that isn't one of the cluster's choices** is refused with the reason; the API failing is tried again
+  at the next poll.
 
 **The command is a list of arguments, never shell text.** Each argument is a template that fills in one whole
 argument: `{{.Task}}` (the title, a blank line, the body), `{{.Number}}`, `{{.Title}}`, `{{.URL}}`, `{{.Owner}}`,
@@ -59,8 +81,9 @@ argument: `{{.Task}}` (the title, a blank line, the body), `{{.Number}}`, `{{.Ti
 | Layer | What it allows |
 |-------|----------------|
 | **RBAC** (Role in the agents' namespace) | AgentGrants, Jobs, pods (read), the agents' ConfigMap, its Lease; and the gateway Service in the egress namespace. No Secrets |
-| **ValidatingAdmissionPolicy** `angband-controller-grants`, bound to its ServiceAccount | A grant it creates holds only the trigger profiles' secrets, a scope of one watched repository, an expiry within the runs' deadline (plus 6 minutes), its `created-by` label and a run's name. It may only add the Job of the same name as owner, and only delete grants it created. Ownership is read from the object as it was, so an update can't adopt someone else's grant |
-| **ValidatingAdmissionPolicy** `angband-controller-jobs` | A Job it creates runs a trigger profile's image, with no host namespaces, no `hostPath`, no privileged container, and the issue's label. Pod Security `restricted` on the namespace covers the rest |
+| **RBAC in each user's namespace** (only when a trigger runs as its labeller) | The same AgentGrants, Jobs and pods, and two ConfigMaps by name: the agents' and `angband-user` (the user's preferences, read only) |
+| **ValidatingAdmissionPolicy** `angband-controller-grants`, bound to its ServiceAccount in every agents' namespace (`angband.io/agents`) | A grant it creates holds only the trigger profiles' secrets (with a labeller trigger, also the credentials a user may choose: not `CLAUDE_OAUTH` unless `allowPersonal`), the user label of its namespace (none in the shared one), a scope of one watched repository, an expiry within the runs' deadline (plus 6 minutes), its `created-by` label and a run's name. It may only add the Job of the same name as owner, and only delete grants it created. Ownership is read from the object as it was, so an update can't adopt someone else's grant |
+| **ValidatingAdmissionPolicy** `angband-controller-jobs` | A Job it creates runs a trigger profile's image, with no host namespaces, no `hostPath`, no privileged container, the issue's label, and its namespace's user label. Pod Security `restricted` on the namespace covers the rest |
 | **NetworkPolicy** | Like every agent, the gateway and DNS; and the API server |
 
 RBAC can't look inside an object; the policies can. Each refusal is tested with the controller's own token, with a
@@ -87,8 +110,9 @@ control (the same request as an admin) in T113. CEL has no clock: the policy bou
        command: [orca, run, implement_tested, "{{.Task}}"]
    ```
 
-   The chart refuses to render an interval under 15 s, `maxRuns` under 1, an unknown profile, or runs whose
-   Anthropic credential (`controller.credentials`, else the default) is `CLAUDE_OAUTH`.
+   The chart refuses to render an interval under 15 s, `maxRuns` under 1, an unknown profile, federated runs whose
+   Anthropic credential (`controller.credentials`, else the default) is `CLAUDE_OAUTH`, an unknown `runAs`, or
+   `runAs: labeller` with no `users`.
 5. **The label** exists on the repository. Then put it on an issue, as someone with `write`.
 
 **A new controller image under the same tag** (`master`) isn't picked up by a sync: the Deployment's spec doesn't
@@ -116,8 +140,12 @@ has no portable signal for that, and `ping` can't stand in (a Service ClusterIP 
 | T111, T112, T114 | `maxRuns: 1`: the second issue waits (told once), the controller restarted mid-run (no second run, the end still reported), then the second issue's failure (exit 7) on it |
 | T113 | The controller's token: every refusal of the policies, each with its admin control; no Secrets |
 | T115 | No ArgoCD marker on a triggered run |
+| T118a | `runAs: labeller`: a user's label runs in their namespace, with their user label; the comment names their handle, never their id |
+| T118b | A writer who isn't a user: refused, with a comment |
+| T118c | The author's preference is their subscription, `allowPersonal` off: refused, saying so |
+| T118d | The controller's token: a grant with another user's label in Alice's namespace, none there, or one in the shared namespace: denied by the policy (the control: Alice's label in her namespace) |
 
 Stage 1, on kind against the fake GitHub, which the tests drive as its owner or a triager through the API server's
-service proxy. Stage 2 is by hand on OrbStack: the first triggered run there (issue #4 of `angband-scala`) ran Orca's
+service proxy (T118: two writers, a user and someone who isn't one). Stage 2 is by hand on OrbStack: the first triggered run there (issue #4 of `angband-scala`) ran Orca's
 `implement_tested`, opened a PR with passing tests, with 0 denies. A label from an account without `write` hasn't
 been tried on real GitHub (no second account): the fake covers it.

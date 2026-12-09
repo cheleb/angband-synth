@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -33,22 +34,31 @@ func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 type fakeRuns struct {
 	mu      sync.Mutex
 	runs    []Run
-	started [][]string // the commands
-	fail    error      // Start's error, if set
+	started [][]string                   // the commands
+	starts  []Start                      // what Start was given
+	fail    error                        // Start's error, if set
+	prefs   map[string]map[string]string // namespace → its user's preferences
+	prefErr error                        // Preferences' error, if set
 }
 
-func (f *fakeRuns) Start(_ context.Context, owner, repo, _ string, command []string, _ time.Duration, labels, annotations map[string]string) (string, error) {
+func (f *fakeRuns) Start(_ context.Context, s Start) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {
 		return "", f.fail
 	}
 	n := 0
-	fmt.Sscan(labels[LabelIssue], &n)
-	name := fmt.Sprintf("%s-run%d", repo, len(f.runs)+1)
-	f.runs = append(f.runs, Run{Name: name, Owner: owner, Repo: repo, Issue: n, Trigger: annotations[AnnotationTrigger], Started: time.Now().Add(-time.Second)})
-	f.started = append(f.started, command)
+	fmt.Sscan(s.Labels[LabelIssue], &n)
+	name := fmt.Sprintf("%s-run%d", s.Repo, len(f.runs)+1)
+	f.runs = append(f.runs, Run{Name: name, Namespace: s.Namespace, Owner: s.Owner, Repo: s.Repo, Issue: n,
+		Trigger: s.Annotations[AnnotationTrigger], Started: time.Now().Add(-time.Second)})
+	f.started = append(f.started, s.Command)
+	f.starts = append(f.starts, s)
 	return name, nil
+}
+
+func (f *fakeRuns) Preferences(_ context.Context, ns string) (map[string]string, error) {
+	return f.prefs[ns], f.prefErr
 }
 
 func (f *fakeRuns) List(context.Context) ([]Run, error) {
@@ -57,11 +67,11 @@ func (f *fakeRuns) List(context.Context) ([]Run, error) {
 	return slices.Clone(f.runs), nil
 }
 
-func (f *fakeRuns) MarkReported(_ context.Context, name string) error {
+func (f *fakeRuns) MarkReported(_ context.Context, r Run) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i := range f.runs {
-		if f.runs[i].Name == name {
+		if f.runs[i].Name == r.Name && f.runs[i].Namespace == r.Namespace {
 			f.runs[i].Reported = true
 		}
 	}
@@ -91,17 +101,25 @@ type world struct {
 }
 
 func newWorld(t *testing.T, maxRuns int) *world {
-	w := &world{t: t, clock: time.Now().UTC().Truncate(time.Second)}
-	w.gh = fakeupstream.New(fakeupstream.Config{PAT: "ghp_owner", Owner: owner, Repos: []string{repo},
-		Users: map[string]fakeupstream.User{"ghp_triager": {Login: "triager", Permission: "triage"}}, Now: func() time.Time { return w.clock }})
-	w.app = w.gh.InstallationToken([]string{repo}, map[string]string{"issues": "write", "pull_requests": "write", "metadata": "read"})
-	cfg, err := ParseConfig([]byte(fmt.Sprintf(`
+	return newWorldWith(t, fmt.Sprintf(`
 pollInterval: 60s
 maxRuns: %d
 repositories: [%s/%s]
 triggers:
 - {label: "angband:implement", profile: orca, command: [orca, run, implement_tested, "{{.Task}}"]}
-`, maxRuns, owner, repo)))
+`, maxRuns, owner, repo), nil)
+}
+
+// newWorldWith is a world with this controller configuration and these GitHub people (token → who), besides the
+// owner and the triager.
+func newWorldWith(t *testing.T, config string, people map[string]fakeupstream.User) *world {
+	w := &world{t: t, clock: time.Now().UTC().Truncate(time.Second)}
+	users := map[string]fakeupstream.User{"ghp_triager": {Login: "triager", Permission: "triage"}}
+	maps.Copy(users, people)
+	w.gh = fakeupstream.New(fakeupstream.Config{PAT: "ghp_owner", Owner: owner, Repos: []string{repo},
+		Users: users, Now: func() time.Time { return w.clock }})
+	w.app = w.gh.InstallationToken([]string{repo}, map[string]string{"issues": "write", "pull_requests": "write", "metadata": "read"})
+	cfg, err := ParseConfig([]byte(config))
 	if err != nil {
 		t.Fatal(err)
 	}
