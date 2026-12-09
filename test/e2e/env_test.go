@@ -403,6 +403,12 @@ func (e *env) sh(t *testing.T, pod, script string) result {
 	return e.exec(t, e.ns, pod, "sh", "-c", script)
 }
 
+// shIn runs a shell script in a pod of another agents' namespace (a user's).
+func (e *env) shIn(t *testing.T, ns, pod, script string) result {
+	t.Helper()
+	return e.exec(t, ns, pod, "sh", "-c", script)
+}
+
 // http is a curl from an agent pod: the status, the body, and curl's exit code.
 type http struct {
 	code int
@@ -414,8 +420,14 @@ type http struct {
 // curl runs `curl <args>` (shell text, expanded in the pod) and returns status, body and exit code.
 func (e *env) curl(t *testing.T, pod, args string) http {
 	t.Helper()
+	return e.curlIn(t, e.ns, pod, args)
+}
+
+// curlIn is curl from an agent pod of a given namespace.
+func (e *env) curlIn(t *testing.T, ns, pod, args string) http {
+	t.Helper()
 	at := time.Now()
-	r := e.sh(t, pod, `curl -s -m 15 -w '\n%{http_code}' `+args)
+	r := e.shIn(t, ns, pod, `curl -s -m 15 -w '\n%{http_code}' `+args)
 	body, code, _ := strings.Cut(reverse(r.stdout), "\n")
 	h := http{body: reverse(code), exit: r.exit, at: at}
 	h.code, _ = strconv.Atoi(strings.TrimSpace(reverse(body)))
@@ -513,6 +525,9 @@ func (e *env) detectorFiles() map[string]string {
 		"ANTHROPIC_API_KEY": filepath.Join(e.creds, "anthropic-api-key"),
 		"GITHUB_APP_KEY":    filepath.Join(e.creds, "github-app.pem"),
 		"E2E_MIRROR_READ":   filepath.Join(e.creds, "mirror-read"), // stage 1 only: the fake manager's injected account
+		// stage 1 only: the users' own subscriptions (personal values, 7g step 3)
+		"CLAUDE_OAUTH_ALICE": filepath.Join(e.creds, "claude-oauth-alice"),
+		"CLAUDE_OAUTH_BOB":   filepath.Join(e.creds, "claude-oauth-bob"),
 	}
 }
 

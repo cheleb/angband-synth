@@ -195,6 +195,7 @@ func Run(ctx context.Context, c Config) error {
 	}()
 
 	srv := &server{identity: NewIdentity(log), grants: NewGrantStore(), namespaces: NewNamespaces(), log: log}
+	srv.grants.UserOf = srv.namespaces.User
 	var serving atomic.Bool // the heartbeat: synced, and not stopping
 	if err := registerGauges(meter, func() GrantCounts { return countGrants(srv.policy.Load(), srv.grants.All(), time.Now()) }, serving.Load); err != nil {
 		return fmt.Errorf("metrics: %w", err)
@@ -263,7 +264,8 @@ func Run(ctx context.Context, c Config) error {
 	newGitHubApp := func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource {
 		return &GitHubAppFamily{Name: name, Cfg: cfg, Signer: signer, Get: getApp}
 	}
-	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp, ExtraTokenHosts: c.ExtraTokenHosts}
+	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp, ExtraTokenHosts: c.ExtraTokenHosts,
+		UserValues: func(name string) map[string]string { return readUserValues(secretsDir, name, log) }}
 	// The secret store's Transit engine: the GitHub App's key stays in the store, which signs the App's JWTs.
 	if c.StoreAddr != "" {
 		sc, err := newStoreClient(c, mint)
@@ -286,7 +288,15 @@ func Run(ctx context.Context, c Config) error {
 			log.Info("agents' namespace", "namespace", n.Name)
 			resyncStatus()
 		},
-		UpdateFunc: func(_, o any) { srv.namespaces.Upsert(o.(*corev1.Namespace)) },
+		UpdateFunc: func(_, o any) {
+			n := o.(*corev1.Namespace)
+			before := srv.namespaces.User(n.Name)
+			srv.namespaces.Upsert(n)
+			if srv.namespaces.User(n.Name) != before {
+				log.Info("agents' namespace changed user", "namespace", n.Name, "user", srv.namespaces.User(n.Name))
+				resyncStatus() // its grants' personal secrets are someone else's now
+			}
+		},
 		DeleteFunc: func(o any) {
 			if t, ok := o.(cache.DeletedFinalStateUnknown); ok {
 				o = t.Obj
@@ -320,7 +330,7 @@ func Run(ctx context.Context, c Config) error {
 	if err != nil {
 		return fmt.Errorf("dynamic client: %w", err)
 	}
-	status := &StatusWriter{Dyn: dyn, Log: log, Policy: srv.policy.Load, Now: time.Now}
+	status := &StatusWriter{Dyn: dyn, Log: log, Policy: srv.policy.Load, Now: time.Now, UserOf: srv.namespaces.User}
 	grantFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dyn, 0, metav1.NamespaceAll, nil)
 	grantInf := grantFactory.ForResource(AgentGrantGVR).Informer()
 	upsertGrant := func(o any) {
@@ -380,6 +390,9 @@ func Run(ctx context.Context, c Config) error {
 		for _, sec := range p.Secrets {
 			if sec.Unavailable != "" {
 				log.Warn("secret unavailable", "secret", sec.Name, "err", sec.Unavailable)
+			}
+			if sec.Personal {
+				log.Info("personal secret", "secret", sec.Name, "users", len(sec.PerUser))
 			}
 		}
 		srv.policy.Store(p)

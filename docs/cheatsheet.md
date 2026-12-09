@@ -67,6 +67,9 @@ Stage 2 creates and closes an issue and a pull request in the test repo, and pus
 | The same, pasted at a prompt that doesn't echo (or piped): no file at all | `scripts/store.sh put --env orbstack <KEY> -` |
 | Your Claude subscription's token, or its renewal (about yearly; [page 12](guide/12-claude-subscription.md)) | `claude setup-token`, then `scripts/store.sh put --env orbstack CLAUDE_OAUTH -` |
 | Remove a value no longer used | `scripts/store.sh delete --env orbstack <KEY>` |
+| A user's own store token: writes their values only (a file to hand to them) | `scripts/store.sh setup-user --env <env> --user <id>` |
+| A user's personal value (`scope: user`, e.g. their subscription) | `scripts/store.sh put --env <env> --user <id> CLAUDE_OAUTH -` |
+| Which personal values a user has | `scripts/store.sh status --env <env> --user <id>` |
 | GitHub App key into Transit (new key, or a new version: a rotation) | `scripts/store.sh import-app-key --env orbstack <file.pem>` |
 | Once per cluster / per environment | `scripts/store.sh init`, then `scripts/store.sh setup --env <env> --egress-namespace <ns>` |
 

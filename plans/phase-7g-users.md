@@ -78,6 +78,19 @@ secrets) should only have to write the same things this plan writes by hand.
    which only an admin may.
 3. **Personal secrets** (decisions 5, 8–9): `scope: user` in the catalog, the per-user ExternalSecrets and Secrets,
    the projected volume, `store.sh setup-user` and `put --user`.
+   Done as planned, with three choices the decisions left open:
+   - **The refusal is the grant's.** A grant naming a personal secret is not accepted when its namespace has no user,
+     or its user no value (reason `NoPersonalValue`, with the `store.sh` command), and `up` stops with that message.
+     So "unavailable for that grant only" (decision 5) means the whole grant, not only its Anthropic calls. A value
+     stored later accepts it within a refresh, with no restart. The user is the namespace's label, read when the grant
+     is, never the grant's own.
+   - **One ExternalSecret and Secret per user and key** (`angband-user-<id>-<key>`), not one per user: a key missing
+     from the store fails a whole ExternalSecret, and one user's missing value must not hide their others. These
+     are owned and deleted with the value (`creationPolicy: Owner`, `deletionPolicy: Delete`), unlike the
+     environment's: a user removed from the list, or a value deleted, is gone from angband-authz too.
+   - **`secretStore.personalKeys` lists the personal keys.** A projected Secret needs `items` to land under
+     `users/<id>/`, so the chart must know the keys, and OrbStack's catalog isn't the chart's. When the chart renders
+     the catalog, it checks the list against the scope-user secrets, both ways.
 4. **Runs as the labeller** (decisions 10–12): the trigger policy, the mapping, runs in the user's namespace, the
    controller's Roles and policies across namespaces.
 5. **The tests**, stage 1 with two users, each with its control:

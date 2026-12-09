@@ -26,6 +26,28 @@ agent:  claude  (CLAUDE_CODE_OAUTH_TOKEN=ANGBAND_PH_CLAUDE_OAUTH)
     `/api/claude_code/policy_limits` and `/v1/messages`;
   - with a valid token it makes no refresh, no profile call, and contacts no other host.
 
+## Each user's own (phase 7g)
+
+With users ([page 6](06-agents.md)), `CLAUDE_OAUTH` can be **personal**: the catalog marks it `scope: user`, and
+each user's value lives at `angband/<env>/users/<id>/CLAUDE_OAUTH`. An agent gets **its namespace's user's**
+value, never another's, whatever its grant says: one catalog entry, one `--anthropic personal`, for everyone.
+
+- **The environment:** `scope: user` on the catalog's `CLAUDE_OAUTH`, and `secretStore.personalKeys: [CLAUDE_OAUTH]`
+  in its values, in place of `secretStore.keys`. The chart writes one ExternalSecret per user, into a Secret
+  `angband-user-<id>-claude-oauth` in the egress namespace (never the user's), and angband-authz mounts them all.
+  Adding a user rolls angband-authz once.
+- **A user's value:** the admin runs `scripts/store.sh setup-user --env E --user <id>` once. It makes a store token
+  that can write that user's values and nothing else, in a file to hand to them (same path on their machine). The user
+  then runs `claude setup-token`, and `scripts/store.sh put --env E --user <id> CLAUDE_OAUTH -`. An admin can also
+  store it with the environment's writer.
+- **Refused, with what to do:** `--anthropic personal` in a namespace with no user (the shared `angband-agents`), or
+  for a user with no value: angband-authz doesn't accept the grant, and `up` stops with its message. There's no
+  fallback to anyone else's subscription.
+- **Unlike the environment's keys,** a missing personal value stops nothing else: each user's key has its own
+  ExternalSecret.
+
+OrbStack still uses the environment's `CLAUDE_OAUTH` (below) until you're a user there (7g step 6).
+
 ## Why not `/login` in the container
 
 `/login` would write a real, long-lived token, with its refresh token, into the agent's workspace.
@@ -67,9 +89,9 @@ within a minute, and angband-authz picks it up with no restart: wait for `secret
 
 ## Rules
 
-- **One subscription per environment.** In a shared cluster, anyone who may create an AgentGrant could use it.
-  That's why the chart's defaults don't include it and an environment opts in. Subscriptions per person belong
-  with a multi-user cluster (phase 7e), and aren't designed yet.
+- **The environment's value is one subscription for the environment.** Anyone who may create an AgentGrant in the
+  shared namespace could use it. That's why the chart's defaults don't include it and an environment opts in. A
+  subscription per person is a personal secret, above: only its owner's agents get it.
 - **An agent never holds both `CLAUDE_CODE_OAUTH_TOKEN` and an API credential** (`ANTHROPIC_AUTH_TOKEN` or
   `ANTHROPIC_API_KEY`). Given both, Claude Code uses both, each for some of its calls, and every call succeeds,
   so only the log would show it. Since 7g an agent gets exactly one Anthropic credential, and a profile naming a

@@ -18,7 +18,8 @@ func (f *Fake) anthropic(w http.ResponseWriter, r *http.Request) {
 		f.federate(w, r)
 		return
 	}
-	if !f.anthropicAuth(r) {
+	ok, subscriber := f.anthropicAuth(r)
+	if !ok {
 		anthropicError(w, http.StatusUnauthorized, "authentication_error", "invalid x-api-key")
 		return
 	}
@@ -31,7 +32,11 @@ func (f *Fake) anthropic(w http.ResponseWriter, r *http.Request) {
 			anthropicError(w, http.StatusBadRequest, "invalid_request_error", "unreadable body")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]int64{"input_tokens": n/4 + 1})
+		out := map[string]any{"input_tokens": n/4 + 1}
+		if subscriber != "" {
+			out["subscriber"] = subscriber // whose subscription answered: the tests tell users' values apart
+		}
+		writeJSON(w, http.StatusOK, out)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/messages":
 		f.messages(w, r)
 	default:
@@ -91,19 +96,20 @@ func (f *Fake) messages(w http.ResponseWriter, r *http.Request) {
 	event("message_stop", map[string]string{"type": "message_stop"})
 }
 
-func (f *Fake) anthropicAuth(r *http.Request) bool {
+// anthropicAuth says whether the request is authenticated and, for a subscription's token, whose it is.
+func (f *Fake) anthropicAuth(r *http.Request) (bool, string) {
 	if k := r.Header.Get("x-api-key"); k != "" {
-		return f.cfg.APIKey != "" && k == f.cfg.APIKey
+		return f.cfg.APIKey != "" && k == f.cfg.APIKey, ""
 	}
 	if r.Header.Get("Authorization") != "" {
 		c := credential(r)
-		if f.cfg.OAuthToken != "" && c == f.cfg.OAuthToken { // a subscription's token: static, never minted here
-			return true
+		if who, ok := f.cfg.Subscriptions[c]; ok && c != "" { // a subscription's token: static, never minted here
+			return true, who
 		}
 		_, ok := f.lookup(c, "anthropic")
-		return ok
+		return ok, ""
 	}
-	return false
+	return false, ""
 }
 
 // federate is the jwt-bearer exchange: the assertion must be signed by the cluster (its JWKS), for this issuer,

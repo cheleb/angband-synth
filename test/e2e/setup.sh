@@ -68,7 +68,10 @@ mkdir -p "$CREDS"; chmod 700 "$CREDS"
 rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom 2>/dev/null | head -c "$1"; }
 [[ -s $CREDS/github-token ]] || { umask 077; printf 'ghp_%s' "$(rnd 36)" > "$CREDS/github-token"; }
 [[ -s $CREDS/anthropic-api-key ]] || { umask 077; printf 'sk-ant-api03-%s' "$(rnd 64)" > "$CREDS/anthropic-api-key"; }
-[[ -s $CREDS/claude-oauth ]] || { umask 077; printf 'sk-ant-oat01-%s' "$(rnd 64)" > "$CREDS/claude-oauth"; }   # a subscription's
+for who in alice bob; do   # each user's own subscription (personal secrets: plans/phase-7g-users.md, decision 5)
+  [[ -s $CREDS/claude-oauth-$who ]] || { umask 077; printf 'sk-ant-oat01-%s' "$(rnd 64)" > "$CREDS/claude-oauth-$who"; }
+done
+rm -f "$CREDS/claude-oauth"   # the environment's own, before 7g step 3
 [[ -s $CREDS/triage-token ]] || { umask 077; printf 'ghp_%s' "$(rnd 36)" > "$CREDS/triage-token"; }   # a triager (T109)
 [[ -s $CREDS/mirror-read ]] || { umask 077; printf 'e2e-reader:%s' "$(rnd 32)" > "$CREDS/mirror-read"; }   # the fake manager's account
 if [[ ! -s $CREDS/github-app.pem ]]; then
@@ -97,7 +100,7 @@ step "the fake upstream"
 kubectl -n $FAKE_NS create secret tls angband-fake-upstream-ca --cert="$CREDS/test-ca.crt" --key="$CREDS/test-ca.key" \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n $FAKE_NS create secret generic angband-fake-upstream-creds --from-file=pat="$CREDS/github-token" \
-  --from-file=api-key="$CREDS/anthropic-api-key" --from-file=claude-oauth="$CREDS/claude-oauth" --from-file=app-public-key.pem="$CREDS/github-app.pub.pem" \
+  --from-file=api-key="$CREDS/anthropic-api-key" --from-file=claude-oauth-alice="$CREDS/claude-oauth-alice" --from-file=claude-oauth-bob="$CREDS/claude-oauth-bob" --from-file=app-public-key.pem="$CREDS/github-app.pub.pem" \
   --from-file=mirror-read="$CREDS/mirror-read" --from-file=triage-token="$CREDS/triage-token" \
   --dry-run=client -o yaml | kubectl apply -f -
 sed "s|__ISSUER__|$ISSUER|" test/e2e/manifests/fake-upstream.yaml | kubectl apply -f -
@@ -127,7 +130,12 @@ helm upgrade --install external-secrets external-secrets/external-secrets --vers
   --set scopedNamespace=$EGRESS --wait
 scripts/store.sh put --env e2e GITHUB_TOKEN "$CREDS/github-token"
 scripts/store.sh put --env e2e ANTHROPIC_API_KEY "$CREDS/anthropic-api-key"
-scripts/store.sh put --env e2e CLAUDE_OAUTH - < "$CREDS/claude-oauth"   # through stdin, as a person's token goes
+scripts/store.sh delete --env e2e CLAUDE_OAUTH 2>/dev/null || true   # the environment's own, before 7g step 3
+# Personal values: Alice stores hers with her own token (setup-user), Bob's goes in with the environment's writer (an
+# admin's); Carol has none. Through stdin, as a person's token goes.
+scripts/store.sh setup-user --env e2e --user a11ce000-0000-4000-8000-000000000001
+scripts/store.sh put --env e2e --user a11ce000-0000-4000-8000-000000000001 CLAUDE_OAUTH - < "$CREDS/claude-oauth-alice"
+scripts/store.sh put --env e2e --user b0b00000-0000-4000-8000-000000000002 CLAUDE_OAUTH - < "$CREDS/claude-oauth-bob"
 scripts/store.sh put --env e2e E2E_MIRROR_READ "$CREDS/mirror-read"
 scripts/store.sh import-app-key --env e2e "$CREDS/github-app.pem"
 
@@ -148,5 +156,17 @@ kubectl -n $EGRESS rollout status deploy/angband-egress-gateway --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-cache --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-logs --timeout=180s
 kubectl -n $NS rollout status deploy/angband-controller --timeout=180s
+# The users' personal values reach angband-authz after their Secrets do (ESO, then the kubelet's sync of the projected
+# volume): wait until every replica has as many as there are Secrets, or the first `up --anthropic personal` is refused.
+want=$(kubectl -n $EGRESS get secrets -o name | grep -c '^secret/angband-user-' || true)
+for _ in $(seq 1 60); do
+  ok=1
+  for p in $(kubectl -n $EGRESS get pods -l app=angband-authz -o name); do
+    got=$(kubectl -n $EGRESS logs "$p" | jq -rR 'fromjson? | select(.msg == "personal secret") | .users' | tail -1)
+    [[ ${got:-0} == "$want" ]] || ok=
+  done
+  [[ -n $ok ]] && break; sleep 5
+done
+[[ -n $ok ]] || { echo "angband-authz hasn't loaded the $want users' personal values" >&2; exit 1; }
 
 step "ready: KUBECONFIG=$KUBECONFIG"

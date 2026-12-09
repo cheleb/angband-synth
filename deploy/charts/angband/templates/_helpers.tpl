@@ -111,6 +111,36 @@ angband-cache
 {{- toJson $out -}}
 {{- end }}
 
+{{/*
+The personal secrets' keys (plans/phase-7g-users.md, decision 5): each user's own values, at angband/<env>/users/<id>/<KEY>
+in the store. Checked against the catalog when the chart renders it: every scope-user secret is listed, and no key
+is both personal and shared. A JSON list.
+*/}}
+{{- define "angband.personalKeys" -}}
+{{- $s := .Values.secretStore -}}
+{{- $keys := $s.personalKeys | default list -}}
+{{- range $keys -}}
+{{- if not (regexMatch "^[A-Z][A-Z0-9_]*$" .) }}{{ fail (printf "secretStore.personalKeys: %q is not a key (upper case, digits and _)" .) }}{{ end -}}
+{{- if has . ($s.keys | default list) }}{{ fail (printf "secretStore: %s is in keys and personalKeys: a value is the environment's or each user's, not both" .) }}{{ end -}}
+{{- end -}}
+{{- if .Values.catalog.create -}}
+{{- range $n, $sec := .Values.catalog.secrets -}}
+{{- if and (eq ($sec.scope | default "") "user") (not (has $n $keys)) -}}
+{{- fail (printf "catalog: %s is a personal secret (scope user), but not in secretStore.personalKeys: no user's value would reach angband-authz" $n) -}}
+{{- end -}}
+{{- if and (has $n $keys) (ne ($sec.scope | default "") "user") -}}
+{{- fail (printf "secretStore.personalKeys: %s, but the catalog's %s is not scope user: angband-authz would ignore the users' values" $n $n) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $keys -}}
+{{- end }}
+
+{{/* A user's Secret for one personal key, in the egress namespace: (list id KEY). */}}
+{{- define "angband.userSecret" -}}
+{{- printf "angband-user-%s-%s" (index . 0) (index . 1 | lower | replace "_" "-") -}}
+{{- end }}
+
 {{/* A user's RoleBinding subject. */}}
 {{- define "angband.userSubject" -}}
 {{- if .kube.user }}{kind: User, apiGroup: rbac.authorization.k8s.io, name: {{ .kube.user | quote }}}

@@ -100,3 +100,82 @@ func TestUsersRefused(t *testing.T) {
 		}
 	}
 }
+
+// TestPersonalSecrets (plans/phase-7g-users.md, decision 5): each user's personal values have their own ExternalSecret
+// in the egress namespace (never the user's), and angband-authz mounts them under users/<id>/<KEY>, optionally.
+func TestPersonalSecrets(t *testing.T) {
+	objs := renderRaw(t, e2eValues, "-f", usersValues(t), "--set", "cluster.apiServer.ip=10.0.0.1")
+	var mounted []any
+	ess := map[string]map[string]any{}
+	for _, o := range objs {
+		switch name, _ := dig(o, "metadata", "name").(string); {
+		case o["kind"] == "ExternalSecret" && strings.HasPrefix(name, "angband-user-"):
+			if ns := dig(o, "metadata", "namespace"); ns != "angband-egress" {
+				t.Errorf("%s in %v: a user's values are in the egress namespace only", name, ns)
+			}
+			ess[name] = o
+		case o["kind"] == "Deployment" && name == "angband-authz":
+			for _, v := range dig(o, "spec", "template", "spec", "volumes").([]any) {
+				if dig(v, "name") == "secrets" {
+					mounted = dig(v, "projected", "sources").([]any)
+				}
+			}
+		}
+	}
+	for _, id := range []string{alice, bob} {
+		name := "angband-user-" + id + "-claude-oauth"
+		es := ess[name]
+		if es == nil {
+			t.Fatalf("no ExternalSecret %s (have %v)", name, len(ess))
+		}
+		data := dig(es, "spec", "data").([]any)
+		if len(data) != 1 || dig(data[0], "secretKey") != "CLAUDE_OAUTH" || dig(data[0], "remoteRef", "key") != "e2e/users/"+id+"/CLAUDE_OAUTH" ||
+			dig(es, "spec", "target", "name") != name || dig(es, "spec", "target", "deletionPolicy") != "Delete" {
+			t.Errorf("%s: %v", name, dig(es, "spec"))
+		}
+		found := false
+		for _, s := range mounted {
+			if dig(s, "secret", "name") == name {
+				found = true
+				items := dig(s, "secret", "items").([]any)
+				if dig(s, "secret", "optional") != true || len(items) != 1 || dig(items[0], "path") != "users/"+id+"/CLAUDE_OAUTH" {
+					t.Errorf("%s mounted as %v", name, s)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("angband-authz doesn't mount %s", name)
+		}
+	}
+	if len(ess) != 2 {
+		t.Errorf("%d users' ExternalSecrets, want 2", len(ess))
+	}
+	// The environment's own values first, required.
+	if len(mounted) == 0 || dig(mounted[0], "secret", "name") != "angband-real-secrets" || dig(mounted[0], "secret", "optional") != nil {
+		t.Errorf("the environment's Secret: %v", mounted)
+	}
+}
+
+func TestPersonalSecretsRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		set  []string
+		want string
+	}{
+		"personal and shared": {[]string{"secretStore.keys={CLAUDE_OAUTH}"}, "is in keys and personalKeys"},
+		"not listed":          {[]string{"secretStore.personalKeys=null"}, "CLAUDE_OAUTH is a personal secret (scope user), but not in secretStore.personalKeys"},
+		"listed, not personal": {[]string{"secretStore.personalKeys={CLAUDE_OAUTH,GITHUB_TOKEN}", "secretStore.keys={ANTHROPIC_API_KEY}"},
+			"the catalog's GITHUB_TOKEN is not scope user"},
+		"not a key": {[]string{"secretStore.personalKeys={claude}"}, `"claude" is not a key`},
+	} {
+		args := []string{"template", "angband", "../../deploy/charts/angband", "-f", e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1"}
+		for _, s := range c.set {
+			args = append(args, "--set", s)
+		}
+		out, err := exec.Command("helm", args...).CombinedOutput()
+		if err == nil {
+			t.Errorf("%s: rendered", name)
+		} else if !strings.Contains(string(out), c.want) {
+			t.Errorf("%s: %s", name, out)
+		}
+	}
+}

@@ -22,6 +22,7 @@ The cache is in memory, so after a restart the first request waits for one excha
 - **Where values live (since phase 3):** in OpenBao, at `angband/<env>/<KEY>`. External Secrets copies them into `angband-real-secrets` every minute ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)).
 - **Loading and rotating:** `scripts/store.sh put --env <env> <KEY> <file>`. The value goes from your file to the store through a pipe: never on a command line, never printed. Measured: a new value reaches requests in 40–110 s (External Secrets' refresh, the kubelet's file update, angband-authz's check), with no failed request.
 - **A person's Claude subscription** is a `file` secret too (`CLAUDE_OAUTH`): its token comes from `claude setup-token` on their machine, through `scripts/store.sh put --env <env> CLAUDE_OAUTH -`. Agents get it as `CLAUDE_CODE_OAUTH_TOKEN` ([page 12](12-claude-subscription.md)).
+- **A personal secret** (`scope: user` in the catalog, phase 7g) has a value per user, at `angband/<env>/users/<id>/<KEY>` (`scripts/store.sh put --user <id>`). angband-authz takes the value of the agent's namespace's user, and refuses a grant whose user has none. Only a `file` secret can be personal: a minted token is the organization's.
 - If the store or External Secrets is down, the Secret keeps its last values and agents keep working; `scripts/check-prereqs.sh` reports it.
 - The spike's `scripts/load-secrets.sh` (local files straight into the Secret) is retired: External Secrets would overwrite its changes within a minute.
 
