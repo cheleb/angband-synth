@@ -1,0 +1,92 @@
+# Phase 7g: users
+
+**Status: proposed (2026-12-09).** Asked for before 7c and 7e, as two challenges: how federation and a subscription
+are chosen (runs especially), and agents and runs in a namespace per user, with their own secrets. Both are one
+question: **whose identity does an agent or a run act with?**
+
+## Goal
+
+- **Each user has a namespace** for their agents and runs, which only they can drive. Their own secrets, such as their
+  Claude subscription, are usable by their agents and runs only.
+- **The Anthropic credential is a choice of its own**, not a profile name: federation (the organization's) or the
+  user's own subscription.
+- **A triggered run can act as the person who put the label on**, in their namespace, with their credential, when the
+  trigger says so.
+
+Users are a **fixed list** in the values for now. A later onboarding flow (sign up, a namespace, putting one's own
+secrets) should only have to write the same things this plan writes by hand.
+
+## What exists (checked 2026-12-09)
+
+- **One agents' namespace,** `angband-agents`. angband-authz watches pods and AgentGrants there only
+  (`ANGBAND_AGENT_NAMESPACE`). The identity map already records each pod's namespace.
+- **RBAC is per namespace:** `angband-agent-operator` (grants, StatefulSets, Jobs, pods, `pods/exec`, `pods/log`) and,
+  in the egress namespace, `angband-agent-logs`. **So anyone allowed to run agents can `exec` into anyone's agent**,
+  read its workspace, and act with its grant, a subscription's included. NetworkPolicies keep agents from reaching
+  each other; nothing keeps users from reaching each other's agents.
+- **One global catalog** (a ConfigMap in the egress namespace). A grant may name any catalog secret, within its
+  ceilings. `CLAUDE_OAUTH` is one per environment; "one person per environment" is a rule in the docs, not enforced.
+- **angband-authz mounts exactly one Secret,** `angband-real-secrets`, written by one ExternalSecret from
+  `angband/<env>/<KEY>` in OpenBao. A changed value is picked up from the files, with no restart.
+- **The Anthropic credential lives in the profile:** `repo-rw` and `orca` (federation, `ANTHROPIC_AUTH_TOKEN`), and
+  their copies `repo-rw-sub` and `orca-sub` (`CLAUDE_OAUTH`, `CLAUDE_CODE_OAUTH_TOKEN`). The CLI refuses a profile
+  setting both variables. Every new harness or repository shape would double the list.
+- **Triggered runs** name a profile; the chart and the controller refuse one holding `CLAUDE_OAUTH`. They run in
+  `angband-agents`, as nobody.
+
+## Decisions
+
+| # | Question | Proposed |
+|---|----------|----------|
+| 1 | **Who the users are** | **A fixed list in the values:** `users: [{id: <uuid>, github: <handle>, kube: {user: <name>} or {group: <name>}, anthropic: federated or personal}]`. The `id` (a UUID, generated once) names everything durable; the GitHub handle maps a label's author to a user (decision 11); `kube` is who Kubernetes authenticates (the RoleBindings' subject); `anthropic` is the user's default credential (decision 6). A handle or a Kubernetes name can change without renaming anything. |
+| 2 | **A namespace per user** | **`angband-u-<id>`** (46 characters), labelled `angband.io/agents: "true"` and `angband.io/user: <id>`, rendered by the chart from the list: the namespace (PSA `restricted`, outside the mesh), its default-deny and gateway-and-DNS NetworkPolicies, the `angband-agents` ConfigMap, the two Roles. ArgoCD owns them; removing a user from the list keeps the namespace (`Delete=false,Prune=false`, as today), so their workspaces aren't lost by an edit. **`angband-agents` stays**, for the controller and for runs that act as no one (decision 10). |
+| 3 | **Who may drive which agents** | **A user's RoleBindings exist in their own namespace only**, to the chart's `angband-agent-operator`, for their `kube` subject. No one but a cluster admin can `exec` into another user's agent: the flaw above is closed by plain Kubernetes. The CLI already follows the context's namespace: a user's kubeconfig names theirs. |
+| 4 | **angband-authz across namespaces** | It watches pods and AgentGrants in **every namespace labelled `angband.io/agents: "true"`** (a label selector, not a list: a new user needs no restart), and looks up a pod's grant **in the pod's own namespace**. The gateway's and authz's NetworkPolicies admit those namespaces by the same label; trust-manager's Bundle targets it. Its RBAC becomes a ClusterRole for pods and AgentGrants (read, and grants' status), bound once. |
+| 5 | **A user's own secrets** | **Catalog secrets gain a scope:** `scope: user` declares a *personal* secret, such as `CLAUDE_OAUTH`. A grant names it as usual; angband-authz takes the value **of the grant's namespace's user**. Bob's agent can't use Alice's value, whatever its grant says, and one profile serves everyone. **The values:** OpenBao at `angband/<env>/users/<id>/<KEY>`, synced by one ExternalSecret per user into a Secret `angband-user-<id>` **in the egress namespace**, never the user's (someone who can create pods there could mount it). angband-authz mounts them through a projected volume (`users/<id>/<KEY>`): adding a user rolls angband-authz once (two replicas and a disruption budget: no outage). A personal secret with no value for that user is "unavailable" for that grant only. |
+| 6 | **The Anthropic credential: its own choice ("split the axes")** | **Profiles say what an agent may touch on GitHub and which tools it runs; the Anthropic credential is chosen apart.** The chart's `agents.anthropic` maps each credential to what it adds: `federated: {secret: ANTHROPIC_FEDERATED, env: ANTHROPIC_AUTH_TOKEN}`, `personal: {secret: CLAUDE_OAUTH, env: CLAUDE_CODE_OAUTH_TOKEN}`, each with `hosts: [api.anthropic.com]`. **`angband up … --anthropic federated or personal`**; the default is the user's (decision 1), else `agents.anthropic.default`. The CLI composes the grant from the profile plus exactly one credential, so "both variables in one profile" can't happen any more. |
+| 7 | **Profiles, simplified** | **A profile may no longer name an Anthropic secret, variable or host**: the CLI refuses it, with a message naming `--anthropic`. **`repo-rw-sub` and `orca-sub` go**; `repo-rw` and `orca` drop `ANTHROPIC_FEDERATED`, `ANTHROPIC_AUTH_TOKEN` and `api.anthropic.com`. The ConfigMap's format becomes **4** (`anthropic`); the CLI reads 1 to 4, an older CLI refuses 4. Adding a harness later (7c) adds a credential kind, not a copy of every profile. |
+| 8 | **Who may use a personal credential** | `personal` needs the namespace's user to have the value; there's no fallback, it fails clearly ("no CLAUDE_OAUTH for this user: `store.sh put --user …`"). The shared namespace `angband-agents` has no user, so `personal` is refused there. |
+| 9 | **Storing one's own value** | For now, by an admin or by the user with a **per-user writer token**: `store.sh setup-user --env E --user <id>` creates an OpenBao policy writing only `angband/<env>/users/<id>/*` and a token for it (a file handed to the user); `store.sh put --env E --user <id> KEY -` uses it. **Later**, the onboarding flow replaces the hand-over with the user's own login to OpenBao (OIDC); the paths and the Secret names don't change. |
+| 10 | **Runs: whose credential, a policy per trigger** | A trigger says `anthropic:` **`federated`** (today: the organization's, in `angband-agents`), **`labeller`** (the run acts as the label's author: in their namespace, with their default credential, so their subscription if that's theirs; refused if the author isn't a user), or **`labeller-or-federated`** (the same, else `federated` in `angband-agents`). **Whether a subscription may serve `labeller` runs is for you to check against its terms**: the controller refuses `labeller` with `personal` unless `controller.allowPersonal: true`. OrbStack keeps `federated` until you decide. |
+| 11 | **Mapping a label to a user** | The label's author (from the issue's events, as today) is matched to `users[].github`, **case-insensitively**, and still needs `write` on the repository (decision 3 of 7d stands). A run's labels record the user's `id`. |
+| 12 | **The controller's rights across namespaces** | Its Role is rendered in each user's namespace too, and its two admission policies bind by the namespace label instead of one name. Their parameters add the personal secrets (decision 5). It still can't touch a grant or Job it didn't create, in any namespace. |
+| 13 | **Logs: a known limit** | `angband logs` reads angband-authz's pods' logs, in the egress namespace: a user who may read them sees every user's decisions (hosts, paths, never values). **Accepted for 7g**, written down; the fix is a log store with access per user (phase 4b, part 2). |
+| 14 | **Onboarding, later** | Not in 7g. Built so that it can come: everything a user needs is derived from the list entry (decision 1) and the per-user OpenBao path (decision 9). A sign-up flow would write the entry (or its equivalent, a CRD), and the user would put their secrets themselves. |
+
+## Steps
+
+1. **The credential, split** (decisions 6–7), with no users yet: `agents.anthropic` in the chart, ConfigMap format 4,
+   `--anthropic` in the CLI, profiles cleaned, the `-sub` profiles removed, e2e values updated. Unit tests: the
+   composition, the refusals, format 4. e2e: T99 via `--anthropic personal` instead of `repo-rw-sub`. Small on its own,
+   and useful even if the rest waits.
+2. **Users and their namespaces** (decisions 1–4): the list, the rendered namespaces and Roles, angband-authz across
+   namespaces, the NetworkPolicies and Bundle by label. Chart tests per user.
+3. **Personal secrets** (decisions 5, 8–9): `scope: user` in the catalog, the per-user ExternalSecrets and Secrets,
+   the projected volume, `store.sh setup-user` and `put --user`.
+4. **Runs as the labeller** (decisions 10–12): the trigger policy, the mapping, runs in the user's namespace, the
+   controller's Roles and policies across namespaces.
+5. **The tests**, stage 1 with two users, each with its control:
+   - Bob can't `exec` into Alice's agent, nor list her pods (Alice can);
+   - Bob's grant naming `CLAUDE_OAUTH` gets Bob's value, never Alice's (the fake upstream tells them apart);
+   - a user with no personal value: `--anthropic personal` refused with its message;
+   - a `labeller` trigger: Alice's label runs in her namespace; an unknown author is refused;
+   - a profile naming an Anthropic secret is refused by the CLI.
+6. **Docs:** a guide page on users; pages 6, 12 and 13 updated; the cheatsheet; `docs/learnings.md`. The Wiremap
+   model: user namespaces as groups.
+
+Step 1 alone first; then 2–3; then 4–5; then 6.
+
+## Done when
+
+- [ ] Two users on kind: neither can drive or read the other's agents and runs; each one's personal secret reaches
+      only their own agents.
+- [ ] `--anthropic federated` and `--anthropic personal` choose the credential, with one profile for both; no
+      profile names an Anthropic credential.
+- [ ] A `labeller` trigger runs in the label author's namespace with their credential; `federated` behaves as in 7d.
+- [ ] On OrbStack: you as a user, your agents in your namespace, your subscription as your personal value.
+
+## Not in this plan
+
+- The onboarding flow (decision 14), OIDC to OpenBao for users, and logs per user (decision 13).
+- Quotas per user (CPU, memory, number of agents): with 7e, where resources matter.
+- Users of Kubernetes groups beyond a RoleBinding subject (no group sync).
