@@ -1,6 +1,6 @@
 # Image digests: a PR when CI publishes, or the tag
 
-**Status: proposed (2026-12-09).** Asked for after 7d: a restart of angband-controller pulled the previous `master`
+**Status: decided (2026-12-09), every proposal accepted. Steps 1–2 in progress.** Asked for after 7d: a restart of angband-controller pulled the previous `master`
 image because CI hadn't published the new one yet.
 
 ## Goal
@@ -55,6 +55,15 @@ The images: **angband-authz, angband-controller and angband-cache**, the three C
 4. **Docs** (decision 8), and the lessons in `docs/learnings.md`.
 
 Steps 1–2 in one PR, 3 and 4 in another.
+
+*As built (steps 1–2):* the `changes` job says, per image, whether its inputs changed (a pull request's files; on a
+push, `compare` between the previous and the pushed commit; on a dispatch, the branch against master; the schedule,
+a new branch or an unreadable or 300-file list build all). Each build step runs only for its image and exposes its
+digest. The `digests` job runs `scripts/image-digests.sh` (also `--dry-run` locally): only the images built, and in
+each values file only those it already pins; the branch rebuilt from master each time, force-pushed; the PR created
+or its body updated; CI dispatched on the branch. Tested: the selection shell against eight cases (a docs-only or a
+values-only push builds nothing; a command's change builds its image; `internal/` all three; a new branch, the
+schedule all), and the script's dry run (pinned and changed; not pinned; same digest; a bad digest).
 
 ## Done when
 
