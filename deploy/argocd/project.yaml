@@ -21,6 +21,10 @@ spec:
   # by Kubernetes' design: whoever can change this repository can change them, as for the CRD.
   - {group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicy}
   - {group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicyBinding}
+  # angband-authz across the agents' namespaces (phase 7g): read namespaces, pods and AgentGrants, write grants' status.
+  # The same: whoever can change this repository can change what it grants.
+  - {group: rbac.authorization.k8s.io, kind: ClusterRole}
+  - {group: rbac.authorization.k8s.io, kind: ClusterRoleBinding}
   namespaceResourceWhitelist:
   - {group: "", kind: ServiceAccount}
   - {group: "", kind: Service}

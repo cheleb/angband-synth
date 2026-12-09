@@ -21,6 +21,12 @@ testUpstreams:
   enabled: true
   address: angband-fake-upstream.angband-e2e-upstream.svc.cluster.local
 
+# Two users (plans/phase-7g-users.md): their kube subjects are ServiceAccounts the tests make (test/e2e/users_test.go),
+# named as Kubernetes authenticates them. setup.sh adds their namespaces to trust-manager's targetNamespaces.
+users:
+- {id: a11ce000-0000-4000-8000-000000000001, github: e2e-alice, kube: {user: "system:serviceaccount:angband-agents:e2e-alice"}}
+- {id: b0b00000-0000-4000-8000-000000000002, github: e2e-bob, kube: {user: "system:serviceaccount:angband-agents:e2e-bob"}}
+
 # The catalog, as on OrbStack, with the fake's made-up IDs (the fake checks them).
 catalog:
   create: true

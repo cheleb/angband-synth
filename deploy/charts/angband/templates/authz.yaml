@@ -46,7 +46,7 @@ spec:
         imagePullPolicy: {{ .Values.authz.image.pullPolicy }}
         ports: [{name: grpc, containerPort: 9000}]
         env:
-        - {name: ANGBAND_AGENT_NAMESPACE, value: {{ .Values.namespaces.agents }}}
+        - {name: ANGBAND_AGENT_NAMESPACE_SELECTOR, value: "angband.io/agents=true"}   # every agents' namespace
         - name: POD_NAME                       # this replica's identity in the status-writer election
           valueFrom: {fieldRef: {fieldPath: metadata.name}}
         - {name: ANGBAND_DRAIN, value: "{{ .Values.authz.drainSeconds }}s"}

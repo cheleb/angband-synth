@@ -5,6 +5,17 @@ namespaces:
   egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets
   create: true                # Namespace objects (never deleted by ArgoCD: Delete=false,Prune=false)
 
+# Users (plans/phase-7g-users.md, decisions 1-3): each runs agents in a namespace of their own, angband-u-<id>, which
+# only they (and cluster admins) can drive: the chart binds angband-agent-operator there for their kube subject, and
+# nowhere else. id is a lowercase UUID, generated once (uuidgen | tr A-F a-f): it names everything durable, so a GitHub
+# handle or a Kubernetes name can change. github is the handle a label's author is matched to (7g step 4); kube is who
+# Kubernetes authenticates, {user: <name>} or {group: <name>}. A user removed from the list keeps their namespace
+# (Delete=false), so their workspaces aren't lost by an edit. Each namespace must also be one of trust-manager's
+# targetNamespaces (the CA bundle): angband-check-prereqs says so if not. The shared namespace (namespaces.agents)
+# stays, for the controller and for those bound there by hand.
+users: []
+# - {id: 7c1e2a4e-5b8d-4f61-9a0c-3d2e1f4b5a6c, github: alice, kube: {user: alice@example.com}}
+
 cluster:
   # The API server's endpoint (the kubernetes EndpointSlice), not the Service: NetworkPolicy is checked after
   # Service translation. Required.
