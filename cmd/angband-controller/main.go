@@ -80,11 +80,13 @@ func main() {
 		fatal("gateway", err)
 	}
 	c := &controller.Controller{
-		Cfg:      cfg,
-		GitHub:   &controller.GitHub{BaseURL: env("ANGBAND_GITHUB_API", "https://api.github.com"), Token: os.Getenv("GITHUB_TOKEN"), HTTP: httpc},
-		Runs:     &controller.KubeRuns{Agents: &agent.Client{KC: kc, Dyn: dyn, REST: rc, Namespace: ns}, Credentials: cfg.Credentials},
-		Log:      log,
-		Deadline: deadline,
+		Cfg:    cfg,
+		GitHub: &controller.GitHub{BaseURL: env("ANGBAND_GITHUB_API", "https://api.github.com"), Token: os.Getenv("GITHUB_TOKEN"), HTTP: httpc},
+		Runs: &controller.KubeRuns{Agents: &agent.Client{KC: kc, Dyn: dyn, REST: rc, Namespace: ns}, Namespaces: cfg.Namespaces(ns),
+			Credentials: cfg.Credentials},
+		Log:         log,
+		Deadline:    deadline,
+		Credentials: agents.Credentials,
 	}
 
 	// One replica polls at a time (a Lease): two would double the API calls, though the label claim keeps runs single.
@@ -92,7 +94,8 @@ func main() {
 	lock := &resourcelock.LeaseLock{LeaseMeta: metav1.ObjectMeta{Name: "angband-controller", Namespace: ns},
 		Client: kc.CoordinationV1(), LockConfig: resourcelock.ResourceLockConfig{Identity: id}}
 	log.Info("angband-controller", "repositories", cfg.Repositories, "triggers", len(cfg.Triggers), "pollInterval", cfg.Interval().String(),
-		"maxRuns", cfg.MaxRuns, "apiCallsPerHour", apiCalls(cfg))
+		"maxRuns", cfg.MaxRuns, "apiCallsPerHour", apiCalls(cfg), "users", len(cfg.Users), "labeller", cfg.Labeller(),
+		"allowPersonal", cfg.AllowPersonal)
 	leaderelection.RunOrDie(ctx, leaderelection.LeaderElectionConfig{
 		Lock: lock, ReleaseOnCancel: true,
 		LeaseDuration: 30 * time.Second, RenewDeadline: 20 * time.Second, RetryPeriod: 5 * time.Second,

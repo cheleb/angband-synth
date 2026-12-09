@@ -136,3 +136,9 @@ controller:
   - label: "angband:e2e-sleep"
     profile: repo-rw
     command: [sleep, "45"]
+  # Runs as the label's author (plans/phase-7g-users.md, step 4): in their namespace, with their own credentials;
+  # refused for someone who isn't a user (T118).
+  - label: "angband:e2e-me"
+    profile: repo-rw
+    runAs: labeller
+    command: [sh, -c, 'echo "ran as the labeller"']

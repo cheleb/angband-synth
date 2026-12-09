@@ -241,9 +241,13 @@ controller:
   maxRuns: 2                            # runs at once, cluster-wide (at least 1); past it, issues wait
   deadline: ""                          # the runs' deadline; "" = agents.runs.deadline
   repositories: []                      # owner/repo it watches
-  triggers: []                          # [{label, profile, command: [argument templates: {{.Task}}, {{.Number}}, …]}]
+  triggers: []                          # [{label, profile, command: [argument templates: {{.Task}}, {{.Number}}, …], runAs}]
+  # A trigger's runAs (plans/phase-7g-users.md, decision 10): federated (the default: the organization's
+  # credentials below, in the shared namespace), labeller (the label's author, who must be one of users: in their
+  # namespace, with their own default credentials), or labeller-or-federated (the author if a user, else federated).
+  allowPersonal: false                  # true lets a labeller's run use its author's subscription: check its terms first
   secret: GITHUB_APP_TRIGGERS
-  credentials: {anthropic: federated}   # the runs' credentials (agents.credentials); never CLAUDE_OAUTH
+  credentials: {anthropic: federated}   # federated runs' credentials (agents.credentials); never CLAUDE_OAUTH
   resources:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 128Mi}

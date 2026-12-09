@@ -93,6 +93,20 @@ secrets) should only have to write the same things this plan writes by hand.
      the catalog, it checks the list against the scope-user secrets, both ways.
 4. **Runs as the labeller** (decisions 10–12): the trigger policy, the mapping, runs in the user's namespace, the
    controller's Roles and policies across namespaces.
+   Done as planned, with these choices the decisions left open:
+   - **The trigger's field is `runAs`** (`federated`, `labeller`, `labeller-or-federated`), not `anthropic:`: since
+     step 1 the credentials are per provider, and the policy is about whose identity the run acts with, not one
+     provider. A labeller's run gets every provider's choice resolved: the user's preference, else the cluster's
+     default. `controller.credentials` stays the federated runs' only.
+   - **`labeller-or-federated` falls back only when the author isn't a user.** A user whose subscription isn't allowed
+     is refused, not run federated: what they asked for isn't silently swapped.
+   - **The controller's Role is in the users' namespaces only when a trigger runs as its labeller**, with the two
+     ConfigMaps by name (the agents' and `angband-user`) and no Lease. The policies bind by the agents' label
+     (`angband.io/agents`), and both hold a run's `angband.io/user` label to its namespace's (none in the shared one).
+   - **A user's id never reaches an issue.** angband-authz's refusal names it (with the `store.sh` command), and a
+     public repository's comment would show it: the controller writes `<id>` instead. The handle names them there.
+   - **A preference that isn't one of the cluster's choices refuses the run** (the user's to fix); the API failing is
+     tried again at the next poll.
 5. **The tests**, stage 1 with two users, each with its control:
    - Bob can't `exec` into Alice's agent, nor list her pods (Alice can);
    - Bob's grant naming `CLAUDE_OAUTH` gets Bob's value, never Alice's (the fake upstream tells them apart);
