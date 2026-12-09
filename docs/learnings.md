@@ -567,6 +567,7 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **A YAML tool that writes rewrites.** `yq -i` set one digest and reformatted the whole values file: blank lines gone, lists re-indented, comments respaced. A bot doing that would make every PR unreadable. Read with the tool, write the one value in place.
 - **What runs isn't always what's merged.** Pinning "what runs now" would have pinned angband-authz and angband-cache builds older than master's code: no one had restarted them after several merges. The first pin is master's builds, which is what the plan was for.
 - **A bot's first real run finds the setting the plan missed.** The digests job had only run as a dry run before #86's merge built a new image. Its first real run pushed its branch, then GitHub refused the PR: a repository has to allow Actions to create pull requests, and that setting is off by default. A dry run can't find that kind of gap: only a real run can. The fix was one setting and a re-run of the failed job; the script was safe to re-run (it force-pushes its branch and edits an open PR).
+- **A bot's PR deserves the checks its change needs, not all of them.** The dispatch that gives the digest PR its checks ran everything, as a dispatch always had: the whole e2e suite for one changed digest. What reads a values file is the chart job (and e2e, for its own): classify the dispatch's files like a pull request's, and a values-only change runs the chart job alone.
 
 ## 30. Phase 7g, step 1: the credential, chosen apart (2026-12-09)
 

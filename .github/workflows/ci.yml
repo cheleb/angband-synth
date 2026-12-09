@@ -24,7 +24,11 @@ jobs:
   # costly jobs; secrets still runs, since a token pasted into a doc is what it looks for. The jobs are skipped with
   # if:, not the workflow with paths-ignore: a skipped job satisfies a required check, a workflow that never starts
   # leaves it pending forever. A push to master skips them the same way when it's documentation only (its merged PR
-  # was, and ran nothing costly); the weekly run and a dispatch always run everything.
+  # was, and ran nothing costly); the weekly run always runs everything.
+  # A change to values files only (deploy/values/, e2e's aside), such as the digest PR's, runs the chart job alone:
+  # it lints, renders and validates every values file, and nothing else reads them. A dispatch is classified like a
+  # pull request, its branch against master (the digest PR's checks come from one); a dispatch on master, with no
+  # change against master, runs everything.
   # It also says which of our images to build (plans/image-digests.md): only those whose inputs changed, since every
   # build has a new digest (its commit is a label), and a digest PR's merge must not build again.
   changes:
@@ -35,6 +39,7 @@ jobs:
       actions: read # the base step: this branch's last successful run
     outputs:
       code: ${{ steps.files.outputs.code }}
+      chart: ${{ steps.files.outputs.chart }}
       authz: ${{ steps.images.outputs.authz }}
       cache: ${{ steps.images.outputs.cache }}
       controller: ${{ steps.images.outputs.controller }}
@@ -101,9 +106,9 @@ jobs:
           BEFORE: ${{ steps.base.outputs.sha || github.event.before }}
           SHA: ${{ github.sha }}
         run: |
-          # A pull request's files, or a push's (since the base step's commit). The schedule, a
-          # dispatch, a new branch, or a list that can't be read run everything.
-          everything() { echo "$1: running everything"; echo code=true >> "$GITHUB_OUTPUT"; exit 0; }
+          # A pull request's files, a push's (since the base step's commit), or a dispatch's (its branch against
+          # master). The schedule, a new branch, or a list that can't be read run everything.
+          everything() { echo "$1: running everything"; printf 'code=true\nchart=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
           # A renamed file counts under both names: a Go file moved into docs/ is still a code change.
           case "$EVENT" in
             pull_request) files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') ||
@@ -112,16 +117,24 @@ jobs:
                   files=$(gh api "repos/$REPO/compare/$BEFORE...$SHA" --jq '.files[] | .filename, (.previous_filename // empty)') ||
                     everything "could not list the changed files"
                   [ "$(printf '%s\n' "$files" | grep -c .)" -lt 300 ] || everything "300 files or more (GitHub's cut)" ;;
+            workflow_dispatch) files=$(gh api "repos/$REPO/compare/master...$SHA" --jq '.files[] | .filename, (.previous_filename // empty)') ||
+                                 everything "could not list the changed files"
+                               [ -n "$files" ] || everything "a dispatch with no change against master"
+                               [ "$(printf '%s\n' "$files" | grep -c .)" -lt 300 ] || everything "300 files or more (GitHub's cut)" ;;
             *) everything "$EVENT" ;;
           esac
           printf '%s\n' "$files"
-          # Documentation only: at least one file, and none outside *.md, docs/ and plans/. No grep -q: under
+          # Documentation only: at least one file, and none outside *.md, docs/ and plans/. Values only: the same,
+          # with deploy/values/*.yaml allowed too (but e2e.yaml: the e2e job installs it). No grep -q: under
           # pipefail, grep exiting first could fail printf and turn "code changed" into "documentation only".
           others=$(printf '%s\n' "$files" | grep -Ev '\.md$|^docs/|^plans/' || true)
+          rest=$(printf '%s\n' "$others" | grep -Ev '^deploy/values/[^/]+\.yaml$' || true)
           if [ -n "$files" ] && [ -z "$others" ]; then
-            echo "documentation only: the costly jobs are skipped"; echo code=false >> "$GITHUB_OUTPUT"
+            echo "documentation only: the costly jobs are skipped"; printf 'code=false\nchart=false\n' >> "$GITHUB_OUTPUT"
+          elif [ -n "$files" ] && [ -z "$rest" ] && ! printf '%s\n' "$others" | grep -Fx deploy/values/e2e.yaml >/dev/null; then
+            echo "values files only: the chart job alone"; printf 'code=false\nchart=true\n' >> "$GITHUB_OUTPUT"
           else
-            echo code=true >> "$GITHUB_OUTPUT"
+            printf 'code=true\nchart=true\n' >> "$GITHUB_OUTPUT"
           fi
 
   test:
@@ -192,7 +205,7 @@ jobs:
   chart:
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.chart == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

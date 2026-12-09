@@ -77,6 +77,11 @@ pin is GHCR's current `master` for all three, and the merge rolls them out once.
 old digest is replaced by the new one where it stands; a test (`--files-only`) changed exactly one line. Docs: page 9
 ("Our images: by digest, or by tag") and the cheatsheet.
 
+*Refined after #102* (the digest PR whose dispatched run ran everything, e2e included, for one changed digest): a
+change to values files only (`deploy/values/*.yaml`, but `e2e.yaml`, which the e2e job installs) runs the chart job
+alone, which lints, renders and validates every values file, and its alerts. A dispatch is now classified like a pull
+request, its branch against master; a dispatch on master still runs everything.
+
 ## Done when
 
 - [x] A merge that changes angband-controller's code ends, with no command, in a PR updating its digest in
