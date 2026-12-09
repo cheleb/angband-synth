@@ -116,3 +116,11 @@ angband-cache
 {{- if .kube.user }}{kind: User, apiGroup: rbac.authorization.k8s.io, name: {{ .kube.user | quote }}}
 {{- else }}{kind: Group, apiGroup: rbac.authorization.k8s.io, name: {{ .kube.group | quote }}}{{ end }}
 {{- end }}
+
+{{- define "angband.logsImage" -}}
+{{- if .Values.logs.image.digest -}}
+{{ .Values.logs.image.repository }}@{{ .Values.logs.image.digest }}
+{{- else -}}
+{{ .Values.logs.image.repository }}:{{ .Values.logs.image.tag }}
+{{- end }}
+{{- end }}

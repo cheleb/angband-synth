@@ -152,8 +152,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-user}
 subjects:
 - {{ include "angband.userSubject" . }}
 ---
-# angband logs and the gateway's address, in the egress namespace. Until angband-logs (7g step 2b), pods/log there
-# shows every user's decisions (hosts and paths, never values): a known limit, which that service closes.
+# angband logs (through angband-logs: their own namespace's decisions only) and the gateway's address.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
@@ -165,9 +164,9 @@ subjects:
 - {{ include "angband.userSubject" . }}
 ---
 {{- end }}
-# The CLI's logs command: angband-authz's decisions. pods/log can't be narrowed to angband-authz's pods (their
-# names change), so it also reads the gateway's access log; both hold decisions and paths, never values. The
-# gateway Service's ClusterIP (the agents' hostAliases) is read here too. Bound to nobody here.
+# The CLI's logs command, through angband-logs (its service proxy: it answers only for namespaces where the caller may
+# read pods' logs), and the gateway Service's ClusterIP (the agents' hostAliases). No pods/log here any more: it
+# can't be narrowed to one user's lines (7g decision 13). Bound to each listed user; in the shared namespace, by hand.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -175,6 +174,5 @@ metadata:
   namespace: {{ .Values.namespaces.egress }}
   labels: {{- $labels | nindent 4 }}
 rules:
-- {apiGroups: [""], resources: [pods], verbs: [list]}
-- {apiGroups: [""], resources: [pods/log], verbs: [get]}
+- {apiGroups: [""], resources: [services/proxy], resourceNames: ["{{ .Values.logs.name }}:http", "http:{{ .Values.logs.name }}:http"], verbs: [get]}
 - {apiGroups: [""], resources: [services], resourceNames: [{{ .Values.gateway.service }}], verbs: [get]}

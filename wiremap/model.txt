@@ -20,6 +20,7 @@ service angband-egress-gateway {
   call repo.scala-sbt.org
   call repo1.maven.org
 }
+service angband-logs on go
 job angband-run {
   call angband-egress-gateway
 }
@@ -35,6 +36,7 @@ group angband {
   member angband-cache
   member angband-controller
   member angband-egress-gateway
+  member angband-logs
 }
 group angband-agents {
   member angband-agent
@@ -45,4 +47,5 @@ group angband-egress {
   member angband-authz
   member angband-cache
   member angband-egress-gateway
+  member angband-logs
 }
