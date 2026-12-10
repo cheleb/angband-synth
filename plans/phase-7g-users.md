@@ -1,6 +1,6 @@
 # Phase 7g: users
 
-**Status: proposed (2026-12-09).** Asked for before 7c and 7e, as two challenges: how federation and a subscription
+**Status: done (2026-12-10).** Proposed 2026-12-09. Asked for before 7c and 7e, as two challenges: how federation and a subscription
 are chosen (runs especially), and agents and runs in a namespace per user, with their own secrets. Both are one
 question: **whose identity does an agent or a run act with?**
 
@@ -138,7 +138,10 @@ Step 1 alone first; then 2–3; then 4–5; then 6.
       T118a–d, and T108–T115 unchanged (#104).
 - [x] `angband logs` shows a user their own agents' decisions, and nothing of another user's (refused, with a control).
       T116d (#95).
-- [ ] On OrbStack: you as a user, your agents in your namespace, your subscription as your personal value.
+- [x] On OrbStack: you as a user, your agents in your namespace, your subscription as your personal value.
+      2026-12-10: your agent in `angband-u-<your id>`, from your own context (`user-context.sh`), its grant accepted
+      with `CLAUDE_OAUTH`; `claude` works there, and angband-authz allowed its `api.anthropic.com` calls with your
+      value (#108, #110).
 
 ## Not in this plan
 
