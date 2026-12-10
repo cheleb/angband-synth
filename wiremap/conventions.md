@@ -6,3 +6,4 @@
 - angband-authz's token minting is product behaviour, not platform plumbing.
 - The Kubernetes API server is not a node.
 - Runs (Jobs built by internal/agent, started by angband-controller) are one job, angband-run; long-lived agents stay angband-agent.
+- Each user's namespace (angband-u-<id>, from the topology's users) is a group holding angband-agent and angband-run: both start in whatever namespace the caller's context names.

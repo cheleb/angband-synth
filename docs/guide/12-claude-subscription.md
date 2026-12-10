@@ -50,7 +50,9 @@ A triggered run may use its author's subscription only when it runs as them (`ru
 allows it (`controller.allowPersonal: true`): [page 13](13-triggers.md#whose-run-it-is). Users overall:
 [page 14](14-users.md).
 
-OrbStack still uses the environment's `CLAUDE_OAUTH` (below) until you're a user there (7g step 6).
+**On OrbStack, `CLAUDE_OAUTH` is personal** since 7g step 6 (#108): `secretStore.personalKeys`, and `scope: user` in
+`deploy/catalog/grants.yaml`. Its value is yours, at `angband/orbstack/users/<your id>/CLAUDE_OAUTH`, and only agents
+in your namespace get it. "Setting it up" below is the environment-wide way, for a cluster without users.
 
 ## Why not `/login` in the container
 

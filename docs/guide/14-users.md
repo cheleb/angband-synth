@@ -100,7 +100,12 @@ else; `federated` (the default) is the shared namespace, as before. Their subscr
    `app.targetNamespaces` (`angband-check-prereqs` says if one is missing).
 3. **Sync** (ArgoCD, or `helm upgrade`). angband-authz rolls once if the environment has personal keys (a new projected
    Secret to mount); two replicas and a disruption budget keep it serving.
-4. **Their kubeconfig:** a context naming `angband-u-<id>`, for their `kube` identity.
+4. **Their kubeconfig:** a context naming `angband-u-<id>`, for their `kube` identity. For a ServiceAccount identity
+   (`kube: {user: "system:serviceaccount:angband-users:<name>"}`), `scripts/user-context.sh <name> <id>` makes it:
+   the ServiceAccount in `angband-users` and a kubeconfig holding only its token (run it again to renew the token).
+   It lives in `angband-users`, not an agents' namespace: there, anyone who can create pods or Jobs (the controller
+   included) could run a pod as it, and act as the user. Check it with `kubectl auth can-i create pods --subresource exec`
+   (`can-i create pods/exec` always says no: a subresource is asked with `--subresource`).
 5. **Their values, if any:** `scripts/store.sh setup-user --env <env> --user <id>`, and the token file handed to them;
    then they `put` their own (`claude setup-token`, then `store.sh put --user <id> CLAUDE_OAUTH -`).
 6. **Their preference, if any:** they create `angband-user` in their namespace.

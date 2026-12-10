@@ -121,17 +121,23 @@ secrets) should only have to write the same things this plan writes by hand.
    **Docs done** (page 14, "Users"; pages 6, 9, 12 and 13 link to it; the cheatsheet). **The Wiremap model waits for
    OrbStack's first user:** its topology is OrbStack's values, which have no `users` yet, so there is no user
    namespace to make a group of. Its `go 1.27.4` anchors, stale since #99, now say `go 1.27.5`.
+   **You on OrbStack** (#108), as you chose: the entry committed in `orbstack.yaml` (a random id, your public handle),
+   and a ServiceAccount token for your identity, made by `scripts/user-context.sh`, in `angband-users`, a namespace
+   where only an admin creates pods. `CLAUDE_OAUTH` is personal there. The Wiremap model has your namespace as a group
+   (agents and runs), now a convention. The steps on the cluster are in #108's description.
 
 Step 1 alone first; then 2–3; then 4–5; then 6.
 
 ## Done when
 
-- [ ] Two users on kind: neither can drive or read the other's agents and runs; each one's personal secret reaches
-      only their own agents.
-- [ ] `--anthropic federated` and `--anthropic personal` choose the credential, with one profile for both; no
-      profile names an Anthropic credential.
-- [ ] A `labeller` trigger runs in the label author's namespace with their credential; `federated` behaves as in 7d.
-- [ ] `angband logs` shows a user their own agents' decisions, and nothing of another user's (refused, with a control).
+- [x] Two users on kind: neither can drive or read the other's agents and runs; each one's personal secret reaches
+      only their own agents. T116a–b, T117a–d (e2e, 2026-12-09).
+- [x] `--anthropic federated` and `--anthropic personal` choose the credential, with one profile for both; no
+      profile names an Anthropic credential. Step 1 (#86), T99, T116c.
+- [x] A `labeller` trigger runs in the label author's namespace with their credential; `federated` behaves as in 7d.
+      T118a–d, and T108–T115 unchanged (#104).
+- [x] `angband logs` shows a user their own agents' decisions, and nothing of another user's (refused, with a control).
+      T116d (#95).
 - [ ] On OrbStack: you as a user, your agents in your namespace, your subscription as your personal value.
 
 ## Not in this plan
