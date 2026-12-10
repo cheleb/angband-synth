@@ -20,9 +20,17 @@ catalog:
 secretStore:
   env: orbstack
   transit: {enabled: true}   # the GitHub App's key in Transit (deploy/secret-store/README.md)
-  # no GITHUB_APP_PRIVATE_KEY: it's in Transit. CLAUDE_OAUTH: your Claude subscription (the *-sub profiles). A key
-  # listed here must be in the store first, or External Secrets stops refreshing every key.
-  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, CLAUDE_OAUTH]
+  # no GITHUB_APP_PRIVATE_KEY: it's in Transit. A key listed here must be in the store first, or External Secrets
+  # stops refreshing every key.
+  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY]
+  # Each user's own (plans/phase-7g-users.md, step 3): CLAUDE_OAUTH is your Claude subscription, at
+  # angband/orbstack/users/<id>/CLAUDE_OAUTH (scope user in deploy/catalog/grants.yaml).
+  personalKeys: [CLAUDE_OAUTH]
+
+# The users (plans/phase-7g-users.md; docs/guide/14-users.md): each gets angband-u-<id>, which must also be in
+# trust-manager's app.targetNamespaces. kube: a ServiceAccount in angband-users, made by scripts/user-context.sh.
+users:
+- {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, kube: {user: "system:serviceaccount:angband-users:cheleb"}}
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)

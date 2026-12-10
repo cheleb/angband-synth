@@ -49,3 +49,7 @@ group angband-egress {
   member angband-egress-gateway
   member angband-logs
 }
+group angband-u-04514825-751c-41dc-a831-3b199576fa1e {
+  member angband-agent
+  member angband-run
+}

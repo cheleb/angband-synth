@@ -71,3 +71,6 @@ group angband-agents {
 group angband-egress {
   at deploy/charts/angband/values.yaml | egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets
 }
+group angband-u-04514825-751c-41dc-a831-3b199576fa1e {
+  at deploy/values/orbstack.yaml | - {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, kube: {user: "system:serviceaccount:angband-users:cheleb"}}
+}
