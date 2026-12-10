@@ -623,3 +623,9 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 
 - **A check runs where every change passes.** §35's drift (anchors still quoting an old `go` line) is now a failed job: `wiremap` runs on every pull request, push and weekly run, documentation included, since an anchor can quote any file. A Go bump in `go.mod` (Renovate's too) now fails until its anchors are moved, which is the point: the model learns about it in the same PR.
 - **Pin a downloaded tool by a checksum you keep.** The release publishes a `.sha256` next to the archive, but whoever can replace the one can replace the other. The workflow pins the version and the sha256 it was read with; a new version is a reviewed change of both.
+
+## 37. The controller's Jobs carry no identity (2026-12-10)
+
+- **Whoever creates a pod chooses its ServiceAccount.** Any pod may name any ServiceAccount of its namespace, so the right to create Jobs in an agents' namespace was the right to run as whatever account lives there. RBAC can't look inside a Job; the controller's Jobs policy now holds a run to the namespace's `default` account, with its token neither mounted (`automountServiceAccountToken: false`, which runs already set) nor projected into a volume. Both fields count: `serviceAccount`, deprecated, still names an account.
+- **Check the Job, not the pod.** The Job controller creates the pods, as itself, so a policy bound to angband-controller never sees them. What a run's pod may be has to be checked in the Job's template.
+- **A new refusal is proven by taking its rule away.** With the three rules removed from the live policy, the four new T113 cases failed; put back, they passed. A dry run never checks that a named ServiceAccount exists, so the test needs none.
