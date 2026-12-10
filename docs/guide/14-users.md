@@ -95,20 +95,36 @@ else; `federated` (the default) is the shared namespace, as before. Their subscr
 
 ## Adding a user
 
-1. **The list:** an entry in the values' `users`, with a new id.
-2. **trust-manager** writes the CA bundle only into the namespaces it is told: add `angband-u-<id>` to its
-   `app.targetNamespaces` (`angband-check-prereqs` says if one is missing).
-3. **Sync** (ArgoCD, or `helm upgrade`). angband-authz rolls once if the environment has personal keys (a new projected
-   Secret to mount); two replicas and a disruption budget keep it serving.
-4. **Their kubeconfig:** a context naming `angband-u-<id>`, for their `kube` identity. For a ServiceAccount identity
+In this order: each step needs the one before it. It is how the first user was added on OrbStack (#108).
+
+1. **Their values first, if any** (a personal key, such as their subscription): `scripts/store.sh setup-user --env
+   <env> --user <id>` makes a store token that writes their values only, a file to hand to them. They run `claude
+   setup-token`, then `scripts/store.sh put --env <env> --user <id> CLAUDE_OAUTH -` (paste it, then Ctrl-D). An admin
+   can `put --user` too. Stored before the sync, their ExternalSecret syncs at once.
+2. **The list:** an entry in the values' `users`, with a new id (`uuidgen | tr A-F a-f`); merge it.
+3. **Sync** (ArgoCD, or `helm upgrade`): their namespace, its Roles and NetworkPolicies, and their Secret per personal
+   key. angband-authz rolls once if the environment has personal keys (a new projected Secret to mount); two
+   replicas and a disruption budget keep it serving.
+4. **trust-manager**, now that the namespace exists: add `angband-u-<id>` to its `app.targetNamespaces` (a `helm
+   upgrade`, [the cert-manager README](../../deploy/cert-manager/README.md#adding-an-agents-namespace)). Then
+   `scripts/check-prereqs.sh --agents-namespaces <all of them>`: the CA bundle (`angband-ca`) must be in the new
+   namespace before an agent starts there.
+5. **Their kubeconfig:** a context naming `angband-u-<id>`, for their `kube` identity. For a ServiceAccount identity
    (`kube: {user: "system:serviceaccount:angband-users:<name>"}`), `scripts/user-context.sh <name> <id>` makes it:
-   the ServiceAccount in `angband-users` and a kubeconfig holding only its token (run it again to renew the token).
-   It lives in `angband-users`, not an agents' namespace: there, anyone who can create pods or Jobs (the controller
-   included) could run a pod as it, and act as the user. Check it with `kubectl auth can-i create pods --subresource exec`
-   (`can-i create pods/exec` always says no: a subresource is asked with `--subresource`).
-5. **Their values, if any:** `scripts/store.sh setup-user --env <env> --user <id>`, and the token file handed to them;
-   then they `put` their own (`claude setup-token`, then `store.sh put --user <id> CLAUDE_OAUTH -`).
-6. **Their preference, if any:** they create `angband-user` in their namespace.
+   the ServiceAccount in `angband-users` and a kubeconfig holding only its token, `~/.kube/angband-<name>` (run it
+   again to renew the token). It lives in `angband-users`, not an agents' namespace: there, anyone who can create pods
+   or Jobs (the controller included) could run a pod as it, and act as the user. Check it with `kubectl auth can-i
+   create pods --subresource exec` (`can-i create pods/exec` always says no: a subresource is asked with `--subresource`).
+6. **Their first agent**, from their context: `export KUBECONFIG=~/.kube/angband-<name>`, `angband up <owner/repo>`
+   (with `--anthropic personal` for their subscription). Their preference, if any, is theirs to create: `angband-user`
+   in their namespace.
+
+**Once per environment, the first time a key becomes personal** (OrbStack's `CLAUDE_OAUTH`, #108): move it from
+`secretStore.keys` to `secretStore.personalKeys` in the values, mark it `scope: user` in the catalog, and after the
+sync apply the catalog (`scripts/render-grants.sh <env> | kubectl apply -f -`, when the chart doesn't render it).
+Between the sync and the catalog, the key works nowhere: the environment's value is gone, and angband-authz doesn't
+yet read the users'. Agents in the shared namespace lose it for good (no user there); start new ones from the user's
+context. Then the environment's old value can go: `scripts/store.sh delete --env <env> CLAUDE_OAUTH`.
 
 ## Not yet
 
