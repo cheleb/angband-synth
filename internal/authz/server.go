@@ -39,10 +39,11 @@ import (
 
 type server struct {
 	authv3.UnimplementedAuthorizationServer
-	policy   atomic.Pointer[Policy]
-	grants   *GrantStore
-	identity *Identity
-	log      *slog.Logger
+	policy     atomic.Pointer[Policy]
+	grants     *GrantStore
+	identity   *Identity
+	namespaces *Namespaces // the agents' namespaces: a pod elsewhere is never an agent
+	log        *slog.Logger
 }
 
 // headersOf returns the request headers with lowercase names. Envoy sends either the plain map or,
@@ -74,14 +75,15 @@ func (s *server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 	podInfo, known := s.identity.Lookup(source)
 	agent := ""
 	var grant *AgentGrant
-	if known && podInfo.Agent != "" {
+	// A pod's grant is in the pod's own namespace, and only an agents' namespace has agents (decision 4 of 7g).
+	if known && podInfo.Agent != "" && s.namespaces.Has(podInfo.Namespace) {
 		agent = podInfo.Agent
 		grant = s.grants.Get(podInfo.Namespace, agent)
 	}
 	d := Authorize(s.policy.Load(), grant, time.Now(), agent, host, headers)
 	recordDecision(ctx, d)
 
-	attrs := []any{"source", source, "pod", podInfo.Name, "agent", agent, "host", host, "method", httpReq.GetMethod(), "path", logPath(httpReq.GetPath())}
+	attrs := []any{"source", source, "namespace", podInfo.Namespace, "pod", podInfo.Name, "agent", agent, "host", host, "method", httpReq.GetMethod(), "path", logPath(httpReq.GetPath())}
 	if !d.Allow {
 		s.log.Warn("deny", append(attrs, "leak", d.Leak, "reason", d.Reason, "detail", d.Detail)...)
 		return &authv3.CheckResponse{
@@ -109,36 +111,42 @@ func (s *server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 
 // Config is angband-authz's configuration. cmd/angband-authz fills it from the environment.
 type Config struct {
-	SecretsDir         string        // mounted real values, one file per key
-	ValuesPoll         time.Duration // how often SecretsDir is checked for new values (0 = 10 s)
-	AgentNamespace     string        // pods and AgentGrants
-	GrantsNamespace    string        // the catalog ConfigMap, and our own ServiceAccount
-	GrantsConfigMap    string        // the catalog's name
-	SelfServiceAccount string        // our ServiceAccount, for federation tokens (TokenRequest API)
-	MaxTokenCache      time.Duration // cap on how long minted tokens are cached (0 = no cap)
-	TokenEgress        string        // host:port token traffic is dialled through ("" = direct)
-	ExtraRootsFile     string        // PEM CAs trusted for token endpoints besides the system's (the e2e tests' fakes)
-	ExtraTokenHosts    []string      // token-endpoint hosts allowed beyond the defaults
-	ListenAddr         string        // gRPC (ext_authz + health)
-	Drain              time.Duration // after SIGTERM: not ready, still serving, for this long (0 = DefaultDrain)
-	PodName            string        // this replica, for leader election ("" = the host name)
-	StatusLease        string        // the Lease electing the AgentGrant status writer ("" = angband-authz-status)
-	OTLPEndpoint       string        // metrics (and logs, if OTLPLogs) pushed here over OTLP/gRPC ("" = not exported)
-	OTLPLogs           bool          // also export logs over OTLP (stdout keeps them all the same)
-	LogHandler         *LogHandler   // the handler behind Log, if log export may be switched on
-	StoreAddr          string        // the secret store (OpenBao), for Transit signing ("" = none)
-	StoreCAFile        string        // the store CA (PEM), to verify StoreAddr
-	StoreRole          string        // the store's Kubernetes auth role for angband-authz
-	StoreAudience      string        // the audience of the ServiceAccount token sent to the store ("" = openbao)
-	TransitMount       string        // the Transit engine's mount ("" = transit)
-	MetricsInterval    time.Duration // push period (0 = 15 s)
-	Log                *slog.Logger
+	SecretsDir string        // mounted real values, one file per key
+	ValuesPoll time.Duration // how often SecretsDir is checked for new values (0 = 10 s)
+	// AgentNamespaceSelector selects the agents' namespaces (a label selector; "" = DefaultAgentNamespaceSelector):
+	// pods and AgentGrants are watched in every namespace, and trusted only in those.
+	AgentNamespaceSelector string
+	GrantsNamespace        string        // the catalog ConfigMap, and our own ServiceAccount
+	GrantsConfigMap        string        // the catalog's name
+	SelfServiceAccount     string        // our ServiceAccount, for federation tokens (TokenRequest API)
+	MaxTokenCache          time.Duration // cap on how long minted tokens are cached (0 = no cap)
+	TokenEgress            string        // host:port token traffic is dialled through ("" = direct)
+	ExtraRootsFile         string        // PEM CAs trusted for token endpoints besides the system's (the e2e tests' fakes)
+	ExtraTokenHosts        []string      // token-endpoint hosts allowed beyond the defaults
+	ListenAddr             string        // gRPC (ext_authz + health)
+	Drain                  time.Duration // after SIGTERM: not ready, still serving, for this long (0 = DefaultDrain)
+	PodName                string        // this replica, for leader election ("" = the host name)
+	StatusLease            string        // the Lease electing the AgentGrant status writer ("" = angband-authz-status)
+	OTLPEndpoint           string        // metrics (and logs, if OTLPLogs) pushed here over OTLP/gRPC ("" = not exported)
+	OTLPLogs               bool          // also export logs over OTLP (stdout keeps them all the same)
+	LogHandler             *LogHandler   // the handler behind Log, if log export may be switched on
+	StoreAddr              string        // the secret store (OpenBao), for Transit signing ("" = none)
+	StoreCAFile            string        // the store CA (PEM), to verify StoreAddr
+	StoreRole              string        // the store's Kubernetes auth role for angband-authz
+	StoreAudience          string        // the audience of the ServiceAccount token sent to the store ("" = openbao)
+	TransitMount           string        // the Transit engine's mount ("" = transit)
+	MetricsInterval        time.Duration // push period (0 = 15 s)
+	Log                    *slog.Logger
 }
 
 // Run serves ext_authz until ctx is cancelled. It returns an error if setup fails or the caches don't sync.
 func Run(ctx context.Context, c Config) error {
 	log := c.Log
-	secretsDir, agentNS, grantsNS, grantsCM := c.SecretsDir, c.AgentNamespace, c.GrantsNamespace, c.GrantsConfigMap
+	secretsDir, grantsNS, grantsCM := c.SecretsDir, c.GrantsNamespace, c.GrantsConfigMap
+	agentNSSelector := c.AgentNamespaceSelector
+	if agentNSSelector == "" {
+		agentNSSelector = DefaultAgentNamespaceSelector
+	}
 
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
@@ -186,7 +194,8 @@ func Run(ctx context.Context, c Config) error {
 		}
 	}()
 
-	srv := &server{identity: NewIdentity(log), grants: NewGrantStore(), log: log}
+	srv := &server{identity: NewIdentity(log), grants: NewGrantStore(), namespaces: NewNamespaces(), log: log}
+	srv.grants.UserOf = srv.namespaces.User
 	var serving atomic.Bool // the heartbeat: synced, and not stopping
 	if err := registerGauges(meter, func() GrantCounts { return countGrants(srv.policy.Load(), srv.grants.All(), time.Now()) }, serving.Load); err != nil {
 		return fmt.Errorf("metrics: %w", err)
@@ -255,7 +264,8 @@ func Run(ctx context.Context, c Config) error {
 	newGitHubApp := func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource {
 		return &GitHubAppFamily{Name: name, Cfg: cfg, Signer: signer, Get: getApp}
 	}
-	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp, ExtraTokenHosts: c.ExtraTokenHosts}
+	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp, ExtraTokenHosts: c.ExtraTokenHosts,
+		UserValues: func(name string) map[string]string { return readUserValues(secretsDir, name, log) }}
 	// The secret store's Transit engine: the GitHub App's key stays in the store, which signs the App's JWTs.
 	if c.StoreAddr != "" {
 		sc, err := newStoreClient(c, mint)
@@ -266,8 +276,41 @@ func Run(ctx context.Context, c Config) error {
 		log.Info("secret store: Transit signing", "addr", c.StoreAddr, "role", c.StoreRole, "mount", sc.Mount)
 	}
 
-	// Pods in the agent namespace → identity.
-	podFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(agentNS))
+	// The agents' namespaces (labelled): a new user's is picked up as it appears; one that loses the label stops
+	// being trusted. Grants' status is written only there.
+	nsFactory := informers.NewSharedInformerFactoryWithOptions(client, 0,
+		informers.WithTweakListOptions(func(o *metav1.ListOptions) { o.LabelSelector = agentNSSelector }))
+	nsInf := nsFactory.Core().V1().Namespaces().Informer()
+	nsInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc: func(o any) {
+			n := o.(*corev1.Namespace)
+			srv.namespaces.Upsert(n)
+			log.Info("agents' namespace", "namespace", n.Name)
+			resyncStatus()
+		},
+		UpdateFunc: func(_, o any) {
+			n := o.(*corev1.Namespace)
+			before := srv.namespaces.User(n.Name)
+			srv.namespaces.Upsert(n)
+			if srv.namespaces.User(n.Name) != before {
+				log.Info("agents' namespace changed user", "namespace", n.Name, "user", srv.namespaces.User(n.Name))
+				resyncStatus() // its grants' personal secrets are someone else's now
+			}
+		},
+		DeleteFunc: func(o any) {
+			if t, ok := o.(cache.DeletedFinalStateUnknown); ok {
+				o = t.Obj
+			}
+			if n, ok := o.(*corev1.Namespace); ok {
+				srv.namespaces.Delete(n.Name)
+				log.Info("agents' namespace removed", "namespace", n.Name)
+			}
+		},
+	})
+
+	// Agents' pods (labelled with their agent), in every namespace → identity.
+	podFactory := informers.NewSharedInformerFactoryWithOptions(client, 0,
+		informers.WithTweakListOptions(func(o *metav1.ListOptions) { o.LabelSelector = AgentLabel }))
 	podInf := podFactory.Core().V1().Pods().Informer()
 	podInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    func(o any) { srv.identity.Upsert(o.(*corev1.Pod)) },
@@ -282,13 +325,13 @@ func Run(ctx context.Context, c Config) error {
 		},
 	})
 
-	// AgentGrants in the agent namespace → grant store, and their Accepted status.
+	// AgentGrants in every namespace → grant store, and (in the agents' namespaces) their Accepted status.
 	dyn, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return fmt.Errorf("dynamic client: %w", err)
 	}
-	status := &StatusWriter{Dyn: dyn, Log: log, Policy: srv.policy.Load, Now: time.Now}
-	grantFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dyn, 0, agentNS, nil)
+	status := &StatusWriter{Dyn: dyn, Log: log, Policy: srv.policy.Load, Now: time.Now, UserOf: srv.namespaces.User}
+	grantFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dyn, 0, metav1.NamespaceAll, nil)
 	grantInf := grantFactory.ForResource(AgentGrantGVR).Informer()
 	upsertGrant := func(o any) {
 		u, ok := o.(*unstructured.Unstructured)
@@ -305,7 +348,7 @@ func Run(ctx context.Context, c Config) error {
 				log.Info("agentgrant loaded", "grant", g.Namespace+"/"+g.Name, "generation", g.Generation, "secrets", g.Spec.Secrets, "hosts", g.Spec.Hosts)
 			}
 		}
-		if leading.Load() {
+		if leading.Load() && srv.namespaces.Has(u.GetNamespace()) {
 			status.Sync(u)
 		}
 	}
@@ -327,7 +370,7 @@ func Run(ctx context.Context, c Config) error {
 			return
 		}
 		for _, o := range grantInf.GetStore().List() {
-			if u, ok := o.(*unstructured.Unstructured); ok {
+			if u, ok := o.(*unstructured.Unstructured); ok && srv.namespaces.Has(u.GetNamespace()) {
 				status.Sync(u)
 			}
 		}
@@ -347,6 +390,9 @@ func Run(ctx context.Context, c Config) error {
 		for _, sec := range p.Secrets {
 			if sec.Unavailable != "" {
 				log.Warn("secret unavailable", "secret", sec.Name, "err", sec.Unavailable)
+			}
+			if sec.Personal {
+				log.Info("personal secret", "secret", sec.Name, "users", len(sec.PerUser))
 			}
 		}
 		srv.policy.Store(p)
@@ -392,6 +438,7 @@ func Run(ctx context.Context, c Config) error {
 	})
 
 	stop := run.Done()
+	nsFactory.Start(stop)
 	podFactory.Start(stop)
 	cmFactory.Start(stop)
 	grantFactory.Start(stop)
@@ -400,7 +447,7 @@ func Run(ctx context.Context, c Config) error {
 	go func() {
 		ctx, cancel := context.WithTimeout(run, 60*time.Second)
 		defer cancel()
-		if !cache.WaitForCacheSync(ctx.Done(), podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced) {
+		if !cache.WaitForCacheSync(ctx.Done(), nsInf.HasSynced, podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced) {
 			err := fmt.Errorf("cache sync (is the AgentGrant CRD installed?): %w", ctx.Err())
 			syncErr.Store(&err)
 			g.Stop()
@@ -432,7 +479,7 @@ func Run(ctx context.Context, c Config) error {
 	}
 	go drainThenStop(ctx, drain, hs, g, log)
 
-	log.Info("listening", "addr", c.ListenAddr, "agentNamespace", agentNS, "catalog", grantsNS+"/"+grantsCM)
+	log.Info("listening", "addr", c.ListenAddr, "agentNamespaces", agentNSSelector, "catalog", grantsNS+"/"+grantsCM)
 	if err := g.Serve(lis); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}

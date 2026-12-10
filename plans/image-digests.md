@@ -65,6 +65,11 @@ or its body updated; CI dispatched on the branch. Tested: the selection shell ag
 values-only push builds nothing; a command's change builds its image; `internal/` all three; a new branch, the
 schedule all), and the script's dry run (pinned and changed; not pinned; same digest; a bad digest).
 
+*Refined after #86* (whose `internal/agent` and `internal/controller` change rebuilt all three images, so the bot
+pinned two new digests for unchanged binaries): an image's Go inputs are now the module's packages its command
+imports (`go list -deps ./cmd/angband-<image>`, at the checked-out commit), by directory, test files and Markdown
+aside: `scripts/image-changed.sh`, which the `changes` job runs per image. On #86's files: controller only.
+
 *As built (steps 3–4):* **decision 7 changed, by your choice:** what ran on OrbStack was older than master's code
 (angband-authz and angband-cache hadn't restarted since several merges: the problem this plan solves), so the first
 pin is GHCR's current `master` for all three, and the merge rolls them out once. **The script writes in place:** `yq
@@ -72,14 +77,24 @@ pin is GHCR's current `master` for all three, and the merge rolls them out once.
 old digest is replaced by the new one where it stands; a test (`--files-only`) changed exactly one line. Docs: page 9
 ("Our images: by digest, or by tag") and the cheatsheet.
 
+*Refined after #102* (the digest PR whose dispatched run ran everything, e2e included, for one changed digest): a
+change to values files only (`deploy/values/*.yaml`, but `e2e.yaml`, which the e2e job installs) runs the chart job
+alone, which lints, renders and validates every values file, and its alerts. A dispatch is now classified like a pull
+request, its branch against master; a dispatch on master still runs everything.
+
 ## Done when
 
-- [ ] A merge that changes angband-controller's code ends, with no command, in a PR updating its digest in
-      OrbStack's values; that PR's checks run; merging it rolls the controller out, with the new image.
+- [x] A merge that changes angband-controller's code ends, with no command, in a PR updating its digest in
+      OrbStack's values; that PR's checks run; merging it rolls the controller out, with the new image. #86's merge
+      (run 48296451735) opened #90, once the repository allowed Actions to create PRs (its first attempt was refused:
+      page 9); #90's dispatched run checked it; merged, OrbStack runs the three new digests, and #90's own merge built
+      nothing (run 48303120174).
 - [x] A documentation-only merge, and the digest PR's own merge, build no image and open no PR: #81's merge (CI, a
       script, plans) and #82's (values, docs: like a digest PR's) skipped all three builds and the `digests` job (runs
       48231893792, 48237545320).
-- [ ] An image left on its tag isn't touched by the bot, and still follows `master` at a restart.
+- [ ] An image left on its tag isn't touched by the bot, and still follows `master` at a restart. Half seen: #90
+      changed only `deploy/values/orbstack.yaml`; the chart's defaults and e2e's values, on tags, were left as they
+      were. The restart isn't checked yet.
 - [ ] Two merges before the digest PR is merged leave one PR, with the latest digests.
 
 ## Not in this plan

@@ -24,7 +24,14 @@ jobs:
   # costly jobs; secrets still runs, since a token pasted into a doc is what it looks for. The jobs are skipped with
   # if:, not the workflow with paths-ignore: a skipped job satisfies a required check, a workflow that never starts
   # leaves it pending forever. A push to master skips them the same way when it's documentation only (its merged PR
-  # was, and ran nothing costly); the weekly run and a dispatch always run everything.
+  # was, and ran nothing costly); the weekly run always runs everything.
+  # A change to values files only (deploy/values/, e2e's aside), such as the digest PR's, runs the chart job alone:
+  # it lints, renders and validates every values file, and nothing else reads them. A dispatch is classified like a
+  # pull request, its branch against master (the digest PR's checks come from one); a dispatch on master, with no
+  # change against master, runs everything.
+  # On a push, the tests are skipped when the merged PR's last successful run tested this very tree: a squash merge onto
+  # the master that run was merged with (the tested step). Master moved since, a fork's PR, or anything unreadable:
+  # everything runs. The images are still built (image), only not tested twice.
   # It also says which of our images to build (plans/image-digests.md): only those whose inputs changed, since every
   # build has a new digest (its commit is a label), and a digest PR's merge must not build again.
   changes:
@@ -32,25 +39,55 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read # the base step: this branch's last successful run; the tested step: the PR's run and its artifact
     outputs:
       code: ${{ steps.files.outputs.code }}
+      # The checks (test, verify, vuln, chart, e2e, agent-image): what changed, unless it was tested as it is.
+      test: ${{ steps.files.outputs.code == 'true' && steps.tested.outputs.tested != 'true' }}
+      chart: ${{ steps.files.outputs.chart == 'true' && steps.tested.outputs.tested != 'true' }}
+      tested: ${{ steps.tested.outputs.tested == 'true' }}
       authz: ${{ steps.images.outputs.authz }}
       cache: ${{ steps.images.outputs.cache }}
       controller: ${{ steps.images.outputs.controller }}
+      logs: ${{ steps.images.outputs.logs }}
     steps:
+      # The code, for go list: which of the module's packages each image is built from (scripts/image-changed.sh).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      # On a push, what to compare against: the last commit of this branch whose CI succeeded, not the previous push.
+      # A pending run is replaced by a newer push's (one pending run per concurrency group), and then its commit's
+      # changes would be compared by no one: #76's new Go version was never built. Since the last success, every
+      # change is counted. No such run (or none readable): the previous push.
+      - id: base
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          last=$(gh run list -R "$REPO" --workflow ci.yml --branch "$BRANCH" --event push --status success --limit 1 \
+            --json headSha --jq '.[0].headSha // empty') || last=""
+          echo "sha=${last:-$BEFORE}" >> "$GITHUB_OUTPUT"
+          if [ -n "$last" ]; then echo "comparing from $last (the last successful run)"; else echo "comparing from $BEFORE (the previous push)"; fi
       - id: images
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ steps.base.outputs.sha || github.event.before }}
           SHA: ${{ github.sha }}
         run: |
-          # The changed files: a pull request's; on a push, between the previous and the pushed commit; on a
+          # The changed files: a pull request's; on a push, since the base step's commit; on a
           # dispatch, the branch against master. The schedule, a new branch, or a list that can't be read (or is
           # cut at GitHub's 300 files) builds every image.
-          all() { for i in authz cache controller; do echo "$i=true" >> "$GITHUB_OUTPUT"; done; exit 0; }
+          all() { for i in authz cache controller logs; do echo "$i=true" >> "$GITHUB_OUTPUT"; done; exit 0; }
           case "$EVENT" in
             pull_request) files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') || all ;;
             push) [ -n "$BEFORE" ] && [ "${BEFORE//0/}" != "" ] || all
@@ -59,12 +96,12 @@ jobs:
             *) all ;;
           esac
           [ "$(printf '%s\n' "$files" | grep -c .)" -lt 300 ] || all
-          for i in authz cache controller; do
-            if printf '%s\n' "$files" | grep -Eq "^(go\.mod|go\.sum|api/|internal/|cmd/angband-$i/|images/angband-$i/)"; then
-              echo "$i=true" >> "$GITHUB_OUTPUT"; echo "$i: inputs changed"
-            else
-              echo "$i=false" >> "$GITHUB_OUTPUT"; echo "$i: unchanged, not built"
-            fi
+          # An image's inputs: go.mod, go.sum, its images/ folder, and the module's packages its command imports. A
+          # change to a package it doesn't import (internal/agent for angband-authz) builds nothing.
+          for i in authz cache controller logs; do
+            built=$(printf '%s\n' "$files" | scripts/image-changed.sh "$i") || all
+            echo "$i=$built" >> "$GITHUB_OUTPUT"
+            if [ "$built" = true ]; then echo "$i: inputs changed"; else echo "$i: unchanged, not built"; fi
           done
       - id: files
         env:
@@ -72,12 +109,12 @@ jobs:
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ steps.base.outputs.sha || github.event.before }}
           SHA: ${{ github.sha }}
         run: |
-          # A pull request's files, or a push's (between the previous and the pushed commit). The schedule, a
-          # dispatch, a new branch, or a list that can't be read run everything.
-          everything() { echo "$1: running everything"; echo code=true >> "$GITHUB_OUTPUT"; exit 0; }
+          # A pull request's files, a push's (since the base step's commit), or a dispatch's (its branch against
+          # master). The schedule, a new branch, or a list that can't be read run everything.
+          everything() { echo "$1: running everything"; printf 'code=true\nchart=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
           # A renamed file counts under both names: a Go file moved into docs/ is still a code change.
           case "$EVENT" in
             pull_request) files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') ||
@@ -86,22 +123,64 @@ jobs:
                   files=$(gh api "repos/$REPO/compare/$BEFORE...$SHA" --jq '.files[] | .filename, (.previous_filename // empty)') ||
                     everything "could not list the changed files"
                   [ "$(printf '%s\n' "$files" | grep -c .)" -lt 300 ] || everything "300 files or more (GitHub's cut)" ;;
+            workflow_dispatch) files=$(gh api "repos/$REPO/compare/master...$SHA" --jq '.files[] | .filename, (.previous_filename // empty)') ||
+                                 everything "could not list the changed files"
+                               [ -n "$files" ] || everything "a dispatch with no change against master"
+                               [ "$(printf '%s\n' "$files" | grep -c .)" -lt 300 ] || everything "300 files or more (GitHub's cut)" ;;
             *) everything "$EVENT" ;;
           esac
           printf '%s\n' "$files"
-          # Documentation only: at least one file, and none outside *.md, docs/ and plans/. No grep -q: under
+          # Documentation only: at least one file, and none outside *.md, docs/ and plans/. Values only: the same,
+          # with deploy/values/*.yaml allowed too (but e2e.yaml: the e2e job installs it). No grep -q: under
           # pipefail, grep exiting first could fail printf and turn "code changed" into "documentation only".
           others=$(printf '%s\n' "$files" | grep -Ev '\.md$|^docs/|^plans/' || true)
+          rest=$(printf '%s\n' "$others" | grep -Ev '^deploy/values/[^/]+\.yaml$' || true)
           if [ -n "$files" ] && [ -z "$others" ]; then
-            echo "documentation only: the costly jobs are skipped"; echo code=false >> "$GITHUB_OUTPUT"
+            echo "documentation only: the costly jobs are skipped"; printf 'code=false\nchart=false\n' >> "$GITHUB_OUTPUT"
+          elif [ -n "$files" ] && [ -z "$rest" ] && ! printf '%s\n' "$others" | grep -Fx deploy/values/e2e.yaml >/dev/null; then
+            echo "values files only: the chart job alone"; printf 'code=false\nchart=true\n' >> "$GITHUB_OUTPUT"
           else
-            echo code=true >> "$GITHUB_OUTPUT"
+            printf 'code=true\nchart=true\n' >> "$GITHUB_OUTPUT"
           fi
+      # A pull request's run tests the PR merged into master as it is then (the checked-out merge commit): its tree,
+      # for the push that merges it.
+      - name: the tree this run tests
+        if: github.event_name == 'pull_request'
+        run: git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: tested-tree
+          path: ${{ runner.temp }}/tested-tree
+          retention-days: 30
+      # On a push: did the merged PR's last successful run test this tree? A squash merge onto an unmoved master makes
+      # the same tree as that run's merge commit, so its checks would only run again.
+      - id: tested
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          test_all() { echo "$1: the checks run"; exit 0; }
+          pr=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '[.[] | select(.merged_at != null)][0].number // empty') || pr=""
+          [ -n "$pr" ] || test_all "no merged PR for $SHA"
+          # This repository's branches only: a fork's PR runs its own workflow file.
+          head=$(gh api "repos/$REPO/pulls/$pr" --jq "select(.head.repo.full_name == \"$REPO\") | .head.sha") || head=""
+          [ -n "$head" ] || test_all "#$pr: not a branch of $REPO"
+          run=$(gh run list -R "$REPO" --workflow ci.yml --event pull_request --commit "$head" --status success --limit 1 \
+            --json databaseId --jq '.[0].databaseId // empty') || run=""
+          [ -n "$run" ] || test_all "#$pr: no successful run of its head $head"
+          gh run download "$run" -R "$REPO" -n tested-tree -D "$RUNNER_TEMP/tested" || test_all "#$pr: run $run has no tested-tree"
+          got=$(cat "$RUNNER_TEMP/tested/tested-tree") want=$(git rev-parse "$SHA^{tree}")
+          [ "$got" = "$want" ] || test_all "#$pr: run $run tested tree $got, this is $want (master moved since)"
+          echo "#$pr: run $run tested this tree ($want): the checks are skipped, the images built"
+          echo tested=true >> "$GITHUB_OUTPUT"
 
   test:
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.test == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,7 +199,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.test == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,7 +216,7 @@ jobs:
   vuln:
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.test == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -166,7 +245,7 @@ jobs:
   chart:
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.chart == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,7 +263,11 @@ jobs:
   image:
     runs-on: ubuntu-latest
     needs: [changes, test, verify]
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'schedule'
+    # After test and verify, or without them when the merged PR's run tested this tree (they're skipped then: hence
+    # !cancelled(), else a skipped need skips this job).
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code == 'true' && github.event_name != 'schedule' &&
+      ((needs.test.result == 'success' && needs.verify.result == 'success') || needs.changes.outputs.tested == 'true')
     permissions:
       contents: read
       packages: write # used only on master (push: below)
@@ -193,6 +276,7 @@ jobs:
       authz: ${{ steps.authz.outputs.digest }}
       cache: ${{ steps.cache.outputs.digest }}
       controller: ${{ steps.controller.outputs.digest }}
+      logs: ${{ steps.logs.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -240,6 +324,18 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/angband-controller:${{ github.sha }}
             ghcr.io/${{ github.repository_owner }}/angband-controller:master
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: logs
+        if: needs.changes.outputs.logs == 'true'
+        with:
+          context: .
+          file: images/angband-logs/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: REVISION=${{ github.sha }}
+          push: ${{ github.event_name == 'push' }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/angband-logs:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/angband-logs:master
 
   # After CI published images on master: a PR pinning their digests in the values files that pin them
   # (plans/image-digests.md, scripts/image-digests.sh), then CI dispatched on it for its checks.
@@ -247,8 +343,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: image
     if: >-
-      github.event_name == 'push' &&
-      (needs.image.outputs.authz != '' || needs.image.outputs.cache != '' || needs.image.outputs.controller != '')
+      !cancelled() && needs.image.result == 'success' && github.event_name == 'push' &&
+      (needs.image.outputs.authz != '' || needs.image.outputs.cache != '' || needs.image.outputs.controller != '' || needs.image.outputs.logs != '')
     permissions:
       contents: write      # the branch bot/image-digests
       pull-requests: write # its PR
@@ -260,18 +356,20 @@ jobs:
           AUTHZ: ${{ needs.image.outputs.authz }}
           CACHE: ${{ needs.image.outputs.cache }}
           CONTROLLER: ${{ needs.image.outputs.controller }}
+          LOGS: ${{ needs.image.outputs.logs }}
         run: |
           args=()
           [ -n "$AUTHZ" ] && args+=("authz=$AUTHZ")
           [ -n "$CACHE" ] && args+=("cache=$CACHE")
           [ -n "$CONTROLLER" ] && args+=("controller=$CONTROLLER")
+          [ -n "$LOGS" ] && args+=("logs=$LOGS")
           scripts/image-digests.sh "${args[@]}"
 
   # The agent image (images/agent), every target up to claude, on each architecture's own runner: no emulation.
   # Built, not pushed (plans/phase-7a-image-contract.md, decision 9).
   agent-image:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'schedule'
+    if: needs.changes.outputs.test == 'true' && github.event_name != 'schedule'
     strategy:
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
@@ -296,7 +394,7 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'schedule'
+    if: needs.changes.outputs.test == 'true' && github.event_name != 'schedule'
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -348,6 +446,14 @@ jobs:
           load: true
           cache-from: type=gha,scope=e2e-controller
           cache-to: type=gha,scope=e2e-controller,mode=max
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/angband-logs/Dockerfile
+          tags: angband-logs:e2e
+          load: true
+          cache-from: type=gha,scope=e2e-logs
+          cache-to: type=gha,scope=e2e-logs,mode=max
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .

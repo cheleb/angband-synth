@@ -46,7 +46,7 @@ spec:
         imagePullPolicy: {{ .Values.authz.image.pullPolicy }}
         ports: [{name: grpc, containerPort: 9000}]
         env:
-        - {name: ANGBAND_AGENT_NAMESPACE, value: {{ .Values.namespaces.agents }}}
+        - {name: ANGBAND_AGENT_NAMESPACE_SELECTOR, value: "angband.io/agents=true"}   # every agents' namespace
         - name: POD_NAME                       # this replica's identity in the status-writer election
           valueFrom: {fieldRef: {fieldPath: metadata.name}}
         - {name: ANGBAND_DRAIN, value: "{{ .Values.authz.drainSeconds }}s"}
@@ -98,8 +98,22 @@ spec:
         - {name: test-upstream-ca, mountPath: /var/run/angband/test-upstream-ca, readOnly: true}
         {{- end }}
       volumes:
+      # The environment's values at the top, each user's personal values under users/<id>/<KEY> (decision 5 of 7g). A
+      # user without a value has no file: optional. Adding a user changes this list, so angband-authz rolls once.
       - name: secrets
-        secret: {secretName: {{ .Values.authz.realSecrets }}, defaultMode: 0440}   # group-readable; the group is fsGroup
+        projected:
+          defaultMode: 0440                # group-readable; the group is fsGroup
+          sources:
+          - secret: {name: {{ .Values.authz.realSecrets }}}
+          {{- $personal := include "angband.personalKeys" . | fromJsonArray }}
+          {{- range $u := include "angband.users" . | fromJsonArray }}
+          {{- range $k := $personal }}
+          - secret:
+              name: {{ include "angband.userSecret" (list $u.id $k) }}
+              optional: true
+              items: [{key: {{ $k }}, path: users/{{ $u.id }}/{{ $k }}}]
+          {{- end }}
+          {{- end }}
       {{- if include "angband.transit" . }}
       - name: store-ca                     # the store CA (trust-manager's Bundle angband-store-ca)
         configMap: {name: angband-store-ca}

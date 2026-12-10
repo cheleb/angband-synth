@@ -1,6 +1,6 @@
 # Phase 7g: users
 
-**Status: proposed (2026-12-09).** Asked for before 7c and 7e, as two challenges: how federation and a subscription
+**Status: done (2026-12-10).** Proposed 2026-12-09. Asked for before 7c and 7e, as two challenges: how federation and a subscription
 are chosen (runs especially), and agents and runs in a namespace per user, with their own secrets. Both are one
 question: **whose identity does an agent or a run act with?**
 
@@ -69,10 +69,44 @@ secrets) should only have to write the same things this plan writes by hand.
    ConfigMap read by the CLI, angband-authz across namespaces, the NetworkPolicies and Bundle by label. Chart tests per
    user. **`angband-logs`** (decision 13): the service, its proxy route, the CLI's `logs` through it, `pods/log` taken
    away from users.
+   **Split in two.** 2a (#93): the users, their namespaces and RBAC, angband-authz across namespaces by label, the
+   `angband-user` preference. Each user's namespace must also be in trust-manager's `targetNamespaces` (a fixed list
+   where it may write): listed in the values' comment and the cheatsheet, checked by `angband-check-prereqs`. Until
+   2b, users are bound to `angband-agent-logs` in the egress namespace (needed for the gateway's address and `logs`).
+   2b (#95): `angband-logs`, its own image; decisions now carry the pod's namespace; `angband-agent-logs` loses
+   `pods/log` and gains the service's proxy; a caller with a client certificate (no token to pass on) reads directly,
+   which only an admin may.
 3. **Personal secrets** (decisions 5, 8–9): `scope: user` in the catalog, the per-user ExternalSecrets and Secrets,
    the projected volume, `store.sh setup-user` and `put --user`.
+   Done as planned, with three choices the decisions left open:
+   - **The refusal is the grant's.** A grant naming a personal secret is not accepted when its namespace has no user,
+     or its user no value (reason `NoPersonalValue`, with the `store.sh` command), and `up` stops with that message.
+     So "unavailable for that grant only" (decision 5) means the whole grant, not only its Anthropic calls. A value
+     stored later accepts it within a refresh, with no restart. The user is the namespace's label, read when the grant
+     is, never the grant's own.
+   - **One ExternalSecret and Secret per user and key** (`angband-user-<id>-<key>`), not one per user: a key missing
+     from the store fails a whole ExternalSecret, and one user's missing value must not hide their others. These
+     are owned and deleted with the value (`creationPolicy: Owner`, `deletionPolicy: Delete`), unlike the
+     environment's: a user removed from the list, or a value deleted, is gone from angband-authz too.
+   - **`secretStore.personalKeys` lists the personal keys.** A projected Secret needs `items` to land under
+     `users/<id>/`, so the chart must know the keys, and OrbStack's catalog isn't the chart's. When the chart renders
+     the catalog, it checks the list against the scope-user secrets, both ways.
 4. **Runs as the labeller** (decisions 10–12): the trigger policy, the mapping, runs in the user's namespace, the
    controller's Roles and policies across namespaces.
+   Done as planned, with these choices the decisions left open:
+   - **The trigger's field is `runAs`** (`federated`, `labeller`, `labeller-or-federated`), not `anthropic:`: since
+     step 1 the credentials are per provider, and the policy is about whose identity the run acts with, not one
+     provider. A labeller's run gets every provider's choice resolved: the user's preference, else the cluster's
+     default. `controller.credentials` stays the federated runs' only.
+   - **`labeller-or-federated` falls back only when the author isn't a user.** A user whose subscription isn't allowed
+     is refused, not run federated: what they asked for isn't silently swapped.
+   - **The controller's Role is in the users' namespaces only when a trigger runs as its labeller**, with the two
+     ConfigMaps by name (the agents' and `angband-user`) and no Lease. The policies bind by the agents' label
+     (`angband.io/agents`), and both hold a run's `angband.io/user` label to its namespace's (none in the shared one).
+   - **A user's id never reaches an issue.** angband-authz's refusal names it (with the `store.sh` command), and a
+     public repository's comment would show it: the controller writes `<id>` instead. The handle names them there.
+   - **A preference that isn't one of the cluster's choices refuses the run** (the user's to fix); the API failing is
+     tried again at the next poll.
 5. **The tests**, stage 1 with two users, each with its control:
    - Bob can't `exec` into Alice's agent, nor list her pods (Alice can);
    - Bob's grant naming `CLAUDE_OAUTH` gets Bob's value, never Alice's (the fake upstream tells them apart);
@@ -84,18 +118,30 @@ secrets) should only have to write the same things this plan writes by hand.
    - a user's `angband-user` preference picks the default credential; the flag overrides it.
 6. **Docs:** a guide page on users; pages 6, 12 and 13 updated; the cheatsheet; `docs/learnings.md`. The Wiremap
    model: user namespaces as groups.
+   **Docs done** (page 14, "Users"; pages 6, 9, 12 and 13 link to it; the cheatsheet). **The Wiremap model waits for
+   OrbStack's first user:** its topology is OrbStack's values, which have no `users` yet, so there is no user
+   namespace to make a group of. Its `go 1.27.4` anchors, stale since #99, now say `go 1.27.5`.
+   **You on OrbStack** (#108), as you chose: the entry committed in `orbstack.yaml` (a random id, your public handle),
+   and a ServiceAccount token for your identity, made by `scripts/user-context.sh`, in `angband-users`, a namespace
+   where only an admin creates pods. `CLAUDE_OAUTH` is personal there. The Wiremap model has your namespace as a group
+   (agents and runs), now a convention. The steps on the cluster are in #108's description.
 
 Step 1 alone first; then 2–3; then 4–5; then 6.
 
 ## Done when
 
-- [ ] Two users on kind: neither can drive or read the other's agents and runs; each one's personal secret reaches
-      only their own agents.
-- [ ] `--anthropic federated` and `--anthropic personal` choose the credential, with one profile for both; no
-      profile names an Anthropic credential.
-- [ ] A `labeller` trigger runs in the label author's namespace with their credential; `federated` behaves as in 7d.
-- [ ] `angband logs` shows a user their own agents' decisions, and nothing of another user's (refused, with a control).
-- [ ] On OrbStack: you as a user, your agents in your namespace, your subscription as your personal value.
+- [x] Two users on kind: neither can drive or read the other's agents and runs; each one's personal secret reaches
+      only their own agents. T116a–b, T117a–d (e2e, 2026-12-09).
+- [x] `--anthropic federated` and `--anthropic personal` choose the credential, with one profile for both; no
+      profile names an Anthropic credential. Step 1 (#86), T99, T116c.
+- [x] A `labeller` trigger runs in the label author's namespace with their credential; `federated` behaves as in 7d.
+      T118a–d, and T108–T115 unchanged (#104).
+- [x] `angband logs` shows a user their own agents' decisions, and nothing of another user's (refused, with a control).
+      T116d (#95).
+- [x] On OrbStack: you as a user, your agents in your namespace, your subscription as your personal value.
+      2026-12-10: your agent in `angband-u-<your id>`, from your own context (`user-context.sh`), its grant accepted
+      with `CLAUDE_OAUTH`; `claude` works there, and angband-authz allowed its `api.anthropic.com` calls with your
+      value (#108, #110).
 
 ## Not in this plan
 

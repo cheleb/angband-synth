@@ -56,6 +56,7 @@ type StatusWriter struct {
 	Log    *slog.Logger
 	Policy func() *Policy
 	Now    func() time.Time
+	UserOf func(namespace string) string // the namespace's user, for personal secrets (nil: none)
 }
 
 func (w *StatusWriter) Sync(u *unstructured.Unstructured) {
@@ -64,6 +65,9 @@ func (w *StatusWriter) Sync(u *unstructured.Unstructured) {
 	if err != nil {
 		msg = err.Error()
 	} else {
+		if w.UserOf != nil {
+			g.User = w.UserOf(g.Namespace)
+		}
 		ok, reason, msg = CheckGrant(w.Policy(), g)
 	}
 	status := "False"

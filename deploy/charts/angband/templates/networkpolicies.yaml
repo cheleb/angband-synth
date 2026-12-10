@@ -7,12 +7,15 @@
 {{- $cache := ternary .Values.cache.name "" (gt (len (include "angband.cacheHosts" . | fromJsonArray)) 0) -}}
 # Policies are checked after a Service address is translated to the pod (or, for the API server, to its
 # endpoint), so rules name pod labels and pod ports, not Service ports.
-# --- Agents: default deny; only the gateway's 8443 and DNS.
+{{- $egress := .Values.namespaces.egress -}}
+# --- Agents' namespaces (the shared one, each user's): default deny; only the gateway's 8443 and DNS.
+{{- range include "angband.agentNamespaces" . | fromJsonArray }}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny-all
-  namespace: {{ .Values.namespaces.agents }}
+  namespace: {{ .name }}
   labels: {{- $labels | nindent 4 }}
 spec:
   podSelector: {}
@@ -22,14 +25,14 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: agent-egress-gateway-and-dns
-  namespace: {{ .Values.namespaces.agents }}
+  namespace: {{ .name }}
   labels: {{- $labels | nindent 4 }}
 spec:
   podSelector: {}
   policyTypes: [Egress]
   egress:
   - to:
-    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.egress }}}}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $egress }}}}
       podSelector: {matchLabels: {istio: {{ $gw }}}}
     ports:
     - {protocol: TCP, port: 8443}
@@ -39,6 +42,7 @@ spec:
     ports:
     - {protocol: UDP, port: 53}
     - {protocol: TCP, port: 53}
+{{- end }}
 ---
 # --- Egress namespace: default deny, then one allow policy per pod.
 apiVersion: networking.k8s.io/v1
@@ -64,7 +68,7 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress:
   - from:
-    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.agents }}}}
+    - namespaceSelector: {matchLabels: {angband.io/agents: "true"}}   # every agents' namespace (only an admin labels one)
     ports: [{protocol: TCP, port: 8443}]
   - from:
     - podSelector: {matchLabels: {app: {{ $authz }}}}
@@ -210,4 +214,23 @@ spec:
   {{- end }}
   {{- end }}
 {{- end }}
+---
+# angband-logs: the API server in (8080, its service proxy), the API server out (reviews, angband-authz's logs).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Values.logs.name }}
+  namespace: {{ .Values.namespaces.egress }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app: {{ .Values.logs.name }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+    ports: [{protocol: TCP, port: 8080}]
+  egress:
+  - to:
+    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+    ports: [{protocol: TCP, port: {{ .Values.cluster.apiServer.port }}}]
 {{- end }}

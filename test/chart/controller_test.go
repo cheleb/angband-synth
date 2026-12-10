@@ -102,6 +102,8 @@ func TestControllerRefusedValues(t *testing.T) {
 		"an unknown profile":         {"controller.triggers[0].profile=admin"},
 		"a subscription, unattended": {"controller.credentials.anthropic=personal"},
 		"a subscription as default":  {"agents.credentials.anthropic.default=personal,controller.credentials=null"},
+		"an unknown runAs":           {"controller.triggers[0].runAs=anyone"},
+		"labeller with no users":     {"controller.triggers[0].runAs=labeller,users=null,controller.triggers[3]=null"},
 	} {
 		args := append([]string{"template", "angband", "../../deploy/charts/angband", "-f", e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1"}, "--set", set[0])
 		if out, err := exec.Command("helm", args...).CombinedOutput(); err == nil {
@@ -113,3 +115,73 @@ func TestControllerRefusedValues(t *testing.T) {
 }
 
 func str(v any) string { s, _ := v.(string); return s }
+
+// Runs as the labeller (plans/phase-7g-users.md, step 4): with a labeller trigger (e2e's), the controller's Role is
+// in each user's namespace too, reading their preferences; its config has the users; the policies bind by the agents'
+// label and hold the user label to the namespace's. Without one (the control), only the shared namespace's.
+func TestControllerLabeller(t *testing.T) {
+	roles := func(objs []map[string]any) map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, o := range objs {
+			if o["kind"] == "Role" && dig(o, "metadata", "name") == "angband-controller" {
+				out[str(dig(o, "metadata", "namespace"))] = o
+			}
+		}
+		return out
+	}
+	objs := renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1")
+	r := roles(objs)
+	for _, ns := range []string{"angband-agents", "angband-u-" + alice, "angband-u-" + bob, "angband-u-ca401000-0000-4000-8000-000000000003"} {
+		if r[ns] == nil {
+			t.Errorf("no controller Role in %s", ns)
+		}
+	}
+	rules, _ := json.Marshal(r["angband-u-"+alice])
+	if !strings.Contains(string(rules), `"angband-user"`) || strings.Contains(string(rules), "leases") {
+		t.Errorf("a user's namespace: the Role reads angband-user and holds no lease: %s", rules)
+	}
+	for _, o := range objs {
+		switch {
+		case o["kind"] == "ConfigMap" && dig(o, "metadata", "name") == "angband-controller":
+			var cfg struct {
+				Users    []struct{ ID, GitHub string }
+				Triggers []struct{ Label, RunAs string }
+			}
+			if err := yaml.Unmarshal([]byte(str(dig(o, "data", "config.yaml"))), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Users) != 3 || cfg.Users[0].ID != alice || cfg.Users[0].GitHub != "e2e-alice" {
+				t.Errorf("config users %+v", cfg.Users)
+			}
+		case o["kind"] == "ValidatingAdmissionPolicyBinding":
+			if l := dig(o, "spec", "matchResources", "namespaceSelector", "matchLabels", "angband.io/agents"); l != "true" {
+				t.Errorf("%s: bound to %v, want the agents' label", dig(o, "metadata", "name"), dig(o, "spec", "matchResources"))
+			}
+		case o["kind"] == "ValidatingAdmissionPolicy":
+			b, _ := json.Marshal(dig(o, "spec", "validations"))
+			if !strings.Contains(string(b), "namespaceObject.metadata.?labels[?'angband.io/user']") {
+				t.Errorf("%s: no check of the user label against the namespace's", dig(o, "metadata", "name"))
+			}
+		}
+	}
+	// The control: the labeller trigger made federated, only the shared namespace's Role; personal allowed, the
+	// subscription joins the policy's secrets.
+	if r := roles(renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.triggers[3].runAs=federated")); len(r) != 2 || r["angband-agents"] == nil {
+		t.Errorf("federated only: Roles in %v, want the shared namespace and the egress one", keys(r))
+	}
+	for _, o := range renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.allowPersonal=true") {
+		if dig(o, "metadata", "name") == "angband-controller-policy" {
+			if s := str(dig(o, "data", "secrets")); s != "ANTHROPIC_FEDERATED,CLAUDE_OAUTH,GITHUB_APP_RW" {
+				t.Errorf("allowPersonal: policy secrets %q", s)
+			}
+		}
+	}
+}
+
+func keys[V any](m map[string]V) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

@@ -67,6 +67,9 @@ Stage 2 creates and closes an issue and a pull request in the test repo, and pus
 | The same, pasted at a prompt that doesn't echo (or piped): no file at all | `scripts/store.sh put --env orbstack <KEY> -` |
 | Your Claude subscription's token, or its renewal (about yearly; [page 12](guide/12-claude-subscription.md)) | `claude setup-token`, then `scripts/store.sh put --env orbstack CLAUDE_OAUTH -` |
 | Remove a value no longer used | `scripts/store.sh delete --env orbstack <KEY>` |
+| A user's own store token: writes their values only (a file to hand to them) | `scripts/store.sh setup-user --env <env> --user <id>` |
+| A user's personal value (`scope: user`, e.g. their subscription) | `scripts/store.sh put --env <env> --user <id> CLAUDE_OAUTH -` |
+| Which personal values a user has | `scripts/store.sh status --env <env> --user <id>` |
 | GitHub App key into Transit (new key, or a new version: a rotation) | `scripts/store.sh import-app-key --env orbstack <file.pem>` |
 | Once per cluster / per environment | `scripts/store.sh init`, then `scripts/store.sh setup --env <env> --egress-namespace <ns>` |
 
@@ -127,14 +130,17 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | The cluster is ready for agents: the defaults and the two Roles (from the chart) | `kubectl -n angband-agents get configmap angband-agents && kubectl -n angband-agents get role angband-agent-operator && kubectl -n angband-egress get role angband-agent-logs` |
 | Build the agent image on OrbStack (images/agent, with claude; before the first `up`, and after each change to it) | `make agent-image` |
 | Which agent image `up` will use | `kubectl -n angband-agents get configmap angband-agents -o jsonpath='{.data.config\.yaml}' \| grep -E '^(image\|imagePullPolicy):'` |
-| Let someone run agents (cluster admin) | `kubectl -n <agents ns> create rolebinding <user>-agents --role angband-agent-operator --user <user>`, and in the egress namespace `--role angband-agent-logs` |
+| Add a user, with a namespace of their own (cluster admin; [page 14](guide/14-users.md#adding-a-user)) | In the values' `users`: `{id: <uuidgen \| tr A-F a-f>, github: <handle>, kube: {user: <name>}}`; add `angband-u-<id>` to trust-manager's `app.targetNamespaces` (`angband-check-prereqs` tells if not); give them a kubeconfig whose context names `angband-u-<id>` |
+| A user's ServiceAccount and kubeconfig (cluster admin; run again to renew its token) | `scripts/user-context.sh <name> <id>`, then `export KUBECONFIG=~/.kube/angband-<name>` |
+| Your default Anthropic credential (a user, in your namespace) | `kubectl create configmap angband-user --from-literal=anthropic=personal` (`--anthropic` on `up` still wins) |
+| Let someone run agents in the shared namespace (cluster admin) | `kubectl -n <agents ns> create rolebinding <user>-agents --role angband-agent-operator --user <user>`, and in the egress namespace `--role angband-agent-logs` |
 | Start a per-repo agent (StatefulSet + workspace + grant) | `angband up <owner/repo> [--ttl 8h]` |
 | The same, with `claude` on your Claude subscription instead of federation ([page 12](guide/12-claude-subscription.md)) | `angband up <owner/repo> --anthropic personal` (Orca: `--profile orca --anthropic personal`) |
 | Run a command in it (interactive when in a terminal) | `angband exec <agent> -- <cmd…>` |
 | Extend its session | `angband extend <agent> [--ttl 8h]` |
 | Every agent, or one | `angband status [<agent>]` |
 | Does the agent's image follow the agent image contract? ([page 10](guide/10-agent-images.md)) | `angband check <agent>` |
-| What angband-authz decided for it | `angband logs <agent> [--since 10m] [-f]` |
+| What angband-authz decided for it (through angband-logs: only for agents in a namespace where you may read pods' logs) | `angband logs <agent> [--since 10m] [-f]` |
 | Stop it (asks first) | `angband down <agent> [--keep-workspace]` |
 | **An Orca agent** (angband-orca's image, built with its `make image`; the App needs `pull_requests: write`, below) | `angband up <owner/repo> --profile orca`, then `angband exec <agent> -- orca run quick_tested "<task>"` |
 | Orca with the project's tests as a gate (`test` in `.orca/settings.properties`; Orca's built-in flows never run it): the PR opens only if they pass | `orca run quick_tested "<task>"` or `orca run implement_tested "<task>"` |
@@ -190,6 +196,8 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 |---|---|
 | Start a run from an issue (as someone with `write`) | put the trigger label on it (OrbStack: `angband:implement` on `angband-scala`) |
 | Run it again (after `angband:done`, `angband:failed`, or a refusal) | remove the outcome label, put the trigger label on again |
+| A trigger whose runs act as the label's author, in their namespace | `runAs: labeller` (or `labeller-or-federated`) on the trigger; their subscription only with `controller.allowPersonal: true` |
+| A labeller's run, from the user's own context (their namespace) | `angband runs`, `angband output <run> -f` |
 | The runs, their state and exit codes | `angband runs [<run>]` |
 | A run's output (stays an hour after it ends) | `angband output <run> [-f]` |
 | Stop a run (its pod and grant go with it) | `angband down <run>` |

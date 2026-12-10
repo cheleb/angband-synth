@@ -13,8 +13,10 @@ Angband's real values (the GitHub token, the Anthropic API key, the GitHub App's
 | ESO, namespace `external-secrets` | you, with `helm` | **scoped to the egress namespace**: it has no rights on Secrets anywhere else, and no cluster-wide stores |
 | The KV engine `angband/`, the Kubernetes auth method, the policies, ESO's role | you: `scripts/store.sh setup` | ESO's role reads `angband/<env>/*` only, and only for the ServiceAccount `angband-secrets` of the egress namespace |
 | The values, one per key at `angband/<env>/<KEY>` (field `value`) | you: `scripts/store.sh put` | never in git, never on a command line |
+| Each user's personal values, at `angband/<env>/users/<id>/<KEY>` | the user, with the token `scripts/store.sh setup-user` made for them, or you: `put --user` | the user's token writes their own path only (policy `angband-<env>-user-<id>`); ESO's role reads them like the rest |
 | The `SecretStore`, the `ExternalSecret`, the ServiceAccount `angband-secrets`, the Bundle `angband-store-ca` | ArgoCD (the Angband chart) | |
 | The Secret `angband-real-secrets` | ESO | don't edit it by hand: ESO puts it back |
+| An `ExternalSecret` and Secret `angband-user-<id>-<key>` per user and personal key (`secretStore.personalKeys`) | ArgoCD, then ESO | in the egress namespace; deleted with the value, or the user |
 
 `scripts/store.sh` talks to the store's API through a port-forward, over TLS checked against the store CA. It keeps the unseal key, the root token and a writer token in `~/.config/angband-store/<kube context>/`, mode 600, and never prints them. **Back that directory up**: without the unseal key, the store's data is lost.
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -77,6 +78,22 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	if err != nil {
 		return err
 	}
+	// The credentials: a flag first, then the user's own preference (angband-user), then the cluster's default.
+	prefs, err := UserCredentials(ctx, c.KC, c.Namespace, cfg.Credentials)
+	if err != nil {
+		return err
+	}
+	chosen := maps.Clone(o.Credentials)
+	if chosen == nil {
+		chosen = map[string]string{}
+	}
+	for _, prov := range slices.Sorted(maps.Keys(prefs)) {
+		if _, flag := chosen[prov]; !flag {
+			chosen[prov] = prefs[prov]
+			c.say("credential %s=%s (your preference, ConfigMap %s)", prov, prefs[prov], UserConfigMapName)
+		}
+	}
+	o.Credentials = chosen
 	gw, err := c.KC.CoreV1().Services(cfg.Gateway.Namespace).Get(ctx, cfg.Gateway.Name, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("the egress gateway's Service (its address goes in the agent's hostAliases): %w", err)
@@ -397,12 +414,9 @@ type Decision struct {
 	Record map[string]any
 }
 
-// Logs returns angband-authz's records for the agent since a time, from every replica, in time order.
-func (c *Client) Logs(ctx context.Context, name string, since time.Time) ([]Decision, error) {
-	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
-	if err != nil {
-		return nil, err
-	}
+// directLogs reads angband-authz's records for the agent since a time from its pods' logs, from every replica, in
+// time order: for whoever may read them (an admin); users go through angband-logs (logs.go).
+func (c *Client) directLogs(ctx context.Context, cfg *Config, name string, since time.Time) ([]Decision, error) {
 	pods, err := c.authzPods(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -415,7 +429,7 @@ func (c *Client) Logs(ctx context.Context, name string, since time.Time) ([]Deci
 			return nil, fmt.Errorf("angband-authz's log (%s): %w", p, err)
 		}
 		for _, line := range strings.Split(string(b), "\n") {
-			if d, ok := decisionFor(line, name); ok && !d.Time.Before(since) {
+			if d, ok := decisionFor(line, c.Namespace, name); ok && !d.Time.Before(since) {
 				out = append(out, d)
 			}
 		}
@@ -424,12 +438,8 @@ func (c *Client) Logs(ctx context.Context, name string, since time.Time) ([]Deci
 	return out, nil
 }
 
-// Follow streams angband-authz's new records for the agent, from every replica, until ctx ends.
-func (c *Client) Follow(ctx context.Context, name string, emit func(Decision)) error {
-	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
-	if err != nil {
-		return err
-	}
+// directFollow streams angband-authz's new records for the agent from its pods' logs, until ctx ends (directLogs).
+func (c *Client) directFollow(ctx context.Context, cfg *Config, name string, emit func(Decision)) error {
 	pods, err := c.authzPods(ctx, cfg)
 	if err != nil {
 		return err
@@ -450,7 +460,7 @@ func (c *Client) Follow(ctx context.Context, name string, emit func(Decision)) e
 					errs <- nil
 					return
 				}
-				if d, ok := decisionFor(string(raw), name); ok {
+				if d, ok := decisionFor(string(raw), c.Namespace, name); ok {
 					select {
 					case ch <- d:
 					case <-ctx.Done():
@@ -493,9 +503,14 @@ func (c *Client) authzPods(ctx context.Context, cfg *Config) ([]string, error) {
 }
 
 // decisionFor parses a log line and keeps it if it is about the agent.
-func decisionFor(line, agent string) (Decision, bool) {
+// decisionFor reads a decision about the agent in namespace. A line with no namespace (angband-authz before 7g) is
+// taken as the agent's: there was one agents' namespace then.
+func decisionFor(line, namespace, agent string) (Decision, bool) {
 	var m map[string]any
 	if json.Unmarshal([]byte(strings.TrimSpace(line)), &m) != nil || m["agent"] != agent {
+		return Decision{}, false
+	}
+	if ns, ok := m["namespace"].(string); ok && ns != "" && ns != namespace {
 		return Decision{}, false
 	}
 	s, _ := m["time"].(string)

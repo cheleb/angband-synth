@@ -79,3 +79,78 @@ angband-cache
 {{- define "angband.transit" -}}
 {{- if and .Values.secretStore.enabled .Values.secretStore.transit.enabled }}true{{ end }}
 {{- end -}}
+
+{{/* The users (plans/phase-7g-users.md, decisions 1-2), checked: a JSON list of {id, github, kube, namespace}. */}}
+{{- define "angband.users" -}}
+{{- $out := list -}}
+{{- $ids := dict -}}
+{{- $handles := dict -}}
+{{- range $i, $u := .Values.users -}}
+{{- if not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" (toString $u.id)) -}}
+{{- fail (printf "users[%d].id %q: want a lowercase UUID (uuidgen | tr A-F a-f)" $i (toString $u.id)) -}}
+{{- end -}}
+{{- if hasKey $ids $u.id }}{{ fail (printf "users[%d].id %s: twice" $i $u.id) }}{{ end -}}
+{{- $_ := set $ids $u.id true -}}
+{{- if not $u.github }}{{ fail (printf "users[%d] (%s): github, the handle a label's author is matched to, is required" $i $u.id) }}{{ end -}}
+{{- $h := lower $u.github -}}
+{{- if hasKey $handles $h }}{{ fail (printf "users[%d] (%s): github %s is another user's (handles are compared ignoring case)" $i $u.id $u.github) }}{{ end -}}
+{{- $_ := set $handles $h true -}}
+{{- $k := $u.kube | default dict -}}
+{{- if or (and $k.user $k.group) (and (not $k.user) (not $k.group)) -}}
+{{- fail (printf "users[%d] (%s): kube needs exactly one of user and group (who Kubernetes authenticates)" $i $u.id) -}}
+{{- end -}}
+{{- $out = append $out (dict "id" $u.id "github" $u.github "kube" $k "namespace" (printf "angband-u-%s" $u.id)) -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end }}
+
+{{/* The agents' namespaces: the shared one (no user), then each user's. A JSON list of {name, user}. */}}
+{{- define "angband.agentNamespaces" -}}
+{{- $out := list (dict "name" .Values.namespaces.agents "user" "") -}}
+{{- range include "angband.users" . | fromJsonArray }}{{ $out = append $out (dict "name" .namespace "user" .id) }}{{ end -}}
+{{- toJson $out -}}
+{{- end }}
+
+{{/*
+The personal secrets' keys (plans/phase-7g-users.md, decision 5): each user's own values, at angband/<env>/users/<id>/<KEY>
+in the store. Checked against the catalog when the chart renders it: every scope-user secret is listed, and no key
+is both personal and shared. A JSON list.
+*/}}
+{{- define "angband.personalKeys" -}}
+{{- $s := .Values.secretStore -}}
+{{- $keys := $s.personalKeys | default list -}}
+{{- range $keys -}}
+{{- if not (regexMatch "^[A-Z][A-Z0-9_]*$" .) }}{{ fail (printf "secretStore.personalKeys: %q is not a key (upper case, digits and _)" .) }}{{ end -}}
+{{- if has . ($s.keys | default list) }}{{ fail (printf "secretStore: %s is in keys and personalKeys: a value is the environment's or each user's, not both" .) }}{{ end -}}
+{{- end -}}
+{{- if .Values.catalog.create -}}
+{{- range $n, $sec := .Values.catalog.secrets -}}
+{{- if and (eq ($sec.scope | default "") "user") (not (has $n $keys)) -}}
+{{- fail (printf "catalog: %s is a personal secret (scope user), but not in secretStore.personalKeys: no user's value would reach angband-authz" $n) -}}
+{{- end -}}
+{{- if and (has $n $keys) (ne ($sec.scope | default "") "user") -}}
+{{- fail (printf "secretStore.personalKeys: %s, but the catalog's %s is not scope user: angband-authz would ignore the users' values" $n $n) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $keys -}}
+{{- end }}
+
+{{/* A user's Secret for one personal key, in the egress namespace: (list id KEY). */}}
+{{- define "angband.userSecret" -}}
+{{- printf "angband-user-%s-%s" (index . 0) (index . 1 | lower | replace "_" "-") -}}
+{{- end }}
+
+{{/* A user's RoleBinding subject. */}}
+{{- define "angband.userSubject" -}}
+{{- if .kube.user }}{kind: User, apiGroup: rbac.authorization.k8s.io, name: {{ .kube.user | quote }}}
+{{- else }}{kind: Group, apiGroup: rbac.authorization.k8s.io, name: {{ .kube.group | quote }}}{{ end }}
+{{- end }}
+
+{{- define "angband.logsImage" -}}
+{{- if .Values.logs.image.digest -}}
+{{ .Values.logs.image.repository }}@{{ .Values.logs.image.digest }}
+{{- else -}}
+{{ .Values.logs.image.repository }}:{{ .Values.logs.image.tag }}
+{{- end }}
+{{- end }}

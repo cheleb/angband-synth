@@ -1,10 +1,15 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 )
 
 // Credentials (format version 4, plans/phase-7g-users.md decisions 6–7): what an agent acts as with a provider, chosen
@@ -135,3 +140,40 @@ func ParseCredentialFlags(pairs []string) (map[string]string, error) {
 	}
 	return out, nil
 }
+
+// UserConfigMapName is a user's own preferences, in their namespace (plans/phase-7g-users.md, decision 15): theirs to
+// write (the chart's Role angband-user), read by the CLI. A key naming a provider is its default choice for this user,
+// such as `anthropic: personal`; other keys are left for later preferences.
+const UserConfigMapName = "angband-user"
+
+// UserCredentials reads the preferences in namespace: provider → choice, for the cluster's providers only. No
+// ConfigMap, or one the caller may not read (the shared namespace): none, and no error.
+func UserCredentials(ctx context.Context, kc kubernetes.Interface, namespace string, cs Credentials) (map[string]string, error) {
+	cm, err := kc.CoreV1().ConfigMaps(namespace).Get(ctx, UserConfigMapName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("your preferences (ConfigMap %s/%s): %w", namespace, UserConfigMapName, err)
+	}
+	out := map[string]string{}
+	for prov, pr := range cs {
+		choice := strings.TrimSpace(cm.Data[prov])
+		if choice == "" {
+			continue
+		}
+		if _, ok := pr.Choices[choice]; !ok {
+			return nil, fmt.Errorf("your preferences (ConfigMap %s/%s): %s: %q is not one of the cluster's choices (%s)", namespace,
+				UserConfigMapName, prov, choice, strings.Join(slices.Sorted(maps.Keys(pr.Choices)), ", "))
+		}
+		out[prov] = choice
+	}
+	return out, nil
+}
+
+// UserNamespacePrefix starts a user's namespace: angband-u-<id> (plans/phase-7g-users.md, decision 2; the chart's
+// angband.users).
+const UserNamespacePrefix = "angband-u-"
+
+// UserNamespace is a user's namespace.
+func UserNamespace(id string) string { return UserNamespacePrefix + id }

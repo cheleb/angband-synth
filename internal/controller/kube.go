@@ -2,10 +2,11 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
-	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -14,47 +15,80 @@ import (
 
 // KubeRuns are runs in the cluster, through internal/agent: the same Jobs and grants as every run.
 type KubeRuns struct {
-	Agents      *agent.Client
-	Credentials map[string]string // the runs' credentials (Config.Credentials)
+	Agents      *agent.Client     // in the shared agents' namespace
+	Namespaces  []string          // every namespace its runs may be in (Config.Namespaces)
+	Credentials map[string]string // the federated runs' credentials (Config.Credentials)
+}
+
+// in is the client for a namespace ("": the shared one).
+func (k *KubeRuns) in(ns string) *agent.Client {
+	if ns == "" || ns == k.Agents.Namespace {
+		return k.Agents
+	}
+	c := *k.Agents
+	c.Namespace = ns
+	return &c
 }
 
 // Start starts a run for the issue (its labels and annotations say which).
-func (k *KubeRuns) Start(ctx context.Context, owner, repo, profile string, command []string, deadline time.Duration, labels, annotations map[string]string) (string, error) {
-	return k.Agents.StartRun(ctx, agent.RunOptions{Owner: owner, Repo: repo, Profile: profile, Deadline: deadline, Command: command,
-		Labels: labels, Annotations: annotations, Credentials: k.Credentials})
+func (k *KubeRuns) Start(ctx context.Context, s Start) (string, error) {
+	creds := s.Credentials
+	if creds == nil {
+		creds = k.Credentials
+	}
+	return k.in(s.Namespace).StartRun(ctx, agent.RunOptions{Owner: s.Owner, Repo: s.Repo, Profile: s.Profile, Deadline: s.Deadline,
+		Command: s.Command, Labels: s.Labels, Annotations: s.Annotations, Credentials: creds})
 }
 
-// List is every run the controller started that still exists (Kubernetes deletes a finished one after its TTL).
-func (k *KubeRuns) List(ctx context.Context) ([]Run, error) {
-	all, err := k.Agents.Runs(ctx, "")
+// Preferences are a user's own choices, in their namespace (the controller's Role there reads angband-user).
+func (k *KubeRuns) Preferences(ctx context.Context, namespace string) (map[string]string, error) {
+	cfg, err := agent.LoadConfig(ctx, k.Agents.KC, namespace)
 	if err != nil {
 		return nil, err
 	}
+	prefs, err := agent.UserCredentials(ctx, k.Agents.KC, namespace, cfg.Credentials)
+	var st apierrors.APIStatus
+	if err != nil && !errors.As(err, &st) {
+		return nil, &PreferenceError{Err: err} // what the user wrote, not the API failing
+	}
+	return prefs, err
+}
+
+// List is every run the controller started that still exists, in every namespace (Kubernetes deletes a finished
+// one after its TTL).
+func (k *KubeRuns) List(ctx context.Context) ([]Run, error) {
 	var out []Run
-	for _, s := range all {
-		if s.Labels[LabelCreatedBy] != CreatedBy {
-			continue
+	for _, ns := range k.Namespaces {
+		all, err := k.in(ns).Runs(ctx, "")
+		if err != nil {
+			return nil, err
 		}
-		owner, repo, _ := strings.Cut(s.Repo, "/")
-		n, _ := strconv.Atoi(s.Labels[LabelIssue])
-		r := Run{Name: s.Name, Owner: owner, Repo: repo, Issue: n, Trigger: s.Annotations[AnnotationTrigger], Started: s.Started,
-			ExitCode: s.ExitCode, Reason: s.Reason, Reported: s.Annotations[AnnotationReported] == "true"}
-		switch s.State {
-		case "Succeeded":
-			r.Ended, r.Succeeded = true, true
-		case "Failed":
-			r.Ended = true
-		case "DeadlineExceeded":
-			r.Ended, r.DeadlineHit = true, true
+		for _, s := range all {
+			if s.Labels[LabelCreatedBy] != CreatedBy {
+				continue
+			}
+			owner, repo, _ := strings.Cut(s.Repo, "/")
+			n, _ := strconv.Atoi(s.Labels[LabelIssue])
+			r := Run{Name: s.Name, Namespace: ns, Owner: owner, Repo: repo, Issue: n, Trigger: s.Annotations[AnnotationTrigger],
+				Started: s.Started, ExitCode: s.ExitCode, Reason: s.Reason, Reported: s.Annotations[AnnotationReported] == "true"}
+			switch s.State {
+			case "Succeeded":
+				r.Ended, r.Succeeded = true, true
+			case "Failed":
+				r.Ended = true
+			case "DeadlineExceeded":
+				r.Ended, r.DeadlineHit = true, true
+			}
+			out = append(out, r)
 		}
-		out = append(out, r)
 	}
 	return out, nil
 }
 
 // MarkReported records on the run's Job that its end is on the issue.
-func (k *KubeRuns) MarkReported(ctx context.Context, name string) error {
+func (k *KubeRuns) MarkReported(ctx context.Context, r Run) error {
+	c := k.in(r.Namespace)
 	p := `{"metadata":{"annotations":{"` + AnnotationReported + `":"true"}}}`
-	_, err := k.Agents.KC.BatchV1().Jobs(k.Agents.Namespace).Patch(ctx, name, types.MergePatchType, []byte(p), metav1.PatchOptions{})
+	_, err := c.KC.BatchV1().Jobs(c.Namespace).Patch(ctx, r.Name, types.MergePatchType, []byte(p), metav1.PatchOptions{})
 	return err
 }

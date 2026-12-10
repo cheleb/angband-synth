@@ -27,6 +27,9 @@ type AgentGrant struct {
 	Name       string
 	Generation int64
 	Spec       AgentGrantSpec
+	// User is the user its namespace belongs to ("" for none), set from the namespace's label by whoever holds the
+	// grant, never from the grant itself: its personal secrets take this user's values.
+	User string
 }
 
 // Reasons for the Accepted condition.
@@ -34,6 +37,7 @@ const (
 	ReasonValid           = "Valid"
 	ReasonUnknownSecret   = "UnknownSecret"
 	ReasonScopeNotAllowed = "ScopeNotAllowed"
+	ReasonNoPersonalValue = "NoPersonalValue"
 )
 
 // CheckGrant says whether a grant is acceptable for the current catalog: every secret exists, and every scope
@@ -49,6 +53,16 @@ func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 	for _, n := range g.Spec.Secrets {
 		if byName[n] == nil {
 			return false, ReasonUnknownSecret, fmt.Sprintf("secret %s is not in the catalog", n)
+		}
+		// A personal secret: refused, with what to do, rather than accepted and then denied at each call
+		// (decision 8 of 7g: no fallback to anyone else's value).
+		if s := byName[n]; s.Personal {
+			if g.User == "" {
+				return false, ReasonNoPersonalValue, fmt.Sprintf("%s is a personal secret, and namespace %s has no user: start the agent in your own namespace", n, g.Namespace)
+			}
+			if s.PerUser[g.User] == "" {
+				return false, ReasonNoPersonalValue, fmt.Sprintf("no %s for user %s: store it with scripts/store.sh put --env <env> --user %s %s -", n, g.User, g.User, n)
+			}
 		}
 	}
 	for n, sc := range g.Spec.Scopes {
@@ -102,8 +116,9 @@ func Authorize(p *Policy, g *AgentGrant, now time.Time, agent, host string, head
 		granted[s] = true
 	}
 	secrets := p.Secrets
-	if len(g.Spec.Scopes) > 0 {
-		// Copy the scoped secrets with a source narrowed to this agent's repositories.
+	if len(g.Spec.Scopes) > 0 || p.personal {
+		// Copy the scoped secrets with a source narrowed to this agent's repositories, and the personal ones with
+		// its user's value.
 		secrets = make([]*Secret, 0, len(p.Secrets))
 		for _, s := range p.Secrets {
 			sc, scoped := g.Spec.Scopes[s.Name]
@@ -113,7 +128,7 @@ func Authorize(p *Policy, g *AgentGrant, now time.Time, agent, host string, head
 				c.Source = ss.Scoped(sc.Repositories)
 				s = &c
 			}
-			secrets = append(secrets, s)
+			secrets = append(secrets, s.forUser(g.User))
 		}
 	}
 	return Decide(headers, host, secrets, granted)
@@ -123,9 +138,22 @@ func Authorize(p *Policy, g *AgentGrant, now time.Time, agent, host string, head
 type GrantStore struct {
 	mu sync.RWMutex
 	m  map[string]*AgentGrant
+	// UserOf names the user of a namespace (nil: none). Get and All return the grants with User set from it, so a
+	// namespace's user is always the current one, never one stored with the grant.
+	UserOf func(namespace string) string
 }
 
 func NewGrantStore() *GrantStore { return &GrantStore{m: map[string]*AgentGrant{}} }
+
+// withUser is g with its namespace's user (a copy: the stored grant is shared).
+func (s *GrantStore) withUser(g *AgentGrant) *AgentGrant {
+	if g == nil || s.UserOf == nil {
+		return g
+	}
+	c := *g
+	c.User = s.UserOf(g.Namespace)
+	return &c
+}
 
 func grantKey(ns, name string) string { return ns + "/" + name }
 
@@ -145,7 +173,7 @@ func (s *GrantStore) Delete(ns, name string) {
 func (s *GrantStore) Get(ns, name string) *AgentGrant {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.m[grantKey(ns, name)]
+	return s.withUser(s.m[grantKey(ns, name)])
 }
 
 // All returns a snapshot of every grant (for status updates after a catalog reload).
@@ -154,7 +182,7 @@ func (s *GrantStore) All() []*AgentGrant {
 	defer s.mu.RUnlock()
 	out := make([]*AgentGrant, 0, len(s.m))
 	for _, g := range s.m {
-		out = append(out, g)
+		out = append(out, s.withUser(g))
 	}
 	return out
 }

@@ -84,6 +84,15 @@ func newUser(t, top *testing.T, name string, roles bool) user {
 			top.Cleanup(func() { _ = E.kc.RbacV1().RoleBindings(ns).Delete(bg(top), rb.Name, metav1.DeleteOptions{}) })
 		}
 	}
+	// The context names the agents' namespace, as a user's would: the CLI takes it from there.
+	return user{name: name, kubeconfig: kubeconfigFor(t, top, name, E.ns)}
+}
+
+// kubeconfigFor writes a kubeconfig for the ServiceAccount name (in the shared agents' namespace), with a short-lived
+// token, whose context names namespace.
+func kubeconfigFor(t, top *testing.T, name, namespace string) string {
+	t.Helper()
+	ctx := bg(t)
 	tok, err := E.kc.CoreV1().ServiceAccounts(E.ns).CreateToken(ctx, name, &authnv1.TokenRequest{
 		Spec: authnv1.TokenRequestSpec{ExpirationSeconds: ptr.To[int64](3600)}}, metav1.CreateOptions{})
 	if err != nil {
@@ -95,19 +104,18 @@ func newUser(t, top *testing.T, name string, roles bool) user {
 			t.Fatal(err)
 		}
 	}
-	// The context names the agents' namespace, as a user's would: the CLI takes it from there.
 	cfg := fmt.Sprintf(`apiVersion: v1
 kind: Config
 current-context: %[1]s
 clusters: [{name: e2e, cluster: {server: %[2]q, certificate-authority-data: %[3]s}}]
 users: [{name: %[1]s, user: {token: %[4]q}}]
 contexts: [{name: %[1]s, context: {cluster: e2e, user: %[1]s, namespace: %[5]s}}]
-`, name, E.cfg.Host, base64.StdEncoding.EncodeToString(ca), tok.Status.Token, E.ns)
+`, name, E.cfg.Host, base64.StdEncoding.EncodeToString(ca), tok.Status.Token, namespace)
 	f := filepath.Join(top.TempDir(), name+".kubeconfig")
 	if err := os.WriteFile(f, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return user{name: name, kubeconfig: f}
+	return f
 }
 
 // cliResult is a run of the CLI.

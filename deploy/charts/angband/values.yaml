@@ -5,6 +5,17 @@ namespaces:
   egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets
   create: true                # Namespace objects (never deleted by ArgoCD: Delete=false,Prune=false)
 
+# Users (plans/phase-7g-users.md, decisions 1-3): each runs agents in a namespace of their own, angband-u-<id>, which
+# only they (and cluster admins) can drive: the chart binds angband-agent-operator there for their kube subject, and
+# nowhere else. id is a lowercase UUID, generated once (uuidgen | tr A-F a-f): it names everything durable, so a GitHub
+# handle or a Kubernetes name can change. github is the handle a label's author is matched to (7g step 4); kube is who
+# Kubernetes authenticates, {user: <name>} or {group: <name>}. A user removed from the list keeps their namespace
+# (Delete=false), so their workspaces aren't lost by an edit. Each namespace must also be one of trust-manager's
+# targetNamespaces (the CA bundle): angband-check-prereqs says so if not. The shared namespace (namespaces.agents)
+# stays, for the controller and for those bound there by hand.
+users: []
+# - {id: 7c1e2a4e-5b8d-4f61-9a0c-3d2e1f4b5a6c, github: alice, kube: {user: alice@example.com}}
+
 cluster:
   # The API server's endpoint (the kubernetes EndpointSlice), not the Service: NetworkPolicy is checked after
   # Service translation. Required.
@@ -52,6 +63,20 @@ gateway:
 # angband-cache (plans/phase-7f-artifact-cache.md): the shared artifact cache, deployed when a provider has cache:
 # true. One replica on a ReadWriteOnce volume; the admin API is reached through the API server's service proxy, by
 # people bound to the Role angband-cache-admin (bound to nobody here).
+# angband-logs (plans/phase-7g-users.md, decision 13): `angband logs` goes through it, and users no longer read
+# angband-authz's pods' logs: it answers for one agents' namespace, to whoever may read pods' logs there.
+logs:
+  name: angband-logs
+  replicas: 1
+  image:
+    repository: ghcr.io/cheleb/angband-logs
+    tag: master
+    digest: ""                          # set it to pin: repository@digest wins over the tag
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
 cache:
   name: angband-cache
   image:
@@ -107,6 +132,10 @@ secretStore:
   externalSecret: true
   refreshInterval: 1m
   keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, GITHUB_APP_PRIVATE_KEY]   # without GITHUB_APP_PRIVATE_KEY once it is in Transit
+  # Personal secrets (the catalog's scope: user, such as CLAUDE_OAUTH): each user's own value, at
+  # angband/<env>/users/<id>/<KEY> (scripts/store.sh put --user), synced into Secret angband-user-<id>-<key> in the
+  # egress namespace and mounted by angband-authz as users/<id>/<KEY>. Never also in keys.
+  personalKeys: []
   # The GitHub App's key in the store's Transit engine (scripts/store.sh import-app-key): the store signs the App's
   # JWTs and angband-authz never holds the key. The catalog then says signer: {transit: {key: github-app-<env>}}.
   transit:
@@ -212,9 +241,13 @@ controller:
   maxRuns: 2                            # runs at once, cluster-wide (at least 1); past it, issues wait
   deadline: ""                          # the runs' deadline; "" = agents.runs.deadline
   repositories: []                      # owner/repo it watches
-  triggers: []                          # [{label, profile, command: [argument templates: {{.Task}}, {{.Number}}, …]}]
+  triggers: []                          # [{label, profile, command: [argument templates: {{.Task}}, {{.Number}}, …], runAs}]
+  # A trigger's runAs (plans/phase-7g-users.md, decision 10): federated (the default: the organization's
+  # credentials below, in the shared namespace), labeller (the label's author, who must be one of users: in their
+  # namespace, with their own default credentials), or labeller-or-federated (the author if a user, else federated).
+  allowPersonal: false                  # true lets a labeller's run use its author's subscription: check its terms first
   secret: GITHUB_APP_TRIGGERS
-  credentials: {anthropic: federated}   # the runs' credentials (agents.credentials); never CLAUDE_OAUTH
+  credentials: {anthropic: federated}   # federated runs' credentials (agents.credentials); never CLAUDE_OAUTH
   resources:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 128Mi}

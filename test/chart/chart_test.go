@@ -53,6 +53,14 @@ type object struct {
 					Secret *struct {
 						SecretName string `json:"secretName"`
 					} `json:"secret"`
+					Projected *struct {
+						Sources []struct {
+							Secret *struct {
+								Name     string `json:"name"`
+								Optional *bool  `json:"optional"`
+							} `json:"secret"`
+						} `json:"sources"`
+					} `json:"projected"`
 				} `json:"volumes"`
 			} `json:"spec"`
 		} `json:"template"`
@@ -124,7 +132,8 @@ func TestCertificateCoversDecryptedHosts(t *testing.T) {
 }
 
 // The ExternalSecret writes the Secret angband-authz mounts, one entry per key, each from angband/<env>/<KEY>.
-// A different name would leave angband-authz on a Secret nobody updates.
+// A different name would leave angband-authz on a Secret nobody updates. Since 7g step 3 the mount is projected: the
+// environment's Secret first and required, then each user's optional personal values (TestPersonalSecrets).
 func TestExternalSecretFeedsAuthz(t *testing.T) {
 	if os.Getenv("CHART_TEST") == "" {
 		t.Skip("CHART_TEST not set (run through make chart)")
@@ -141,8 +150,15 @@ func TestExternalSecretFeedsAuthz(t *testing.T) {
 						if v.Secret != nil {
 							mounted = append(mounted, v.Secret.SecretName)
 						}
+						if v.Projected != nil {
+							for _, src := range v.Projected.Sources {
+								if src.Secret != nil && src.Secret.Optional == nil {
+									mounted = append(mounted, src.Secret.Name)
+								}
+							}
+						}
 					}
-				case o.Kind == "ExternalSecret":
+				case o.Kind == "ExternalSecret" && !strings.HasPrefix(o.Metadata.Name, "angband-user-"):
 					es = append(es, o)
 				}
 			}
@@ -596,8 +612,13 @@ func TestAgentsConfig(t *testing.T) {
 				case "Role":
 					roles[name] = true
 				case "RoleBinding":
-					if r, _ := dig(o, "roleRef", "name").(string); r == "angband-agent-operator" || r == "angband-agent-logs" || r == "agentgrant-admin" {
-						t.Errorf("RoleBinding %s binds %s: who runs agents is the admin's decision", name, r)
+					// Who runs agents is the admin's decision: by hand in the shared namespace, through the users
+					// list in a user's own (TestUsers). Never agentgrant-admin.
+					ns, _ := dig(o, "metadata", "namespace").(string)
+					r, _ := dig(o, "roleRef", "name").(string)
+					perUser := strings.HasPrefix(ns, "angband-u-") || strings.HasPrefix(name, "angband-agent-logs-") // a listed user's
+					if r == "agentgrant-admin" || (r == "angband-agent-operator" || r == "angband-agent-logs") && !perUser {
+						t.Errorf("RoleBinding %s/%s binds %s: who runs agents is the admin's decision", ns, name, r)
 					}
 				}
 			}

@@ -15,7 +15,7 @@ Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bo
 | 5 | `scripts/render-argocd.sh <env> \| kubectl apply -f -`: the AppProject `angband` and two Applications, the CRD and the chart. ArgoCD then creates the namespaces, the gateway, the routes, angband-authz and the policies | cluster admin |
 | 6 | The secret store and External Secrets, then the values: `scripts/store.sh init`, `setup`, `put`, and the GitHub App's key into Transit with `import-app-key` ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
 | 7 | The catalog: `scripts/render-grants.sh <env> \| kubectl apply -f -` (the template `deploy/catalog/grants.yaml`; the private IDs in `~/.config/angband-catalog/<kube context>/`). It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
-| 8 | Who may run agents: RoleBindings to `angband-agent-operator` and `angband-agent-logs` ([page 6](06-agents.md)); then agents with the CLI (`angband up <owner/repo>`) | cluster admin, then users |
+| 8 | Who may run agents: the values' `users`, each with a namespace of their own ([page 14](14-users.md)), or RoleBindings in the shared namespace ([page 6](06-agents.md)); then agents with the CLI (`angband up <owner/repo>`) | cluster admin, then users |
 
 Steps 6–7 need the namespaces, so they come after step 5. Until they're done, angband-authz denies everything. The gateway certificate and the agents' CA bundle need no manual step: the chart asks cert-manager and trust-manager for them.
 
@@ -70,13 +70,27 @@ angband-authz, angband-controller and angband-cache are published by CI as `ghcr
 | **Digest** (OrbStack) | `<image>.image.digest: sha256:…` | through **a PR** CI opens after publishing (`bot/image-digests`, "images: pin the digests CI published"), with the old and new digest and the commits between. Merging it changes the Deployment: ArgoCD rolls it out, only once the image exists |
 | **Tag** | `digest: ""` (the chart's default): `tag: master` | at the next restart, by hand, **after** CI has published (`gh run watch` on master's run, then `kubectl rollout restart`): a sync doesn't change the spec, so it restarts nothing |
 
-- **CI builds an image only when its inputs change** (`go.mod`, `go.sum`, `api/`, `internal/`, `cmd/<image>/`,
-  `images/<image>/`): every build has a new digest (its commit is a label), so a digest PR's own merge must build
+- **CI builds an image only when its inputs change**: `go.mod`, `go.sum`, `images/<image>/`, and the module's
+  packages its command imports (`go list -deps`; `scripts/image-changed.sh`), test files and Markdown aside. A change
+  to `internal/agent` rebuilds angband-controller, not angband-authz. Every build has a new digest (its commit is a label), so a digest PR's own merge must build
   nothing. The weekly run builds all three.
+- **A new image is private at first.** GitHub makes a new container package private, and a cluster that pulls
+  without credentials gets `denied` (ImagePullBackOff). After CI first publishes it, open the package's settings
+  (`https://github.com/users/<owner>/packages/container/<image>/settings`) and change its visibility to public.
+  GitHub's API can't do it. angband-logs needed it (7g step 2b).
+- **CI compares a push with the last successful run on the branch**, not with the previous push. Only one run per
+  branch may wait: a newer push replaces it, and its changes would otherwise be built by no one (#76's new Go version
+  was skipped that way).
 - **The bot updates only digests that are set**: pinning an image once opts it in; emptying its digest returns it to
   the tag. It writes the new digest in place of the old one, so the file's layout doesn't move.
 - **One bot PR at most**, always with the latest digests. CI runs on it through a dispatch (a PR opened with
   `GITHUB_TOKEN` starts no workflow). You merge it.
+- **The repository must allow it**: Settings → Actions → General → Workflow permissions, "Allow GitHub Actions to
+  create and approve pull requests" (`gh api -X PUT repos/<owner>/<repo>/actions/permissions/workflow -f
+  default_workflow_permissions=read -F can_approve_pull_request_reviews=true`). Without it, the `digests` job pushes
+  its branch and fails on "GitHub Actions is not permitted to create or approve pull requests"; once it's set,
+  re-run the job (`gh run rerun <run> --failed`). The bot's PR also starts a `pull_request` run that waits for an
+  approval ("action_required"): ignore it, the dispatched run is the one whose checks count.
 
 ## Alerts
 
@@ -130,6 +144,7 @@ Details that matter when recreating them:
 | Identity by pod IP needs no source NAT between agents and the gateway | Recheck on the production network plugin |
 | Upstream attribution is per service account (Anthropic) or per App (GitHub) | Per-agent attribution exists only in our logs |
 | Measured on one quiet node | Recheck latency, start-up timing and IP preservation on the target cluster |
+| Users are a list in the values, written by hand | No sign-up, no quotas per user; a user's store token is a file handed to them ([page 14](14-users.md#not-yet)) |
 | Not tested: other harnesses (`codex`, `opencode`, `pi`, `gemini`) | `claude` and Orca are, on OrbStack (Orca: 2026-12-07, angband-orca's plan 1) |
 
 ## What changes for production

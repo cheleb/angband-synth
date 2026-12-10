@@ -20,23 +20,33 @@ catalog:
 secretStore:
   env: orbstack
   transit: {enabled: true}   # the GitHub App's key in Transit (deploy/secret-store/README.md)
-  # no GITHUB_APP_PRIVATE_KEY: it's in Transit. CLAUDE_OAUTH: your Claude subscription (the *-sub profiles). A key
-  # listed here must be in the store first, or External Secrets stops refreshing every key.
-  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, CLAUDE_OAUTH]
+  # no GITHUB_APP_PRIVATE_KEY: it's in Transit. A key listed here must be in the store first, or External Secrets
+  # stops refreshing every key.
+  keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY]
+  # Each user's own (plans/phase-7g-users.md, step 3): CLAUDE_OAUTH is your Claude subscription, at
+  # angband/orbstack/users/<id>/CLAUDE_OAUTH (scope user in deploy/catalog/grants.yaml).
+  personalKeys: [CLAUDE_OAUTH]
+
+# The users (plans/phase-7g-users.md; docs/guide/14-users.md): each gets angband-u-<id>, which must also be in
+# trust-manager's app.targetNamespaces. kube: a ServiceAccount in angband-users, made by scripts/user-context.sh.
+users:
+- {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, kube: {user: "system:serviceaccount:angband-users:cheleb"}}
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:ee948e9189829a45ba31a3ad44d44e6dd3a0111c0d71153c0efa45e07b7567fb}
+  image: {pullPolicy: Always, digest: sha256:0836e694f9496c42393ceea1b95aedece9ce2b488aeb1be8e26fdcec58ba5f16}
 cache:
-  image: {digest: sha256:e1ff1df7816f49fff69967c9c7305d18b19f78214f60c1c6055ec6e34ef983da}
+  image: {digest: sha256:0ccb0541aacfb433043102bb07d446ef4a20c0351047b4ff30ba834e6be2459e}
+logs:
+  image: {digest: sha256:93de03ecc0aa7d604e51f57a462ea4595ce3fc44a69dba5f1a034c9d85a468fd}
 
 # angband-controller (phase 7d): an issue of angband-scala labelled angband:implement by someone with write permission
 # runs Orca's implement_tested flow on it (its PR opens only if the tests pass), on the organization's access.
 controller:
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:29ca89e0c8a3078590766e2254e447e7f4bce71da7d595959e2296733d2b6515}
+  image: {pullPolicy: Always, digest: sha256:dd6cd4766a40a247cdb1fb63cea3b93fbe9f0384cbb2f2b659603ccb0ddc325e}
   repositories: [AngbandSpike/angband-scala]
   triggers:
   - label: "angband:implement"
