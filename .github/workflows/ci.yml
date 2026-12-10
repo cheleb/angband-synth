@@ -242,6 +242,30 @@ jobs:
           cache-dependency-path: tools/go.sum
       - run: make secrets
 
+  # The Wiremap model (wiremap/) still matches the repository: every anchor's snippet is where it says, and the files
+  # are canonical. Every run, like secrets: an anchor can quote any file, a doc or go.mod included, and the check takes
+  # milliseconds. The release is pinned by version and by its sha256 here, not the one published next to it.
+  wiremap:
+    runs-on: ubuntu-latest
+    env:
+      WIREMAP_VERSION: v0.1.0
+      WIREMAP_SHA256: a69f18a38276a8188c618fc8efa1d52ed81e07837f8697410b17bdbb63af8b0b # wiremap-linux-x86_64.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install wiremap
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/wiremap.tar.gz" \
+            "https://github.com/ghostdogpr/wiremap/releases/download/$WIREMAP_VERSION/wiremap-linux-x86_64.tar.gz"
+          echo "$WIREMAP_SHA256  $RUNNER_TEMP/wiremap.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/wiremap.tar.gz" -C "$RUNNER_TEMP" wiremap
+          "$RUNNER_TEMP/wiremap" --version
+      - name: the model matches the repository
+        run: |
+          # A problem fails the job: update wiremap/ with the wiremap skill's Update mode (CLAUDE.md).
+          "$RUNNER_TEMP/wiremap" check
+
   chart:
     runs-on: ubuntu-latest
     needs: changes
