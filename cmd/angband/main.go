@@ -418,6 +418,8 @@ func (c *cli) fail(err error) int {
 }
 
 // exec runs the command in the agent; a terminal when stdin and stdout are one (claude interactive), unless -T.
+// Without a terminal, stdin goes to the command only when it isn't a terminal itself (piped or redirected): a terminal
+// never ends its input, so a command reading it (claude -p waits for piped input) would wait for nothing.
 func (c *cli) exec(ctx context.Context, ac *agent.Client, name string, cmd []string, noTTY bool) int {
 	o := agent.ExecOptions{Command: cmd, Stdin: c.stdin, Stdout: c.stdout, Stderr: c.stderr}
 	in, isFile := c.stdin.(*os.File)
@@ -431,11 +433,20 @@ func (c *cli) exec(ctx context.Context, ac *agent.Client, name string, cmd []str
 		o.TTY = true
 		o.Size = newSizeQueue(ctx, int(out.Fd()))
 	}
+	if !o.TTY && !sendsInput(c.stdin) {
+		o.Stdin = nil
+	}
 	code, err := ac.Exec(ctx, name, o)
 	if err != nil {
 		return c.fail(err)
 	}
 	return code
+}
+
+// sendsInput says whether stdin has input to pass on: anything but a terminal (a pipe, a file, a reader in tests).
+func sendsInput(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	return r != nil && (!ok || !term.IsTerminal(int(f.Fd())))
 }
 
 // cache runs angband cache stats | ls | rm (plans/phase-7f-artifact-cache.md, decision 10). Only angband-cache: hosts
