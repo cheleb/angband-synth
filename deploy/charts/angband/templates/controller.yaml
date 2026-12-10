@@ -282,6 +282,12 @@ spec:
   - {expression: "!variables.create || !variables.pod.?hostNetwork.orValue(false) && !variables.pod.?hostPID.orValue(false) && !variables.pod.?hostIPC.orValue(false)", message: "host namespaces"}
   - {expression: "!variables.create || variables.pod.?volumes.orValue([]).all(v, !has(v.hostPath))", message: "a hostPath volume"}
   - {expression: "!variables.create || (variables.pod.containers + variables.pod.?initContainers.orValue([])).all(c, !c.?securityContext.?privileged.orValue(false))", message: "a privileged container"}
+  # No identity in the cluster: a pod may name any ServiceAccount of its namespace, and the Job controller, not
+  # angband-controller, creates the pods, so this is the one place to stop a run borrowing one. The namespace's default
+  # account, with no token: neither mounted nor projected.
+  - {expression: "!variables.create || variables.pod.?serviceAccountName.orValue('') in ['', 'default'] && variables.pod.?serviceAccount.orValue('') in ['', 'default']", message: "a ServiceAccount other than default"}
+  - {expression: "!variables.create || variables.pod.?automountServiceAccountToken.orValue(true) == false", message: "a mounted ServiceAccount token"}
+  - {expression: "!variables.create || variables.pod.?volumes.orValue([]).all(v, v.?projected.?sources.orValue([]).all(s, !has(s.serviceAccountToken)))", message: "a projected ServiceAccount token"}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
