@@ -5,19 +5,19 @@ service angband-agent {
 }
 service angband-authz {
   at deploy/charts/angband/values.yaml | name: angband-authz
-  on go at go.mod | go 1.27.4
+  on go at go.mod | go 1.27.5
   call angband-egress-gateway at internal/authz/server.go | tokenClient := NewTokenClient(tokenEgress, base, 15*time.Second)
   call angband-egress-gateway at deploy/charts/angband/values.yaml | internalService: angband-egress-internal
 }
 service angband-cache {
   at deploy/charts/angband/values.yaml | name: angband-cache
-  on go at go.mod | go 1.27.4
+  on go at go.mod | go 1.27.5
   call angband-egress-gateway at internal/cache/run.go | proxy := NewProxy(cfg, store, UpstreamClient(o.Egress, t), log, stats)
   call angband-egress-gateway at deploy/charts/angband/values.yaml | internalService: angband-egress-internal
 }
 service angband-controller {
   at deploy/charts/angband/values.yaml | name: angband-controller
-  on go at go.mod | go 1.27.4
+  on go at go.mod | go 1.27.5
   call angband-egress-gateway at cmd/angband-controller/main.go | httpc, err := controller.GatewayClient(gateway, env("ANGBAND_CA", "/etc/angband/ca.crt"))
   call angband-egress-gateway at deploy/charts/angband/values.yaml | service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
 }
@@ -42,7 +42,7 @@ service angband-egress-gateway {
 }
 service angband-logs {
   at deploy/charts/angband/values.yaml | name: angband-logs
-  on go at go.mod | go 1.27.4
+  on go at go.mod | go 1.27.5
 }
 job angband-run {
   at internal/agent/runs.go | func Job(c *Config, r RunSpec) (*batchv1.Job, error) {

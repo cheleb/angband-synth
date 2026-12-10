@@ -15,7 +15,7 @@ Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bo
 | 5 | `scripts/render-argocd.sh <env> \| kubectl apply -f -`: the AppProject `angband` and two Applications, the CRD and the chart. ArgoCD then creates the namespaces, the gateway, the routes, angband-authz and the policies | cluster admin |
 | 6 | The secret store and External Secrets, then the values: `scripts/store.sh init`, `setup`, `put`, and the GitHub App's key into Transit with `import-app-key` ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
 | 7 | The catalog: `scripts/render-grants.sh <env> \| kubectl apply -f -` (the template `deploy/catalog/grants.yaml`; the private IDs in `~/.config/angband-catalog/<kube context>/`). It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
-| 8 | Who may run agents: RoleBindings to `angband-agent-operator` and `angband-agent-logs` ([page 6](06-agents.md)); then agents with the CLI (`angband up <owner/repo>`) | cluster admin, then users |
+| 8 | Who may run agents: the values' `users`, each with a namespace of their own ([page 14](14-users.md)), or RoleBindings in the shared namespace ([page 6](06-agents.md)); then agents with the CLI (`angband up <owner/repo>`) | cluster admin, then users |
 
 Steps 6–7 need the namespaces, so they come after step 5. Until they're done, angband-authz denies everything. The gateway certificate and the agents' CA bundle need no manual step: the chart asks cert-manager and trust-manager for them.
 
@@ -144,6 +144,7 @@ Details that matter when recreating them:
 | Identity by pod IP needs no source NAT between agents and the gateway | Recheck on the production network plugin |
 | Upstream attribution is per service account (Anthropic) or per App (GitHub) | Per-agent attribution exists only in our logs |
 | Measured on one quiet node | Recheck latency, start-up timing and IP preservation on the target cluster |
+| Users are a list in the values, written by hand | No sign-up, no quotas per user; a user's store token is a file handed to them ([page 14](14-users.md#not-yet)) |
 | Not tested: other harnesses (`codex`, `opencode`, `pi`, `gemini`) | `claude` and Orca are, on OrbStack (Orca: 2026-12-07, angband-orca's plan 1) |
 
 ## What changes for production

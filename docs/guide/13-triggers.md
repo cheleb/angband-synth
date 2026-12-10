@@ -47,7 +47,7 @@ A trigger's **`runAs`** says whose identity its runs act with ([plan 7g](../../p
 | `runAs` | Where the run goes, and its credentials |
 |---------|------------------------------------------|
 | **`federated`** (the default) | The shared agents' namespace, as no one, with `controller.credentials` (the organization's): the runs above |
-| **`labeller`** | The label's author, who must be one of the chart's `users` (their GitHub handle, ignoring case): **in their namespace** ([page 6](06-agents.md)), with **their own default credentials** (their `angband-user` preference, else the cluster's default). Anyone else's label is refused, with a comment |
+| **`labeller`** | The label's author, who must be one of the chart's `users` ([page 14](14-users.md)) (their GitHub handle, ignoring case): **in their namespace** ([page 6](06-agents.md)), with **their own default credentials** (their `angband-user` preference, else the cluster's default). Anyone else's label is refused, with a comment |
 | **`labeller-or-federated`** | The author's, as `labeller`, if they're a user; anyone else's (still with `write`), federated |
 
 - **A personal subscription is refused unless allowed.** If the author's preference is their subscription
