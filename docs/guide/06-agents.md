@@ -76,7 +76,7 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
 | Command | Does |
 |---------|------|
 | `up <owner/repo> [--ttl 8h] [--profile repo-rw] [--name N]` | create the grant from the profile (by default an App token scoped to the repo, plus federated Anthropic), wait for `Accepted`, create the StatefulSet, make it the grant's owner, clone the repo. Rerunning it resumes a start that stopped half-way and changes nothing else |
-| `exec <agent> [-T] -- <cmd…>` | run a command in the clone; a terminal when stdin is one (`claude` interactive), the command's exit code returned |
+| `exec <agent> [-T] -- <cmd…>` | run a command in the clone; a terminal when stdin is one (`claude` interactive), the command's exit code returned. Without a terminal (`-T`, or output redirected), stdin is passed on only when piped or redirected: `claude -p "…"` from a terminal no longer waits for input that never comes |
 | `extend <agent> [--ttl 8h]` | push `expiresAt` to now + ttl |
 | `status [<agent>]` | every agent in the namespace (or one): repository, pod, grant, expiry, workspace |
 | `check <agent>` | the agent's image against the agent image contract, one line per rule ([page 10](10-agent-images.md)) |
