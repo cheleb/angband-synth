@@ -3,6 +3,12 @@ service angband-agent {
   call angband-egress-gateway at internal/agent/objects.go | HostAliases:                  []corev1.HostAlias{{IP: s.GatewayIP, Hostnames: slices.Clone(c.Hosts)}},
   call angband-egress-gateway at deploy/charts/angband/values.yaml | service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
 }
+service angband-api {
+  at deploy/charts/angband/values.yaml | name: angband-api
+  on go at go.mod | go 1.27.5
+  call angband-egress-gateway at cmd/angband-api/main.go | gh := &api.GitHubLogin{HTTP: egress.Client(via, base, 15*time.Second)}
+  call angband-egress-gateway at deploy/charts/angband/values.yaml | internalService: angband-egress-internal
+}
 service angband-authz {
   at deploy/charts/angband/values.yaml | name: angband-authz
   on go at go.mod | go 1.27.5
@@ -61,12 +67,19 @@ external repo.scala-sbt.org {
 }
 external repo1.maven.org {
 }
+actor user {
+  call angband-api at deploy/charts/angband/templates/ingress.yaml | - destination: {host: {{ $a.name }}.{{ .Values.namespaces.api }}.svc.cluster.local, port: {number: 8080}}
+  call angband-api at deploy/charts/angband/values.yaml | name: angband-api
+}
 
 group angband {
   at deploy/argocd/applications.yaml | releaseName: angband
 }
 group angband-agents {
   at deploy/charts/angband/values.yaml | agents: angband-agents      # agent pods and their AgentGrants
+}
+group angband-api {
+  at deploy/charts/angband/values.yaml | api: angband-api            # angband-api, alone (api.enabled)
 }
 group angband-egress {
   at deploy/charts/angband/values.yaml | egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets

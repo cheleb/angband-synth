@@ -40,6 +40,7 @@ api:
   enabled: true
   host: angband-api.k8s.orb.local     # OrbStack sends every name under k8s.orb.local to its LoadBalancers
   github: {clientId: "Ov23liHylqM5cep4xwEN"}
+  image: {digest: sha256:5404ced85260eaeb98455d054ae2a2347c45131f0f544ac46316bae41fcac2d0}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)

@@ -441,7 +441,8 @@ func TestAccessLogOTLP(t *testing.T) {
 				switch {
 				case o["kind"] == "Telemetry":
 					tel = o
-				case o["kind"] == "NetworkPolicy" && dig(o, "metadata", "name") == "gateway":
+				// The egress gateway's (the ingress gateway's policy, angband-api's, has the same name in its namespace).
+				case o["kind"] == "NetworkPolicy" && dig(o, "metadata", "name") == "gateway" && dig(o, "metadata", "namespace") == "angband-egress":
 					gwPolicy = o
 				}
 			}

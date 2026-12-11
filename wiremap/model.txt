@@ -1,6 +1,9 @@
 service angband-agent {
   call angband-egress-gateway
 }
+service angband-api on go {
+  call angband-egress-gateway
+}
 service angband-authz on go {
   call angband-egress-gateway
 }
@@ -30,8 +33,12 @@ external github.com outside
 external repo.maven.apache.org outside
 external repo.scala-sbt.org outside
 external repo1.maven.org outside
+actor user {
+  call angband-api via angband-ingress
+}
 
 group angband {
+  member angband-api
   member angband-authz
   member angband-cache
   member angband-controller
@@ -42,6 +49,9 @@ group angband-agents {
   member angband-agent
   member angband-controller
   member angband-run
+}
+group angband-api {
+  member angband-api
 }
 group angband-egress {
   member angband-authz
