@@ -432,7 +432,7 @@ components:
       description: |
         A problem. Codes by status: 400 `invalid`, `login_expired`, `login_refused`; 401 `unauthenticated`;
         403 `forbidden`, `not_a_user`; 404 `not_found`; 409 `name_taken`, `conflict`; 426 `client_too_old`;
-        503 `unavailable`; 504 `timeout`.
+        501 `not_implemented` (an operation this server doesn't offer yet); 503 `unavailable`; 504 `timeout`.
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
@@ -463,7 +463,7 @@ components:
         code:
           type: string
           enum: [invalid, login_expired, login_refused, unauthenticated, forbidden, not_a_user, not_found, name_taken,
-            conflict, client_too_old, unavailable, timeout, internal]
+            conflict, client_too_old, not_implemented, unavailable, timeout, internal]
 
     EventStream:
       description: |

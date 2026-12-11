@@ -1,0 +1,10 @@
+# angband-api's server code, generated from api/openapi.yaml (make generate). Do not edit api.gen.go.
+package: gen
+output: internal/api/gen/api.gen.go
+generate:
+  std-http-server: true
+  strict-server: true
+  models: true
+  embedded-spec: true
+output-options:
+  skip-prune: true

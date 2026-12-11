@@ -279,6 +279,8 @@ type Status struct {
 	Grant      string // Accepted, or why not
 	ExpiresAt  time.Time
 	Workspace  string // the volume's phase
+	// Secrets and Hosts are the grant's: what the agent may use and reach.
+	Secrets, Hosts []string
 }
 
 // List is the state of every agent in the namespace (name == "") or of one.
@@ -305,6 +307,8 @@ func (c *Client) List(ctx context.Context, name string) ([]Status, error) {
 			if e, ok, _ := unstructured.NestedString(g.Object, "spec", "expiresAt"); ok {
 				st.ExpiresAt, _ = time.Parse(time.RFC3339, e)
 			}
+			st.Secrets, _, _ = unstructured.NestedStringSlice(g.Object, "spec", "secrets")
+			st.Hosts, _, _ = unstructured.NestedStringSlice(g.Object, "spec", "hosts")
 			s, r, m, _ := c.accepted(ctx, n)
 			switch s {
 			case "True":
@@ -412,6 +416,18 @@ func (c *Client) Exec(ctx context.Context, name string, o ExecOptions) (int, err
 type Decision struct {
 	Time   time.Time
 	Record map[string]any
+}
+
+// DirectLogs and DirectFollow read angband-authz's records for an agent of c's namespace straight from its pods'
+// logs, with c's own rights: for angband-api, which reads them as itself (pods/log in angband-authz's namespace)
+// for the namespace of the user it has authenticated (plans/phase-8-api-and-web.md, decision 10). cfg is the
+// agents' configuration of that namespace (LoadConfig), read as the user.
+func (c *Client) DirectLogs(ctx context.Context, cfg *Config, name string, since time.Time) ([]Decision, error) {
+	return c.directLogs(ctx, cfg, name, since)
+}
+
+func (c *Client) DirectFollow(ctx context.Context, cfg *Config, name string, emit func(Decision)) error {
+	return c.directFollow(ctx, cfg, name, emit)
 }
 
 // directLogs reads angband-authz's records for the agent since a time from its pods' logs, from every replica, in
