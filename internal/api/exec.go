@@ -14,32 +14,8 @@ import (
 
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/api/gen"
+	"github.com/cheleb/angband-synth/internal/execproto"
 )
-
-// ExecProtocol is the WebSocket subprotocol of exec (api/exec.md).
-const ExecProtocol = "angband.exec.v1"
-
-// The channels of ExecProtocol: a binary frame's first byte.
-const (
-	ChanStdin      byte = 0
-	ChanStdout     byte = 1
-	ChanStderr     byte = 2
-	ChanResize     byte = 3
-	ChanExit       byte = 4
-	ChanCloseStdin byte = 5
-)
-
-// ExecExit is the payload of an exit frame: the command's code, or why it couldn't run.
-type ExecExit struct {
-	Code    *int         `json:"code,omitempty"`
-	Problem *gen.Problem `json:"problem,omitempty"`
-}
-
-// ExecSize is the payload of a resize frame.
-type ExecSize struct {
-	Cols uint16 `json:"cols"`
-	Rows uint16 `json:"rows"`
-}
 
 const (
 	execPing     = 30 * time.Second
@@ -64,8 +40,8 @@ func (s *Server) ExecInAgent(ctx context.Context, req gen.ExecInAgentRequestObje
 	if !websocket.IsWebSocketUpgrade(r) {
 		return nil, invalid("exec is a WebSocket (api/exec.md): ask for an upgrade")
 	}
-	if !slices.Contains(websocket.Subprotocols(r), ExecProtocol) {
-		return nil, invalid("exec speaks the subprotocol %s (api/exec.md): offer it in Sec-WebSocket-Protocol", ExecProtocol)
+	if !slices.Contains(websocket.Subprotocols(r), execproto.Protocol) {
+		return nil, invalid("exec speaks the subprotocol %s (api/exec.md): offer it in Sec-WebSocket-Protocol", execproto.Protocol)
 	}
 	st, err := s.agentStatus(ctx, req.Agent)
 	if err != nil {
@@ -91,7 +67,7 @@ type execSession struct {
 	size       *remotecommand.TerminalSize
 }
 
-var execUpgrader = websocket.Upgrader{Subprotocols: []string{ExecProtocol}, ReadBufferSize: 32 << 10, WriteBufferSize: 32 << 10}
+var execUpgrader = websocket.Upgrader{Subprotocols: []string{execproto.Protocol}, ReadBufferSize: 32 << 10, WriteBufferSize: 32 << 10}
 
 func (e execSession) VisitExecInAgentResponse(w http.ResponseWriter) error {
 	ss := sessionOf(e.ctx)
@@ -115,7 +91,7 @@ func (e execSession) VisitExecInAgentResponse(w http.ResponseWriter) error {
 	}
 
 	o := agent.ExecOptions{Command: e.command, TTY: e.tty,
-		Stdout: frameWriter{ChanStdout, send}, Stderr: frameWriter{ChanStderr, send}}
+		Stdout: frameWriter{execproto.Stdout, send}, Stderr: frameWriter{execproto.Stderr, send}}
 	var pw *io.PipeWriter
 	if e.stdin {
 		var pr *io.PipeReader
@@ -154,7 +130,7 @@ func (e execSession) VisitExecInAgentResponse(w http.ResponseWriter) error {
 				return
 			}
 			switch b[0] {
-			case ChanStdin:
+			case execproto.Stdin:
 				if !stdinOpen {
 					closeWith(websocket.CloseProtocolError, "no standard input")
 					return
@@ -164,15 +140,15 @@ func (e execSession) VisitExecInAgentResponse(w http.ResponseWriter) error {
 						return
 					}
 				}
-			case ChanCloseStdin:
+			case execproto.CloseStdin:
 				if !stdinOpen {
 					closeWith(websocket.CloseProtocolError, "no standard input")
 					return
 				}
 				stdinOpen = false
 				_ = pw.Close()
-			case ChanResize:
-				var sz ExecSize
+			case execproto.Resize:
+				var sz execproto.Size
 				if err := json.Unmarshal(b[1:], &sz); err != nil || sz.Cols == 0 || sz.Rows == 0 {
 					closeWith(websocket.CloseProtocolError, "resize: want {\"cols\": n, \"rows\": n}")
 					return
@@ -206,14 +182,14 @@ func (e execSession) VisitExecInAgentResponse(w http.ResponseWriter) error {
 	if ctx.Err() != nil {
 		return nil // the client went away, or broke the protocol: no one to tell
 	}
-	var exit ExecExit
+	var exit execproto.ExitFrame
 	if err != nil {
 		exit.Problem = ptr(e.cutOff(err).body())
 	} else {
 		exit.Code = &code
 	}
 	b, _ := json.Marshal(exit)
-	if send(ChanExit, b) == nil {
+	if send(execproto.Exit, b) == nil {
 		closeWith(websocket.CloseNormalClosure, "")
 		select { // the client's close, answering ours
 		case <-read:

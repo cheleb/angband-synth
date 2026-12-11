@@ -1,0 +1,210 @@
+package main
+
+import (
+	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/cheleb/angband-synth/internal/api/gen"
+	"github.com/cheleb/angband-synth/internal/apiclient"
+	"github.com/cheleb/angband-synth/internal/execproto"
+)
+
+// fakeAPI answers the calls the CLI makes, as angband-api would, for one user and one agent, orca.
+type fakeAPI struct {
+	*httptest.Server
+	mu    sync.Mutex
+	polls int
+	seen  []string // method path, and the Angband-Client header
+}
+
+func newFakeAPI(t *testing.T) *fakeAPI {
+	f := &fakeAPI{}
+	mux := http.NewServeMux()
+	auth := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			f.seen = append(f.seen, r.Method+" "+r.URL.Path+" "+r.Header.Get("Angband-Client"))
+			f.mu.Unlock()
+			if r.Header.Get("Authorization") != "Bearer tok-alice" {
+				problem(w, 401, gen.Unauthenticated, "log in: angband login")
+				return
+			}
+			h(w, r)
+		}
+	}
+	mux.HandleFunc("POST /v1/login/device", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(gen.DeviceLogin{LoginId: "L1", UserCode: "WDJB-MJHT", VerificationUri: "https://github.com/login/device",
+			Interval: 1, ExpiresAt: time.Now().Add(15 * time.Minute)})
+	})
+	mux.HandleFunc("POST /v1/login/device/token", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.polls++
+		n := f.polls
+		f.mu.Unlock()
+		if n == 1 { // approved at the second poll
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(gen.LoginPending{RetryAfter: 1})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(gen.Token{Token: "tok-alice", ExpiresAt: time.Now().Add(12 * time.Hour), User: gen.Me{Github: "alice"}})
+	})
+	mux.HandleFunc("GET /v1/agents", auth(func(w http.ResponseWriter, r *http.Request) {
+		a := gen.Agent{Name: "orca", Repository: "cheleb/angband-orca", State: gen.AgentStateReady, Grant: gen.Grant{State: gen.GrantStateAccepted}}
+		a.Workspace.State = gen.AgentWorkspaceStateReady
+		_ = json.NewEncoder(w).Encode(gen.AgentList{Agents: []gen.Agent{a}})
+	}))
+	mux.HandleFunc("PUT /v1/agents/{name}", auth(func(w http.ResponseWriter, r *http.Request) {
+		var body gen.AgentStart
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if r.Header.Get("Accept") != "text/event-stream" {
+			problem(w, 400, gen.Invalid, "the CLI asks for the steps")
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		ev := func(name string, v any) {
+			b, _ := json.Marshal(v)
+			_, _ = w.Write([]byte("event: " + name + "\ndata: " + string(b) + "\n\n"))
+		}
+		ev("progress", gen.Progress{Message: "grant " + r.PathValue("name") + ": for " + body.Repository})
+		if body.Profile != nil && *body.Profile == "nope" {
+			ev("error", gen.Problem{Status: 400, Code: gen.Invalid, Title: "Bad Request", Detail: new(`no profile "nope" (the cluster has repo-rw)`)})
+			return
+		}
+		ev("progress", gen.Progress{Message: "agent " + r.PathValue("name") + " up"})
+		ev("done", gen.Agent{Name: r.PathValue("name")})
+	}))
+	mux.HandleFunc("GET /v1/agents/{name}/exec", auth(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("name") != "orca" {
+			problem(w, 404, gen.NotFound, "no agent "+r.PathValue("name"))
+			return
+		}
+		up := websocket.Upgrader{Subprotocols: []string{execproto.Protocol}}
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		// An echo: the input back on stdout once it ends, the command on stderr, exit 7.
+		var in []byte
+		for {
+			_, b, err := conn.ReadMessage()
+			if err != nil || b[0] == execproto.CloseStdin {
+				break
+			}
+			in = append(in, b[1:]...)
+		}
+		_ = conn.WriteMessage(websocket.BinaryMessage, append([]byte{execproto.Stdout}, in...))
+		_ = conn.WriteMessage(websocket.BinaryMessage, append([]byte{execproto.Stderr}, strings.Join(r.URL.Query()["command"], " ")...))
+		b, _ := json.Marshal(execproto.ExitFrame{Code: new(7)})
+		_ = conn.WriteMessage(websocket.BinaryMessage, append([]byte{execproto.Exit}, b...))
+		_, _, _ = conn.ReadMessage()
+	}))
+	f.Server = httptest.NewTLSServer(mux)
+	t.Cleanup(f.Close)
+	return f
+}
+
+func problem(w http.ResponseWriter, status int, code gen.ProblemCode, detail string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(gen.Problem{Status: status, Code: code, Title: http.StatusText(status), Detail: &detail})
+}
+
+// caFile writes the fake's certificate, the CA the CLI must trust for it.
+func (f *fakeAPI) caFile(t *testing.T) string {
+	p := filepath.Join(t.TempDir(), "ca.crt")
+	b := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.Certificate().Raw})
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestLoginThenTheAPI(t *testing.T) {
+	f := newFakeAPI(t)
+	login := filepath.Join(t.TempDir(), "login.json")
+	t.Setenv(apiclient.LoginEnv, login)
+
+	// Not trusted without its CA: refused, nothing saved.
+	if code, _, errs := runCLI(t, "", "login", "--api", f.URL); code != 1 || !strings.Contains(errs, "certificate") {
+		t.Errorf("an untrusted API: exit %d %q", code, errs)
+	}
+	code, out, errs := runCLI(t, "", "login", "--api", f.URL+"/v1/", "--ca", f.caFile(t))
+	if code != 0 || !strings.Contains(errs, "enter the code WDJB-MJHT") || !strings.Contains(out, "logged in to "+f.URL+" as alice") {
+		t.Fatalf("login: exit %d %q %q", code, out, errs)
+	}
+	st, err := os.Stat(login)
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("the saved login: %v %v", err, st)
+	}
+
+	// Logged in: user commands go through the API, saying so.
+	code, out, errs = runCLI(t, "", "status")
+	if code != 0 || !strings.Contains(out, "orca") || !strings.Contains(out, "Ready") || !strings.Contains(out, "Accepted") || !strings.Contains(out, "Bound") {
+		t.Errorf("status: exit %d %q %q", code, out, errs)
+	}
+	code, out, errs = runCLI(t, "", "up", "cheleb/angband-orca")
+	if code != 0 || !strings.Contains(errs, "angband-api "+f.URL+", as alice") || out != "grant angband-orca: for cheleb/angband-orca\nagent angband-orca up\n" {
+		t.Errorf("up: exit %d %q %q", code, out, errs)
+	}
+	code, out, errs = runCLI(t, "", "up", "cheleb/angband-orca", "--name", "orca", "--profile", "nope")
+	if code != 1 || !strings.Contains(errs, `angband: no profile "nope"`) {
+		t.Errorf("up refused: exit %d %q %q", code, out, errs)
+	}
+	code, out, errs = runCLI(t, "hello\n", "exec", "orca", "--", "cat", "-n")
+	if code != 7 || out != "hello\n" || errs != "cat -n" {
+		t.Errorf("exec: exit %d %q %q", code, out, errs)
+	}
+	if code, _, errs := runCLI(t, "", "exec", "kraken", "--", "id"); code != 1 || !strings.Contains(errs, "no agent kraken") {
+		t.Errorf("exec in no agent: exit %d %q", code, errs)
+	}
+	f.mu.Lock()
+	for _, s := range f.seen {
+		if !strings.HasSuffix(s, " angband-cli/"+version) {
+			t.Errorf("a call without the client's name: %q", s)
+		}
+	}
+	f.mu.Unlock()
+
+	// A kubectl flag goes the kubeconfig's way (break-glass), and cache always does.
+	if _, _, errs := runCLI(t, "", "-n", "other", "status"); !strings.Contains(errs, "angband-test-no-kubeconfig") && !strings.Contains(errs, "context") {
+		t.Errorf("-n: %q, want the kubeconfig's way", errs)
+	}
+	if code, _, errs := runCLI(t, "", "status", "--api", "https://elsewhere.example"); code != 1 || !strings.Contains(errs, "not logged in to https://elsewhere.example") {
+		t.Errorf("another API: exit %d %q", code, errs)
+	}
+
+	// An expired login says what to do.
+	l, _ := apiclient.LoadLogin()
+	l.ExpiresAt = time.Now().Add(-time.Minute)
+	if err := l.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := runCLI(t, "", "status"); code != 1 || !strings.Contains(errs, "expired") || !strings.Contains(errs, "angband login") {
+		t.Errorf("expired: exit %d %q", code, errs)
+	}
+	// A login again reuses the saved URL and CA.
+	if code, out, errs := runCLI(t, "", "login"); code != 0 || !strings.Contains(out, "as alice") {
+		t.Errorf("login again: exit %d %q %q", code, out, errs)
+	}
+
+	if code, out, _ := runCLI(t, "", "logout"); code != 0 || !strings.Contains(out, "logged out of "+f.URL) {
+		t.Errorf("logout: %d %q", code, out)
+	}
+	if _, err := os.Stat(login); !os.IsNotExist(err) {
+		t.Errorf("the login is still there: %v", err)
+	}
+	if _, _, errs := runCLI(t, "", "status"); strings.Contains(errs, "angband-api") {
+		t.Errorf("after logout, still the API: %q", errs)
+	}
+}

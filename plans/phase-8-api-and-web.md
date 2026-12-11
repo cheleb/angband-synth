@@ -89,7 +89,10 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
    scenarios, driven through the API; Bob can't `exec` into Alice's agent.
 4. **The thin Go CLI.** `angband login`, and every user command through the API (decision 14). The e2e suite runs
    through the API; the kubeconfig transport only for admin operations. `angband-logs` is retired (decision 10).
-   Guide pages updated (6, 13, 14) and a new page for the API; the cheatsheet.
+   Guide pages updated (6, 13, 14) and a new page for the API; the cheatsheet. Split in two: **4a**, `angband login`
+   and every user command through the API once logged in (the kubeconfig's way unchanged without a login, with a
+   kubectl flag, and for `cache`), the users' e2e tests through it; **4b**, the kubeconfig for admins only, the rest
+   of the e2e suite moved, angband-logs retired.
 5. **Users as objects** (decisions 19, 20). The `User` CRD; the reconciler takes over from the chart what follows
    from a user; the chart renders `User`s from `users[]`; the synthetic `angband:user:<id>` identity. **Parity test:**
    the objects the reconciler renders match what the chart rendered in 7g. The trust-manager and angband-authz

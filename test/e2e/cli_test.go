@@ -26,6 +26,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/apiclient"
 )
 
 // The CLI as users run it (phase 6): the built binary, with a kubeconfig holding only what the chart's Roles give.
@@ -58,8 +59,9 @@ func angbandBin(t *testing.T) string {
 }
 
 // user is someone running the CLI: a ServiceAccount, bound (or not) to the chart's two Roles, and a kubeconfig
-// with a short-lived token for it (mode 600, in the test's temporary directory).
-type user struct{ name, kubeconfig string }
+// with a short-lived token for it (mode 600, in the test's temporary directory). With a login (apiUser), the CLI goes
+// through angband-api, as the GitHub account the user logged in with; a kubectl flag still takes the kubeconfig's way.
+type user struct{ name, kubeconfig, login string }
 
 // newUser makes the ServiceAccount; roles binds angband-agent-operator (agents' namespace) and angband-agent-logs
 // (egress namespace) to it. Everything goes with top's cleanups.
@@ -132,7 +134,11 @@ func (u user) run(t *testing.T, stdin string, args ...string) cliResult {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, angbandBin(t), args...)
 	// Its own kubeconfig only: never the tests' admin one.
-	cmd.Env = append(os.Environ(), "KUBECONFIG="+u.kubeconfig)
+	login := u.login
+	if login == "" {
+		login = filepath.Join(t.TempDir(), "no-login.json") // never the developer's own login
+	}
+	cmd.Env = append(os.Environ(), "KUBECONFIG="+u.kubeconfig, apiclient.LoginEnv+"="+login)
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

@@ -6,7 +6,7 @@ at all: a person logs in with GitHub and gets a token. Plan:
 [`plans/phase-8-api-and-web.md`](../../plans/phase-8-api-and-web.md). It serves what the CLI's user commands do: who I am and
 my preferences, profiles, credentials; agents listed, started (each step as an event), extended, checked and
 deleted; commands run in them (a WebSocket); runs listed, their output (followed), stopped; an agent's decisions (live,
-as server-sent events). The CLI itself moves to the API in step 4.
+as server-sent events). The CLI goes through it once logged in (step 4a, [below](#the-cli-through-the-api)).
 
 The question behind it: **how does a service act for many people without becoming a second authorization model?** It
 doesn't decide; it asks Kubernetes, as them.
@@ -105,6 +105,30 @@ there when the command starts.
 `GET /v1/runs/{name}/output?follow=true` is the run's output as plain text, streamed until the run ends. It waits up
 to a minute for the run's pod to start; until the first byte, an error is still a problem.
 
+## The CLI through the API
+
+```sh
+angband login --api https://<api.host> [--ca angband-ca.crt]   # prints a code to type on github.com/login/device
+angband up owner/repo                                          # and every other user command, as before
+angband logout                                                 # back to the kubeconfig's way
+```
+
+`angband login` runs the device flow through the API and saves the token, the URL and the CA in
+`angband/login.json` in your configuration directory (mode 600; `$ANGBAND_LOGIN` names another file). `--address
+host:port` connects somewhere else than the URL's host (a port-forward, a name not in DNS yet) while TLS still checks
+the name. A login again reuses the saved URL and CA.
+
+Once logged in, **every user command goes through the API**: `up` (its steps as they happen), `exec` (the WebSocket,
+with your terminal), `extend`, `status`, `check`, `logs`, `down`, `runs`, `output`. They print what they printed
+through the kubeconfig: the client (`internal/apiclient`) turns the API's answers back into `internal/agent`'s types,
+and a test checks the round trip. Two differences: `up`, `extend` and `down` say `angband-api <url>, as <github>`
+instead of a context and namespace; and `logs --json` prints the API's decisions (`verdict`, `method`, `host`,
+`path`…), not angband-authz's records (no namespace, pod or address in them).
+
+**The kubeconfig's way stays**, for now: without a login, with `--kubeconfig`, `--context` or `-n` (break-glass), and
+always for `cache` (an admin tool, decision 16). `--api <url>` asks for the API with the login saved for that URL.
+Step 4b keeps the kubeconfig for admins only and retires angband-logs.
+
 ## Trying it
 
 ```sh
@@ -123,7 +147,7 @@ curl -sN "$API/runs/orca-x1y2z/output?follow=true" -H "Authorization: Bearer $TO
 curl -s -X DELETE $API/agents/orca -H "Authorization: Bearer $TOKEN"                   # 204 once its grant is gone
 ```
 
-curl doesn't speak `angband.exec.v1`; the CLI does from step 4.
+curl doesn't speak `angband.exec.v1`; the CLI does (`angband exec`, once logged in).
 
 ## Tested
 
@@ -139,5 +163,13 @@ with 1002; Bob gets 404 for her agent's exec, extend, check and delete; her run'
 line to its last; Bob can neither read nor stop it, she stops it; she deletes her agent, and its grant is gone when the
 API answers.
 
+**T121** (e2e, the real CLI): `angband login` prints a code, the person approves it on the fake GitHub, and the login
+is saved, mode 600; with no kubeconfig at all, `status` and `runs` go through the API; `logout` forgets it. A GitHub
+account that isn't a user gets no login saved. **T116, T117 and T99**, the users' tests, run the CLI through the API
+too (Alice, Bob and Carol logged in), with `-n` for the kubeconfig's checks.
+
 Unit and envtest: the tokens, the configuration, the vocabulary; impersonation against a real API server with RBAC;
-extending, preferences, stopping a run, and the refusals of a start, as JSON and as a stream (`internal/api`).
+extending, preferences, stopping a run, and the refusals of a start, as JSON and as a stream (`internal/api`). The
+CLI against a fake API: login and logout, the saved file's mode, an untrusted certificate, status, a start's steps
+and its refusal, exec's input, output and exit code, an expired login, `-n` and `--api` choosing the way
+(`cmd/angband`); the vocabulary's round trip (`internal/apiclient`).

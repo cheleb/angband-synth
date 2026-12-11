@@ -74,7 +74,7 @@ for who in alice bob; do   # each user's own subscription (personal secrets: pla
 done
 rm -f "$CREDS/claude-oauth"   # the environment's own, before 7g step 3
 [[ -s $CREDS/triage-token ]] || { umask 077; printf 'ghp_%s' "$(rnd 36)" > "$CREDS/triage-token"; }   # a triager (T109)
-for who in e2e-alice e2e-bob e2e-dan; do   # writers: users, and someone who isn't one (T118, T119)
+for who in e2e-alice e2e-bob e2e-carol e2e-dan; do   # writers: users, and someone who isn't one (T118, T119, T121)
   [[ -s $CREDS/writer-token-$who ]] || { umask 077; printf 'ghp_%s' "$(rnd 36)" > "$CREDS/writer-token-$who"; }
 done
 [[ -s $CREDS/mirror-read ]] || { umask 077; printf 'e2e-reader:%s' "$(rnd 32)" > "$CREDS/mirror-read"; }   # the fake manager's account
@@ -107,7 +107,7 @@ kubectl -n $FAKE_NS create secret generic angband-fake-upstream-creds --from-fil
   --from-file=api-key="$CREDS/anthropic-api-key" --from-file=claude-oauth-alice="$CREDS/claude-oauth-alice" --from-file=claude-oauth-bob="$CREDS/claude-oauth-bob" --from-file=app-public-key.pem="$CREDS/github-app.pub.pem" \
   --from-file=mirror-read="$CREDS/mirror-read" --from-file=triage-token="$CREDS/triage-token" \
   --from-file=writer-token-e2e-alice="$CREDS/writer-token-e2e-alice" --from-file=writer-token-e2e-bob="$CREDS/writer-token-e2e-bob" \
-  --from-file=writer-token-e2e-dan="$CREDS/writer-token-e2e-dan" \
+  --from-file=writer-token-e2e-carol="$CREDS/writer-token-e2e-carol" --from-file=writer-token-e2e-dan="$CREDS/writer-token-e2e-dan" \
   --dry-run=client -o yaml | kubectl apply -f -
 sed "s|__ISSUER__|$ISSUER|" test/e2e/manifests/fake-upstream.yaml | kubectl apply -f -
 # Its CA, for the gateway (a Secret: DestinationRule credentialName), angband-authz and angband-api (ConfigMaps).

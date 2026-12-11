@@ -31,7 +31,7 @@ func TestSubscription(t *testing.T) {
 		}
 		op = newUser(t, t, "angband-e2e-sub", true)
 	} else {
-		op, _ = chartUser(t, "e2e-alice", aliceID)
+		op, _ = apiUser(t, apiConnect(t), "e2e-alice", aliceID)
 		ns = "angband-u-" + aliceID
 	}
 	const name = "t99"
