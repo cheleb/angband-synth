@@ -10,6 +10,7 @@ all: generate lint test
 generate:
 	$(TOOL) controller-gen object paths=./api/...
 	$(TOOL) controller-gen crd paths=./api/... output:crd:artifacts:config=deploy/crds
+	$(TOOL) oapi-codegen -config internal/api/gen/oapi-codegen.yaml api/openapi.yaml
 
 # envtest: a real kube-apiserver + etcd for the CRD tests (same minor version as the clusters).
 ENVTEST_K8S_VERSION ?= 1.36.x
@@ -35,7 +36,7 @@ secrets:
 
 # Fails if generated files or go.mod/go.sum are out of date.
 verify: generate
-	git diff --exit-code -- api deploy/crds
+	git diff --exit-code -- api deploy/crds internal/api/gen
 	go mod tidy -diff
 	go -C tools mod tidy -diff
 
