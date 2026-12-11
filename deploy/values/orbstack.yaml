@@ -45,7 +45,7 @@ api:
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:6a2572fbcaba7596ec369113f1028b6b26f010405be6e3b7a4eac9a7ce2d30d5}
+  image: {pullPolicy: Always, digest: sha256:8da0b26f0024b4127bfaad22a71efd170a458b914da2a172e5182d5ada8a4565}
 cache:
   image: {digest: sha256:714a60251748175887aab627214078ee853948f9488879adb49076acb3413cc0}
 logs:
