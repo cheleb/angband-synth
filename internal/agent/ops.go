@@ -113,7 +113,7 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	switch {
 	case err == nil:
 		if r := existing.Annotations[AnnotationRepo]; r != o.Owner+"/"+o.Repo {
-			return fmt.Errorf("agent %s already exists, for %s: choose another name with --name", o.Name, r)
+			return refuse(Taken, "agent %s already exists, for %s: choose another name with --name", o.Name, r)
 		}
 	case apierrors.IsNotFound(err):
 		existing = nil
@@ -163,7 +163,7 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("clone %s: exit %d: %s", CloneURL(cfg, spec), code, strings.TrimSpace(errb.String()))
+		return refuse(Refused, "clone %s: exit %d: %s", CloneURL(cfg, spec), code, strings.TrimSpace(errb.String()))
 	}
 	c.say("agent %s up: %s at %s", o.Name, o.Owner+"/"+o.Repo, strings.TrimSpace(out.String()))
 	return nil
@@ -228,9 +228,9 @@ func (c *Client) waitAccepted(ctx context.Context, name string, d time.Duration)
 	case s == "True":
 		return nil
 	case s == "False":
-		return fmt.Errorf("grant %s not accepted by angband-authz: %s: %s", name, r, m)
+		return refuse(Refused, "grant %s not accepted by angband-authz: %s: %s", name, r, m)
 	default:
-		return fmt.Errorf("grant %s: no verdict from angband-authz within %s (is it running?): %v", name, d, err)
+		return refuse(Unavailable, "grant %s: no verdict from angband-authz within %s (is it running?): %v", name, d, err)
 	}
 }
 
@@ -248,7 +248,7 @@ func (c *Client) waitReady(ctx context.Context, name string, d time.Duration) er
 		}), nil
 	})
 	if err != nil {
-		return fmt.Errorf("agent %s not ready within %s: %s", name, d, last)
+		return refuse(TooSlow, "agent %s not ready within %s: %s", name, d, last)
 	}
 	return nil
 }

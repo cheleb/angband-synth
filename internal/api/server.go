@@ -58,6 +58,9 @@ type sessionKey struct{}
 type session struct {
 	user   *User
 	agents *agent.Client
+	// req is the call itself: what a handler can't get from the generated request object (Accept; the connection, for
+	// a WebSocket).
+	req *http.Request
 }
 
 func sessionOf(ctx context.Context) *session { s, _ := ctx.Value(sessionKey{}).(*session); return s }
@@ -93,7 +96,7 @@ func (s *Server) authenticate(f gen.StrictHandlerFunc, op string) gen.StrictHand
 		if h, ok := r.Context().Value(logKey{}).(*logHolder); ok {
 			h.user = u.ID
 		}
-		return f(context.WithValue(ctx, sessionKey{}, &session{user: u, agents: ac}), w, r, req)
+		return f(context.WithValue(ctx, sessionKey{}, &session{user: u, agents: ac, req: r}), w, r, req)
 	}
 }
 
@@ -376,44 +379,6 @@ func (s *Server) ListDecisions(ctx context.Context, req gen.ListDecisionsRequest
 		follow: func(ctx context.Context, emit func(agent.Decision)) error {
 			return own.DirectFollow(ctx, cfg, req.Agent, emit)
 		}}, nil
-}
-
-// The operations of step 3 (plans/phase-8-api-and-web.md): not in this version.
-
-func notYet(op string) error {
-	return &Problem{Status: http.StatusNotImplemented, Code: gen.NotImplemented, Detail: op + " is not in this version of angband-api yet"}
-}
-
-func (s *Server) UpAgent(context.Context, gen.UpAgentRequestObject) (gen.UpAgentResponseObject, error) {
-	return nil, notYet("starting an agent")
-}
-
-func (s *Server) DownAgent(context.Context, gen.DownAgentRequestObject) (gen.DownAgentResponseObject, error) {
-	return nil, notYet("deleting an agent")
-}
-
-func (s *Server) ExtendAgent(context.Context, gen.ExtendAgentRequestObject) (gen.ExtendAgentResponseObject, error) {
-	return nil, notYet("extending an agent")
-}
-
-func (s *Server) CheckAgent(context.Context, gen.CheckAgentRequestObject) (gen.CheckAgentResponseObject, error) {
-	return nil, notYet("checking an agent's image")
-}
-
-func (s *Server) ExecInAgent(context.Context, gen.ExecInAgentRequestObject) (gen.ExecInAgentResponseObject, error) {
-	return nil, notYet("exec")
-}
-
-func (s *Server) PutPreferences(context.Context, gen.PutPreferencesRequestObject) (gen.PutPreferencesResponseObject, error) {
-	return nil, notYet("changing preferences")
-}
-
-func (s *Server) DownRun(context.Context, gen.DownRunRequestObject) (gen.DownRunResponseObject, error) {
-	return nil, notYet("stopping a run")
-}
-
-func (s *Server) GetRunOutput(context.Context, gen.GetRunOutputRequestObject) (gen.GetRunOutputResponseObject, error) {
-	return nil, notYet("a run's output")
 }
 
 // clientVersion refuses a client older than the configuration accepts (Angband-Client: name/version). A request

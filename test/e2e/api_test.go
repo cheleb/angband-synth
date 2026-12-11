@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +45,7 @@ const (
 
 type apiConn struct {
 	http *nethttp.Client
+	tr   *nethttp.Transport // its dial and TLS, for a WebSocket
 	base string
 }
 
@@ -54,30 +57,19 @@ func apiConnect(t *testing.T) *apiConn {
 	if err != nil || len(pods.Items) == 0 {
 		t.Fatalf("no ingress gateway pod: %v", err)
 	}
-	pod := pods.Items[0].Name
 	rt, upgrader, err := spdy.RoundTripperFor(E.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := E.kc.CoreV1().RESTClient().Post().Resource("pods").Namespace(ingressNS).Name(pod).SubResource("portforward").URL()
+	u := E.kc.CoreV1().RESTClient().Post().Resource("pods").Namespace(ingressNS).Name(pods.Items[0].Name).SubResource("portforward").URL()
 	dialer := spdy.NewDialer(upgrader, &nethttp.Client{Transport: rt}, nethttp.MethodPost, u)
-	stop, ready := make(chan struct{}), make(chan struct{})
-	t.Cleanup(func() { close(stop) })
-	fw, err := portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{"0:8443"}, stop, ready, io.Discard, io.Discard)
-	if err != nil {
+	f := &forwarder{stop: make(chan struct{}), start: func(stop, ready chan struct{}) (*portforward.PortForwarder, error) {
+		return portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{"0:8443"}, stop, ready, io.Discard, io.Discard)
+	}}
+	t.Cleanup(func() { close(f.stop) })
+	if _, err := f.current(); err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = fw.ForwardPorts() }()
-	select {
-	case <-ready:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the port-forward to the ingress gateway isn't ready")
-	}
-	ports, err := fw.GetPorts()
-	if err != nil || len(ports) == 0 {
-		t.Fatalf("port-forward: %v", err)
-	}
-	addr := fmt.Sprintf("127.0.0.1:%d", ports[0].Local)
 	ca, err := E.kc.CoreV1().ConfigMaps(E.ns).Get(bg(t), "angband-ca", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -88,11 +80,74 @@ func apiConnect(t *testing.T) *apiConn {
 	}
 	tr := &nethttp.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, addr)
-		},
+		DialContext:     f.dial,
 	}
-	return &apiConn{http: &nethttp.Client{Transport: tr, Timeout: 30 * time.Second}, base: "https://" + apiName + "/v1"}
+	return &apiConn{http: &nethttp.Client{Transport: tr, Timeout: 30 * time.Second}, tr: tr, base: "https://" + apiName + "/v1"}
+}
+
+// forwarder is a port-forward to the ingress gateway that starts again when it ends. client-go's ends for good at the
+// first error on a connection, and the gateway resets one after each WebSocket (the client's close crossing its
+// own): through a LoadBalancer, as users go, that ends one connection, not the next ones.
+type forwarder struct {
+	mu    sync.Mutex
+	start func(stop, ready chan struct{}) (*portforward.PortForwarder, error)
+	stop  chan struct{}
+	addr  string
+	ended chan struct{}
+}
+
+// current is the address of a live port-forward, started if there's none.
+func (f *forwarder) current() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ended != nil {
+		select {
+		case <-f.ended:
+		default:
+			return f.addr, nil
+		}
+	}
+	ready, ended := make(chan struct{}), make(chan struct{})
+	fw, err := f.start(f.stop, ready)
+	if err != nil {
+		return "", err
+	}
+	go func() { _ = fw.ForwardPorts(); close(ended) }()
+	select {
+	case <-ready:
+	case <-ended:
+		return "", errors.New("the port-forward to the ingress gateway ended before it was ready")
+	case <-time.After(30 * time.Second):
+		return "", errors.New("the port-forward to the ingress gateway isn't ready")
+	}
+	ports, err := fw.GetPorts()
+	if err != nil || len(ports) == 0 {
+		return "", fmt.Errorf("port-forward: %v", err)
+	}
+	f.addr, f.ended = fmt.Sprintf("127.0.0.1:%d", ports[0].Local), ended
+	return f.addr, nil
+}
+
+// dial connects through the port-forward; one that is ending refuses, and the next is started.
+func (f *forwarder) dial(ctx context.Context, network, _ string) (net.Conn, error) {
+	var last error
+	for range 20 {
+		addr, err := f.current()
+		if err != nil {
+			return nil, err
+		}
+		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err == nil {
+			return c, nil
+		}
+		last = err
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return nil, last
 }
 
 type apiResp struct {

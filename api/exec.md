@@ -40,9 +40,11 @@ Every message is a **binary** frame. Its first byte is the **channel**; the rest
 
 - A frame on a channel not in this table, a text frame, or a frame in the wrong direction is a protocol error: the
   receiver closes with status `1002`.
-- An empty `stdin` frame is ignored; end of input is `close-stdin` only.
+- An empty `stdin` frame is ignored; end of input is `close-stdin` only. With `tty`, end of input closes the
+  terminal: the command gets a hang-up, as it would from a terminal closed.
 - Without `stdin=true` in the request, the command's input is empty, and `stdin` frames are an error.
-- `resize` without `tty` is ignored.
+- `resize` without `tty` is ignored. A size (the first one too) applies beside the command, not before it starts: a
+  command that reads its size at once may see none yet.
 
 ## Closing
 

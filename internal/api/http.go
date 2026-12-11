@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -24,14 +26,18 @@ type Problem struct {
 
 func (p *Problem) Error() string { return string(p.Code) + ": " + p.Detail }
 
-func writeProblem(w http.ResponseWriter, p *Problem) {
-	body := gen.Problem{Status: p.Status, Code: p.Code, Title: http.StatusText(p.Status)}
+func (p *Problem) body() gen.Problem {
+	b := gen.Problem{Status: p.Status, Code: p.Code, Title: http.StatusText(p.Status)}
 	if p.Detail != "" {
-		body.Detail = &p.Detail
+		b.Detail = &p.Detail
 	}
+	return b
+}
+
+func writeProblem(w http.ResponseWriter, p *Problem) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(p.Status)
-	_ = json.NewEncoder(w).Encode(body)
+	_ = json.NewEncoder(w).Encode(p.body())
 }
 
 // badRequest: a request the generated code couldn't read (a parameter, the body).
@@ -39,26 +45,51 @@ func (s *Server) badRequest(w http.ResponseWriter, _ *http.Request, err error) {
 	writeProblem(w, &Problem{Status: http.StatusBadRequest, Code: gen.Invalid, Detail: err.Error()})
 }
 
-// failed answers an error a handler returned. Kubernetes' refusals are the user's (RBAC is the boundary): they
-// become forbidden or not found, without Kubernetes' wording. Anything else is ours, logged, and internal.
+// failed answers an error a handler returned.
 func (s *Server) failed(w http.ResponseWriter, r *http.Request, err error) {
+	if p := s.problemOf(r.URL.Path, err); p != nil {
+		writeProblem(w, p)
+	}
+}
+
+// problemOf is how the API answers an error, nil if there's no one to answer (the client went away). Kubernetes'
+// refusals are the user's (RBAC is the boundary): they become forbidden or not found, without Kubernetes' wording. An
+// agent.Refusal says what to do, in its own words. Anything else is ours, logged, and internal.
+func (s *Server) problemOf(path string, err error) *Problem {
 	var p *Problem
 	switch {
 	case errors.As(err, &p):
+		return p
 	case errors.Is(err, context.Canceled):
-		return // the client went away
+		return nil
 	case apierrors.IsForbidden(err):
-		s.Log.Info("forbidden", "path", r.URL.Path, "err", err)
-		p = &Problem{Status: http.StatusForbidden, Code: gen.Forbidden, Detail: "you may not do this"}
+		s.Log.Info("forbidden", "path", path, "err", err)
+		return &Problem{Status: http.StatusForbidden, Code: gen.Forbidden, Detail: "you may not do this"}
 	case apierrors.IsNotFound(err):
-		p = &Problem{Status: http.StatusNotFound, Code: gen.NotFound, Detail: "not found"}
-	case apierrors.IsTimeout(err), apierrors.IsServerTimeout(err), errors.Is(err, context.DeadlineExceeded):
-		p = &Problem{Status: http.StatusGatewayTimeout, Code: gen.Timeout, Detail: "the cluster took too long: try again"}
-	default:
-		s.Log.Error("internal", "path", r.URL.Path, "err", err)
-		p = &Problem{Status: http.StatusInternalServerError, Code: gen.Internal, Detail: "angband-api failed: see its logs"}
+		return &Problem{Status: http.StatusNotFound, Code: gen.NotFound, Detail: "not found"}
 	}
-	writeProblem(w, p)
+	if r, ok := agent.RefusalOf(err); ok {
+		s.Log.Info("refused", "path", path, "err", err)
+		switch r.Kind {
+		case agent.Invalid:
+			return &Problem{Status: http.StatusBadRequest, Code: gen.Invalid, Detail: r.Msg}
+		case agent.Taken:
+			return &Problem{Status: http.StatusConflict, Code: gen.NameTaken, Detail: r.Msg}
+		case agent.Refused:
+			return &Problem{Status: http.StatusConflict, Code: gen.Conflict, Detail: r.Msg}
+		case agent.Unavailable:
+			return &Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable, Detail: r.Msg}
+		case agent.TooSlow:
+			return &Problem{Status: http.StatusGatewayTimeout, Code: gen.Timeout, Detail: r.Msg}
+		}
+	}
+	switch {
+	case apierrors.IsTimeout(err), apierrors.IsServerTimeout(err), errors.Is(err, context.DeadlineExceeded):
+		return &Problem{Status: http.StatusGatewayTimeout, Code: gen.Timeout, Detail: "the cluster took too long: try again"}
+	default:
+		s.Log.Error("internal", "path", path, "err", err)
+		return &Problem{Status: http.StatusInternalServerError, Code: gen.Internal, Detail: "angband-api failed: see its logs"}
+	}
 }
 
 // decisionStream is a followed agent's decisions, as server-sent events: the backlog, then each new one, until the
@@ -71,33 +102,37 @@ type decisionStream struct {
 }
 
 func (d decisionStream) VisitListDecisionsResponse(w http.ResponseWriter) error {
+	ctx, ev := startEvents(d.ctx, w)
+	defer ev.close()
+	for _, x := range d.backlog {
+		ev.event("decision", DecisionOf(x))
+	}
+	ev.write([]byte(": following\n\n"))
+	if err := d.follow(ctx, func(x agent.Decision) { ev.event("decision", DecisionOf(x)) }); err != nil && ctx.Err() == nil {
+		d.log.Error("decisions: follow", "err", err)
+		ev.event("error", (&Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable}).body())
+	}
+	return nil
+}
+
+// events writes server-sent events, one at a time, each flushed. A comment every 30 s keeps proxies from closing a
+// quiet stream. A write that fails (the client went away) cancels the context startEvents returns.
+type events struct {
+	mu     sync.Mutex
+	w      http.ResponseWriter
+	rc     *http.ResponseController
+	cancel context.CancelFunc
+	closed bool
+}
+
+// startEvents answers 200 text/event-stream; its context ends when the client goes away or close is called.
+func startEvents(ctx context.Context, w http.ResponseWriter) (context.Context, *events) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-	rc := http.NewResponseController(w)
-	ctx, cancel := context.WithCancel(d.ctx)
-	defer cancel()
-	var mu sync.Mutex
-	write := func(b []byte) {
-		mu.Lock()
-		defer mu.Unlock()
-		if _, err := w.Write(b); err != nil {
-			cancel()
-			return
-		}
-		if err := rc.Flush(); err != nil {
-			cancel()
-		}
-	}
-	event := func(name string, v any) {
-		b, _ := json.Marshal(v)
-		write([]byte("event: " + name + "\ndata: " + string(b) + "\n\n"))
-	}
-	for _, x := range d.backlog {
-		event("decision", DecisionOf(x))
-	}
-	write([]byte(": following\n\n"))
+	ctx, cancel := context.WithCancel(ctx)
+	e := &events{w: w, rc: http.NewResponseController(w), cancel: cancel}
 	go func() {
 		t := time.NewTicker(30 * time.Second)
 		defer t.Stop()
@@ -106,15 +141,39 @@ func (d decisionStream) VisitListDecisionsResponse(w http.ResponseWriter) error 
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				write([]byte(": ping\n\n"))
+				e.write([]byte(": ping\n\n"))
 			}
 		}
 	}()
-	if err := d.follow(ctx, func(x agent.Decision) { event("decision", DecisionOf(x)) }); err != nil && ctx.Err() == nil {
-		d.log.Error("decisions: follow", "err", err)
-		event("error", gen.Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable, Title: "Service Unavailable"})
+	return ctx, e
+}
+
+func (e *events) write(b []byte) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return
 	}
-	return nil
+	if _, err := e.w.Write(b); err != nil {
+		e.cancel()
+		return
+	}
+	if err := e.rc.Flush(); err != nil {
+		e.cancel()
+	}
+}
+
+func (e *events) event(name string, v any) {
+	b, _ := json.Marshal(v)
+	e.write([]byte("event: " + name + "\ndata: " + string(b) + "\n\n"))
+}
+
+// close stops the pings. Called before the handler returns: nothing writes after.
+func (e *events) close() {
+	e.cancel()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.closed = true
 }
 
 type logKey struct{}
@@ -138,6 +197,15 @@ func (s *statusWriter) Write(b []byte) (int, error) {
 		s.status = http.StatusOK
 	}
 	return s.ResponseWriter.Write(b)
+}
+
+// Hijack hands the connection over (a WebSocket), and records it as 101 for the access log.
+func (s *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	c, rw, err := http.NewResponseController(s.ResponseWriter).Hijack()
+	if err == nil && s.status == 0 {
+		s.status = http.StatusSwitchingProtocols
+	}
+	return c, rw, err
 }
 
 // Unwrap lets http.ResponseController reach the connection (Flush, for streams).

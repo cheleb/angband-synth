@@ -84,7 +84,8 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
    ingress gateway, its calls to the Kubernetes API, angband-authz's logs and GitHub (Update mode, then
    `wiremap check`).
 3. **`angband-api`, actions.** `up` (waiting for the agent to be ready, with progress as SSE), `extend`, `down`,
-   `check`, a run's output (SSE), stopping a run, and `exec` over `angband.exec.v1`. **e2e:** the CLI's existing
+   `check`, a run's output (streamed text, as the contract has it), stopping a run, preferences, and `exec` over
+   `angband.exec.v1`. **e2e:** the CLI's existing
    scenarios, driven through the API; Bob can't `exec` into Alice's agent.
 4. **The thin Go CLI.** `angband login`, and every user command through the API (decision 14). The e2e suite runs
    through the API; the kubeconfig transport only for admin operations. `angband-logs` is retired (decision 10).
