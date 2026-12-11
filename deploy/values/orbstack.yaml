@@ -37,7 +37,7 @@ users:
 # client secret. Then set clientId below and enabled: true (plans/phase-8-api-and-web.md, "By hand"). Clients trust
 # the angband-ca CA (the ingress certificate's issuer).
 api:
-  enabled: false
+  enabled: true
   host: angband-api.k8s.orb.local     # OrbStack sends every name under k8s.orb.local to its LoadBalancers
   github: {clientId: "Ov23liHylqM5cep4xwEN"}
 
