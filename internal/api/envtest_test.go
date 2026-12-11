@@ -3,9 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -259,6 +262,93 @@ func TestAsTheUser(t *testing.T) {
 		}
 	})
 
+	// The actions Kubernetes completes without controllers (envtest has none: no pod, no garbage collection, no
+	// angband-authz). Starting, deleting, checking and exec are the e2e's (T120).
+	t.Run("actions", func(t *testing.T) {
+		grantWriter(t, ctx, kc)
+		send := func(method, path, body, tok string, out any) (int, http.Header, []byte) {
+			t.Helper()
+			st, h, b := do(t, hs, call{method: method, path: path, body: body, token: tok})
+			if out != nil && st/100 == 2 {
+				if err := json.Unmarshal(b, out); err != nil {
+					t.Fatalf("%s: %v: %s", path, err, b)
+				}
+			}
+			return st, h, b
+		}
+
+		var ex gen.Expiry
+		before := time.Now()
+		if st, _, b := send("POST", "/v1/agents/orca/extend", `{"ttlSeconds":7200}`, alice, &ex); st != 200 ||
+			ex.ExpiresAt.Before(before.Add(2*time.Hour-time.Second)) || ex.ExpiresAt.After(time.Now().Add(2*time.Hour)) {
+			t.Errorf("extend: %d %s", st, b)
+		}
+		var a gen.Agent
+		if get("/v1/agents/orca", alice, &a); a.Grant.ExpiresAt == nil || !a.Grant.ExpiresAt.Equal(ex.ExpiresAt) {
+			t.Errorf("the grant's expiry: %v, want %v", a.Grant.ExpiresAt, ex.ExpiresAt)
+		}
+		st, h, b := send("POST", "/v1/agents/orca/extend", `{"ttlSeconds":7200}`, bob, nil)
+		problem(t, "bob extends alice's agent", st, h, b, 404, gen.NotFound)
+
+		// up: what's refused before anything is made.
+		st, h, b = send("PUT", "/v1/agents/orca", `{"repository":"cheleb/another"}`, alice, nil)
+		problem(t, "a name taken by another repository", st, h, b, 409, gen.NameTaken)
+		st, h, b = send("PUT", "/v1/agents/kraken", `{"repository":"cheleb/kraken","profile":"root"}`, alice, nil)
+		problem(t, "no such profile", st, h, b, 400, gen.Invalid)
+		st, h, b = send("PUT", "/v1/agents/kraken", `{"repository":"cheleb/kraken","credentials":{"anthropic":"stolen"}}`, alice, nil)
+		problem(t, "no such credential", st, h, b, 400, gen.Invalid)
+		// The same refusal as a stream: an error event, after a 200.
+		req := must[*http.Request](t)(http.NewRequest("PUT", hs.URL+"/v1/agents/orca", strings.NewReader(`{"repository":"cheleb/another"}`)))
+		req.Header.Set("Authorization", "Bearer "+alice)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
+		res := must[*http.Response](t)(http.DefaultClient.Do(req))
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 || res.Header.Get("Content-Type") != "text/event-stream" ||
+			!strings.Contains(string(body), "event: error\ndata: {") || !strings.Contains(string(body), `"code":"name_taken"`) {
+			t.Errorf("up as a stream: %d %s", res.StatusCode, body)
+		}
+		if l, _ := kc.AppsV1().StatefulSets(agent.UserNamespace(aliceID)).List(ctx, metav1.ListOptions{}); len(l.Items) != 1 {
+			t.Errorf("a refused start made something: %d StatefulSets", len(l.Items))
+		}
+
+		// Preferences: replaced, checked against the cluster's choices; each user's own.
+		var p gen.Preferences
+		if st, _, b := send("PUT", "/v1/me/preferences", `{"credentials":{"anthropic":"federated"}}`, alice, &p); st != 200 || p.Credentials["anthropic"] != "federated" {
+			t.Errorf("alice's preferences: %d %s", st, b)
+		}
+		var me gen.Me
+		if get("/v1/me", alice, &me); me.Preferences.Credentials["anthropic"] != "federated" {
+			t.Errorf("alice's preferences, read back: %+v", me.Preferences)
+		}
+		st, h, b = send("PUT", "/v1/me/preferences", `{"credentials":{"anthropic":"stolen"}}`, alice, nil)
+		problem(t, "a choice the cluster doesn't offer", st, h, b, 400, gen.Invalid)
+		if st, _, b := send("PUT", "/v1/me/preferences", `{"credentials":{"anthropic":"personal"}}`, bob, &p); st != 200 {
+			t.Errorf("bob's preferences (a new ConfigMap): %d %s", st, b)
+		}
+		var none gen.Preferences // a fresh value: decoding into p would merge
+		if st, _, b := send("PUT", "/v1/me/preferences", `{"credentials":{}}`, alice, &none); st != 200 || len(none.Credentials) != 0 {
+			t.Errorf("alice back to the defaults: %d %s", st, b)
+		}
+		cm := must[*corev1.ConfigMap](t)(kc.CoreV1().ConfigMaps(agent.UserNamespace(bobID)).Get(ctx, agent.UserConfigMapName, metav1.GetOptions{}))
+		if cm.Data["anthropic"] != "personal" {
+			t.Errorf("bob's ConfigMap: %v", cm.Data)
+		}
+
+		// A run: stopped by its owner only (bob's has no grant: envtest collects no garbage).
+		st, h, b = send("DELETE", "/v1/runs/angband-x1y2z", "", alice, nil)
+		problem(t, "alice stops bob's run", st, h, b, 404, gen.NotFound)
+		st, h, b = send("GET", "/v1/runs/angband-x1y2z/output", "", alice, nil)
+		problem(t, "alice reads bob's run", st, h, b, 404, gen.NotFound)
+		if st, _, b := send("DELETE", "/v1/runs/angband-x1y2z", "", bob, nil); st != 204 {
+			t.Errorf("bob stops his run: %d %s", st, b)
+		}
+		if get("/v1/runs/angband-x1y2z", bob, nil) != 404 {
+			t.Error("bob's run is still there")
+		}
+	})
+
 	t.Run("a user removed is refused at once", func(t *testing.T) {
 		c := *s.Config.Get()
 		c.Users = c.Users[1:] // without alice
@@ -269,4 +359,32 @@ func TestAsTheUser(t *testing.T) {
 			t.Error("bob refused too")
 		}
 	})
+}
+
+// grantWriter gives both users what the chart's angband-user Role gives them to act (and the gateway's Service to
+// read, for up): bound only now, so that the tests before see a reader's rights.
+func grantWriter(t *testing.T, ctx context.Context, kc kubernetes.Interface) {
+	must[*rbacv1.ClusterRole](t)(kc.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: "angband-writer"},
+		Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{"angband.io"}, Resources: []string{"agentgrants"}, Verbs: []string{"create", "update", "patch", "delete"}},
+			{APIGroups: []string{"apps"}, Resources: []string{"statefulsets"}, Verbs: []string{"create", "update", "patch", "delete"}},
+			{APIGroups: []string{"batch"}, Resources: []string{"jobs"}, Verbs: []string{"delete"}},
+			{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"create"}},
+			{APIGroups: []string{""}, Resources: []string{"configmaps"}, ResourceNames: []string{agent.UserConfigMapName}, Verbs: []string{"update"}},
+		},
+	}, metav1.CreateOptions{}))
+	must[*corev1.Namespace](t)(kc.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "angband-egress"}}, metav1.CreateOptions{}))
+	must[*corev1.Service](t)(kc.CoreV1().Services("angband-egress").Create(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "angband-egress"},
+		Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 443}}}}, metav1.CreateOptions{}))
+	must[*rbacv1.Role](t)(kc.RbacV1().Roles("angband-egress").Create(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "gateway"},
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"services"}, ResourceNames: []string{"angband-egress"}, Verbs: []string{"get"}}},
+	}, metav1.CreateOptions{}))
+	users := []rbacv1.Subject{{Kind: "User", Name: "alice@example.com", APIGroup: rbacv1.GroupName}, {Kind: "Group", Name: "team-bob", APIGroup: rbacv1.GroupName}}
+	must[*rbacv1.RoleBinding](t)(kc.RbacV1().RoleBindings("angband-egress").Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "gateway"},
+		Subjects: users, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "gateway"}}, metav1.CreateOptions{}))
+	for i, ns := range []string{agent.UserNamespace(aliceID), agent.UserNamespace(bobID)} {
+		must[*rbacv1.RoleBinding](t)(kc.RbacV1().RoleBindings(ns).Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "writer"},
+			Subjects: users[i : i+1], RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "angband-writer"}}, metav1.CreateOptions{}))
+	}
 }

@@ -21,3 +21,10 @@ condition = "AND"
 paths = ['''^test/e2e/api_test\.go$''']
 regexTarget = "line"
 regexes = ['''apiHost\s+= "api\.angband-e2e\.test"''']
+
+[[allowlists]]
+description = "Not a secret: RFC 6455's sample WebSocket nonce, in a unit test as first committed (now computed), in history"
+condition = "AND"
+paths = ['''^internal/api/http_test\.go$''']
+regexTarget = "line"
+regexes = ['''"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="''']

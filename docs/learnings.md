@@ -655,3 +655,30 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Test the client against the fake with the real client.** The fake GitHub's device flow is tested by driving `api.GitHubLogin` against it, so the two can't drift apart unnoticed. The person's step, typing the code on github.com, is the fake's own door: a POST with that person's token.
 - **A fix pushed to a branch after its PR merged is lost.** The by-hand checklist (OAuth app, client ID, `githubId`) went to the 2a branch minutes after #126 merged, so master never had it. It was found missing in 2b and brought back. Check that a PR is still open before pushing to its branch.
 - **A test that finds an object by name breaks when a second one shares it.** The ingress gateway's NetworkPolicy is named `gateway` too, in its own namespace. `TestAccessLogOTLP` kept the last `gateway` it saw and failed on master once OrbStack turned the API on. No values file had both the API and access logs on, so 2b's own CI was green. It now matches the namespace as well as the name.
+
+## 41. Phase 8, step 3: angband-api's actions (2026-12-11)
+
+- **An error the user can act on needs a kind, not only a sentence.** `internal/agent` said everything with
+  `fmt.Errorf`, which is fine for a CLI that prints it and exits 1. Behind an API, a profile that doesn't exist and a
+  cluster that failed both came out as `500 internal`. The errors a caller can act on are now an `agent.Refusal` with
+  a kind (invalid, name taken, refused, unavailable, too slow). The API maps each to a problem code and keeps the
+  CLI's sentence as the detail. The CLI prints them as before.
+- **A stream must not answer 200 before it knows it can answer.** A run's output waits up to a minute for the pod.
+  Writing the header first would turn a "never started" into a 200 with an empty body. The writer answers 200 at its
+  first byte; until then, an error is still a problem.
+- **A server-sent stream has a writer and a pinger.** The ping goroutine could write after the handler returned, once
+  the stream had ended. The shared writer has a `closed` flag, set under the same lock as each write.
+- **A terminal's end of input is a hang-up.** Through Kubernetes' exec with a TTY, closing stdin killed the shell
+  before it wrote anything. That is a terminal closing, not a bug, and `api/exec.md` now says it. Likewise a
+  terminal's size applies beside the command, not before it: `stty size` right at the start sees `0 0`.
+- **client-go's port-forward ends for good at the first connection reset.** After each WebSocket, the ingress gateway
+  resets the connection, because the client's close crosses its own. The test port-forward then refused every
+  later connection, and the next test failed with "connection refused" at the start of a request Envoy had served. The
+  e2e's port-forward now starts again when it ends. A user going through the LoadBalancer loses that one connection
+  only.
+- **Decoding into a reused value merges maps, again.** §39's lesson came back with preferences: a `{}` answer decoded
+  into the variable that held `{"anthropic":"personal"}` kept it. Each answer goes into a fresh value.
+- **No new wiremap edge.** Everything step 3 adds goes to the Kubernetes API server as the user: exec, creating and
+  deleting StatefulSets and grants, pod logs. By convention, the API server is not a node. `wiremap check` passes
+  unchanged.
+

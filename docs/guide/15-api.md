@@ -3,8 +3,10 @@
 Until phase 8, every client of Angband was the CLI with a kubeconfig. **angband-api** puts the CLI's logic in the
 cluster behind an HTTP API, described by [`api/openapi.yaml`](../../api/openapi.yaml), so a client needs no Kubernetes
 at all: a person logs in with GitHub and gets a token. Plan:
-[`plans/phase-8-api-and-web.md`](../../plans/phase-8-api-and-web.md). Step 2 serves what reads: who I am, profiles,
-credentials, agents, runs and an agent's decisions (live, as server-sent events). Starting and stopping come in step 3.
+[`plans/phase-8-api-and-web.md`](../../plans/phase-8-api-and-web.md). It serves what the CLI's user commands do: who I am and
+my preferences, profiles, credentials; agents listed, started (each step as an event), extended, checked and
+deleted; commands run in them (a WebSocket); runs listed, their output (followed), stopped; an agent's decisions (live,
+as server-sent events). The CLI itself moves to the API in step 4.
 
 The question behind it: **how does a service act for many people without becoming a second authorization model?** It
 doesn't decide; it asks Kubernetes, as them.
@@ -81,6 +83,28 @@ the user**, and answers only for the user's namespace.
    its address. Its certificate comes from `api.ingress.issuer` (default `pki.issuer`, Angband's private CA): clients
    must trust that CA, or use a public issuer.
 
+## Starting an agent, and running commands in it
+
+`PUT /v1/agents/{name}` with `{"repository": "owner/repo"}` is `angband up`: the grant, accepted by angband-authz; the
+agent; its image's contract; the clone. With `Accept: text/event-stream`, each step comes as a `progress` event while
+it happens, then `done` with the agent, or `error` with a problem. Otherwise the answer comes once the agent is up.
+Asking again is harmless: it resumes a start that stopped half-way.
+
+**What the user can act on is a problem with a code**, not `internal`: a name, profile or credential that doesn't
+exist is `400 invalid`; a name another repository's agent has is `409 name_taken`; a grant angband-authz refused or an
+image off the contract is `409 conflict`; angband-authz not answering is `503 unavailable`; an agent not ready in time
+is `504 timeout`. Each keeps the CLI's own sentence as its `detail`.
+
+`GET /v1/agents/{name}/exec?command=…` is `angband exec`, as a WebSocket of the subprotocol `angband.exec.v1`
+([`api/exec.md`](../../api/exec.md)): binary frames whose first byte is the channel (input, output, error, the
+terminal's size, the exit code). The API relays them to Kubernetes' exec, as the user. Anything wrong before the
+command starts (no such agent, an agent not ready, a bad parameter) is still a plain HTTP problem. With a terminal
+(`tty=true`), the end of input is a hang-up, as when a terminal closes. A size applies beside the command, so it isn't
+there when the command starts.
+
+`GET /v1/runs/{name}/output?follow=true` is the run's output as plain text, streamed until the run ends. It waits up
+to a minute for the run's pod to start; until the first byte, an error is still a problem.
+
 ## Trying it
 
 ```sh
@@ -91,12 +115,29 @@ curl -s -X POST $API/login/device                                     # {"loginI
 curl -s -X POST $API/login/device/token -d '{"loginId":"…"}' -H 'Content-Type: application/json'
 curl -s $API/agents -H "Authorization: Bearer $TOKEN"
 curl -sN "$API/agents/orca/decisions?follow=true" -H "Authorization: Bearer $TOKEN"   # live
+curl -sN -X PUT $API/agents/orca -H "Authorization: Bearer $TOKEN" -H 'Accept: text/event-stream' \
+  -H 'Content-Type: application/json' -d '{"repository":"cheleb/angband-orca"}'          # each step, then done
+curl -s -X POST $API/agents/orca/extend -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"ttlSeconds":7200}'
+curl -s $API/agents/orca/check -H "Authorization: Bearer $TOKEN"
+curl -sN "$API/runs/orca-x1y2z/output?follow=true" -H "Authorization: Bearer $TOKEN"
+curl -s -X DELETE $API/agents/orca -H "Authorization: Bearer $TOKEN"                   # 204 once its grant is gone
 ```
+
+curl doesn't speak `angband.exec.v1`; the CLI does from step 4.
 
 ## Tested
 
 **T119** (e2e, kind, the fake GitHub's device flow, through the ingress gateway): a user logs in; no token, a forged
 one or a client too old is refused; Alice sees her agent, run and decisions; Bob, through the API, sees none of
 them (404 on each); a GitHub account not in the list gets no token; a user removed from the list is refused at the
-next call, and let back in when restored. Unit and envtest: the tokens, the configuration, the vocabulary, and
-impersonation against a real API server with RBAC (`internal/api`).
+next call, and let back in when restored.
+
+**T120** (e2e, the same way in): Alice starts an agent, each step an event, then `done`; asking again resumes, and
+the same name for another repository is `name_taken`; she extends and checks it; `exec` passes input, output, error
+and the exit code, in the clone, and a terminal's size and resize; a frame against the protocol closes the session
+with 1002; Bob gets 404 for her agent's exec, extend, check and delete; her run's output, followed, from its first
+line to its last; Bob can neither read nor stop it, she stops it; she deletes her agent, and its grant is gone when the
+API answers.
+
+Unit and envtest: the tokens, the configuration, the vocabulary; impersonation against a real API server with RBAC;
+extending, preferences, stopping a run, and the refusals of a start, as JSON and as a stream (`internal/api`).

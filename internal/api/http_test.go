@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -184,27 +185,30 @@ func TestClientVersion(t *testing.T) {
 	}
 }
 
-func TestUnknownAndNotYet(t *testing.T) {
+// What's refused before anything reaches Kubernetes (there is none here): a bad name, body or parameter, an exec that
+// isn't a WebSocket of the protocol.
+func TestUnknownAndInvalid(t *testing.T) {
 	s, hs := testServer(t, nil, nil)
 	tok, _ := s.Tokens.Issue("a11ce000-0000-4000-8000-000000000001", 3600e9)
 	st, h, b := do(t, hs, call{method: "GET", path: "/v1/nothing", token: tok})
 	problem(t, "an unknown path", st, h, b, 404, gen.NotFound)
+	ws := map[string]string{"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": base64.StdEncoding.EncodeToString([]byte("sixteen bytes!!!"))}
 	for _, c := range []call{
-		{method: "PUT", path: "/v1/agents/orca", body: `{"repository":"cheleb/angband-orca"}`},
-		{method: "DELETE", path: "/v1/agents/orca"},
-		{method: "POST", path: "/v1/agents/orca/extend", body: `{"ttlSeconds":3600}`},
-		{method: "GET", path: "/v1/agents/orca/check"},
+		{method: "PUT", path: "/v1/agents/Orca", body: `{"repository":"cheleb/angband-orca"}`},
+		{method: "PUT", path: "/v1/agents/orca", body: `{"repository":"cheleb"}`},
+		{method: "PUT", path: "/v1/agents/orca", body: `{"repository":"cheleb/angband-orca","ttlSeconds":59}`},
+		{method: "PUT", path: "/v1/agents/orca", body: `{"repository":`},
+		{method: "POST", path: "/v1/agents/orca/extend", body: `{"ttlSeconds":10}`},
 		{method: "GET", path: "/v1/agents/orca/exec?command=sh"},
-		{method: "PUT", path: "/v1/me/preferences", body: `{"credentials":{}}`},
-		{method: "DELETE", path: "/v1/runs/orca-x1y2z"},
-		{method: "GET", path: "/v1/runs/orca-x1y2z/output"},
+		{method: "GET", path: "/v1/agents/orca/exec", header: ws},
+		{method: "GET", path: "/v1/agents/orca/exec?command=sh&tty=true&cols=0&rows=40", header: ws},
+		{method: "GET", path: "/v1/agents/orca/exec?command=sh", header: ws},
+		{method: "GET", path: "/v1/agents/orca/decisions?since=yesterday"},
 	} {
 		c.token = tok
 		st, h, b := do(t, hs, c)
-		problem(t, c.method+" "+c.path, st, h, b, 501, gen.NotImplemented)
+		problem(t, c.method+" "+c.path, st, h, b, 400, gen.Invalid)
 	}
-	st, h, b = do(t, hs, call{method: "GET", path: "/v1/agents/orca/decisions?since=yesterday", token: tok})
-	problem(t, "a bad parameter", st, h, b, 400, gen.Invalid)
 }
 
 // The device flow's answers, up to the point where the user is known (the rest needs Kubernetes: envtest).

@@ -217,7 +217,11 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Its log (logins refused, calls) | `kubectl -n angband-api logs deploy/angband-api` |
 | Its configuration as it reads it (users, OAuth app) | `kubectl -n angband-api get configmap angband-api -o jsonpath='{.data.config\.yaml}'` |
 | The ingress gateway's address and certificate | `kubectl -n angband-ingress get svc angband-ingress`, `kubectl -n angband-ingress get certificate angband-api-tls` |
-| e2e: the API tests only | `make e2e E2E_ARGS="-run TestAPI"` |
+| Start an agent, each step as it happens | `curl -N -X PUT …/v1/agents/<name> -H 'Accept: text/event-stream' -H 'Content-Type: application/json' -d '{"repository":"owner/repo"}'` |
+| Extend, check, delete an agent | `curl -X POST …/v1/agents/<name>/extend -d '{"ttlSeconds":7200}'`, `curl …/v1/agents/<name>/check`, `curl -X DELETE …/v1/agents/<name>` |
+| A run's output, followed; stop it | `curl -N '…/v1/runs/<run>/output?follow=true'`, `curl -X DELETE …/v1/runs/<run>` |
+| Change my credential choices | `curl -X PUT …/v1/me/preferences -H 'Content-Type: application/json' -d '{"credentials":{"anthropic":"personal"}}'` |
+| e2e: the API tests only | `make e2e E2E_ARGS="-run TestAPI"` (T119 reads, T120 actions) |
 
 ## When something is denied
 
