@@ -13,7 +13,7 @@ ARG NODE=node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079
 
 FROM ${DEBIAN} AS base
 # renovate: datasource=github-releases depName=cli/cli extractVersion=^v(?<version>.+)$
-ARG GH_VERSION=2.106.1
+ARG GH_VERSION=2.107.0
 # gh from GitHub's apt repository (Debian's is two years old). Its signing key is kept in the repo
 # (fingerprint 7F38BBB59D064DBCB3D84D725612B36462313325), so the build downloads no key.
 COPY github-cli.asc /etc/apt/keyrings/github-cli.asc
