@@ -40,23 +40,23 @@ api:
   enabled: true
   host: angband-api.k8s.orb.local     # OrbStack sends every name under k8s.orb.local to its LoadBalancers
   github: {clientId: "Ov23liHylqM5cep4xwEN"}
-  image: {digest: sha256:5404ced85260eaeb98455d054ae2a2347c45131f0f544ac46316bae41fcac2d0}   # pinned like the others
+  image: {digest: sha256:1606aecfe67706c2d3d5fa80d6b4934edd3c0d927e99563d0a6f0227e952c9f2}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:8da0b26f0024b4127bfaad22a71efd170a458b914da2a172e5182d5ada8a4565}
+  image: {pullPolicy: Always, digest: sha256:f6b760bffbab2c5d7e732958efe0122a6c59812af508ba1f36a85088fbb51693}
 cache:
-  image: {digest: sha256:714a60251748175887aab627214078ee853948f9488879adb49076acb3413cc0}
+  image: {digest: sha256:d2f28bb2eb47f5f3dc901c72596e53d403db0c96738441da85984bd16bf86cd2}
 logs:
-  image: {digest: sha256:c6910a64c702f1071e0bd539a8d623d470d566c6ae31e69206a8d816d3621937}
+  image: {digest: sha256:9d827c7bcacc1db32e1a612c572b0aacc9fe09cc10fe09eabf12a171f28fc858}
 
 # angband-controller (phase 7d): an issue of angband-scala labelled angband:implement by someone with write permission
 # runs Orca's implement_tested flow on it (its PR opens only if the tests pass), on the organization's access.
 controller:
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:972ccd37a5dff8d7baa789213b434793d7f74e9ee72367c156a182bee03d72b3}
+  image: {pullPolicy: Always, digest: sha256:73275609d31f1a71cadbc87451d10f86e41bb1c6d7631433d069e7dc2a9269f0}
   repositories: [AngbandSpike/angband-scala]
   triggers:
   - label: "angband:implement"
