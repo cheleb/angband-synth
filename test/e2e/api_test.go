@@ -35,7 +35,7 @@ import (
 // the ingress gateway (a port-forward to it, kind having no LoadBalancer), trusting the cluster's CA, logged in with
 // the fake GitHub's device flow, where a person approves the code with their own token.
 const (
-	apiHost   = "api.angband-e2e.test" // = deploy/values/e2e.yaml api.host
+	apiName   = "api.angband-e2e.test" // = deploy/values/e2e.yaml api.host
 	apiNS     = "angband-api"
 	ingressNS = "angband-ingress"
 	apiClient = "angband-e2e/1.0.0" // the Angband-Client header; minClientVersions has angband-e2e 1.0.0
@@ -92,7 +92,7 @@ func apiConnect(t *testing.T) *apiConn {
 			return (&net.Dialer{}).DialContext(ctx, network, addr)
 		},
 	}
-	return &apiConn{http: &nethttp.Client{Transport: tr, Timeout: 30 * time.Second}, base: "https://" + apiHost + "/v1"}
+	return &apiConn{http: &nethttp.Client{Transport: tr, Timeout: 30 * time.Second}, base: "https://" + apiName + "/v1"}
 }
 
 type apiResp struct {

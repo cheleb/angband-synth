@@ -14,3 +14,10 @@ condition = "AND"
 paths = ['''^test/e2e/check_test\.go$''']
 regexTarget = "match"
 regexes = ['''PRIVATE KEY-----\\n" \+ strings\.Repeat\(''']
+
+[[allowlists]]
+description = "Not a secret: the e2e API tests' host name, as first committed (then renamed apiName), in history"
+condition = "AND"
+paths = ['''^test/e2e/api_test\.go$''']
+regexTarget = "line"
+regexes = ['''apiHost\s+= "api\.angband-e2e\.test"''']
