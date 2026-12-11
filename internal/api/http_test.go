@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -191,7 +192,7 @@ func TestUnknownAndInvalid(t *testing.T) {
 	tok, _ := s.Tokens.Issue("a11ce000-0000-4000-8000-000000000001", 3600e9)
 	st, h, b := do(t, hs, call{method: "GET", path: "/v1/nothing", token: tok})
 	problem(t, "an unknown path", st, h, b, 404, gen.NotFound)
-	ws := map[string]string{"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
+	ws := map[string]string{"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": base64.StdEncoding.EncodeToString([]byte("sixteen bytes!!!"))}
 	for _, c := range []call{
 		{method: "PUT", path: "/v1/agents/Orca", body: `{"repository":"cheleb/angband-orca"}`},
 		{method: "PUT", path: "/v1/agents/orca", body: `{"repository":"cheleb"}`},

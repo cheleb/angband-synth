@@ -284,4 +284,3 @@ func (q *sizeQueue) Next() *remotecommand.TerminalSize {
 		return nil
 	}
 }
-
