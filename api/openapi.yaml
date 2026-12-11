@@ -1,0 +1,761 @@
+openapi: 3.0.3
+# The contract of angband-api (plans/phase-8-api-and-web.md). Hand-written: this file is the source of truth. The Go
+# server is generated from it, and so are the Scala (Tapir) endpoints. Rules, checked by test/api:
+#   - Angband's vocabulary only: no Kubernetes concept (namespace, pod, Job, StatefulSet, ConfigMap, AgentGrant…).
+#   - Version 1 matches the angband CLI as of phase 7g, nothing more. Signing up and repositories come after.
+#   - Additive changes stay in v1. A breaking change makes /v2.
+info:
+  title: Angband API
+  version: 1.0.0
+  description: |
+    Angband runs AI coding agents that never hold a real credential. This API starts, inspects and stops a user's
+    agents, follows their runs, and shows what the egress gateway decided for each request an agent made.
+
+    **Who you are decides where you act.** Every call acts as the user its token belongs to, on that user's agents
+    and runs only. No path names a user: the API knows whose agents they are.
+
+    **Errors** are problem details (RFC 9457, `application/problem+json`) with a stable `code`.
+
+    **Streams.** An agent's start and its decisions, followed, are server-sent events; a run's output is plain text,
+    streamed; `exec` is a WebSocket with its own protocol, `angband.exec.v1`, described in `api/exec.md`.
+
+    **Clients say who they are** in the `Angband-Client` header (`angband-cli/1.4.0`, `angband-web/0.3.0`). A client
+    too old for the API gets `426` with the code `client_too_old`.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+
+servers:
+- url: /v1
+
+security:
+- token: []
+
+tags:
+- {name: about, description: "The API itself."}
+- {name: login, description: "Logging in with GitHub, and the API's token."}
+- {name: me, description: "The user, and their preferences."}
+- {name: catalog, description: "What a user may start agents with."}
+- {name: agents, description: "A user's agents: one per repository workspace, long-lived."}
+- {name: runs, description: "A user's runs: one command in a fresh agent, started by a trigger, ending on its own."}
+
+paths:
+  /info:
+    get:
+      tags: [about]
+      operationId: getInfo
+      summary: The API's version and how to log in
+      security: []
+      responses:
+        '200':
+          description: The API's version, the oldest client version it accepts, and the login methods it offers.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Info'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /login/device:
+    post:
+      tags: [login]
+      operationId: startDeviceLogin
+      summary: Start logging in with GitHub's device flow
+      description: |
+        For clients without a browser of their own, such as the CLI. Show the user `userCode` and
+        `verificationUri`; they approve on github.com; meanwhile, ask for the token every `interval` seconds
+        (`POST /login/device/token`) until `expiresAt`. The client never talks to GitHub itself.
+      security: []
+      responses:
+        '200':
+          description: A login in progress.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceLogin'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /login/device/token:
+    post:
+      tags: [login]
+      operationId: finishDeviceLogin
+      summary: Ask whether the user has approved, and get the token
+      description: |
+        `202` while the user hasn't approved yet: ask again after `retryAfter` seconds (it grows when asked too
+        often). `200` with the token once approved. A GitHub account that isn't an Angband user gets `403`
+        (`not_a_user`); a login that expired or was refused gets `400` (`login_expired`, `login_refused`). The
+        GitHub token is never kept: only who the account is.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeviceTokenRequest'}
+      responses:
+        '200':
+          description: Logged in.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Token'}
+        '202':
+          description: Not approved yet.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LoginPending'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /me:
+    get:
+      tags: [me]
+      operationId: getMe
+      summary: Who the token's user is, and their preferences
+      responses:
+        '200':
+          description: The user.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Me'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /me/preferences:
+    put:
+      tags: [me]
+      operationId: putPreferences
+      summary: Replace the user's preferences
+      description: |
+        A credential choice must be one the cluster offers (`GET /credentials`); a provider left out goes back to
+        the cluster's default.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Preferences'}
+      responses:
+        '200':
+          description: The preferences, as stored.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Preferences'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /profiles:
+    get:
+      tags: [catalog]
+      operationId: listProfiles
+      summary: The profiles an agent can start with
+      description: "What each profile lets an agent use and reach, by name: never a secret's value."
+      responses:
+        '200':
+          description: The profiles.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProfileList'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /credentials:
+    get:
+      tags: [catalog]
+      operationId: listCredentials
+      summary: The credentials an agent can be given, chosen apart from its profile
+      description: |
+        For each provider (such as `anthropic`), its choices (such as `federated`, the organization's, or
+        `personal`, the user's own subscription) and the cluster's default.
+      responses:
+        '200':
+          description: The providers and their choices.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CredentialProviderList'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /agents:
+    get:
+      tags: [agents]
+      operationId: listAgents
+      summary: The user's agents
+      responses:
+        '200':
+          description: The agents, by name.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentList'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /agents/{agent}:
+    parameters:
+    - $ref: '#/components/parameters/AgentName'
+    get:
+      tags: [agents]
+      operationId: getAgent
+      summary: One agent
+      responses:
+        '200':
+          description: The agent.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Agent'}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      tags: [agents]
+      operationId: upAgent
+      summary: Start an agent, or resume a start that stopped half-way
+      description: |
+        In order: the agent's grant, accepted before the agent starts; the agent; the check of its image against the
+        agent image contract; the clone of the repository into its workspace (once: the workspace persists).
+
+        **Asking again is harmless:** it resumes where a start stopped, and it doesn't change a running agent, only
+        its grant (its expiry, and what the profile gives). A name belongs to one repository: the same name for
+        another repository is `409` (`name_taken`). The CLI names an agent after its repository, lower-cased.
+
+        **Two ways to wait.** With `Accept: text/event-stream`, the steps come as events while they happen
+        (`progress`), then `done` with the agent, or `error` with a problem. With `Accept: application/json`, the
+        response comes once the agent is up. Either way, the start stops if the client goes away; asking again
+        resumes it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentStart'}
+      responses:
+        '200':
+          description: |
+            The agent is up. As a stream (`text/event-stream`): events `progress` (`Progress`), then exactly one of
+            `done` (`Agent`) or `error` (`Problem`), after which the stream ends.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Agent'}
+            text/event-stream:
+              schema: {$ref: '#/components/schemas/EventStream'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [agents]
+      operationId: downAgent
+      summary: Delete an agent, its grant, and its workspace unless kept
+      description: |
+        Answers once the grant is gone: from then on, the agent's requests are denied, even while it is still
+        stopping. With `keepWorkspace`, a new agent of the same name starts on the same workspace.
+      parameters:
+      - name: keepWorkspace
+        in: query
+        schema: {type: boolean, default: false}
+      responses:
+        '204': {description: "The agent and its grant are gone."}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /agents/{agent}/extend:
+    parameters:
+    - $ref: '#/components/parameters/AgentName'
+    post:
+      tags: [agents]
+      operationId: extendAgent
+      summary: Move the agent's grant's expiry to now plus a duration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Extension'}
+      responses:
+        '200':
+          description: The new expiry.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Expiry'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /agents/{agent}/check:
+    parameters:
+    - $ref: '#/components/parameters/AgentName'
+    get:
+      tags: [agents]
+      operationId: checkAgent
+      summary: Check the agent's image against the agent image contract
+      description: Every rule of the contract (docs/guide/10-agent-images.md), passed or failed. A failure is still `200`.
+      responses:
+        '200':
+          description: The rules and their results.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContractCheck'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /agents/{agent}/decisions:
+    parameters:
+    - $ref: '#/components/parameters/AgentName'
+    get:
+      tags: [agents]
+      operationId: listDecisions
+      summary: What the egress gateway decided for the agent's requests
+      description: |
+        Every request the agent made through the gateway: allowed (with the names of the secrets put in), or denied
+        (and why; a leak is a placeholder sent where it isn't allowed). Never a secret's value. Oldest first.
+
+        With `follow`, the answer is a stream (`text/event-stream`): the decisions since `since`, then each new one,
+        as `decision` events, until the client goes away.
+      parameters:
+      - name: since
+        in: query
+        description: The oldest decision wanted. Default, ten minutes ago.
+        schema: {type: string, format: date-time}
+      - name: follow
+        in: query
+        schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: The decisions; with `follow`, `decision` events (`Decision`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DecisionList'}
+            text/event-stream:
+              schema: {$ref: '#/components/schemas/EventStream'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /agents/{agent}/exec:
+    parameters:
+    - $ref: '#/components/parameters/AgentName'
+    get:
+      tags: [agents]
+      operationId: execInAgent
+      summary: Run a command in the agent, in its clone (a WebSocket)
+      description: |
+        A WebSocket upgrade with the subprotocol `angband.exec.v1` (`api/exec.md`): standard input, output, error,
+        the terminal's size and the exit code travel over it. Errors before the upgrade (no such agent, a forbidden
+        command, a bad parameter) are problems, as everywhere.
+      parameters:
+      - name: command
+        in: query
+        required: true
+        description: The command and its arguments, one parameter each, in order.
+        schema:
+          type: array
+          minItems: 1
+          items: {type: string}
+        style: form
+        explode: true
+      - name: tty
+        in: query
+        description: A terminal (`claude` interactive). Standard error then comes on standard output.
+        schema: {type: boolean, default: false}
+      - name: stdin
+        in: query
+        description: Whether the client sends standard input. Without it, the command's input is empty.
+        schema: {type: boolean, default: false}
+      - name: cols
+        in: query
+        description: The terminal's first width, with `tty`.
+        schema: {type: integer, minimum: 1, maximum: 10000}
+      - name: rows
+        in: query
+        description: The terminal's first height, with `tty`.
+        schema: {type: integer, minimum: 1, maximum: 10000}
+      responses:
+        '101': {description: "Switching to the WebSocket protocol `angband.exec.v1`."}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /runs:
+    get:
+      tags: [runs]
+      operationId: listRuns
+      summary: The user's runs, oldest first
+      responses:
+        '200':
+          description: The runs.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunList'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /runs/{run}:
+    parameters:
+    - $ref: '#/components/parameters/RunName'
+    get:
+      tags: [runs]
+      operationId: getRun
+      summary: One run
+      responses:
+        '200':
+          description: The run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [runs]
+      operationId: downRun
+      summary: Stop a run, or remove a finished one
+      description: "Answers once its grant is gone. A run's workspace goes with it."
+      responses:
+        '204': {description: "The run and its grant are gone."}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /runs/{run}/output:
+    parameters:
+    - $ref: '#/components/parameters/RunName'
+    get:
+      tags: [runs]
+      operationId: getRunOutput
+      summary: What the run's command wrote
+      description: |
+        Its output as it wrote it (standard output and error together). Waits up to a minute for the run to start.
+        With `follow`, the response streams until the run ends or the client goes away.
+      parameters:
+      - name: follow
+        in: query
+        schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: The output.
+          content:
+            text/plain:
+              schema: {type: string}
+        default: {$ref: '#/components/responses/Problem'}
+
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+      description: |
+        A token from logging in (`POST /login/device/token`). Opaque to clients; it expires (`Token.expiresAt`).
+        A user removed from Angband is refused at their next call, whatever their token says.
+
+  parameters:
+    AgentName:
+      name: agent
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Name'}
+    RunName:
+      name: run
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Name'}
+
+  responses:
+    Problem:
+      description: |
+        A problem. Codes by status: 400 `invalid`, `login_expired`, `login_refused`; 401 `unauthenticated`;
+        403 `forbidden`, `not_a_user`; 404 `not_found`; 409 `name_taken`, `conflict`; 426 `client_too_old`;
+        503 `unavailable`; 504 `timeout`.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+
+  schemas:
+    Name:
+      description: An agent's or a run's name. A lower-case DNS label of at most 50 characters.
+      type: string
+      minLength: 1
+      maxLength: 50
+      pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+
+    Repository:
+      description: A GitHub repository, `owner/repo`.
+      type: string
+      pattern: '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$'
+      example: cheleb/angband-orca
+
+    Problem:
+      description: RFC 9457 problem details, with a stable `code` to act on (the other fields are for people).
+      type: object
+      required: [title, status, code]
+      properties:
+        type: {type: string, default: about:blank}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        code:
+          type: string
+          enum: [invalid, login_expired, login_refused, unauthenticated, forbidden, not_a_user, not_found, name_taken,
+            conflict, client_too_old, unavailable, timeout, internal]
+
+    EventStream:
+      description: |
+        A server-sent event stream (`text/event-stream`). Each event's `event:` field names its type, and its `data:`
+        field holds one JSON document of the schema the operation names for that type.
+      type: string
+
+    Info:
+      type: object
+      required: [version, minClientVersions, login]
+      properties:
+        version: {type: string, description: "The API's version.", example: 1.0.0}
+        minClientVersions:
+          description: The oldest version accepted for each client named in `Angband-Client`.
+          type: object
+          additionalProperties: {type: string}
+          example: {angband-cli: 1.0.0}
+        login:
+          type: array
+          description: The login methods offered.
+          items: {type: string, enum: [github-device]}
+
+    DeviceLogin:
+      type: object
+      required: [loginId, userCode, verificationUri, interval, expiresAt]
+      properties:
+        loginId: {type: string, description: "This login's handle, for asking for the token."}
+        userCode: {type: string, description: "The code the user types on github.com.", example: WDJB-MJHT}
+        verificationUri: {type: string, format: uri, example: https://github.com/login/device}
+        interval: {type: integer, description: "Seconds to wait between asks."}
+        expiresAt: {type: string, format: date-time}
+
+    DeviceTokenRequest:
+      type: object
+      required: [loginId]
+      properties:
+        loginId: {type: string}
+
+    LoginPending:
+      type: object
+      required: [retryAfter]
+      properties:
+        retryAfter: {type: integer, description: "Seconds to wait before asking again."}
+
+    Token:
+      type: object
+      required: [token, expiresAt, user]
+      properties:
+        token: {type: string, description: "The bearer token for every other call."}
+        expiresAt: {type: string, format: date-time}
+        user: {$ref: '#/components/schemas/Me'}
+
+    Me:
+      type: object
+      required: [id, github, preferences]
+      properties:
+        id: {type: string, format: uuid, description: "The user's id. It never changes."}
+        github: {type: string, description: "The user's GitHub handle.", example: alice}
+        preferences: {$ref: '#/components/schemas/Preferences'}
+
+    Preferences:
+      type: object
+      required: [credentials]
+      properties:
+        credentials:
+          description: |
+            Provider → the user's default choice, used when starting an agent names none. A provider not here gets
+            the cluster's default.
+          type: object
+          additionalProperties: {type: string}
+          example: {anthropic: personal}
+
+    ProfileList:
+      type: object
+      required: [profiles, default]
+      properties:
+        default: {type: string, description: "The profile an agent starts with when none is named.", example: repo-rw}
+        profiles:
+          type: array
+          items: {$ref: '#/components/schemas/Profile'}
+
+    Profile:
+      description: What an agent started with this profile may use and reach.
+      type: object
+      required: [name, image, secrets, hosts, workspaceSize]
+      properties:
+        name: {type: string, example: repo-rw}
+        image: {type: string, description: "The agent image."}
+        secrets:
+          type: array
+          description: The secrets, by name, the agent gets placeholders for.
+          items: {type: string}
+        repositoryScoped:
+          type: array
+          description: Those of `secrets` narrowed to the agent's own repository.
+          items: {type: string}
+        hosts:
+          type: array
+          description: The hosts the agent may reach.
+          items: {type: string}
+        workspaceSize: {type: string, description: "The workspace's size.", example: 10Gi}
+
+    CredentialProviderList:
+      type: object
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          items: {$ref: '#/components/schemas/CredentialProvider'}
+
+    CredentialProvider:
+      type: object
+      required: [name, default, choices]
+      properties:
+        name: {type: string, example: anthropic}
+        default: {type: string, description: "The cluster's default choice.", example: federated}
+        choices:
+          type: array
+          items: {$ref: '#/components/schemas/CredentialChoice'}
+
+    CredentialChoice:
+      type: object
+      required: [name, secret, hosts]
+      properties:
+        name: {type: string, example: personal}
+        secret: {type: string, description: "The secret it gives, by name.", example: CLAUDE_OAUTH}
+        personal: {type: boolean, description: "Each user's own value, not the organization's.", default: false}
+        hosts:
+          type: array
+          items: {type: string}
+
+    AgentList:
+      type: object
+      required: [agents]
+      properties:
+        agents:
+          type: array
+          items: {$ref: '#/components/schemas/Agent'}
+
+    Agent:
+      type: object
+      required: [name, repository, state, grant, workspace]
+      properties:
+        name: {$ref: '#/components/schemas/Name'}
+        repository: {$ref: '#/components/schemas/Repository'}
+        state:
+          description: |
+            `starting` until it is ready; `ready`; `failing` when it can't start or keeps stopping (see `detail`);
+            `missing` when it has nothing running (being deleted, or deleted by hand).
+          type: string
+          enum: [starting, ready, failing, missing]
+        detail: {type: string, description: "Why it is starting or failing, when known."}
+        grant: {$ref: '#/components/schemas/Grant'}
+        workspace:
+          description: Its persistent workspace, where the repository is cloned.
+          type: object
+          required: [state]
+          properties:
+            state:
+              description: '`ready`; `pending` while it is being made; `lost`; `missing`.'
+              type: string
+              enum: [ready, pending, lost, missing]
+
+    Grant:
+      description: What the agent may use and reach, and until when (docs/guide/05-grants.md).
+      type: object
+      required: [state]
+      properties:
+        state:
+          description: |
+            `accepted` by angband-authz; `pending` its verdict; `refused` (see `reason`); `missing`. An expired grant
+            stays `accepted`: compare `expiresAt` with now.
+          type: string
+          enum: [accepted, pending, refused, missing]
+        reason: {type: string, description: "Why it was refused."}
+        expiresAt: {type: string, format: date-time}
+        secrets:
+          type: array
+          items: {type: string}
+        hosts:
+          type: array
+          items: {type: string}
+
+    AgentStart:
+      type: object
+      required: [repository]
+      properties:
+        repository: {$ref: '#/components/schemas/Repository'}
+        profile: {type: string, description: "Default, the profile list's default."}
+        ttlSeconds:
+          description: How long the grant lasts from now. Default, 8 hours.
+          type: integer
+          minimum: 60
+          default: 28800
+        credentials:
+          description: Provider → choice. A provider left out gets the user's preference, else the cluster's default.
+          type: object
+          additionalProperties: {type: string}
+          example: {anthropic: federated}
+
+    Progress:
+      description: One step of a start, for people.
+      type: object
+      required: [message]
+      properties:
+        message: {type: string, example: 'agent orca: image follows contract version 1'}
+
+    Extension:
+      type: object
+      required: [ttlSeconds]
+      properties:
+        ttlSeconds: {type: integer, minimum: 60, description: "How long the grant lasts from now."}
+
+    Expiry:
+      type: object
+      required: [expiresAt]
+      properties:
+        expiresAt: {type: string, format: date-time}
+
+    ContractCheck:
+      type: object
+      required: [passed, rules]
+      properties:
+        passed: {type: boolean, description: "Every rule passed."}
+        rules:
+          type: array
+          items:
+            type: object
+            required: [rule, passed]
+            properties:
+              rule: {type: string}
+              passed: {type: boolean}
+              detail: {type: string}
+
+    DecisionList:
+      type: object
+      required: [decisions]
+      properties:
+        decisions:
+          type: array
+          items: {$ref: '#/components/schemas/Decision'}
+
+    Decision:
+      description: One request the agent made, and the gateway's verdict.
+      type: object
+      required: [time, verdict, method, host, path]
+      properties:
+        time: {type: string, format: date-time}
+        verdict:
+          type: string
+          enum: [allow, deny]
+        method: {type: string, example: GET}
+        host: {type: string, example: api.github.com}
+        path: {type: string, description: "Without its query string's values.", example: /repos/cheleb/angband-orca}
+        secrets:
+          description: The secrets put into the request, by name (`allow`).
+          type: array
+          items: {type: string}
+        reason: {type: string, description: "Why it was denied (`deny`)."}
+        detail: {type: string}
+        leak:
+          description: A placeholder sent to a host or header it isn't allowed on (`deny`).
+          type: boolean
+
+    RunList:
+      type: object
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          items: {$ref: '#/components/schemas/Run'}
+
+    Run:
+      type: object
+      required: [name, repository, state]
+      properties:
+        name: {$ref: '#/components/schemas/Name'}
+        repository: {$ref: '#/components/schemas/Repository'}
+        state:
+          description: |
+            `pending`; `running`; `ending` (its command is done, the run not yet); `succeeded`; `failed`;
+            `deadlineExceeded` (stopped at its deadline).
+          type: string
+          enum: [pending, running, ending, succeeded, failed, deadlineExceeded]
+        startedAt: {type: string, format: date-time}
+        durationSeconds: {type: integer, description: "So far, or in all once it has ended."}
+        exitCode: {type: integer, description: 'The command''s, once it has ended.'}
+        reason: {type: string, description: "Why it failed before its command ran."}
+        trigger:
+          description: What started it, for a run started by a trigger.
+          type: object
+          required: [label, issue]
+          properties:
+            label: {type: string, description: "The label that started it.", example: 'angband:orca'}
+            issue: {type: integer, description: "The issue's number, in `repository`."}
