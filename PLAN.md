@@ -158,6 +158,15 @@ The topics:
 - the other harnesses (`codex`, `opencode`, `pi`, `gemini`);
 - the production cluster, with a perimeter firewall as the outer layer.
 
+### Phase 8: the Angband API, a thin CLI and a web UI
+
+**Plan:** [`plans/phase-8-api-and-web.md`](plans/phase-8-api-and-web.md) (proposed 2026-12-11). This is the control-plane service phase 6 put off until later.
+
+- **`angband-api`**, in Go, in the cluster, does what the CLI does today. It's described by one OpenAPI file and uses Angband's vocabulary only, with no Kubernetes concepts. It impersonates the caller, so Kubernetes RBAC stays the boundary. Login goes through GitHub.
+- **The Go CLI becomes a thin client** of the API. A Zig CLI may follow (open).
+- **Then, once the API matches the current CLI:** users become objects, people sign up (approval, write-only personal secrets), and repositories are declared through the API, with their own triggers. The API is the front door: what comes later is added to it first.
+- **`angband-web`**, in its own repository: a ZIO backend and a Laminar frontend, with Tapir endpoints generated from the same OpenAPI file. The browser talks only to the web backend, never to the API.
+
 ## The CLI's language
 
 **Proposed: Go.** Zig was suggested as an alternative. Here is the comparison:
@@ -179,7 +188,7 @@ Zig's advantages, a small binary and fast start-up, matter little for a command 
 
 | # | Decision | Proposed | Decided in |
 |---|----------|----------|------------|
-| 1 | The CLI's language | **Decided:** Go now; Zig possible for a thin client later | phase 6 |
+| 1 | The CLI's language | **Decided:** Go now; Zig possible for a thin client later, open again once phase 8's API is stable | phase 6, phase 8 |
 | 2 | Packaging | One Helm chart for Angband, upstream charts for the rest | phase 1 |
 | 3 | Istio gateway install | **Decided:** in the Angband chart, through gateway injection; istiod via `istioctl`, outside ArgoCD | phase 1 |
 | 4 | Secret store | External Secrets Operator + Vault or a cloud secret manager | phase 3 |
