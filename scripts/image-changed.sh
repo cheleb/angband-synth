@@ -8,7 +8,7 @@
 #
 #   printf '%s\n' internal/agent/ops.go | scripts/image-changed.sh controller    # true
 set -euo pipefail
-image=${1:?usage: image-changed.sh authz|cache|controller < changed-files}
+image=${1:?usage: image-changed.sh authz|cache|controller|logs|api < changed-files}
 cd "$(git rev-parse --show-toplevel)"
 root=$PWD
 dirs=$(go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.Dir}}{{end}}{{end}}' "./cmd/angband-$image" | sed "s|^$root/||")

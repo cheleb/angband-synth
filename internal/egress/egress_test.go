@@ -1,4 +1,4 @@
-package authz
+package egress
 
 import (
 	"encoding/pem"
@@ -13,7 +13,7 @@ import (
 )
 
 // T68 (unit): with egress set, the connection goes to the egress address, while TLS and Host use the URL's name.
-func TestTokenClientEgress(t *testing.T) {
+func TestClientEgress(t *testing.T) {
 	var sni, host string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sni, host = r.TLS.ServerName, r.Host
@@ -21,7 +21,7 @@ func TestTokenClientEgress(t *testing.T) {
 	}))
 	defer srv.Close()
 	base := srv.Client().Transport.(*http.Transport) // trusts the test server's certificate (valid for example.com)
-	c := NewTokenClient(strings.TrimPrefix(srv.URL, "https://"), base, 5*time.Second)
+	c := Client(strings.TrimPrefix(srv.URL, "https://"), base, 5*time.Second)
 	resp, err := c.Get("https://example.com/token")
 	if err != nil {
 		t.Fatal(err)
@@ -39,28 +39,28 @@ func TestTokenClientEgress(t *testing.T) {
 
 // Extra roots: a server signed by an unknown CA is refused by default, accepted once that CA is an extra root;
 // a file without a certificate is an error, not a silent "trust nothing more".
-func TestTokenTransportExtraRoots(t *testing.T) {
+func TestTransportExtraRoots(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
 	defer srv.Close()
-	if _, err := NewTokenClient("", nil, 5*time.Second).Get(srv.URL); err == nil {
+	if _, err := Client("", nil, 5*time.Second).Get(srv.URL); err == nil {
 		t.Fatal("an unknown CA must be refused without extra roots")
 	}
 	f := filepath.Join(t.TempDir(), "roots.pem")
 	_ = os.WriteFile(f, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
-	base, err := tokenTransport(f)
+	base, err := Transport(f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := NewTokenClient("", base, 5*time.Second).Get(srv.URL)
+	resp, err := Client("", base, 5*time.Second).Get(srv.URL)
 	if err != nil {
 		t.Fatalf("with the extra root: %v", err)
 	}
 	resp.Body.Close()
 	_ = os.WriteFile(f, []byte("not a certificate"), 0o644)
-	if _, err := tokenTransport(f); err == nil {
+	if _, err := Transport(f); err == nil {
 		t.Fatal("a file with no certificate must be an error")
 	}
-	if b, err := tokenTransport(""); b != nil || err != nil {
+	if b, err := Transport(""); b != nil || err != nil {
 		t.Fatalf("no file: %v %v", b, err)
 	}
 }

@@ -55,7 +55,7 @@ spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
 ---
-# Gateway: agents in (8443), angband-authz and angband-cache in (8444); DNS, istiod, angband-authz, angband-cache,
+# Gateway: agents in (8443), angband-authz, angband-cache and angband-api in (8444); DNS, istiod, angband-authz, angband-cache,
 # (if set) the access-log receiver and public HTTPS out.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -74,6 +74,10 @@ spec:
     - podSelector: {matchLabels: {app: {{ $authz }}}}
     {{- if $cache }}
     - podSelector: {matchLabels: {app: {{ $cache }}}}
+    {{- end }}
+    {{- if .Values.api.enabled }}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.api }}}}
+      podSelector: {matchLabels: {app: {{ .Values.api.name }}}}
     {{- end }}
     ports: [{protocol: TCP, port: 8444}]
   egress:
@@ -233,4 +237,83 @@ spec:
   - to:
     - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
     ports: [{protocol: TCP, port: {{ .Values.cluster.apiServer.port }}}]
+{{- if .Values.api.enabled }}
+{{- $api := .Values.api }}
+---
+# --- angband-api's namespace: default deny; the ingress gateway in; DNS, the API server and the egress gateway's
+# pass-through listener (GitHub) out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{ .Values.namespaces.api }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $api.name }}
+  namespace: {{ .Values.namespaces.api }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app: {{ $api.name }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.ingress }}}}
+      podSelector: {matchLabels: {istio: {{ $api.ingress.selector }}}}
+    ports: [{protocol: TCP, port: 8080}]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
+      podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to:
+    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+    ports: [{protocol: TCP, port: {{ .Values.cluster.apiServer.port }}}]
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $egress }}}}
+      podSelector: {matchLabels: {istio: {{ $gw }}}}
+    ports: [{protocol: TCP, port: 8444}]
+---
+# --- The ingress gateway's namespace: default deny; anyone in (8443: the outside world, through its Service), istiod
+# and angband-api out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{ .Values.namespaces.ingress }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway
+  namespace: {{ .Values.namespaces.ingress }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {istio: {{ $api.ingress.selector }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - ports: [{protocol: TCP, port: 8443}]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
+      podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.cluster.istiod.namespace }}}}
+      podSelector: {matchLabels: {{ toJson .Values.cluster.istiod.podLabels }}}
+    ports: [{protocol: TCP, port: 15012}]
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.api }}}}
+      podSelector: {matchLabels: {app: {{ $api.name }}}}
+    ports: [{protocol: TCP, port: 8080}]
+{{- end }}
 {{- end }}

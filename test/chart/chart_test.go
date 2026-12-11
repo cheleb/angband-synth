@@ -101,14 +101,15 @@ func TestCertificateCoversDecryptedHosts(t *testing.T) {
 			var https, dns []string
 			certs := 0
 			for _, o := range render(t, f) {
-				switch o.Kind {
-				case "Gateway":
+				// The egress gateway's (the ingress gateway, angband-api's, has its own name and certificate).
+				switch {
+				case o.Kind == "Gateway" && o.Metadata.Name == "angband-egress":
 					for _, s := range o.Spec.Servers {
 						if s.Port.Protocol == "HTTPS" {
 							https = append(https, s.Hosts...)
 						}
 					}
-				case "Certificate":
+				case o.Kind == "Certificate" && o.Metadata.Name == "angband-mitm":
 					certs++
 					dns = append(dns, o.Spec.DNSNames...)
 				}

@@ -22,8 +22,9 @@ This guide is organized by topic. The chronological log it was built from is [`d
 | 12 | [Claude on a subscription](12-claude-subscription.md) | A person's Claude subscription instead of federation, still behind a placeholder |
 | 13 | [Triggers: issues that start runs](13-triggers.md) | angband-controller: a labelled issue starts a run, who may, what comes back, its rights |
 | 14 | [Users](14-users.md) | A namespace per user, their own credentials and secrets, their own decisions, runs as the labeller |
+| 15 | [The API](15-api.md) | angband-api: GitHub login, its own tokens, every call made in Kubernetes as the user |
 
-**Reading order:** 1 first. Then 2, 3 and 7 for the platform, and 4, 5, 6 and 10 for credentials and agents, 11 for builds, 12 to run `claude` on a subscription, 13 for unattended runs, and 14 for several people on one cluster. Read 8 before writing any test.
+**Reading order:** 1 first. Then 2, 3 and 7 for the platform, and 4, 5, 6 and 10 for credentials and agents, 11 for builds, 12 to run `claude` on a subscription, 13 for unattended runs, 14 for several people on one cluster, and 15 for clients without a kubeconfig. Read 8 before writing any test.
 
 ## Tested with
 

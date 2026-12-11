@@ -19,6 +19,7 @@ import (
 type User struct {
 	Login      string
 	Permission string // admin, maintain, write, triage or read (the role); the API's permission field maps it
+	ID         int64  // the account's number (/user's id): what angband-api matches a login on
 }
 
 type issue struct {

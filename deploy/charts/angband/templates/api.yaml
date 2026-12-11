@@ -1,0 +1,211 @@
+{{- if .Values.api.enabled }}
+{{- /*
+angband-api (plans/phase-8-api-and-web.md): the HTTP API, alone in its namespace. Its own rights are to impersonate
+the users (and only them: decision 9) and to read angband-authz's logs (decision 10); everything else it does as the
+caller, so Kubernetes' RBAC stays the boundary.
+*/ -}}
+{{- $a := .Values.api -}}
+{{- $ns := .Values.namespaces.api -}}
+{{- $egress := .Values.namespaces.egress -}}
+{{- $labels := include "angband.labels" . -}}
+{{- if not $a.host }}{{ fail "api.host: the name clients reach angband-api at is required with api.enabled" }}{{ end }}
+{{- if not $a.github.clientId }}{{ fail "api.github.clientId: the GitHub OAuth app's client ID is required with api.enabled (docs/guide/15-api.md)" }}{{ end }}
+{{- $gh := include "angband.apiGitHubHosts" . | fromJsonArray }}
+{{- $users := include "angband.users" . | fromJsonArray -}}
+{{- /* Whom it may impersonate (decision 9): each user's kube subject, by name. A group user is impersonated as
+     angband-api:<id> in their group. A ServiceAccount is impersonated by its own resource, in its namespace. */ -}}
+{{- $names := list -}}
+{{- $groups := list -}}
+{{- $sas := dict -}}
+{{- range $users }}
+{{- if .kube.group }}
+{{- $names = append $names (printf "angband-api:%s" .id) }}
+{{- $groups = append $groups .kube.group }}
+{{- else if regexMatch "^system:serviceaccount:[^:]+:[^:]+$" .kube.user }}
+{{- $p := splitList ":" .kube.user }}
+{{- $_ := set $sas (index $p 2) (append (get $sas (index $p 2) | default list) (index $p 3)) }}
+{{- else }}
+{{- $names = append $names .kube.user }}
+{{- end }}
+{{- end }}
+{{- $cfgUsers := list -}}
+{{- range $users }}{{ $cfgUsers = append $cfgUsers (dict "id" .id "github" .github "githubId" (int64 .githubId) "kube" .kube) }}{{ end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $a.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+---
+# Impersonating the users, by name only. resourceNames is never empty here: an empty list would mean everyone.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $a.name }}-impersonate
+  labels: {{- $labels | nindent 4 }}
+rules:
+{{- if $names }}
+- {apiGroups: [""], resources: [users], verbs: [impersonate], resourceNames: {{ toJson ($names | uniq | sortAlpha) }}}
+{{- end }}
+{{- if $groups }}
+- {apiGroups: [""], resources: [groups], verbs: [impersonate], resourceNames: {{ toJson ($groups | uniq | sortAlpha) }}}
+{{- end }}
+{{- if not (or $names $groups) }} []{{ end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $a.name }}-impersonate
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $a.name }}-impersonate}
+subjects:
+- {kind: ServiceAccount, name: {{ $a.name }}, namespace: {{ $ns }}}
+{{- range $sans, $sanames := $sas }}
+---
+# Users who are ServiceAccounts of {{ $sans }}: Kubernetes checks their impersonation on the ServiceAccount itself.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $a.name }}-impersonate
+  namespace: {{ $sans }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [serviceaccounts], verbs: [impersonate], resourceNames: {{ toJson ($sanames | uniq | sortAlpha) }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $a.name }}-impersonate
+  namespace: {{ $sans }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $a.name }}-impersonate}
+subjects:
+- {kind: ServiceAccount, name: {{ $a.name }}, namespace: {{ $ns }}}
+{{- end }}
+---
+# angband-authz's pods' logs, in its namespace only: an agent's decisions, answered for the caller's namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $a.name }}
+  namespace: {{ $egress }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [pods], verbs: [list]}
+- {apiGroups: [""], resources: [pods/log], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $a.name }}
+  namespace: {{ $egress }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $a.name }}}
+subjects:
+- {kind: ServiceAccount, name: {{ $a.name }}, namespace: {{ $ns }}}
+---
+# Its configuration (internal/api/config.go), read again while it runs: a user removed here is refused at their next
+# call.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $a.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+data:
+  config.yaml: |
+    {{- $cfg := dict "users" $cfgUsers "github" $a.github "tokenTTL" (toString $a.tokenTTL) }}
+    {{- with $a.minClientVersions }}{{ $_ := set $cfg "minClientVersions" . }}{{ end }}
+    {{- with include "angband.personalKeys" . | fromJsonArray }}{{ $_ := set $cfg "personalSecrets" . }}{{ end }}
+    {{- toYaml $cfg | nindent 4 }}
+{{- if .Values.pki.enabled }}
+---
+# The tokens' signing key (decision 7): an Ed25519 key, kept across renewals (rotationPolicy Never), so renewing logs
+# no one out. Only tls.key is used; the certificate is cert-manager's way of keeping a key.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $a.signingKey }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  secretName: {{ $a.signingKey }}
+  commonName: angband-api token signer
+  duration: 8760h
+  renewBefore: 720h
+  privateKey: {algorithm: Ed25519, encoding: PKCS8, rotationPolicy: Never}
+  usages: [digital signature]
+  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: {{ .Values.pki.issuer }}}
+  revisionHistoryLimit: 3
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $a.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: {{ $a.replicas }}
+  selector:
+    matchLabels: {app: {{ $a.name }}}
+  template:
+    metadata:
+      labels:
+        app: {{ $a.name }}
+        app.kubernetes.io/part-of: angband
+    spec:
+      serviceAccountName: {{ $a.name }}
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: api
+        image: {{ include "angband.apiImage" . }}
+        imagePullPolicy: {{ $a.image.pullPolicy }}
+        ports:
+        - {name: http, containerPort: 8080}
+        env:
+        - {name: ANGBAND_API_CONFIG, value: /etc/angband-api/config/config.yaml}
+        - {name: ANGBAND_API_KEY, value: /etc/angband-api/key/tls.key}
+        # GitHub, through the egress gateway's pass-through listener (by SNI): {{ join ", " $gh }}.
+        - {name: ANGBAND_EGRESS, value: "{{ .Values.gateway.internalService }}.{{ $egress }}.svc.cluster.local:8444"}
+        {{- if .Values.testUpstreams.enabled }}
+        - {name: ANGBAND_EXTRA_ROOTS, value: /var/run/angband/test-upstream-ca/ca.crt}   # TEST ONLY: the fake's CA
+        {{- end }}
+        readinessProbe:
+          httpGet: {path: /healthz, port: http}
+          periodSeconds: 5
+        resources: {{- toYaml $a.resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        volumeMounts:
+        - {name: config, mountPath: /etc/angband-api/config, readOnly: true}
+        - {name: key, mountPath: /etc/angband-api/key, readOnly: true}
+        {{- if .Values.testUpstreams.enabled }}
+        - {name: test-upstream-ca, mountPath: /var/run/angband/test-upstream-ca, readOnly: true}
+        {{- end }}
+      volumes:
+      - {name: config, configMap: {name: {{ $a.name }}}}
+      - {name: key, secret: {secretName: {{ $a.signingKey }}, items: [{key: tls.key, path: tls.key}]}}
+      {{- if .Values.testUpstreams.enabled }}
+      - name: test-upstream-ca             # TEST ONLY: the fake upstream's CA (testUpstreams)
+        configMap: {name: {{ .Values.testUpstreams.caConfigMap }}, items: [{key: ca.crt, path: ca.crt}]}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $a.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: {app: {{ $a.name }}}
+  ports:
+  - {name: http, port: 8080, targetPort: http, appProtocol: http}
+{{- end }}

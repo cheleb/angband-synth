@@ -35,10 +35,12 @@ angband-cache
 {{ toJson $out }}
 {{- end }}
 
-{{/* The hosts the gateway passes through by SNI on 8444: angband-authz's token endpoints and angband-cache's hosts. */}}
+{{/* The hosts the gateway passes through by SNI on 8444: angband-authz's token endpoints, angband-cache's hosts and
+     angband-api's GitHub. */}}
 {{- define "angband.passthroughHosts" -}}
 {{- $out := list -}}
-{{- range .Values.providers }}{{ if or .tokenEndpoint (eq (include "angband.cacheBackend" .) "angband-cache") }}{{ $out = append $out .host }}{{ end }}{{ end -}}
+{{- $gh := include "angband.apiGitHubHosts" . | fromJsonArray -}}
+{{- range .Values.providers }}{{ if or .tokenEndpoint (eq (include "angband.cacheBackend" .) "angband-cache") (has .host $gh) }}{{ $out = append $out .host }}{{ end }}{{ end -}}
 {{ toJson $out }}
 {{- end }}
 
@@ -80,11 +82,14 @@ angband-cache
 {{- if and .Values.secretStore.enabled .Values.secretStore.transit.enabled }}true{{ end }}
 {{- end -}}
 
-{{/* The users (plans/phase-7g-users.md, decisions 1-2), checked: a JSON list of {id, github, kube, namespace}. */}}
+{{/* The users (plans/phase-7g-users.md, decisions 1-2), checked: a JSON list of {id, github, githubId, kube,
+     namespace}. githubId (phase 8, decision 8) is the GitHub account's number, what angband-api matches a login on:
+     required for every user when the API is on (api.enabled), checked whenever given. */}}
 {{- define "angband.users" -}}
 {{- $out := list -}}
 {{- $ids := dict -}}
 {{- $handles := dict -}}
+{{- $gids := dict -}}
 {{- range $i, $u := .Values.users -}}
 {{- if not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" (toString $u.id)) -}}
 {{- fail (printf "users[%d].id %q: want a lowercase UUID (uuidgen | tr A-F a-f)" $i (toString $u.id)) -}}
@@ -99,7 +104,16 @@ angband-cache
 {{- if or (and $k.user $k.group) (and (not $k.user) (not $k.group)) -}}
 {{- fail (printf "users[%d] (%s): kube needs exactly one of user and group (who Kubernetes authenticates)" $i $u.id) -}}
 {{- end -}}
-{{- $out = append $out (dict "id" $u.id "github" $u.github "kube" $k "namespace" (printf "angband-u-%s" $u.id)) -}}
+{{- $gid := "" -}}
+{{- if hasKey $u "githubId" -}}
+{{- $gid = toString (int64 $u.githubId) -}}
+{{- if not (regexMatch "^[1-9][0-9]{0,15}$" $gid) }}{{ fail (printf "users[%d] (%s): githubId %q: want the account's number (gh api users/%s --jq .id)" $i $u.id $gid $u.github) }}{{ end -}}
+{{- if hasKey $gids $gid }}{{ fail (printf "users[%d] (%s): githubId %s is another user's" $i $u.id $gid) }}{{ end -}}
+{{- $_ := set $gids $gid true -}}
+{{- else if $.Values.api.enabled -}}
+{{- fail (printf "users[%d] (%s): githubId is required with api.enabled (gh api users/%s --jq .id)" $i $u.id $u.github) -}}
+{{- end -}}
+{{- $out = append $out (dict "id" $u.id "github" $u.github "githubId" $gid "kube" $k "namespace" (printf "angband-u-%s" $u.id)) -}}
 {{- end -}}
 {{- toJson $out -}}
 {{- end }}
@@ -153,4 +167,29 @@ is both personal and shared. A JSON list.
 {{- else -}}
 {{ .Values.logs.image.repository }}:{{ .Values.logs.image.tag }}
 {{- end }}
+{{- end }}
+
+{{- define "angband.apiImage" -}}
+{{- if .Values.api.image.digest -}}
+{{ .Values.api.image.repository }}@{{ .Values.api.image.digest }}
+{{- else -}}
+{{ .Values.api.image.repository }}:{{ .Values.api.image.tag }}
+{{- end }}
+{{- end }}
+
+{{/* The hosts angband-api reaches for GitHub's login (api.github.url and apiUrl): a JSON list, empty when the API is
+     off. Each must be a provider: the egress gateway passes them through on 8444, as token endpoints. */}}
+{{- define "angband.apiGitHubHosts" -}}
+{{- $out := list -}}
+{{- if .Values.api.enabled -}}
+{{- $providers := list -}}
+{{- range .Values.providers }}{{ $providers = append $providers .host }}{{ end -}}
+{{- range list .Values.api.github.url .Values.api.github.apiUrl -}}
+{{- $u := urlParse . -}}
+{{- if or (ne $u.scheme "https") (contains ":" $u.host) (not $u.host) }}{{ fail (printf "api.github: %q: want https://<host>, on port 443" .) }}{{ end -}}
+{{- if not (has $u.host $providers) }}{{ fail (printf "api.github: %s is not one of providers: angband-api reaches it through the egress gateway" $u.host) }}{{ end -}}
+{{- $out = append $out $u.host -}}
+{{- end -}}
+{{- end -}}
+{{- toJson ($out | uniq) -}}
 {{- end }}

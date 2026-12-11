@@ -6,7 +6,7 @@ service angband-agent {
 service angband-authz {
   at deploy/charts/angband/values.yaml | name: angband-authz
   on go at go.mod | go 1.27.5
-  call angband-egress-gateway at internal/authz/server.go | tokenClient := NewTokenClient(tokenEgress, base, 15*time.Second)
+  call angband-egress-gateway at internal/authz/server.go | tokenClient := egress.Client(tokenEgress, base, 15*time.Second)
   call angband-egress-gateway at deploy/charts/angband/values.yaml | internalService: angband-egress-internal
 }
 service angband-cache {
@@ -72,5 +72,5 @@ group angband-egress {
   at deploy/charts/angband/values.yaml | egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets
 }
 group angband-u-04514825-751c-41dc-a831-3b199576fa1e {
-  at deploy/values/orbstack.yaml | - {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, kube: {user: "system:serviceaccount:angband-users:cheleb"}}
+  at deploy/values/orbstack.yaml | - {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, githubId: 378539, kube: {user: "system:serviceaccount:angband-users:cheleb"}}
 }

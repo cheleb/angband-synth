@@ -3,6 +3,8 @@
 namespaces:
   agents: angband-agents      # agent pods and their AgentGrants
   egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets
+  api: angband-api            # angband-api, alone (api.enabled)
+  ingress: angband-ingress    # the ingress gateway in front of it (api.enabled)
   create: true                # Namespace objects (never deleted by ArgoCD: Delete=false,Prune=false)
 
 # Users (plans/phase-7g-users.md, decisions 1-3): each runs agents in a namespace of their own, angband-u-<id>, which
@@ -13,8 +15,10 @@ namespaces:
 # (Delete=false), so their workspaces aren't lost by an edit. Each namespace must also be one of trust-manager's
 # targetNamespaces (the CA bundle): angband-check-prereqs says so if not. The shared namespace (namespaces.agents)
 # stays, for the controller and for those bound there by hand.
+# githubId (plans/phase-8-api-and-web.md, decision 8) is the GitHub account's number, which angband-api matches a
+# login on (a handle can be renamed, then taken): `gh api users/<handle> --jq .id`. Required with api.enabled.
 users: []
-# - {id: 7c1e2a4e-5b8d-4f61-9a0c-3d2e1f4b5a6c, github: alice, kube: {user: alice@example.com}}
+# - {id: 7c1e2a4e-5b8d-4f61-9a0c-3d2e1f4b5a6c, github: alice, githubId: 1234567, kube: {user: alice@example.com}}
 
 cluster:
   # The API server's endpoint (the kubernetes EndpointSlice), not the Service: NetworkPolicy is checked after
@@ -76,6 +80,47 @@ logs:
   resources:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 128Mi}
+
+# angband-api (plans/phase-8-api-and-web.md): the HTTP API (api/openapi.yaml). People log in with GitHub (device flow,
+# through the API), get its own tokens, and every call is made in Kubernetes as them (impersonation of their kube
+# subject, and only of the users' subjects: its ClusterRole names them). It runs alone in namespaces.api, reached
+# through an ingress gateway of its own (namespaces.ingress) at https://<host>; it reaches GitHub through the egress
+# gateway's pass-through listener. Off by default: it needs a GitHub OAuth app (docs/guide/15-api.md).
+api:
+  enabled: false
+  name: angband-api
+  replicas: 1
+  image:
+    repository: ghcr.io/cheleb/angband-api
+    tag: master
+    digest: ""                          # set it to pin: repository@digest wins over the tag
+    pullPolicy: IfNotPresent
+  host: ""                              # required: the name clients reach the API at (its certificate's)
+  # The GitHub OAuth app (GitHub: Settings, Developer settings, OAuth Apps), with Enable Device Flow ticked, and its
+  # callback URL https://<host>/v1/login/. Its client ID is not a secret; no client secret is needed (device flow).
+  # The two URLs change only for tests; their hosts must be providers.
+  github:
+    clientId: ""                        # required
+    url: https://github.com
+    apiUrl: https://api.github.com
+  tokenTTL: 12h                         # how long an API token lasts (at least 1m)
+  minClientVersions: {}                 # client name → the oldest version accepted, e.g. {angband-cli: 1.0.0}
+  # The tokens' Ed25519 signing key: a Secret with key tls.key (PKCS #8), from cert-manager (pki.enabled), or made by
+  # hand. The same key across renewals: a new one logs everyone out.
+  signingKey: angband-api-signing
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+  ingress:
+    name: angband-ingress               # the gateway's Deployment, ServiceAccount and Service
+    selector: angband-ingress           # pod label istio=<selector>
+    serviceType: LoadBalancer           # ClusterIP where nothing outside the cluster calls it (the e2e tests)
+    tlsSecret: angband-api-tls          # the certificate for host, from cert-manager (pki.enabled) or by hand
+    issuer: ""                          # its ClusterIssuer; "" = pki.issuer (a private CA: clients must trust it)
+    replicas: 1
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: "1", memory: 512Mi}
 
 cache:
   name: angband-cache

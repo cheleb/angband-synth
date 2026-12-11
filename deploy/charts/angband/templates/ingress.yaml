@@ -1,0 +1,139 @@
+{{- if .Values.api.enabled }}
+{{- /*
+The ingress gateway (plans/phase-8-api-and-web.md, decision 11): the one way in from outside the cluster, to
+angband-api only. Istio's own Gateway and VirtualService (stable), on a gateway Deployment injected by istiod, as the
+egress gateway is (gateway.yaml): no Gateway API CRDs to install first. TLS ends here; the API behind it is outside
+the mesh, reached over plain HTTP inside the cluster.
+*/ -}}
+{{- $a := .Values.api -}}
+{{- $i := .Values.api.ingress -}}
+{{- $ns := .Values.namespaces.ingress -}}
+{{- $labels := include "angband.labels" . -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $i.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+---
+# istiod serves a Gateway's credentialName only if the gateway's service account may read Secrets in its namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $i.name }}-sds
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [secrets], verbs: [get, watch, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $i.name }}-sds
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $i.name }}-sds}
+subjects:
+- {kind: ServiceAccount, name: {{ $i.name }}, namespace: {{ $ns }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $i.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: {{ $i.replicas }}
+  selector:
+    matchLabels:
+      app: {{ $i.name }}
+      istio: {{ $i.selector }}
+  template:
+    metadata:
+      annotations:
+        inject.istio.io/templates: gateway
+      labels:
+        app: {{ $i.name }}
+        istio: {{ $i.selector }}
+        sidecar.istio.io/inject: "true"
+        app.kubernetes.io/part-of: angband
+    spec:
+      serviceAccountName: {{ $i.name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1337
+        runAsGroup: 1337
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: istio-proxy
+        image: auto                    # replaced by the injector
+        ports:
+        - {containerPort: 8443, protocol: TCP}
+        resources: {{- toYaml $i.resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $i.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  type: {{ $i.serviceType }}
+  selector:
+    istio: {{ $i.selector }}
+  ports:
+  - {name: https, port: 443, protocol: TCP, targetPort: 8443}
+---
+# Only angband-api's name: any other SNI finds no listener.
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: {{ $i.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector:
+    istio: {{ $i.selector }}
+  servers:
+  - port: {number: 443, name: https, protocol: HTTPS}
+    hosts: [{{ $a.host | quote }}]
+    tls:
+      mode: SIMPLE
+      credentialName: {{ $i.tlsSecret }}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ $a.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  hosts: [{{ $a.host | quote }}]
+  gateways: [{{ $i.name }}]
+  exportTo: ["."]
+  http:
+  - route:
+    - destination: {host: {{ $a.name }}.{{ .Values.namespaces.api }}.svc.cluster.local, port: {number: 8080}}
+{{- if .Values.pki.enabled }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $i.tlsSecret }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  secretName: {{ $i.tlsSecret }}
+  dnsNames: [{{ $a.host | quote }}]
+  duration: {{ .Values.pki.duration }}
+  renewBefore: {{ .Values.pki.renewBefore }}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [server auth, digital signature]
+  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: {{ $i.issuer | default .Values.pki.issuer }}}
+  revisionHistoryLimit: 3
+{{- end }}
+{{- end }}

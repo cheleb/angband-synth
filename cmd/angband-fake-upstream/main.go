@@ -4,7 +4,8 @@
 // It serves HTTPS on :8443 with leaf certificates it issues at start-up from the test CA (FAKE_CA_DIR/tls.crt,
 // tls.key): one for the served names, and an already expired one for FAKE_EXPIRED_HOST (the upstream-verification
 // test). Credentials are test values from FAKE_SECRETS_DIR (pat, api-key, claude-oauth-<who>, triage-token,
-// writer-token-<login>, app-public-key.pem).
+// writer-token-<login>, app-public-key.pem). FAKE_OAUTH_CLIENT_ID is angband-api's OAuth app (its device flow), and
+// FAKE_GITHUB_IDS gives people's account numbers, login=id,… (what angband-api matches a login on).
 package main
 
 import (
@@ -26,6 +27,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -86,18 +88,29 @@ func run(log *slog.Logger) error {
 		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot,
 		APIKey: read("api-key"), Subscriptions: subscriptions(secrets), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
 		Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
-		MirrorCredential: read("mirror-read"),
+		MirrorCredential: read("mirror-read"), OAuthClientID: os.Getenv("FAKE_OAUTH_CLIENT_ID"),
+	}
+	ids := map[string]int64{}
+	for _, kv := range strings.Split(os.Getenv("FAKE_GITHUB_IDS"), ",") {
+		if login, n, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
+			id, err := strconv.ParseInt(n, 10, 64)
+			if err != nil {
+				return fmt.Errorf("FAKE_GITHUB_IDS: %s: %w", kv, err)
+			}
+			ids[login] = id
+		}
 	}
 	// angband-controller's tests: a person who may label issues (triage) but not start runs (phase 7d), and writers
 	// who may, from writer-token-<login> (7g, step 4: a user's label, and someone who isn't a user).
 	cfg.Users = map[string]fakeupstream.User{}
 	if tok := read("triage-token"); tok != "" {
-		cfg.Users[tok] = fakeupstream.User{Login: "angband-triager", Permission: "triage"}
+		cfg.Users[tok] = fakeupstream.User{Login: "angband-triager", Permission: "triage", ID: ids["angband-triager"]}
 	}
 	writers, _ := filepath.Glob(filepath.Join(secrets, "writer-token-*"))
 	for _, f := range writers {
 		if tok := read(filepath.Base(f)); tok != "" {
-			cfg.Users[tok] = fakeupstream.User{Login: strings.TrimPrefix(filepath.Base(f), "writer-token-"), Permission: "write"}
+			login := strings.TrimPrefix(filepath.Base(f), "writer-token-")
+			cfg.Users[tok] = fakeupstream.User{Login: login, Permission: "write", ID: ids[login]}
 		}
 	}
 	if jwks := clusterJWKS(); jwks != nil {

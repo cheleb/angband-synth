@@ -16,7 +16,7 @@ const (
 func usersValues(t *testing.T) string {
 	t.Helper()
 	f := filepath.Join(t.TempDir(), "users.yaml")
-	v := "users:\n- {id: " + alice + ", github: Alice, kube: {user: alice}}\n- {id: " + bob + ", github: bob, kube: {group: bobs}}\n"
+	v := "users:\n- {id: " + alice + ", github: Alice, githubId: 1001, kube: {user: alice}}\n- {id: " + bob + ", github: bob, githubId: 123456789, kube: {group: bobs}}\n"
 	if err := os.WriteFile(f, []byte(v), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestUsersRefused(t *testing.T) {
 		if err := os.WriteFile(f, []byte("users: "+c.users+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", e2eValues, "-f", f, "--set", "cluster.apiServer.ip=10.0.0.1").CombinedOutput()
+		out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", e2eValues, "-f", f, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "api.enabled=false").CombinedOutput()
 		if err == nil {
 			t.Errorf("%s: rendered", name)
 		} else if !strings.Contains(string(out), c.want) {

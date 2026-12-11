@@ -55,7 +55,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
 | 8 | **Matching GitHub accounts** | **`users[]` gains `githubId`**, the numeric id, and the API matches on it: a handle can be renamed and then taken by someone else. The handle stays for triggers' messages, and triggers move to the id too (a small change in the controller). |
 | 9 | **Acting as the user: impersonation** | The API calls Kubernetes with `Impersonate-User` set to the user's `kube.user`; for a `kube.group` user, `Impersonate-User: angband-api:<id>` plus `Impersonate-Group: <group>`. **Its ClusterRole allows `impersonate` only on those names** (`resourceNames`, rendered by the chart from `users[]`), and nothing else beyond reading what it needs to answer (decision 10). **`angband-api` is the only component that may impersonate.** It runs alone in its own namespace, `angband-api`, Pod Security `restricted`. Rejected: the API acting with its own rights and checking itself who may do what (a second authorization model that can drift from RBAC). |
 | 10 | **Decisions (logs)** | **`angband-logs` folds into `angband-api`:** reading an agent's decisions becomes an endpoint. The API reads angband-authz's pods' logs itself and answers for the caller's namespace only, after a SubjectAccessReview for the impersonated user, as `angband-logs` does today. `angband-logs` is retired once the CLI goes through the API (step 4). Its later Loki backend (7g, decision 13) goes behind the API instead. |
-| 11 | **Reaching the API** | **A new Istio ingress gateway** (Gateway API `Gateway` and `HTTPRoute`, stable), TLS from cert-manager, routing to `angband-api` only. On OrbStack, a LoadBalancer on the host; on kind, a NodePort for the e2e tests. The OAuth traffic from the API to `github.com` and `api.github.com` goes out through the egress gateway's pass-through listener (8444), as angband-authz's token traffic does. |
+| 11 | **Reaching the API** | **A new Istio ingress gateway**, TLS from cert-manager, routing to `angband-api` only. *Amended in 2b:* Istio's own `Gateway` and `VirtualService` (`networking.istio.io/v1`, stable), on an injected gateway Deployment like the egress gateway, instead of the Gateway API's `Gateway` and `HTTPRoute`: neither cluster has the Gateway API CRDs, and they would be a new prerequisite for the same result. It has its own namespace, `angband-ingress` (the API runs alone, decision 9). On OrbStack, a LoadBalancer on the host; on kind, a ClusterIP the e2e tests reach by port-forward (no NodePort mapping needed). The OAuth traffic from the API to `github.com` and `api.github.com` goes out through the egress gateway's pass-through listener (8444), as angband-authz's token traffic does. |
 | 12 | **The web UI** | **Its own repository, `angband-web`**, like `angband-orca`: scaffolded with sbt, ZIO HTTP, Tapir and Laminar; it builds and publishes its image. This repo's chart deploys it, with its own namespace and NetworkPolicies. Its Tapir endpoints are generated from a pinned `api/openapi.yaml` (Tapir's OpenAPI code generator; written by hand and checked against the file if the generator falls short). |
 | 13 | **The browser never holds an API token** | **The web backend is a backend-for-frontend.** The browser calls only the web backend, with an HttpOnly, `SameSite=Strict` session cookie; the backend holds the user's Angband token server-side and forwards calls with the same Tapir definitions, SSE included, and relays `exec`'s WebSocket. Every call that changes something checks `Origin`. The web backend has **no** Kubernetes rights and no impersonation: it is only a client of the API. Rejected: the browser calling the API directly (a bearer token within reach of XSS, or cookies and CORS on the most powerful service). |
 | 14 | **The Go CLI** | **It becomes a thin client of the API** (`--api <url>`, or the URL saved by `angband login`), with the same commands, flags and output. The kubeconfig transport stays for admins only (`cache rm`, break-glass), and for the controller's code path. Users keep their RBAC for now: Kubernetes, not the API, is the boundary, so going around the API gains them nothing. |
@@ -114,6 +114,31 @@ signing up.
 OrbStack, you log in to the web UI with GitHub, start an agent, open a terminal in it and run
 `claude`, and see its decisions live; the same works from `angband login` and the Go CLI with no kubeconfig; and in
 CI, on kind, Bob can't reach Alice's anything through the API or the web UI.
+
+## By hand, before angband-api runs on OrbStack (2b)
+
+Things only a person can do. 2a built the service, 2b the chart, which reads what these give: `api` stays
+`enabled: false` in `deploy/values/orbstack.yaml` until the first two are done.
+
+- [ ] **Register a GitHub OAuth app.** On github.com: *Settings → Developer settings → OAuth Apps → New OAuth App*
+  (or the organization's *Settings → Developer settings → OAuth Apps* for an app the organization owns).
+  - *Application name*: Angband (anything); *Homepage URL*: the repository's URL (anything).
+  - *Authorization callback URL*: `https://<angband-api's host>/v1/login/`. The device flow never uses it, but GitHub
+    requires one. An OAuth app has only one, and accepts any `redirect_uri` on the same host and port whose path is
+    under it, so this prefix also covers step 8's web login. The host is `api.host` in `deploy/values/orbstack.yaml`
+    (`angband-api.k8s.orb.local`: OrbStack sends every name under `k8s.orb.local` to its LoadBalancers); it can
+    change later without touching tokens.
+  - After creating it, tick **Enable Device Flow**. Without it, GitHub answers `device_flow_disabled` and the API
+    `400 invalid`.
+  - **No client secret yet:** the device flow doesn't use one. Step 8's code flow will, and it goes in OpenBao like
+    the other secrets, never in values.
+- [ ] **Give the chart the client ID**, in `deploy/values/orbstack.yaml`: `api.github.clientId`, and turn the API on
+  (`api.enabled: true`). It isn't a secret: the device flow sends it in clear, and GitHub calls it public.
+- [x] **Add each user's `githubId`** to `users[]`, the account's number, which logins are matched on (decision 8):
+  `gh api users/<handle> --jq .id`. Done for OrbStack's first user in 2b (`github: cheleb, githubId: 378539`); the
+  chart refuses the API without one for every user.
+- [ ] **Once it runs**, check the name reaches the ingress gateway (`curl --cacert <angband-ca> https://<host>/v1/info`),
+  and that the callback URL names it.
 
 ## Open questions
 

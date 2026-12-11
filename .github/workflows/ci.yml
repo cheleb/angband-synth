@@ -50,6 +50,7 @@ jobs:
       cache: ${{ steps.images.outputs.cache }}
       controller: ${{ steps.images.outputs.controller }}
       logs: ${{ steps.images.outputs.logs }}
+      api: ${{ steps.images.outputs.api }}
     steps:
       # The code, for go list: which of the module's packages each image is built from (scripts/image-changed.sh).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,7 +88,7 @@ jobs:
           # The changed files: a pull request's; on a push, since the base step's commit; on a
           # dispatch, the branch against master. The schedule, a new branch, or a list that can't be read (or is
           # cut at GitHub's 300 files) builds every image.
-          all() { for i in authz cache controller logs; do echo "$i=true" >> "$GITHUB_OUTPUT"; done; exit 0; }
+          all() { for i in authz cache controller logs api; do echo "$i=true" >> "$GITHUB_OUTPUT"; done; exit 0; }
           case "$EVENT" in
             pull_request) files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') || all ;;
             push) [ -n "$BEFORE" ] && [ "${BEFORE//0/}" != "" ] || all
@@ -98,7 +99,7 @@ jobs:
           [ "$(printf '%s\n' "$files" | grep -c .)" -lt 300 ] || all
           # An image's inputs: go.mod, go.sum, its images/ folder, and the module's packages its command imports. A
           # change to a package it doesn't import (internal/agent for angband-authz) builds nothing.
-          for i in authz cache controller logs; do
+          for i in authz cache controller logs api; do
             built=$(printf '%s\n' "$files" | scripts/image-changed.sh "$i") || all
             echo "$i=$built" >> "$GITHUB_OUTPUT"
             if [ "$built" = true ]; then echo "$i: inputs changed"; else echo "$i: unchanged, not built"; fi
@@ -301,6 +302,7 @@ jobs:
       cache: ${{ steps.cache.outputs.digest }}
       controller: ${{ steps.controller.outputs.digest }}
       logs: ${{ steps.logs.outputs.digest }}
+      api: ${{ steps.api.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -360,6 +362,18 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/angband-logs:${{ github.sha }}
             ghcr.io/${{ github.repository_owner }}/angband-logs:master
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: api
+        if: needs.changes.outputs.api == 'true'
+        with:
+          context: .
+          file: images/angband-api/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: REVISION=${{ github.sha }}
+          push: ${{ github.event_name == 'push' }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/angband-api:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/angband-api:master
 
   # After CI published images on master: a PR pinning their digests in the values files that pin them
   # (plans/image-digests.md, scripts/image-digests.sh), then CI dispatched on it for its checks.
@@ -368,7 +382,8 @@ jobs:
     needs: image
     if: >-
       !cancelled() && needs.image.result == 'success' && github.event_name == 'push' &&
-      (needs.image.outputs.authz != '' || needs.image.outputs.cache != '' || needs.image.outputs.controller != '' || needs.image.outputs.logs != '')
+      (needs.image.outputs.authz != '' || needs.image.outputs.cache != '' || needs.image.outputs.controller != '' || needs.image.outputs.logs != '' ||
+       needs.image.outputs.api != '')
     permissions:
       contents: write      # the branch bot/image-digests
       pull-requests: write # its PR
@@ -381,12 +396,14 @@ jobs:
           CACHE: ${{ needs.image.outputs.cache }}
           CONTROLLER: ${{ needs.image.outputs.controller }}
           LOGS: ${{ needs.image.outputs.logs }}
+          API: ${{ needs.image.outputs.api }}
         run: |
           args=()
           [ -n "$AUTHZ" ] && args+=("authz=$AUTHZ")
           [ -n "$CACHE" ] && args+=("cache=$CACHE")
           [ -n "$CONTROLLER" ] && args+=("controller=$CONTROLLER")
           [ -n "$LOGS" ] && args+=("logs=$LOGS")
+          [ -n "$API" ] && args+=("api=$API")
           scripts/image-digests.sh "${args[@]}"
 
   # The agent image (images/agent), every target up to claude, on each architecture's own runner: no emulation.
@@ -478,6 +495,14 @@ jobs:
           load: true
           cache-from: type=gha,scope=e2e-logs
           cache-to: type=gha,scope=e2e-logs,mode=max
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/angband-api/Dockerfile
+          tags: angband-api:e2e
+          load: true
+          cache-from: type=gha,scope=e2e-api
+          cache-to: type=gha,scope=e2e-api,mode=max
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
