@@ -30,7 +30,16 @@ secretStore:
 # The users (plans/phase-7g-users.md; docs/guide/14-users.md): each gets angband-u-<id>, which must also be in
 # trust-manager's app.targetNamespaces. kube: a ServiceAccount in angband-users, made by scripts/user-context.sh.
 users:
-- {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, kube: {user: "system:serviceaccount:angband-users:cheleb"}}
+- {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, githubId: 378539, kube: {user: "system:serviceaccount:angband-users:cheleb"}}
+
+# angband-api (phase 8; docs/guide/15-api.md). Off until its GitHub OAuth app exists, by hand: GitHub, Settings,
+# Developer settings, OAuth Apps, New OAuth App; callback URL https://<host>/v1/login/; tick Enable Device Flow; no
+# client secret. Then set clientId below and enabled: true (plans/phase-8-api-and-web.md, "By hand"). Clients trust
+# the angband-ca CA (the ingress certificate's issuer).
+api:
+  enabled: false
+  host: angband-api.k8s.orb.local     # OrbStack sends every name under k8s.orb.local to its LoadBalancers
+  github: {clientId: ""}
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)

@@ -43,13 +43,17 @@ func (f *Fake) githubAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, ghError("Bad credentials"))
 		return
 	}
+	if who.oauth && p != "user" {
+		writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by this token"))
+		return
+	}
 	switch {
 	case r.Method == http.MethodGet && p == "user":
 		if who.app {
 			writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by integration"))
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"login": who.login(f), "type": "User"})
+		writeJSON(w, http.StatusOK, map[string]any{"login": who.login(f), "id": f.githubID(who.login(f)), "type": "User"})
 	case r.Method == http.MethodPost && p == "graphql":
 		f.graphql(w, r, who)
 	case len(seg) >= 3 && seg[0] == "repos":
@@ -67,6 +71,7 @@ func (f *Fake) githubAPI(w http.ResponseWriter, r *http.Request) {
 // caller is who a GitHub request authenticates as: the PAT (every repository) or an installation token (its scope).
 type caller struct {
 	app   bool
+	oauth bool   // a device-flow token: it reads /user, nothing else (no scope asked)
 	user  string // a User's login ("" with the PAT: the owner)
 	repos []string
 	perms map[string]string
@@ -95,6 +100,9 @@ func (f *Fake) githubCaller(r *http.Request) (caller, bool) {
 	}
 	if t, ok := f.lookup(tok, "github"); ok {
 		return caller{app: true, repos: t.repos, perms: t.perms}, true
+	}
+	if t, ok := f.lookup(tok, "oauth"); ok { // a person's, from the device flow: who they are, nothing more here
+		return caller{user: t.login, oauth: true}, true
 	}
 	return caller{}, false
 }
@@ -197,6 +205,9 @@ func ghError(msg string) map[string]string {
 
 // githubWeb is github.com: git's smart HTTP (clone, fetch, push) behind the same credentials as the API.
 func (f *Fake) githubWeb(w http.ResponseWriter, r *http.Request) {
+	if f.deviceFlow(w, r) {
+		return
+	}
 	seg := strings.SplitN(strings.Trim(r.URL.Path, "/"), "/", 3)
 	if f.git == nil || len(seg) < 3 {
 		http.NotFound(w, r)
@@ -212,6 +223,10 @@ func (f *Fake) githubWeb(w http.ResponseWriter, r *http.Request) {
 		// git retries with credentials after a 401 with a Basic challenge (as GitHub does for private repos).
 		w.Header().Set("WWW-Authenticate", `Basic realm="GitHub"`)
 		http.Error(w, "Authentication required", http.StatusUnauthorized)
+		return
+	}
+	if who.oauth {
+		http.Error(w, "Permission denied", http.StatusForbidden)
 		return
 	}
 	push := r.URL.Query().Get("service") == "git-receive-pack" || strings.HasSuffix(r.URL.Path, "/git-receive-pack")

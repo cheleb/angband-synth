@@ -3,7 +3,9 @@
 //
 // Configuration, by environment: ANGBAND_API_CONFIG (the configuration file, default /etc/angband-api/config.yaml),
 // ANGBAND_API_KEY (the Ed25519 signing key, PEM PKCS #8, default /etc/angband-api/key/tls.key), ANGBAND_LISTEN
-// (default :8080). In a cluster it uses its ServiceAccount; outside one (development), the kubeconfig.
+// (default :8080), ANGBAND_EGRESS (host:port of the egress gateway's pass-through listener: GitHub is reached through
+// it; "" = directly, for development) and ANGBAND_EXTRA_ROOTS (TEST ONLY: CAs to trust besides the system's, the
+// fake GitHub's). In a cluster it uses its ServiceAccount; outside one (development), the kubeconfig.
 package main
 
 import (
@@ -21,6 +23,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/cheleb/angband-synth/internal/api"
+	"github.com/cheleb/angband-synth/internal/egress"
 )
 
 // version is set at build time (-ldflags "-X main.version=…").
@@ -68,7 +71,13 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	s := &api.Server{Config: conf, Tokens: api.NewTokens(key), GitHub: &api.GitHubLogin{}, Version: version, Log: log,
+	base, err := egress.Transport(os.Getenv("ANGBAND_EXTRA_ROOTS"))
+	if err != nil {
+		return err
+	}
+	via := os.Getenv("ANGBAND_EGRESS")
+	gh := &api.GitHubLogin{HTTP: egress.Client(via, base, 15*time.Second)}
+	s := &api.Server{Config: conf, Tokens: api.NewTokens(key), GitHub: gh, Version: version, Log: log,
 		Kube: kcfg, Own: own}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", s.Handler())
@@ -80,7 +89,8 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	log.Info("listening", "addr", srv.Addr, "version", version, "users", len(conf.Get().Users))
+	log.Info("listening", "addr", srv.Addr, "version", version, "users", len(conf.Get().Users), "egress", via,
+		"extraRoots", os.Getenv("ANGBAND_EXTRA_ROOTS") != "")
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

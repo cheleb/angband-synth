@@ -206,6 +206,19 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | A new controller image: pinned (OrbStack), merge the bot's PR; on the tag, restart **after** CI published it | `gh pr list --head bot/image-digests`, or `kubectl -n angband-agents rollout restart deploy/angband-controller` |
 | Its grant, and whether angband-authz accepted it | `kubectl -n angband-agents get agentgrant angband-controller -o jsonpath='{.status.conditions}'` |
 
+## The API (angband-api; [page 15](guide/15-api.md))
+
+| To | Run |
+|---|---|
+| A user's GitHub account number (`users[].githubId`) | `gh api users/<handle> --jq .id` |
+| Is it up, which version | `curl --cacert <angband-ca> https://<api.host>/v1/info` |
+| Log in (device flow): start, approve the code on github.com/login/device, then ask for the token | `curl -X POST …/v1/login/device`, then `curl -X POST …/v1/login/device/token -H 'Content-Type: application/json' -d '{"loginId":"…"}'` |
+| Whom it may impersonate | `kubectl get clusterrole angband-api-impersonate -o yaml`, and `kubectl get role -A \| grep angband-api-impersonate` (ServiceAccount users) |
+| Its log (logins refused, calls) | `kubectl -n angband-api logs deploy/angband-api` |
+| Its configuration as it reads it (users, OAuth app) | `kubectl -n angband-api get configmap angband-api -o jsonpath='{.data.config\.yaml}'` |
+| The ingress gateway's address and certificate | `kubectl -n angband-ingress get svc angband-ingress`, `kubectl -n angband-ingress get certificate angband-api-tls` |
+| e2e: the API tests only | `make e2e E2E_ARGS="-run TestAPI"` |
+
 ## When something is denied
 
 Read `reason` in angband-authz's log, then the troubleshooting table in [page 9](guide/09-operations.md#troubleshooting):

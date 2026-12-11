@@ -33,6 +33,9 @@ spec:
         - {name: FAKE_ORGANIZATION_ID, value: e2e-org-0001}
         - {name: FAKE_ISSUER, value: "__ISSUER__"}
         - {name: FAKE_SUBJECT, value: "system:serviceaccount:angband-egress:angband-authz"}
+        - {name: FAKE_OAUTH_CLIENT_ID, value: Ov23e2etestoauth}     # = deploy/values/e2e.yaml api.github.clientId
+        # GitHub accounts' numbers (= deploy/values/e2e.yaml users[].githubId); e2e-dan is no user.
+        - {name: FAKE_GITHUB_IDS, value: "e2e-alice=90001,e2e-bob=90002,e2e-carol=90003,e2e-dan=90004"}
         ports: [{containerPort: 8443}]
         readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
         securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}

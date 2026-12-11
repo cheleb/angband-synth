@@ -22,11 +22,22 @@ testUpstreams:
   address: angband-fake-upstream.angband-e2e-upstream.svc.cluster.local
 
 # Three users (plans/phase-7g-users.md): their kube subjects are ServiceAccounts the tests make (test/e2e/users_test.go),
-# named as Kubernetes authenticates them. setup.sh adds their namespaces to trust-manager's targetNamespaces.
+# named as Kubernetes authenticates them. setup.sh adds their namespaces to trust-manager's targetNamespaces. Their
+# githubIds are the fake GitHub's accounts (FAKE_GITHUB_IDS in test/e2e/manifests/fake-upstream.yaml).
 users:
-- {id: a11ce000-0000-4000-8000-000000000001, github: e2e-alice, kube: {user: "system:serviceaccount:angband-agents:e2e-alice"}}
-- {id: b0b00000-0000-4000-8000-000000000002, github: e2e-bob, kube: {user: "system:serviceaccount:angband-agents:e2e-bob"}}
-- {id: ca401000-0000-4000-8000-000000000003, github: e2e-carol, kube: {user: "system:serviceaccount:angband-agents:e2e-carol"}}   # no personal value
+- {id: a11ce000-0000-4000-8000-000000000001, github: e2e-alice, githubId: 90001, kube: {user: "system:serviceaccount:angband-agents:e2e-alice"}}
+- {id: b0b00000-0000-4000-8000-000000000002, github: e2e-bob, githubId: 90002, kube: {user: "system:serviceaccount:angband-agents:e2e-bob"}}
+- {id: ca401000-0000-4000-8000-000000000003, github: e2e-carol, githubId: 90003, kube: {user: "system:serviceaccount:angband-agents:e2e-carol"}}   # no personal value
+
+# angband-api (phase 8): its GitHub is the fake's (the OAuth app's made-up client id, which the fake checks), its
+# ingress gateway reached by the tests through a port-forward (no LoadBalancer on kind).
+api:
+  enabled: true
+  image: {repository: angband-api, tag: e2e, pullPolicy: Never}    # built and loaded into kind by setup.sh
+  host: api.angband-e2e.test
+  github: {clientId: Ov23e2etestoauth}
+  minClientVersions: {angband-e2e: 1.0.0}
+  ingress: {serviceType: ClusterIP}
 
 # The catalog, as on OrbStack, with the fake's made-up IDs (the fake checks them).
 catalog:

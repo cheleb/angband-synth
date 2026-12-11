@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health"
 
+	"github.com/cheleb/angband-synth/internal/egress"
 	"github.com/cheleb/angband-synth/internal/store"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	authnv1 "k8s.io/api/authentication/v1"
@@ -225,14 +226,14 @@ func Run(ctx context.Context, c Config) error {
 	}
 	// Phase 8b: token traffic leaves through the gateway's pass-through listener (authz has no internet access).
 	tokenEgress := c.TokenEgress
-	base, err := tokenTransport(c.ExtraRootsFile)
+	base, err := egress.Transport(c.ExtraRootsFile)
 	if err != nil {
 		return err
 	}
 	if c.ExtraRootsFile != "" {
 		log.Warn("token endpoints: extra trusted roots (a test setting)", "file", c.ExtraRootsFile)
 	}
-	tokenClient := NewTokenClient(tokenEgress, base, 15*time.Second)
+	tokenClient := egress.Client(tokenEgress, base, 15*time.Second)
 	log.Info("token egress", "via", map[bool]string{true: tokenEgress, false: "direct"}[tokenEgress != ""])
 	var wifMu sync.Mutex
 	wifSources := map[string]*WIFSource{}

@@ -34,6 +34,34 @@ metadata:
     argocd.argoproj.io/sync-options: Delete=false,Prune=false
     argocd.argoproj.io/sync-wave: "-1"
 {{- end }}
+{{- if .Values.api.enabled }}
+---
+# angband-api, alone (plans/phase-8-api-and-web.md, decision 9): the only component that may impersonate.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.api }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    istio-injection: disabled           # outside the mesh: the ingress gateway reaches it over plain HTTP
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+    argocd.argoproj.io/sync-wave: "-1"
+---
+# The ingress gateway in front of it (decision 11). No istio-injection label: istiod injects the gateway by its pod
+# label, as in the egress namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.ingress }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+    argocd.argoproj.io/sync-wave: "-1"
+{{- end }}
 ---
 apiVersion: v1
 kind: Namespace

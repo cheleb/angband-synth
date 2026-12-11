@@ -22,6 +22,7 @@ users:
 | **`id`** | A lowercase UUID (`uuidgen \| tr A-F a-f`), generated once. It names everything durable: the namespace, the store paths, the Secrets. A handle or a Kubernetes name can change without renaming anything |
 | **`github`** | Maps a label's author to the user (triggered runs, [page 13](13-triggers.md)), ignoring case |
 | **`kube`** | Who Kubernetes authenticates: exactly one of `user` and `group`, the RoleBindings' subject |
+| **`githubId`** | The GitHub account's number (`gh api users/<handle> --jq .id`): what angband-api matches a login on ([page 15](15-api.md)). Required when the API is on |
 
 The chart refuses an id that isn't a UUID, an id or a handle twice (handles compared ignoring case), and a `kube` with
 neither or both. **What a user chooses for themselves isn't in this list** (below): their preferences, and their
