@@ -3,12 +3,15 @@
 **Status: proposed (2026-12-11).** Asked for as "a web UI for Angband". Discussed and agreed on 2026-12-11: the UI is
 an in-cluster service for many users, with a Scala ZIO backend and a Scala.js frontend. Scala can't reuse the CLI's Go
 code, so the factory's logic moves into the cluster first, behind an HTTP API, and every client (the CLI, the web UI,
-perhaps a Zig CLI) becomes a thin client of it.
+perhaps a Zig CLI) becomes a thin client of it. Added the same day: **the API is Angband's front door, not a mirror
+of the CLI.** It also covers signing up and declaring repositories, and whatever comes later goes into the API first.
 
 ## Goal
 
 - **One API, `angband-api`, in the cluster**, described by one OpenAPI file. It does what the CLI does today: agents,
   runs, decisions, the cache, and `exec`.
+- **It is the front door.** Signing up, declaring a repository, and what comes later (onboarding, admin, more) are API
+  resources first; the CLI and the web UI follow.
 - **No Kubernetes concepts in it.** Its vocabulary is Angband's: an agent, a run, a repository, a profile, a
   credential, a decision, a user. A client needs no kubeconfig, and knows nothing of StatefulSets, pods, Jobs,
   namespaces or `AgentGrant`s.
@@ -31,6 +34,12 @@ perhaps a Zig CLI) becomes a thin client of it.
   caller's own token (TokenReview, then SubjectAccessReview).
 - **`angband-controller`** builds triggered runs with the same `internal/agent` code.
 - **No ingress.** Users reach only the Kubernetes API server. The mesh has an egress gateway only.
+- **Users are a fixed list in the values,** and the chart renders each namespace, its NetworkPolicies, ConfigMaps,
+  Roles and RoleBindings. Each user's namespace must also be added by hand to trust-manager's `targetNamespaces` (a
+  Helm upgrade), and adding a user rolls angband-authz once (it mounts each user's Secret). Personal secrets are
+  stored with `store.sh` and a per-user OpenBao writer token handed over by an admin (7g, decision 9).
+- **Repositories aren't declared anywhere for agents:** `angband up owner/repo` takes any repository. The controller
+  watches a fixed list, `controller.repositories`, and its `triggers` apply to all of them alike.
 
 ## Decisions
 
@@ -53,12 +62,20 @@ perhaps a Zig CLI) becomes a thin client of it.
 | 15 | **A Zig CLI** | **Open, decided after step 4.** With a thin HTTP API, the objection of PLAN.md's comparison (no `client-go`) is gone. What's left: no mature OpenAPI generator (the client is written by hand), no WebSocket in Zig's standard library (for `exec`), a raw terminal to handle, and a pre-1.0 language. Worth it only if the small binary or fast start-up matters to someone. |
 | 16 | **Admin operations** | **Not in the API at first:** wiping the cache stays a kubeconfig operation. Reading the cache's stats and entries is in it, for every user. An `admins` list and admin endpoints can come later. |
 | 17 | **Versioning** | Paths under `/v1`. Additive changes stay in v1; a breaking change makes v2, served alongside until the clients move. The CLI and the web backend send their version; the API refuses one too old with a clear message, as the CLI does with the ConfigMap's format today. |
+| 18 | **The API is the front door** | **Every new feature starts as API resources** in `api/openapi.yaml`, in Angband's vocabulary, then reaches the CLI and the web UI. **Only after parity with the current CLI** (step 4); signing up and repositories are then the first ones beyond the CLI's commands (decisions 21 and 23). |
+| 19 | **Where the API's own state lives** | **In Kubernetes, as Angband's own resources** (CRDs in `angband.io`), not in a database: no new store to back up and secure, ArgoCD can write the same objects as the API, and controllers can watch them. **The API never builds what follows from them** (namespaces, RBAC, Secrets); a reconciler does, in Go, which keeps the API's own rights small. |
+| 20 | **Users become objects** | **A cluster-scoped `User`** (name: the user's `id`): `githubId`, `github`, an optional `kube` subject (decision 9), and a state, `pending`, `active` or `suspended`. **The chart renders a `User` for each entry of `users[]`**, so the admins' GitOps list still works and seeds the first users. **A reconciler** (in `angband-controller`, or a new `angband-users`: decided in step 5) renders from each active `User` what the chart renders today: the namespace and its labels, NetworkPolicies, the ConfigMaps, the Roles and their bindings, the per-user ExternalSecret. Deleting a `User` keeps the namespace, as today. **A user who signs up has no Kubernetes identity:** the API impersonates a name made for them, `angband:user:<id>`, and their RoleBindings name it. A `kube` subject is only for users who also use `kubectl`. |
+| 21 | **Signing up** | Log in with GitHub (decision 6). An account that isn't a `User` may `POST /v1/signup`, which creates its `User` as `pending`; a pending user can see only their own state. **Approval** by an admin through the API (`admins`: a list of user ids in the values), or **automatically** for members of GitHub organizations the values name (checked at sign-up, through the GitHub App). An admission policy (`ValidatingAdmissionPolicy`, stable) lets `angband-api`'s ServiceAccount create a `User` only as `pending`, and lets only an admin, impersonated by the API, make it `active` or `suspended`. Then onboarding: preferences (`PUT /v1/me/preferences`) and personal secrets (decision 22). |
+| 22 | **Personal secrets through the API** | **Write-only:** `PUT /v1/me/secrets/{name}` and `DELETE`, and a list of names and dates; never a value back. The API writes to OpenBao under `angband/<env>/users/<id>/<KEY>` with a policy that may create, update and delete there, **but not read**. It replaces 7g's per-user writer token handed over by an admin (decision 9 there). Only the catalog's `scope: user` secrets can be written. |
+| 23 | **Declaring a repository** | **A cluster-scoped `Repository`** (one per GitHub repository, name derived from `owner/repo`): the declaring user, its default profile, and its triggers (label, profile, command, `runAs`). **`POST /v1/repositories`** checks, through the triggers' GitHub App, that the App is installed on it and that the caller has `admin` on it (their `githubId`'s permission). **The controller watches `Repository` objects** instead of `controller.repositories`, and their own triggers instead of the global `triggers`; the chart renders `Repository` objects from those values, as for users. Whether `angband up` requires a declared repository is an open question. |
+| 24 | **What the API decides by itself** | Creating cluster-scoped `User` and `Repository` objects is beyond any user's RBAC, so for those **the API acts with its own ServiceAccount**, after its own checks: who may sign up (decision 21), who may declare which repository (decision 23). **This is the only authorization the API does itself**; it is narrow, and admission policies hold the invariants (decision 21). Everything that acts in a user's namespace is still impersonated (decision 9). |
 
 ## Steps
 
 1. **The contract.** `api/openapi.yaml` and `api/exec.md`, in Angband's vocabulary only, covering every user command
-   of the CLI plus `me` (who I am, my preferences) and `profiles` (what I may start). Reviewed before any code: it is
-   the part that's hard to change later.
+   of the CLI plus `me` (who I am, my preferences) and `profiles` (what I may start): parity with the CLI, nothing
+   more. Reviewed before any code: it is the part that's hard to change later. Signing up and repositories are added
+   to it in steps 5 to 7.
 2. **`angband-api`, read-only.** The Go service from the spec, on `internal/agent`; login (device flow), tokens,
    impersonation (decision 9), `users[]` with `githubId` (decision 8); the chart: its namespace, ServiceAccount,
    ClusterRole, the ingress gateway, its egress route to GitHub; a fake GitHub OAuth server in
@@ -73,12 +90,29 @@ perhaps a Zig CLI) becomes a thin client of it.
 4. **The thin Go CLI.** `angband login`, and every user command through the API (decision 14). The e2e suite runs
    through the API; the kubeconfig transport only for admin operations. `angband-logs` is retired (decision 10).
    Guide pages updated (6, 13, 14) and a new page for the API; the cheatsheet.
-5. **`angband-web`, read-only.** The repository; the backend-for-frontend (decision 13), GitHub login through the API,
+5. **Users as objects** (decisions 19, 20). The `User` CRD; the reconciler takes over from the chart what follows
+   from a user; the chart renders `User`s from `users[]`; the synthetic `angband:user:<id>` identity. **Parity test:**
+   the objects the reconciler renders match what the chart rendered in 7g. The trust-manager and angband-authz
+   questions below are settled here.
+6. **Signing up** (decisions 21, 22). `signup`, approval, the admission policy, preferences, write-only personal
+   secrets. **e2e:** an account signs up, is approved, stores its subscription, starts an agent; a pending user can do
+   nothing else; the API can't make a user active by itself.
+7. **Repositories** (decision 23). The `Repository` CRD, its declaration and the GitHub checks, the controller on
+   `Repository` objects and their triggers. **e2e** (fake GitHub): a user without `admin` can't declare; a declared
+   repository's label starts its own trigger.
+8. **`angband-web`, read-only.** The repository; the backend-for-frontend (decision 13), GitHub login through the API,
    views of agents, runs, decisions and the cache, live by SSE. Deployed by this repo's chart on OrbStack.
-6. **`angband-web`, actions and the terminal.** Up, extend, down, stop a run; `exec` in the browser with xterm.js.
-7. **Maybe: a Zig CLI** (decision 15).
+9. **`angband-web`, actions, the terminal, signing up and repositories.** Up, extend, down, stop a run; `exec` in
+   the browser with xterm.js; the sign-up and onboarding pages; declaring a repository and its triggers.
+10. **Maybe: a Zig CLI** (decision 15).
 
-**Done when:** on OrbStack, you log in to the web UI with GitHub, start an agent, open a terminal in it and run
+**Parity with the current CLI first.** Steps 1 to 4 make the API do exactly what the CLI does today, and the CLI go
+through it; **steps 5 to 7 (users as objects, signing up, repositories) start only once step 4 is done.** They add to
+the API without breaking it (decision 17). The web UI (steps 8 and 9) follows them, so its first version already has
+signing up.
+
+**Done when:** a new person signs up, is approved, declares a repository and stores their subscription; then, on
+OrbStack, you log in to the web UI with GitHub, start an agent, open a terminal in it and run
 `claude`, and see its decisions live; the same works from `angband login` and the Go CLI with no kubeconfig; and in
 CI, on kind, Bob can't reach Alice's anything through the API or the web UI.
 
@@ -86,8 +120,20 @@ CI, on kind, Bob can't reach Alice's anything through the API or the web UI.
 
 - **A Zig CLI** (decision 15).
 - **Tapir's OpenAPI code generator:** whether it handles the whole spec (problem details, SSE), or the Scala
-  definitions are written by hand and checked against the file. Tried at the start of step 5.
+  definitions are written by hand and checked against the file. Tried at the start of step 8.
 - **The web UI's GitHub login:** one GitHub OAuth app for the API, serving both the device flow and the web callback,
   or one per client. One app is simpler; two let the web UI's callback URLs be managed apart.
+- **trust-manager and dynamic namespaces:** it writes the CA bundle only to a fixed list of namespaces, changed by a
+  Helm upgrade. Either the reconciler writes the CA ConfigMap into the namespaces it renders, or trust-manager may
+  write everywhere, matching namespaces by label. Decided in step 5.
+- **angband-authz and new users:** it mounts each user's Secret through a projected volume, so each new user rolls it.
+  With self-service sign-up, it should read users' Secrets through the API server instead (a watch, limited to those
+  names) or roll only in batches. Decided in step 5.
+- **The reconciler's rights:** rendering RoleBindings and Roles for users needs `bind` (or `escalate`) on those roles,
+  which makes it the second most powerful component after the API. Whether it lives in `angband-controller` or on its
+  own.
+- **Whether `angband up` requires a declared repository**, and whether other users may start agents on a repository
+  someone else declared.
+- **Who approves:** admins only, organizations automatically, or both (decision 21 allows both).
 - **Whether users lose their direct Kubernetes rights** once every client goes through the API. Not needed for safety
   (decision 14), but it would make the API the only way in, and simplify onboarding (7g, decision 14).
