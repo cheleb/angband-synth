@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -28,6 +27,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/portforward"
 	"k8s.io/client-go/transport/spdy"
+	"k8s.io/streaming/pkg/httpstream"
 	"sigs.k8s.io/yaml"
 
 	"github.com/cheleb/angband-synth/internal/agent"
@@ -66,14 +66,12 @@ func apiConnect(t *testing.T) *apiConn {
 		t.Fatal(err)
 	}
 	u := E.kc.CoreV1().RESTClient().Post().Resource("pods").Namespace(ingressNS).Name(pods.Items[0].Name).SubResource("portforward").URL()
-	dialer := spdy.NewDialer(upgrader, &nethttp.Client{Transport: rt}, nethttp.MethodPost, u)
-	f := &forwarder{stop: make(chan struct{}), start: func(port string, stop, ready chan struct{}) (*portforward.PortForwarder, error) {
-		return portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{port + ":8443"}, stop, ready, io.Discard, io.Discard)
-	}}
-	t.Cleanup(func() { close(f.stop) })
-	if _, err := f.current(); err != nil {
+	dialer := spdy.NewDialerForStreaming(upgrader, &nethttp.Client{Transport: rt}, nethttp.MethodPost, u)
+	f, err := newForwarder(dialer, "8443")
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(f.close)
 	ca, err := E.kc.CoreV1().ConfigMaps(E.ns).Get(bg(t), "angband-ca", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -84,78 +82,102 @@ func apiConnect(t *testing.T) *apiConn {
 	}
 	tr := &nethttp.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
-		DialContext:     f.dial,
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, f.addr)
+		},
 	}
 	return &apiConn{http: &nethttp.Client{Transport: tr, Timeout: 30 * time.Second}, tr: tr, base: "https://" + apiName + "/v1",
 		fwd: f, ca: ca.Data["ca.crt"]}
 }
 
-// forwarder is a port-forward to the ingress gateway that starts again when it ends. client-go's ends for good at the
-// first error on a connection, and the gateway resets one after each WebSocket (the client's close crossing its
-// own): through a LoadBalancer, as users go, that ends one connection, not the next ones. It starts again on the same
-// local port: the CLI's logins keep that address.
+// forwarder forwards a local port to a pod's, each connection on a stream connection of its own. client-go's
+// PortForwarder shares one between them and closes it at the first error on any: the gateway resets a connection now
+// and then after a WebSocket (the client's close crossing its own), which then cut the requests in flight and left the
+// port closed for the CLI, another process. Here, as through a LoadBalancer, a reset ends that connection only.
 type forwarder struct {
-	mu    sync.Mutex
-	start func(port string, stop, ready chan struct{}) (*portforward.PortForwarder, error)
-	port  uint16
-	stop  chan struct{}
-	addr  string
-	ended chan struct{}
+	addr   string
+	port   string // the pod's
+	dialer httpstream.Dialer
+	ln     net.Listener
+	mu     sync.Mutex
+	conns  map[net.Conn]bool // nil once closed
+	wg     sync.WaitGroup
 }
 
-// current is the address of a live port-forward, started if there's none.
-func (f *forwarder) current() (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.ended != nil {
-		select {
-		case <-f.ended:
-		default:
-			return f.addr, nil
-		}
-	}
-	ready, ended := make(chan struct{}), make(chan struct{})
-	fw, err := f.start(fmt.Sprint(f.port), f.stop, ready)
+func newForwarder(dialer httpstream.Dialer, port string) (*forwarder, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	go func() { _ = fw.ForwardPorts(); close(ended) }()
-	select {
-	case <-ready:
-	case <-ended:
-		return "", errors.New("the port-forward to the ingress gateway ended before it was ready")
-	case <-time.After(30 * time.Second):
-		return "", errors.New("the port-forward to the ingress gateway isn't ready")
-	}
-	ports, err := fw.GetPorts()
-	if err != nil || len(ports) == 0 {
-		return "", fmt.Errorf("port-forward: %v", err)
-	}
-	f.port = ports[0].Local
-	f.addr, f.ended = fmt.Sprintf("127.0.0.1:%d", f.port), ended
-	return f.addr, nil
+	f := &forwarder{addr: ln.Addr().String(), port: port, dialer: dialer, ln: ln, conns: map[net.Conn]bool{}}
+	f.wg.Go(func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return // closed
+			}
+			f.mu.Lock()
+			if f.conns == nil {
+				f.mu.Unlock()
+				_ = c.Close()
+				return
+			}
+			f.conns[c] = true
+			f.mu.Unlock()
+			f.wg.Go(func() {
+				f.forward(c)
+				_ = c.Close()
+				f.mu.Lock()
+				delete(f.conns, c)
+				f.mu.Unlock()
+			})
+		}
+	})
+	return f, nil
 }
 
-// dial connects through the port-forward; one that is ending refuses, and the next is started.
-func (f *forwarder) dial(ctx context.Context, network, _ string) (net.Conn, error) {
-	var last error
-	for range 20 {
-		addr, err := f.current()
-		if err != nil {
-			return nil, err
-		}
-		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-		if err == nil {
-			return c, nil
-		}
-		last = err
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(250 * time.Millisecond):
-		}
+// close ends the listener and every connection, and waits for them.
+func (f *forwarder) close() {
+	_ = f.ln.Close()
+	f.mu.Lock()
+	for c := range f.conns {
+		_ = c.Close()
 	}
-	return nil, last
+	f.conns = nil
+	f.mu.Unlock()
+	f.wg.Wait()
+}
+
+// forward carries one connection, until either side ends it. An error is the client's to see: its connection closes.
+func (f *forwarder) forward(c net.Conn) {
+	sc, _, err := f.dialer.Dial(portforward.PortForwardProtocolV1Name)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "port-forward to the ingress gateway: %v\n", err)
+		return
+	}
+	defer func() { _ = sc.Close() }()
+	h := nethttp.Header{}
+	h.Set(corev1.StreamType, corev1.StreamTypeError)
+	h.Set(corev1.PortHeader, f.port)
+	h.Set(corev1.PortForwardRequestIDHeader, "0")
+	es, err := sc.CreateStream(h)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "port-forward to the ingress gateway: %v\n", err)
+		return
+	}
+	_ = es.Close()                                 // nothing to send on it
+	go func() { _, _ = io.Copy(io.Discard, es) }() // ends with sc
+	h.Set(corev1.StreamType, corev1.StreamTypeData)
+	ds, err := sc.CreateStream(h)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "port-forward to the ingress gateway: %v\n", err)
+		return
+	}
+	go func() {
+		_, _ = io.Copy(ds, c)
+		_ = ds.Close() // the client sends no more; the answer may still come
+	}()
+	_, _ = io.Copy(c, ds)
 }
 
 type apiResp struct {
@@ -423,11 +445,7 @@ func TestAPI(t *testing.T) {
 func apiUser(t *testing.T, c *apiConn, who, id string) (user, *kubernetes.Clientset) {
 	t.Helper()
 	u, kc := chartUser(t, who, id)
-	addr, err := c.fwd.current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	l := apiclient.Login{API: "https://" + apiName, CA: c.ca, Address: addr, Token: c.token(t, who, id),
+	l := apiclient.Login{API: "https://" + apiName, CA: c.ca, Address: c.fwd.addr, Token: c.token(t, who, id),
 		ExpiresAt: time.Now().Add(time.Hour), GitHub: who}
 	b, _ := json.Marshal(l)
 	u.login = filepath.Join(t.TempDir(), who+"-login.json")

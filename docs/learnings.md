@@ -760,8 +760,12 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   prune.
 - **An e2e cleanup shouldn't go through the path under test.** T116's `down` went through the API and the tests'
   port-forward; when that broke (CI, a reset after a WebSocket), the agent stayed, and the next run's `up` found it
-  already there and never wrote a fresh `allow`. Cleanups now delete with the tests' own rights. Read-only CLI
-  commands are retried once on an EOF or a reset; a command that changes something never is.
+  already there and never wrote a fresh `allow`. Cleanups now delete with the tests' own rights.
+- **Retrying hid the cause, and not for long.** §41 restarted the tests' port-forward when it ended, but only when the
+  tests' own client dialled. The CLI is another process: it got an EOF, and a retry of its read-only commands then met
+  a closed port. The cause is client-go's `PortForwarder`, which carries every connection on one stream connection and
+  closes it at the first error on any. The e2e now forwards each connection on its own, so a reset ends only that one,
+  as through a LoadBalancer. The retry is gone. Checked by logging the resets: 4 in a run of 100 passing tests.
 - **A label does nothing until something selects it.** 5a labelled the shared namespace `angband.io/trust-bundle`, and
   its PR and docs said the Bundle selected it, but `pki.yaml` still selected `angband.io/agents`. On OrbStack,
   trust-manager then failed to patch the users' copies, which angband-users controls, and ArgoCD showed `angband` as
