@@ -24,16 +24,19 @@ import (
 // Server implements api/openapi.yaml (gen.StrictServerInterface).
 type Server struct {
 	Config  *ConfigFile
-	Users   *userdir.Dir // the active Users: one suspended or deleted is refused at their next call (decision 7)
+	Users   *userdir.Dir // the Users: one suspended or deleted is refused at their next call (decision 7)
 	Tokens  *Tokens
 	GitHub  *GitHubLogin
 	Version string
 	Log     *slog.Logger
 	// Kube is the API's own identity. Every call a user makes goes to Kubernetes as that user (impersonation, built
-	// from Kube); the API's own rights serve only to read angband-authz's logs for the user's namespace.
+	// from Kube); the API's own rights serve only to read angband-authz's logs for the user's namespace, to read the
+	// Users, and to create a pending one who signs up (decision 24).
 	Kube *rest.Config
 	// Own is a client with the API's own identity (from Kube).
 	Own kubernetes.Interface
+	// OwnDyn is the same, for the User objects.
+	OwnDyn dynamic.Interface
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
@@ -53,7 +56,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 // open are the operations a caller may use without a token.
-var open = map[string]bool{"GetInfo": true, "StartDeviceLogin": true, "FinishDeviceLogin": true}
+var open = map[string]bool{"GetInfo": true, "StartDeviceLogin": true, "FinishDeviceLogin": true, "SignUp": true}
 
 type sessionKey struct{}
 
@@ -85,12 +88,25 @@ func (s *Server) authenticate(f gen.StrictHandlerFunc, op string) gen.StrictHand
 		c, err := s.Tokens.Verify(tok)
 		var u userdir.User
 		if err == nil {
+			if p, pending := s.Users.PendingByID(c.Subject); pending {
+				if h, ok := r.Context().Value(logKey{}).(*logHolder); ok {
+					h.user = p.ID
+				}
+				if op != "GetMe" {
+					return nil, &Problem{Status: http.StatusForbidden, Code: gen.PendingApproval, Detail: waiting}
+				}
+				return f(context.WithValue(ctx, sessionKey{}, &session{user: p, req: r}), w, r, req)
+			}
 			u, ok = s.Users.ByID(c.Subject)
 		}
 		if err != nil || !ok {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="angband", error="invalid_token"`)
 			writeProblem(w, unauth)
 			return nil, nil
+		}
+		if u.Preparing && op != "GetMe" {
+			w.Header().Set("Retry-After", "5")
+			return nil, &Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable, Detail: "you're approved, and your space is being made: try again in a few seconds"}
 		}
 		ac, err := s.actAs(u)
 		if err != nil {
@@ -145,37 +161,66 @@ func (s *Server) StartDeviceLogin(ctx context.Context, _ gen.StartDeviceLoginReq
 // FinishDeviceLogin asks GitHub whether the user has approved; once they have, it finds the account among the users
 // by its number, forgets GitHub's token, and issues the API's own.
 func (s *Server) FinishDeviceLogin(ctx context.Context, req gen.FinishDeviceLoginRequestObject) (gen.FinishDeviceLoginResponseObject, error) {
-	if req.Body == nil || req.Body.LoginId == "" {
-		return nil, &Problem{Status: http.StatusBadRequest, Code: gen.Invalid, Detail: "loginId is required"}
+	gu, retry, err := s.githubAccount(ctx, req.Body)
+	if err != nil {
+		return nil, err
+	}
+	if gu == nil {
+		return gen.FinishDeviceLogin202JSONResponse{RetryAfter: retry}, nil
+	}
+	u, err := s.account(gu)
+	if err != nil {
+		return nil, err
+	}
+	if u == nil {
+		s.Log.Info("login: not a user", "github", gu.Login, "githubId", gu.ID)
+		todo := "ask an admin"
+		if s.Config.Get().Signup.Enabled {
+			todo = "ask to join with angband signup"
+		}
+		return nil, &Problem{Status: http.StatusForbidden, Code: gen.NotAUser, Detail: "GitHub account " + gu.Login + " is not an Angband user: " + todo}
+	}
+	tok, err := s.token(ctx, *u)
+	if err != nil {
+		return nil, err
+	}
+	return gen.FinishDeviceLogin200JSONResponse(*tok), nil
+}
+
+// githubAccount is who a login is, once they approved it on GitHub: nil, and how long to wait, until then. GitHub's
+// token is forgotten.
+func (s *Server) githubAccount(ctx context.Context, body *gen.DeviceTokenRequest) (*GitHubUser, int, error) {
+	if body == nil || body.LoginId == "" {
+		return nil, 0, &Problem{Status: http.StatusBadRequest, Code: gen.Invalid, Detail: "loginId is required"}
 	}
 	cfg := s.Config.Get()
-	res, err := s.GitHub.Poll(ctx, cfg.GitHub, req.Body.LoginId)
+	res, err := s.GitHub.Poll(ctx, cfg.GitHub, body.LoginId)
 	switch {
 	case errors.As(err, new(DeviceFlowError)):
-		return nil, &Problem{Status: http.StatusBadRequest, Code: gen.Invalid, Detail: "not a login in progress: start again"}
+		return nil, 0, &Problem{Status: http.StatusBadRequest, Code: gen.Invalid, Detail: "not a login in progress: start again"}
 	case err != nil:
 		s.Log.Error("login: poll", "err", err)
-		return nil, &Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable, Detail: "GitHub didn't answer: try again"}
+		return nil, 0, &Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable, Detail: "GitHub didn't answer: try again"}
 	case res.Pending:
-		return gen.FinishDeviceLogin202JSONResponse{RetryAfter: max(res.Interval, 5)}, nil
+		return nil, max(res.Interval, 5), nil
 	case res.Expired:
-		return nil, &Problem{Status: http.StatusBadRequest, Code: gen.LoginExpired, Detail: "the code expired before it was approved: start again"}
+		return nil, 0, &Problem{Status: http.StatusBadRequest, Code: gen.LoginExpired, Detail: "the code expired before it was approved: start again"}
 	case res.Denied:
-		return nil, &Problem{Status: http.StatusBadRequest, Code: gen.LoginRefused, Detail: "the login was refused on GitHub"}
+		return nil, 0, &Problem{Status: http.StatusBadRequest, Code: gen.LoginRefused, Detail: "the login was refused on GitHub"}
 	}
 	gu, err := s.GitHub.User(ctx, cfg.GitHub, res.AccessToken)
 	if err != nil {
 		s.Log.Error("login: who is it", "err", err)
-		return nil, &Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable, Detail: "GitHub didn't say who you are: try again"}
+		return nil, 0, &Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable, Detail: "GitHub didn't say who you are: try again"}
 	}
-	u, ok := s.Users.ByGitHubID(gu.ID)
-	if !ok {
-		s.Log.Info("login: not a user", "github", gu.Login, "githubId", gu.ID)
-		return nil, &Problem{Status: http.StatusForbidden, Code: gen.NotAUser, Detail: "GitHub account " + gu.Login + " is not an Angband user: ask an admin"}
-	}
-	ttl, _ := cfg.tokenTTL()
+	return &gu, 0, nil
+}
+
+// token issues a user's token, and says who they are.
+func (s *Server) token(ctx context.Context, u userdir.User) (*gen.Token, error) {
+	ttl, _ := s.Config.Get().tokenTTL()
 	tok, exp := s.Tokens.Issue(u.ID, ttl)
-	s.Log.Info("login", "user", u.ID, "github", gu.Login)
+	s.Log.Info("login", "user", u.ID, "github", u.GitHub, "state", u.State)
 	ac, err := s.actAs(u)
 	if err != nil {
 		return nil, err
@@ -184,10 +229,19 @@ func (s *Server) FinishDeviceLogin(ctx context.Context, req gen.FinishDeviceLogi
 	if err != nil {
 		return nil, err
 	}
-	return gen.FinishDeviceLogin200JSONResponse{Token: tok, ExpiresAt: exp.UTC(), User: me}, nil
+	return &gen.Token{Token: tok, ExpiresAt: exp.UTC(), User: me}, nil
 }
 
+// me is who a user is. One who is pending, or whose namespace isn't made yet, has no preferences to read.
 func (s *Server) me(ctx context.Context, u userdir.User, ac *agent.Client) (gen.Me, error) {
+	id, err := uuid.Parse(u.ID)
+	if err != nil {
+		return gen.Me{}, err
+	}
+	me := gen.Me{Id: id, Github: u.GitHub, State: stateOf(u.State), Preferences: gen.Preferences{Credentials: map[string]string{}}}
+	if me.State != gen.UserStateActive || u.Preparing {
+		return me, nil
+	}
 	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Namespace)
 	if err != nil {
 		return gen.Me{}, err
@@ -196,14 +250,10 @@ func (s *Server) me(ctx context.Context, u userdir.User, ac *agent.Client) (gen.
 	if err != nil {
 		return gen.Me{}, err
 	}
-	if prefs == nil {
-		prefs = map[string]string{}
+	if prefs != nil {
+		me.Preferences.Credentials = prefs
 	}
-	id, err := uuid.Parse(u.ID)
-	if err != nil {
-		return gen.Me{}, err
-	}
-	return gen.Me{Id: id, Github: u.GitHub, Preferences: gen.Preferences{Credentials: prefs}}, nil
+	return me, nil
 }
 
 // GetMe is the token's user.

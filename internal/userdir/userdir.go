@@ -1,6 +1,7 @@
 // Package userdir is the users, as the cluster's User objects say (plans/phase-8-api-and-web.md, decision 20), kept
-// current by a watch: angband-api finds who a login or a token is, angband-controller who put a label on. Only active
-// users are found: one who is pending, suspended or deleted is no one here.
+// current by a watch: angband-api finds who a login or a token is, angband-controller who put a label on. ByID,
+// ByGitHubID and ByHandle find active users only: one who is pending, suspended or deleted is no one there. Accounts
+// and Pending also know the others, for signing up.
 package userdir
 
 import (
@@ -23,16 +24,22 @@ import (
 	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 )
 
-// User is an active user.
+// User is a user.
 type User struct {
 	ID string // a lowercase UUID, the User's name
 	// GitHub is the handle, for people and for a label's author; GitHubID, the account's number, is what a login is
 	// matched on (decision 8): a handle can be renamed, then taken by someone else.
 	GitHub   string
 	GitHubID int64
+	// State is pending, active or suspended; "" is active.
+	State v1alpha1.UserState
+	// Preparing: active, but angband-users hasn't made their namespace and bindings yet (just approved).
+	Preparing bool
 }
 
-// Dir is the active users.
+func (u User) active() bool { return u.State == "" || u.State == v1alpha1.UserActive }
+
+// Dir is the users.
 type Dir struct {
 	mu   sync.RWMutex
 	byID map[string]User
@@ -54,6 +61,15 @@ func (d *Dir) Set(u User) {
 	d.byID[u.ID] = u
 }
 
+// Add adds a user the watch hasn't seen yet (the API just created them): what the watch says wins.
+func (d *Dir) Add(u User) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, ok := d.byID[u.ID]; !ok {
+		d.byID[u.ID] = u
+	}
+}
+
 // Remove takes a user out.
 func (d *Dir) Remove(id string) {
 	d.mu.Lock()
@@ -67,18 +83,59 @@ func (d *Dir) All() []User {
 	defer d.mu.RUnlock()
 	out := make([]User, 0, len(d.byID))
 	for _, u := range d.byID {
-		out = append(out, u)
+		if u.active() {
+			out = append(out, u)
+		}
 	}
 	slices.SortFunc(out, func(a, b User) int { return cmp.Compare(a.ID, b.ID) })
 	return out
 }
 
-// ByID finds a user by id.
+// ByID finds an active user by id.
 func (d *Dir) ByID(id string) (User, bool) {
+	u, ok := d.find(id)
+	return u, ok && u.active()
+}
+
+func (d *Dir) find(id string) (User, bool) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	u, ok := d.byID[id]
 	return u, ok
+}
+
+// PendingByID finds a user who waits for an admin's approval.
+func (d *Dir) PendingByID(id string) (User, bool) {
+	u, ok := d.find(id)
+	return u, ok && u.State == v1alpha1.UserPending
+}
+
+// Pending is how many users wait for an admin's approval.
+func (d *Dir) Pending() int {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	n := 0
+	for _, u := range d.byID {
+		if u.State == v1alpha1.UserPending {
+			n++
+		}
+	}
+	return n
+}
+
+// Accounts are the users a GitHub account has, whatever their state: one, or none. More is a mistake of an admin's
+// (a user listed in the values who had signed up already).
+func (d *Dir) Accounts(githubID int64) []User {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	var out []User
+	for _, u := range d.byID {
+		if u.GitHubID == githubID {
+			out = append(out, u)
+		}
+	}
+	slices.SortFunc(out, func(a, b User) int { return cmp.Compare(a.ID, b.ID) })
+	return out
 }
 
 // ByGitHubID finds a user by their GitHub account's number.
@@ -99,7 +156,7 @@ func (d *Dir) only(match func(User) bool) (User, bool) {
 	var found User
 	n := 0
 	for _, u := range d.byID {
-		if match(u) {
+		if u.active() && match(u) {
 			found = u
 			n++
 		}
@@ -108,6 +165,16 @@ func (d *Dir) only(match func(User) bool) (User, bool) {
 		return User{}, false
 	}
 	return found, true
+}
+
+// Of is a User object, as the directory has it.
+func Of(u *v1alpha1.User) User {
+	st := u.Spec.State
+	if st == "" {
+		st = v1alpha1.UserActive
+	}
+	return User{ID: u.Name, GitHub: u.Spec.GitHub, GitHubID: u.Spec.GitHubID, State: st,
+		Preparing: st == v1alpha1.UserActive && u.Status.Namespace == ""}
 }
 
 // Watch fills a directory from the cluster's Users and keeps it current until ctx ends. It returns once they have all
@@ -126,17 +193,15 @@ func Watch(ctx context.Context, dyn dynamic.Interface, log *slog.Logger) (*Dir, 
 			d.Remove(x.GetName())
 			return
 		}
-		_, had := d.ByID(u.Name)
-		if u.Spec.State != v1alpha1.UserActive || !u.DeletionTimestamp.IsZero() {
+		if !u.DeletionTimestamp.IsZero() {
 			d.Remove(u.Name)
-			if had {
-				log.Info("user no longer active", "user", u.Name, "state", u.Spec.State)
-			}
 			return
 		}
-		d.Set(User{ID: u.Name, GitHub: u.Spec.GitHub, GitHubID: u.Spec.GitHubID})
-		if !had {
-			log.Info("user", "user", u.Name, "github", u.Spec.GitHub)
+		was, had := d.find(u.Name)
+		now := Of(&u)
+		d.Set(now)
+		if !had || was.State != now.State {
+			log.Info("user", "user", u.Name, "github", u.Spec.GitHub, "state", now.State)
 		}
 	}
 	reg, err := inf.AddEventHandler(cache.ResourceEventHandlerFuncs{

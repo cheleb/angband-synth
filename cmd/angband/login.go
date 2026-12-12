@@ -59,9 +59,9 @@ func (c *cli) kube() (backend, error) {
 	return kube{Client: ac, context: c.ctx}, nil
 }
 
-// login runs GitHub's device flow through angband-api and saves the token. The API's URL, CA and address are the
-// flags', else the saved login's.
-func (c *cli) login(ctx context.Context, caFile, address string) int {
+// login runs GitHub's device flow through angband-api and saves the token; signup does the same for an account that
+// isn't a user yet, which then waits for an admin. The API's URL, CA and address are the flags', else the saved login's.
+func (c *cli) login(ctx context.Context, signup bool, caFile, address string) int {
 	prev, err := apiclient.LoadLogin()
 	if err != nil {
 		return c.fail(err)
@@ -69,7 +69,7 @@ func (c *cli) login(ctx context.Context, caFile, address string) int {
 	l := &apiclient.Login{API: apiURL(c.g.api), Address: address}
 	if l.API == "" {
 		if prev == nil {
-			return c.fail(errors.New("which angband-api? angband login --api https://<host>"))
+			return c.fail(errors.New("which angband-api? --api https://<host>"))
 		}
 		l.API = apiURL(prev.API)
 	}
@@ -90,7 +90,11 @@ func (c *cli) login(ctx context.Context, caFile, address string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	tok, err := cl.Login(ctx, func(dl gen.DeviceLogin) {
+	flow := cl.Login
+	if signup {
+		flow = cl.SignUp
+	}
+	tok, err := flow(ctx, func(dl gen.DeviceLogin) {
 		fmt.Fprintf(c.stderr, "Open %s and enter the code %s (before %s).\n", dl.VerificationUri, dl.UserCode,
 			dl.ExpiresAt.Local().Format(time.Kitchen))
 	})
@@ -100,6 +104,10 @@ func (c *cli) login(ctx context.Context, caFile, address string) int {
 	l.Token, l.ExpiresAt, l.GitHub = tok.Token, tok.ExpiresAt, tok.User.Github
 	if err := l.Save(); err != nil {
 		return c.fail(err)
+	}
+	if tok.User.State == gen.UserStatePending {
+		fmt.Fprintf(c.stdout, "you've asked to join %s as %s (%s): an admin has to approve you. Until then, angband status says so.\n", l.API, l.GitHub, tok.User.Id)
+		return 0
 	}
 	fmt.Fprintf(c.stdout, "logged in to %s as %s, until %s\n", l.API, l.GitHub, l.ExpiresAt.Local().Format(time.RFC1123))
 	return 0

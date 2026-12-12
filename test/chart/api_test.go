@@ -186,3 +186,47 @@ func TestAPIRefused(t *testing.T) {
 		}
 	}
 }
+
+// Signing up (decision 21): off, the API may create no User; on, it may, and may never update one; only the admins
+// listed may change them. What each may write is the admission policy's (the e2e tests try it).
+func TestAPISignup(t *testing.T) {
+	const dave = "da4e0000-0000-4000-8000-00000000000d"
+	verbs := func(o map[string]any) []string {
+		var out []string
+		for _, r := range list2(dig(o, "rules")) {
+			if slices.Contains(strs(dig(r, "resources")), "users") && slices.Contains(strs(dig(r, "apiGroups")), "angband.io") {
+				out = append(out, strs(dig(r, "verbs"))...)
+			}
+		}
+		return out
+	}
+	own, admins := objKey{"ClusterRole", "", "angband-api"}, objKey{"ClusterRoleBinding", "", "angband-api-admins"}
+	on := apiObjects(t, "--set", "api.admins={"+alice+","+dave+"}", "--set", "api.signup.maxPending=7")
+	if v := verbs(on[own]); !slices.Equal(v, []string{"get", "list", "watch", "create"}) {
+		t.Errorf("sign-ups on, the API's rights on Users: %v", v)
+	}
+	if v := verbs(on[objKey{"ClusterRole", "", "angband-api-admins"}]); !slices.Equal(v, []string{"get", "list", "patch", "delete"}) {
+		t.Errorf("the admins' rights: %v", v)
+	}
+	b := on[admins]
+	if dig(b, "subjects", 0, "name") != "angband:user:"+alice || dig(b, "subjects", 1, "name") != "angband:user:"+dave || dig(b, "subjects", 2) != nil {
+		t.Errorf("the admins: %v", dig(b, "subjects"))
+	}
+	cfg, err := api.ParseConfig([]byte(str(dig(on[objKey{"ConfigMap", "angband-api", "angband-api"}], "data", "config.yaml"))))
+	if err != nil || !cfg.Signup.Enabled || cfg.Signup.MaxPending != 7 {
+		t.Errorf("configuration: %+v %v", cfg, err)
+	}
+	off := apiObjects(t, "--set", "api.signup.enabled=false", "--set", "api.admins=null")
+	if v := verbs(off[own]); !slices.Equal(v, []string{"get", "list", "watch"}) || off[admins] != nil {
+		t.Errorf("sign-ups off, no admin: %v, %v", v, off[admins])
+	}
+	for _, o := range []map[objKey]map[string]any{on, off} { // whoever may change a User, the policy holds them
+		if o[objKey{"ValidatingAdmissionPolicy", "", "angband-api-signup"}] == nil || o[objKey{"ValidatingAdmissionPolicyBinding", "", "angband-api-signup"}] == nil {
+			t.Error("no admission policy on the Users")
+		}
+	}
+	if out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", e2eValues,
+		"--set", "cluster.apiServer.ip=10.0.0.1", "--set", "api.admins={alice}").CombinedOutput(); err == nil || !strings.Contains(string(out), "is not a user's id") {
+		t.Errorf("an admin by handle: %v %s", err, out)
+	}
+}

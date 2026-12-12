@@ -88,7 +88,7 @@ func run(log *slog.Logger) error {
 	via := os.Getenv("ANGBAND_EGRESS")
 	gh := &api.GitHubLogin{HTTP: egress.Client(via, base, 15*time.Second)}
 	s := &api.Server{Config: conf, Users: users, Tokens: api.NewTokens(key), GitHub: gh, Version: version, Log: log,
-		Kube: kcfg, Own: own}
+		Kube: kcfg, Own: own, OwnDyn: dyn}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", s.Handler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })

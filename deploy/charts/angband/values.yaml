@@ -9,7 +9,7 @@ namespaces:
   create: true                # Namespace objects (never deleted by ArgoCD: Delete=false,Prune=false)
 
 # Users (plans/phase-7g-users.md, decisions 1-3): each runs agents in a namespace of their own, angband-u-<id>, which
-# only they (and cluster admins) can drive. Each entry is a User object (phase 8, decision 20), active; angband-users
+# only they (and cluster admins) can drive. Each entry is a User object (phase 8, decision 20); angband-users
 # (below) makes the namespace and binds the agents' rules there for them, and nowhere else. id is a
 # lowercase UUID, generated once (uuidgen | tr A-F a-f): it names everything durable, so a GitHub handle or a Kubernetes
 # name can change. github is the handle a label's author is matched to (7g step 4); kube is who Kubernetes
@@ -18,6 +18,8 @@ namespaces:
 # and what it owned: the bindings, copies and personal secrets), so their workspaces aren't lost by an edit. The CA
 # bundle reaches their namespace through angband-users, not trust-manager. The shared namespace (namespaces.agents)
 # stays, for the controller and for those bound there by hand.
+# Someone who signs up (api.signup) isn't in this list. Adding them here too must keep the id they have already (`kubectl
+# get users`): two Users for one GitHub account are refused.
 # githubId (plans/phase-8-api-and-web.md, decision 8) is the GitHub account's number, which angband-api matches a
 # login on (a handle can be renamed, then taken): `gh api users/<handle> --jq .id`. Required: each entry is a User.
 users: []
@@ -106,6 +108,12 @@ api:
     clientId: ""                        # required
     url: https://github.com
     apiUrl: https://api.github.com
+  # The users (ids, as in users[] or `kubectl get users`) who approve, suspend and reject users through the API.
+  admins: []
+  # Signing up (angband signup): any GitHub account may ask to join, and is pending until an admin approves it.
+  signup:
+    enabled: false
+    maxPending: 50                      # how many may wait at once
   tokenTTL: 12h                         # how long an API token lasts (at least 1m)
   minClientVersions: {}                 # client name → the oldest version accepted, e.g. {angband-cli: 1.0.0}
   # The tokens' Ed25519 signing key: a Secret with key tls.key (PKCS #8), from cert-manager (pki.enabled), or made by
