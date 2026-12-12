@@ -110,7 +110,7 @@ to a minute for the run's pod to start; until the first byte, an error is still 
 ```sh
 angband login --api https://<api.host> [--ca angband-ca.crt]   # prints a code to type on github.com/login/device
 angband up owner/repo                                          # and every other user command, as before
-angband logout                                                 # back to the kubeconfig's way
+angband logout                                                 # forget the login
 ```
 
 `angband login` runs the device flow through the API and saves the token, the URL and the CA in
@@ -125,9 +125,11 @@ and a test checks the round trip. Two differences: `up`, `extend` and `down` say
 instead of a context and namespace; and `logs --json` prints the API's decisions (`verdict`, `method`, `host`,
 `path`…), not angband-authz's records (no namespace, pod or address in them).
 
-**The kubeconfig's way stays**, for now: without a login, with `--kubeconfig`, `--context` or `-n` (break-glass), and
-always for `cache` (an admin tool, decision 16). `--api <url>` asks for the API with the login saved for that URL.
-Step 4b keeps the kubeconfig for admins only and retires angband-logs.
+**The kubeconfig's way is an admin's** (decision 14): asked for with `--kubeconfig`, `--context` or `-n`
+(break-glass), and always taken by `cache` (an admin tool, decision 16). Without a login and without one of those
+flags, a user command is refused, pointing at `angband login`: `$KUBECONFIG` alone doesn't choose the kubeconfig.
+`--api <url>` asks for the API with the login saved for that URL. angband-logs is retired: the API serves decisions
+(decision 10). Users keep their RBAC for now; Kubernetes, not the API, is the boundary.
 
 ## Trying it
 
@@ -164,12 +166,15 @@ line to its last; Bob can neither read nor stop it, she stops it; she deletes he
 API answers.
 
 **T121** (e2e, the real CLI): `angband login` prints a code, the person approves it on the fake GitHub, and the login
-is saved, mode 600; with no kubeconfig at all, `status` and `runs` go through the API; `logout` forgets it. A GitHub
-account that isn't a user gets no login saved. **T116, T117 and T99**, the users' tests, run the CLI through the API
-too (Alice, Bob and Carol logged in), with `-n` for the kubeconfig's checks.
+is saved, mode 600; with no kubeconfig at all, `status` and `runs` go through the API; `logout` forgets it, and a
+command is then refused, pointing at `angband login`. A GitHub account that isn't a user gets no login saved.
+**T116, T117 and T99**, the users' tests, run the CLI through the API too (Alice, Bob and Carol logged in), with `-n`
+for the kubeconfig's checks; so do **T63, T65 and T80–T88** (phase 9 and the CLI's checks: Alice's agents, in her
+namespace). The kubeconfig's way keeps its own tests: T80 (no Roles, nothing created), T94 (`cache`), T117c (the
+shared namespace).
 
 Unit and envtest: the tokens, the configuration, the vocabulary; impersonation against a real API server with RBAC;
 extending, preferences, stopping a run, and the refusals of a start, as JSON and as a stream (`internal/api`). The
 CLI against a fake API: login and logout, the saved file's mode, an untrusted certificate, status, a start's steps
-and its refusal, exec's input, output and exit code, an expired login, `-n` and `--api` choosing the way
+and its refusal, exec's input, output and exit code, an expired login, `-n` and `--api` choosing the way, no login and no kubectl flag refused
 (`cmd/angband`); the vocabulary's round trip (`internal/apiclient`).

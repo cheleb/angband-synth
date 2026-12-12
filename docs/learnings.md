@@ -702,3 +702,21 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Only tracked files are formatted.** `make lint` runs `gofmt` on `git ls-files`. A new file isn't checked until
   it is added, so CI found what the local lint didn't (step 3). `git add -N` on new files before linting closes the gap.
 
+
+## 43. Phase 8, step 4b: the kubeconfig for admins, angband-logs retired (2026-12-12)
+
+- **"For admins only" means the kubeconfig's way is asked for, never fallen into.** Without a login, a user command
+  no longer quietly reads `$KUBECONFIG`. It refuses and points at `angband login`. A kubectl flag (`--kubeconfig`,
+  `--context`, `-n`) still chooses the kubeconfig, and `cache` always takes it. Users keep their RBAC (decision 14):
+  this changes the default, not the boundary.
+- **A service folded into the API leaves nothing behind but a Role's name.** angband-logs' Go code, its image, chart
+  template, values, NetworkPolicy, CI build and digest pinning all went. Its Role `angband-agent-logs` stays, since it
+  still grants the gateway Service's address to the kubeconfig's `up`. Renaming it would mean deleting and binding it
+  again on every cluster, for nothing.
+- **Tests that move to a user's namespace carry the namespace with them.** Phase 9's checks looked things up in the
+  shared namespace (`E.ns`). Once Alice runs the agents, each helper that checks a StatefulSet, grant, pod or volume
+  takes the user's namespace instead. Decisions through the API don't name the agent, so T81 tells two agents apart
+  by the path each one calls.
+- **A test CA with a lifetime needs renewing in the script that made it.** The e2e CA lasts 7 days. A week after
+  setup, angband-api's login to the fake GitHub failed with "certificate has expired", which looked like a code
+  failure. `setup.sh` now makes the CA again when it has less than a day left, and restarts everything that trusts it.

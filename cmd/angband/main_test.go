@@ -130,8 +130,13 @@ func TestNamespaceAndContext(t *testing.T) {
 	if code, _, errs := runCLI(t, "", "--ttl", "2h", "down", "a"); code != 2 || !strings.Contains(errs, "unknown command") {
 		t.Errorf("a command's flag before the command: exit %d %q, want unknown command", code, errs)
 	}
+	// Without a login, a user command needs a kubectl flag for the kubeconfig's way (an admin's): KUBECONFIG alone
+	// isn't one, and the refusal points at angband login (plans/phase-8-api-and-web.md, decision 14).
 	t.Setenv("KUBECONFIG", cfg)
-	if _, _, errs := runCLI(t, "", "down", "a"); !strings.Contains(errs, "context test,") {
+	if code, _, errs := runCLI(t, "", "down", "a"); code != 1 || !strings.Contains(errs, "angband login") || strings.Contains(errs, "context test,") {
+		t.Errorf("no login, no kubectl flag: exit %d %q, want a refusal pointing at angband login", code, errs)
+	}
+	if _, _, errs := runCLI(t, "", "down", "a", "--context", "test"); !strings.Contains(errs, "context test,") {
 		t.Errorf("KUBECONFIG not used: %q", errs)
 	}
 	if code, _, errs := runCLI(t, "", "down", "a", "--context", "missing"); code != 1 || strings.Contains(errs, "nothing deleted") {

@@ -61,10 +61,10 @@ func angbandBin(t *testing.T) string {
 // user is someone running the CLI: a ServiceAccount, bound (or not) to the chart's two Roles, and a kubeconfig
 // with a short-lived token for it (mode 600, in the test's temporary directory). With a login (apiUser), the CLI goes
 // through angband-api, as the GitHub account the user logged in with; a kubectl flag still takes the kubeconfig's way.
-type user struct{ name, kubeconfig, login string }
+type user struct{ name, kubeconfig, login, ns string }
 
-// newUser makes the ServiceAccount; roles binds angband-agent-operator (agents' namespace) and angband-agent-logs
-// (egress namespace) to it. Everything goes with top's cleanups.
+// newUser makes the ServiceAccount, an admin's way in (the kubeconfig); roles binds angband-agent-operator (agents' namespace) and angband-agent-logs
+// (egress namespace: the gateway's address) to it. Everything goes with top's cleanups.
 func newUser(t, top *testing.T, name string, roles bool) user {
 	t.Helper()
 	ctx := bg(t)
@@ -87,7 +87,7 @@ func newUser(t, top *testing.T, name string, roles bool) user {
 		}
 	}
 	// The context names the agents' namespace, as a user's would: the CLI takes it from there.
-	return user{name: name, kubeconfig: kubeconfigFor(t, top, name, E.ns)}
+	return user{name: name, kubeconfig: kubeconfigFor(t, top, name, E.ns), ns: E.ns}
 }
 
 // kubeconfigFor writes a kubeconfig for the ServiceAccount name (in the shared agents' namespace), with a short-lived
@@ -132,12 +132,14 @@ func (u user) run(t *testing.T, stdin string, args ...string) cliResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, angbandBin(t), args...)
-	// Its own kubeconfig only: never the tests' admin one.
+	// Without a login, the kubeconfig's way: an admin's, asked for with a kubectl flag (phase 8, decision 14).
 	login := u.login
 	if login == "" {
 		login = filepath.Join(t.TempDir(), "no-login.json") // never the developer's own login
+		args = append([]string{"--kubeconfig", u.kubeconfig}, args...)
 	}
+	cmd := exec.CommandContext(ctx, angbandBin(t), args...)
+	// Its own kubeconfig only: never the tests' admin one.
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+u.kubeconfig, apiclient.LoginEnv+"="+login)
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, errb bytes.Buffer
@@ -180,8 +182,9 @@ func cliChecks(t, top *testing.T, op user, repo, other string) {
 
 	t.Run("T81 logs shows the agent's decisions, and only its", func(t *testing.T) {
 		t0 := time.Now()
-		for _, a := range []string{repo, other} {
-			if r := op.run(t, "", "exec", a, "-T", "--", "sh", "-c", `curl -s -o /dev/null -m 20 -H "Authorization: token $GH_TOKEN" https://api.github.com/zen?t81`); r.code != 0 {
+		// Each agent its own path: the API's decisions don't name the agent, so the path tells them apart.
+		for a, path := range map[string]string{repo: "/zen", other: "/octocat"} {
+			if r := op.run(t, "", "exec", a, "-T", "--", "sh", "-c", `curl -s -o /dev/null -m 20 -H "Authorization: token $GH_TOKEN" https://api.github.com`+path+`?t81`); r.code != 0 {
 				t.Fatalf("exec in %s: %s", a, r)
 			}
 		}
@@ -189,14 +192,14 @@ func cliChecks(t, top *testing.T, op user, repo, other string) {
 		ok := eventually(30*time.Second, time.Second, func() bool {
 			r := op.run(t, "", "logs", repo, "--since", fmt.Sprintf("%ds", int(time.Since(t0).Seconds())+5), "--json")
 			lines = strings.Split(strings.TrimSpace(r.stdout), "\n")
-			return r.code == 0 && strings.Contains(r.stdout, `"path":"/zen"`)
+			return r.code == 0 && strings.Contains(r.stdout, `"path":"/zen`)
 		})
 		if !ok {
 			t.Fatalf("no /zen decision for %s in angband logs: %q", repo, trunc(strings.Join(lines, "\n"), 300))
 		}
 		for _, l := range lines {
-			if !strings.Contains(l, `"agent":"`+repo+`"`) {
-				t.Fatalf("a record for another agent: %s", trunc(l, 200))
+			if strings.Contains(l, `"path":"/octocat`) || !strings.Contains(l, `"verdict":"`) {
+				t.Fatalf("a decision for another agent, or not a decision: %s", trunc(l, 200))
 			}
 		}
 		if r := op.run(t, "", "logs", repo, "--since", "1m"); r.code != 0 || !strings.Contains(r.stdout, "GET api.github.com/zen") {
@@ -215,14 +218,14 @@ func cliChecks(t, top *testing.T, op user, repo, other string) {
 	})
 
 	t.Run("T83 up again is harmless, and status shows both", func(t *testing.T) {
-		before, err := E.kc.CoreV1().Pods(E.ns).Get(bg(t), agent.PodName(repo), metav1.GetOptions{})
+		before, err := E.kc.CoreV1().Pods(op.ns).Get(bg(t), agent.PodName(repo), metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if r := op.run(t, "", "up", owner+"/"+repo); r.code != 0 {
 			t.Fatalf("second up: %s", r)
 		}
-		after, err := E.kc.CoreV1().Pods(E.ns).Get(bg(t), agent.PodName(repo), metav1.GetOptions{})
+		after, err := E.kc.CoreV1().Pods(op.ns).Get(bg(t), agent.PodName(repo), metav1.GetOptions{})
 		if err != nil || after.UID != before.UID {
 			t.Fatalf("the agent's pod was replaced (%v)", err)
 		}
@@ -236,10 +239,10 @@ func cliChecks(t, top *testing.T, op user, repo, other string) {
 
 	t.Run("T84 down without a yes deletes nothing", func(t *testing.T) {
 		r := op.run(t, "", "down", repo)
-		if r.code != 1 || !strings.Contains(r.stderr, "nothing deleted") || !strings.Contains(r.stderr, "namespace "+E.ns) {
-			t.Fatalf("want a question, the context and namespace, and a refusal: %s", r)
+		if r.code != 1 || !strings.Contains(r.stderr, "nothing deleted") || !strings.Contains(r.stderr, "angband-api https://"+apiName+", as "+op.name) {
+			t.Fatalf("want a question, where the change would go, and a refusal: %s", r)
 		}
-		if _, err := E.kc.AppsV1().StatefulSets(E.ns).Get(bg(t), agent.StatefulSetName(repo), metav1.GetOptions{}); err != nil {
+		if _, err := E.kc.AppsV1().StatefulSets(op.ns).Get(bg(t), agent.StatefulSetName(repo), metav1.GetOptions{}); err != nil {
 			t.Fatalf("the agent is gone: %v", err)
 		}
 	})
@@ -255,7 +258,7 @@ func cliChecks(t, top *testing.T, op user, repo, other string) {
 		if r := op.run(t, "", "extend", repo, "--ttl", "2h"); r.code != 0 {
 			t.Fatalf("%s", r)
 		}
-		u, err := E.dyn.Resource(agentGrantGVR).Namespace(E.ns).Get(bg(t), repo, metav1.GetOptions{})
+		u, err := E.dyn.Resource(agentGrantGVR).Namespace(op.ns).Get(bg(t), repo, metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

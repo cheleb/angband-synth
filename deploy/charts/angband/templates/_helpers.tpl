@@ -161,14 +161,6 @@ is both personal and shared. A JSON list.
 {{- else }}{kind: Group, apiGroup: rbac.authorization.k8s.io, name: {{ .kube.group | quote }}}{{ end }}
 {{- end }}
 
-{{- define "angband.logsImage" -}}
-{{- if .Values.logs.image.digest -}}
-{{ .Values.logs.image.repository }}@{{ .Values.logs.image.digest }}
-{{- else -}}
-{{ .Values.logs.image.repository }}:{{ .Values.logs.image.tag }}
-{{- end }}
-{{- end }}
-
 {{- define "angband.apiImage" -}}
 {{- if .Values.api.image.digest -}}
 {{ .Values.api.image.repository }}@{{ .Values.api.image.digest }}

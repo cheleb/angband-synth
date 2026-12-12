@@ -218,25 +218,6 @@ spec:
   {{- end }}
   {{- end }}
 {{- end }}
----
-# angband-logs: the API server in (8080, its service proxy), the API server out (reviews, angband-authz's logs).
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ .Values.logs.name }}
-  namespace: {{ .Values.namespaces.egress }}
-  labels: {{- $labels | nindent 4 }}
-spec:
-  podSelector: {matchLabels: {app: {{ .Values.logs.name }}}}
-  policyTypes: [Ingress, Egress]
-  ingress:
-  - from:
-    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
-    ports: [{protocol: TCP, port: 8080}]
-  egress:
-  - to:
-    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
-    ports: [{protocol: TCP, port: {{ .Values.cluster.apiServer.port }}}]
 {{- if .Values.api.enabled }}
 {{- $api := .Values.api }}
 ---

@@ -431,7 +431,7 @@ func (c *Client) DirectFollow(ctx context.Context, cfg *Config, name string, emi
 }
 
 // directLogs reads angband-authz's records for the agent since a time from its pods' logs, from every replica, in
-// time order: for whoever may read them (an admin); users go through angband-logs (logs.go).
+// time order: for whoever may read them (an admin, or angband-api for a user's namespace).
 func (c *Client) directLogs(ctx context.Context, cfg *Config, name string, since time.Time) ([]Decision, error) {
 	pods, err := c.authzPods(ctx, cfg)
 	if err != nil {

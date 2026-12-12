@@ -37,7 +37,7 @@ Each user gets **`angband-u-<id>`**, rendered by the chart from the list:
 - its default-deny NetworkPolicy, and the one letting agents reach the gateway and DNS ([page 7](07-network-lockdown.md));
 - the `angband-agents` ConfigMap (the CLI's defaults, [page 6](06-agents.md));
 - the Roles `angband-agent-operator` (agents and runs) and `angband-user` (their preferences), **bound to that user
-  only**, and in the egress namespace `angband-agent-logs` (angband-logs and the gateway's address).
+  only**, and in the egress namespace `angband-agent-logs` (the gateway's address).
 
 Only a cluster admin can label a namespace, so a user can't make one of theirs into someone else's. **angband-authz
 follows the label, not a list:** it watches pods and grants in every namespace labelled `angband.io/agents`, so a
@@ -55,7 +55,7 @@ the controller and for runs that act as no one.
 |---------------|----------------|
 | list, `exec` into or read the logs of Alice's agents | Kubernetes RBAC: his RoleBindings are in his namespace only |
 | use Alice's subscription | angband-authz gives a grant **its namespace's user's** value, whatever the grant says |
-| read Alice's decisions with `angband logs` | angband-logs answers only for namespaces where the caller may read pods (SubjectAccessReview) |
+| read Alice's decisions with `angband logs` | angband-api answers only with his own namespace's; his kubeconfig can't read angband-authz's logs |
 | change Alice's preferences | the `angband-user` Role is bound in her namespace, to her |
 | put his label on a run in Alice's namespace | nothing he can do: the controller's policies hold a run's user label to its namespace's |
 
@@ -84,9 +84,9 @@ and `up` says what to store. The admin hands each user a store token that writes
 
 ## Decisions: each user sees their own
 
-`angband logs` goes through **angband-logs**, which asks Kubernetes who the caller is and whether they may read pods
-in the namespace asked about, and answers with that namespace's decisions only. Users don't read angband-authz's
-pod logs themselves any more. Details: [page 6](06-agents.md).
+`angband logs` goes through **angband-api**, which answers with the caller's namespace's decisions only (phase 8;
+angband-logs did it in 7g, and is retired). Users don't read angband-authz's pod logs themselves. Details:
+[page 6](06-agents.md).
 
 ## Triggered runs, as the label's author
 
@@ -137,7 +137,7 @@ context. Then the environment's old value can go: `scripts/store.sh delete --env
   would log in to the store themselves (OIDC) instead of receiving a token file. Nothing else changes.
 - **Quotas per user** (CPU, memory, number of agents): with phase 7e.
 - **Kubernetes groups** are a RoleBinding subject only: no group sync.
-- **A log store with tenants** (Loki), behind angband-logs: the CLI and the RBAC wouldn't change.
+- **A log store with tenants** (Loki), behind angband-api: the CLI and the RBAC wouldn't change.
 
 ## Tests
 
