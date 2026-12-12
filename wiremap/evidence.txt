@@ -46,6 +46,10 @@ service angband-egress-gateway {
   call repo1.maven.org at deploy/charts/angband/templates/routing.yaml | route: [{destination: {host: {{ . }}, port: {number: 443}}}]
   call repo1.maven.org at deploy/values/orbstack.yaml | - {host: repo1.maven.org, cache: true}
 }
+service angband-users {
+  at deploy/charts/angband/values.yaml | name: angband-users
+  on go at go.mod | go 1.27.5
+}
 job angband-run {
   at internal/agent/runs.go | func Job(c *Config, r RunSpec) (*batchv1.Job, error) {
   call angband-egress-gateway at internal/agent/objects.go | HostAliases:                  []corev1.HostAlias{{IP: s.GatewayIP, Hostnames: slices.Clone(c.Hosts)}},

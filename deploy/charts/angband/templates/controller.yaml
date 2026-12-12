@@ -50,8 +50,6 @@ inside a grant or a Job (the policies were tested case by case in step 1: plans/
 {{- end }}
 {{- $ctlUsers := list -}}
 {{- range $users }}{{ $ctlUsers = append $ctlUsers (dict "id" .id "github" .github) }}{{ end -}}
-{{- $runNamespaces := list $ns -}}
-{{- if $labeller }}{{ range $users }}{{ $runNamespaces = append $runNamespaces .namespace }}{{ end }}{{ end -}}
 {{- $repos := list -}}
 {{- range $c.repositories }}{{ $repos = append $repos (splitList "/" . | last) }}{{ end }}
 {{- $deadline := default .Values.agents.runs.deadline $c.deadline }}
@@ -88,35 +86,43 @@ data:
   repos: {{ $repos | uniq | sortAlpha | join "," | quote }}
   images: {{ $images | uniq | sortAlpha | join "," | quote }}
   deadline: {{ $deadline | quote }}
-{{- /* Its runs' namespaces: the shared one, and each user's when a trigger runs as its labeller (decision 12). */ -}}
-{{- range $runNamespaces }}
+{{- /* Its runs' namespaces: the shared one, and each user's when a trigger runs as its labeller (decision 12). */}}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ $c.name }}
-  namespace: {{ . }}
+  namespace: {{ $ns }}
   labels: {{- $labels | nindent 4 }}
 rules:
 - {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
 - {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, patch, delete]}
 - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
-{{- if eq . $ns }}
 - {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents], verbs: [get]}
 - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create]}
 - {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [{{ $c.name }}], verbs: [get, update]}
-{{- else }}
-- {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents, angband-user], verbs: [get]}  # the user's preferences
-{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ $c.name }}
-  namespace: {{ . }}
+  namespace: {{ $ns }}
   labels: {{- $labels | nindent 4 }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $c.name }}}
 subjects: [{kind: ServiceAccount, name: {{ $c.name }}, namespace: {{ $ns }}}]
+{{- if $labeller }}
+---
+# In each user's namespace: bound by angband-users (plans/phase-8-api-and-web.md, step 5a) to this ServiceAccount.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: angband-u-controller
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
+- {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, patch, delete]}
+- {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+- {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents, angband-user], verbs: [get]}  # the user's preferences
 {{- end }}
 ---
 # The gateway Service's address goes in a run's hostAliases.

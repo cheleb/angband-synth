@@ -17,9 +17,9 @@ E2E_DIR=${E2E_DIR:-$ROOT/.scratch/e2e}
 export KUBECONFIG=$E2E_DIR/kubeconfig
 CREDS=$E2E_DIR/creds
 NS=angband-agents EGRESS=angband-egress FAKE_NS=angband-e2e-upstream API_NS=angband-api
-# Every agents' namespace: the shared one and each user's (phase 7g), for trust-manager's CA bundle.
-AGENT_NAMESPACES=("$NS")
-while IFS= read -r id; do [ -n "$id" ] && AGENT_NAMESPACES+=("angband-u-$id"); done < <(yq '.users[].id' deploy/values/e2e.yaml)
+# The users' ids and namespaces (phase 7g): angband-users makes the namespaces (phase 8, step 5a).
+USER_IDS=()
+while IFS= read -r id; do [ -n "$id" ] && USER_IDS+=("$id"); done < <(yq '.users[].id' deploy/values/e2e.yaml)
 # Pinned like the READMEs.
 CERT_MANAGER=v1.21.3 TRUST_MANAGER=v0.26.0 OPENBAO=0.30.8 ESO=2.15.0
 
@@ -43,7 +43,7 @@ TAG=e2e
 BROKEN="angband-e2e-agent-broken-contract:$TAG angband-e2e-agent-broken-version:$TAG angband-e2e-agent-broken-trust:$TAG"
 if [[ ${E2E_PREBUILT:-} == 1 ]]; then
   # CI builds the images before this script, with a build cache kept between runs (.github/workflows/ci.yml).
-  docker image inspect angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-api:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN >/dev/null
+  docker image inspect angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN >/dev/null
 else
   # In parallel (the CI time budget: decision 10); each build's failure still stops the script.
   docker build -q -f images/angband-authz/Dockerfile -t angband-authz:$TAG . >/dev/null & b1=$!
@@ -51,8 +51,9 @@ else
   docker build -q -f images/angband-cache/Dockerfile -t angband-cache:$TAG . >/dev/null & b4=$!
   docker build -q -f images/angband-controller/Dockerfile -t angband-controller:$TAG . >/dev/null & b5=$!
   docker build -q -f images/angband-api/Dockerfile -t angband-api:$TAG . >/dev/null & b7=$!
+  docker build -q -f images/angband-users/Dockerfile -t angband-users:$TAG . >/dev/null & b8=$!
   docker build -q --target e2e -t angband-e2e-agent:$TAG images/agent >/dev/null & b3=$!   # images/agent without claude
-  wait $b1 && wait $b2 && wait $b3 && wait $b4 && wait $b5 && wait $b7
+  wait $b1 && wait $b2 && wait $b3 && wait $b4 && wait $b5 && wait $b7 && wait $b8
   # The broken agents (angband check's negative controls): small layers on the e2e target, built after it.
   for b in contract version trust; do docker build -q --target "broken-$b" -t "angband-e2e-agent-broken-$b:$TAG" images/agent >/dev/null; done
 fi
@@ -61,7 +62,7 @@ JDK=eclipse-temurin:21-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbc
 # Built FROM it, not tagged: a pulled multi-arch image keeps its index, and kind load then looks for every platform's
 # layers ("content digest … not found", CI's Docker); a build holds this machine's platform only.
 docker image inspect angband-e2e-jdk:$TAG >/dev/null 2>&1 || echo "FROM $JDK" | docker build -q -t angband-e2e-jdk:$TAG - >/dev/null
-kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-api:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN angband-e2e-jdk:$TAG
+kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN angband-e2e-jdk:$TAG
 
 step "made-up credentials ($CREDS)"
 mkdir -p "$CREDS"; chmod 700 "$CREDS"
@@ -89,7 +90,7 @@ if [[ ! -s $CREDS/test-ca.key ]] || ! openssl x509 -checkend 86400 -noout -in "$
 fi
 
 step "namespaces"
-for n in "${AGENT_NAMESPACES[@]}" $EGRESS $API_NS $FAKE_NS openbao; do kubectl get ns $n >/dev/null 2>&1 || kubectl create namespace $n; done
+for n in $NS $EGRESS $API_NS $FAKE_NS openbao; do kubectl get ns $n >/dev/null 2>&1 || kubectl create namespace $n; done
 
 step "Istio (deploy/istio/README.md)"
 istioctl install -y -f deploy/istio/overlay.yaml
@@ -98,7 +99,7 @@ step "cert-manager and trust-manager (deploy/cert-manager/README.md)"
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version $CERT_MANAGER \
   --namespace cert-manager --create-namespace -f deploy/cert-manager/cert-manager.values.yaml --wait
 helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager --version $TRUST_MANAGER \
-  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$(IFS=,; echo "${AGENT_NAMESPACES[*]}"),$EGRESS}" --wait
+  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$NS,$EGRESS}" --wait
 kubectl get clusterissuer angband-ca >/dev/null 2>&1 || scripts/rotate-ca.sh init
 
 step "the fake upstream"
@@ -150,20 +151,29 @@ scripts/store.sh import-app-key --env e2e "$CREDS/github-app.pem"
 
 step "Angband (the chart, with helm: deploy/values/e2e.yaml)"
 kubectl apply --server-side -f deploy/crds/
-# The chart owns its namespaces (labels included): the shared agents' one, each user's, the egress one. They exist
+# The chart owns its namespaces (labels included): the shared agents' one, the egress one, the API's. They exist
 # already (the store and trust-manager needed them), so mark them for helm to adopt, as ArgoCD does.
-for n in "${AGENT_NAMESPACES[@]}" $EGRESS $API_NS; do
+for n in $NS $EGRESS $API_NS; do
   kubectl label ns $n app.kubernetes.io/managed-by=Helm --overwrite >/dev/null
   kubectl annotate ns $n meta.helm.sh/release-name=angband meta.helm.sh/release-namespace=default --overwrite >/dev/null
 done
+# The users' namespaces are angband-users' since step 5a; on a cluster set up before, they're still the chart's
+# release's: keep, or the upgrade that stops rendering them deletes them (and the workspaces in them).
+for id in "${USER_IDS[@]}"; do
+  kubectl get ns "angband-u-$id" >/dev/null 2>&1 && kubectl annotate ns "angband-u-$id" helm.sh/resource-policy=keep --overwrite >/dev/null
+done
 # --force-conflicts: the tests edit the catalog's ConfigMap (their own field manager); the chart takes it back here.
 helm upgrade --install angband deploy/charts/angband --namespace default -f deploy/values/e2e.yaml --set cluster.apiServer.ip="$API_IP" --force-conflicts
-kubectl -n $EGRESS rollout restart deploy/angband-authz deploy/angband-cache >/dev/null
+kubectl -n $EGRESS rollout restart deploy/angband-authz deploy/angband-cache deploy/angband-users >/dev/null
 kubectl -n $API_NS rollout restart deploy/angband-api >/dev/null
 kubectl -n $NS rollout restart deploy/angband-controller >/dev/null
 kubectl -n $EGRESS rollout status deploy/angband-authz --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-egress-gateway --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-cache --timeout=180s
+kubectl -n $EGRESS rollout status deploy/angband-users --timeout=180s
+# Each user's namespace and bindings, then the personal values stored above (Carol has none: not Ready, by design).
+kubectl wait users --all --for=condition=Ready --timeout=120s
+kubectl -n $EGRESS wait externalsecret angband-user-${USER_IDS[0]}-claude-oauth angband-user-${USER_IDS[1]}-claude-oauth --for=condition=Ready --timeout=120s
 kubectl -n $NS rollout status deploy/angband-controller --timeout=180s
 kubectl -n $API_NS rollout status deploy/angband-api --timeout=180s
 kubectl -n angband-ingress rollout status deploy/angband-ingress --timeout=180s

@@ -96,7 +96,25 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
 5. **Users as objects** (decisions 19, 20). The `User` CRD; the reconciler takes over from the chart what follows
    from a user; the chart renders `User`s from `users[]`; the synthetic `angband:user:<id>` identity. **Parity test:**
    the objects the reconciler renders match what the chart rendered in 7g. The trust-manager and angband-authz
-   questions below are settled here.
+   questions below are settled here. Split in two (decided 2026-12-12):
+   - **5a, the reconciler.** The cluster-scoped `User` CRD; the chart renders one per entry of `users[]`, `active`.
+     A new service, **`angband-users`**, renders from each active `User` its namespace and what goes in it, and its
+     personal ExternalSecrets; what the chart rendered per user goes. **Its rights stay narrow:** it creates no Role.
+     The rules a user's namespace needs are ClusterRoles the chart defines once (`angband-u-agents`,
+     `angband-u-preferences`, `angband-u-controller`), and it binds them per namespace, with `bind` on those names
+     only. A ValidatingAdmissionPolicy holds its writes to the users' namespaces, and to its own objects in the
+     egress namespace. It runs in the egress namespace, never in an agents' one, whose users can name any
+     ServiceAccount of theirs in a pod. **The CA bundle:** it copies trust-manager's `angband-ca` from the shared
+     namespace into each user's, and follows it; trust-manager writes to the shared namespace only. **The rest is
+     copied too:** the `angband-agents` ConfigMap and the two NetworkPolicies are the shared namespace's, so the
+     chart stays their only source. Deleting a `User` keeps the namespace; everything else it rendered is
+     garbage-collected (its owner is the `User`). A `User` that isn't `active` loses its bindings and its secrets.
+     **Parity:** each subject holds the same rules in each namespace as with 7g's chart, and the same objects are in
+     the namespace (a test against 7g's render, kept as a fixture).
+   - **5b, the identity.** The synthetic `angband:user:<id>`; angband-api and angband-controller read `User`
+     objects instead of their ConfigMaps' lists, and the reconciler keeps the API's impersonation list in step. The
+     personal Secrets move to their own namespace, `angband-user-secrets`, and angband-authz watches Secrets there
+     instead of mounting each user's: a new user no longer rolls it.
 6. **Signing up** (decisions 21, 22). `signup`, approval, the admission policy, preferences, write-only personal
    secrets. **e2e:** an account signs up, is approved, stores its subscription, starts an agent; a pending user can do
    nothing else; the API can't make a user active by itself.
@@ -151,15 +169,12 @@ Things only a person can do. 2a built the service, 2b the chart, which reads wha
   definitions are written by hand and checked against the file. Tried at the start of step 8.
 - **The web UI's GitHub login:** one GitHub OAuth app for the API, serving both the device flow and the web callback,
   or one per client. One app is simpler; two let the web UI's callback URLs be managed apart.
-- **trust-manager and dynamic namespaces:** it writes the CA bundle only to a fixed list of namespaces, changed by a
-  Helm upgrade. Either the reconciler writes the CA ConfigMap into the namespaces it renders, or trust-manager may
-  write everywhere, matching namespaces by label. Decided in step 5.
-- **angband-authz and new users:** it mounts each user's Secret through a projected volume, so each new user rolls it.
-  With self-service sign-up, it should read users' Secrets through the API server instead (a watch, limited to those
-  names) or roll only in batches. Decided in step 5.
-- **The reconciler's rights:** rendering RoleBindings and Roles for users needs `bind` (or `escalate`) on those roles,
-  which makes it the second most powerful component after the API. Whether it lives in `angband-controller` or on its
-  own.
+- ~~trust-manager and dynamic namespaces~~: **decided (step 5):** the reconciler copies the bundle into the
+  namespaces it renders; trust-manager stays limited to a fixed list.
+- ~~angband-authz and new users~~: **decided (step 5):** the personal Secrets get their own namespace, which
+  angband-authz watches (5b).
+- ~~The reconciler's rights~~: **decided (step 5):** its own service, `angband-users`, with `bind` on three
+  ClusterRoles by name, no `escalate`, and an admission policy on its writes.
 - **Whether `angband up` requires a declared repository**, and whether other users may start agents on a repository
   someone else declared.
 - **Who approves:** admins only, organizations automatically, or both (decision 21 allows both).

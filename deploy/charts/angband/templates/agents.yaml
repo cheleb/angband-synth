@@ -3,7 +3,7 @@
 {{- range .Values.providers }}{{ $hosts = append $hosts .host }}{{ end -}}
 # The agents' defaults, read by the CLI (angband up) from the agents' namespace: internal/agent.Config. version is
 # the format (2: a profile may set its workspace size; 3: the runs' defaults; 4: the credentials): the CLI refuses one
-# it doesn't know. One per agents' namespace: the CLI reads the one in its context's namespace.
+# it doesn't know. In the shared namespace; angband-users copies it into each user's.
 {{- $config := dict
       "version" 4
       "image" .Values.agents.image
@@ -19,15 +19,13 @@
       "runs" .Values.agents.runs
       "credentials" .Values.agents.credentials
       | toYaml }}
-{{- range include "angband.agentNamespaces" . | fromJsonArray }}
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: angband-agents
-  namespace: {{ .name }}
+  namespace: {{ .Values.namespaces.agents }}
   labels: {{- $labels | nindent 4 }}
 data:
   config.yaml: |
     {{- $config | nindent 4 }}
-{{- end }}

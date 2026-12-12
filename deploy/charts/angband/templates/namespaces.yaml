@@ -11,29 +11,11 @@ metadata:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
     istio-injection: disabled           # agents stay outside the mesh
-    angband.io/agents: "true"           # trust-manager writes the CA bundle here (pki)
+    angband.io/agents: "true"           # angband-authz trusts pods here; each user's namespace has it too (angband-users)
+    angband.io/trust-bundle: "true"     # trust-manager writes the CA bundle here (pki); angband-users copies it on
   annotations:
     argocd.argoproj.io/sync-options: Delete=false,Prune=false
     argocd.argoproj.io/sync-wave: "-1"
-{{- range include "angband.users" . | fromJsonArray }}
----
-# A user's namespace (plans/phase-7g-users.md, decision 2): their agents and runs. angband-authz trusts pods here
-# because of angband.io/agents, which only a cluster admin can set.
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: {{ .namespace }}
-  labels:
-    {{- include "angband.labels" $ | nindent 4 }}
-    pod-security.kubernetes.io/enforce: restricted
-    pod-security.kubernetes.io/enforce-version: latest
-    istio-injection: disabled
-    angband.io/agents: "true"
-    angband.io/user: {{ .id }}
-  annotations:
-    argocd.argoproj.io/sync-options: Delete=false,Prune=false
-    argocd.argoproj.io/sync-wave: "-1"
-{{- end }}
 {{- if .Values.api.enabled }}
 ---
 # angband-api, alone (plans/phase-8-api-and-web.md, decision 9): the only component that may impersonate.

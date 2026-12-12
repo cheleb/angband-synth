@@ -110,19 +110,36 @@ angband-cache
 {{- if not (regexMatch "^[1-9][0-9]{0,15}$" $gid) }}{{ fail (printf "users[%d] (%s): githubId %q: want the account's number (gh api users/%s --jq .id)" $i $u.id $gid $u.github) }}{{ end -}}
 {{- if hasKey $gids $gid }}{{ fail (printf "users[%d] (%s): githubId %s is another user's" $i $u.id $gid) }}{{ end -}}
 {{- $_ := set $gids $gid true -}}
-{{- else if $.Values.api.enabled -}}
-{{- fail (printf "users[%d] (%s): githubId is required with api.enabled (gh api users/%s --jq .id)" $i $u.id $u.github) -}}
+{{- else -}}
+{{- fail (printf "users[%d] (%s): githubId is required: each user is a User object, matched by it (gh api users/%s --jq .id)" $i $u.id $u.github) -}}
 {{- end -}}
 {{- $out = append $out (dict "id" $u.id "github" $u.github "githubId" $gid "kube" $k "namespace" (printf "angband-u-%s" $u.id)) -}}
 {{- end -}}
 {{- toJson $out -}}
 {{- end }}
 
-{{/* The agents' namespaces: the shared one (no user), then each user's. A JSON list of {name, user}. */}}
-{{- define "angband.agentNamespaces" -}}
-{{- $out := list (dict "name" .Values.namespaces.agents "user" "") -}}
-{{- range include "angband.users" . | fromJsonArray }}{{ $out = append $out (dict "name" .namespace "user" .id) }}{{ end -}}
-{{- toJson $out -}}
+{{/* "true" when a trigger of angband-controller runs as its labeller (7g decision 10): then the controller acts in
+     users' namespaces, and angband-users binds it there. */}}
+{{- define "angband.labeller" -}}
+{{- if .Values.controller.enabled -}}
+{{- range .Values.controller.triggers -}}
+{{- if and . (ne (.runAs | default "federated") "federated") }}true{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/* What a person running agents needs in an agents' namespace: the shared one's Role angband-agent-operator, and the
+     ClusterRole angband-u-agents bound in each user's. */}}
+{{- define "angband.agentOperatorRules" }}
+- {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
+- {apiGroups: [apps], resources: [statefulsets], verbs: [get, list, watch, create, update, patch, delete]}
+- {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+- {apiGroups: [""], resources: [pods/exec], verbs: [create, get]}
+- {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, delete]}   # runs
+- {apiGroups: [""], resources: [pods/log], verbs: [get]}                              # a run's output
+- {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list, delete]}
+- {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents, angband-user], verbs: [get]}
+- {apiGroups: [""], resources: [events], verbs: [list]}
 {{- end }}
 
 {{/*

@@ -38,7 +38,8 @@ The values set `enableCertificateOwnerRef: true`, so deleting any Certificate in
 
 **2. trust-manager**
 
-Set `app.targetNamespaces` to your agents' namespaces. trust-manager can write only there.
+Set `app.targetNamespaces` to the shared agents' namespace (and the egress one, with a secret store). trust-manager
+can write only there. Users' namespaces aren't listed: angband-users copies the bundle into them.
 
 ```sh
 helm install trust-manager oci://quay.io/jetstack/charts/trust-manager --version v0.26.0 \
@@ -135,7 +136,10 @@ Run it by hand with `--max-age 0`. It creates the new CA and starts the overlap;
 
 ## Adding an agents' namespace
 
-`helm upgrade trust-manager …` with the namespace added to `app.targetNamespaces`, after the namespace exists. Then `scripts/check-prereqs.sh --agents-namespaces <all of them>`.
+For a shared agents' namespace of your own: `helm upgrade trust-manager …` with the namespace added to
+`app.targetNamespaces`, after the namespace exists, and the label `angband.io/trust-bundle: "true"` on it (the chart
+sets it on `namespaces.agents`). Then `scripts/check-prereqs.sh --agents-namespaces <all of them>`. A user's namespace
+(`angband-u-<id>`) needs neither: angband-users copies the bundle from the shared namespace, and follows its changes.
 
 ## Not ArgoCD, for now
 

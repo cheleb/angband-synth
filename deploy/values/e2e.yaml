@@ -96,6 +96,9 @@ secretStore:
   keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, E2E_MIRROR_READ]
   personalKeys: [CLAUDE_OAUTH]
 
+reconciler:
+  image: {repository: angband-users, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
+
 authz:
   image: {repository: angband-authz, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
 cache:
