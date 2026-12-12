@@ -17,6 +17,7 @@ spec:
   - {group: "", kind: Namespace}
   - {group: apiextensions.k8s.io, kind: CustomResourceDefinition}
   - {group: trust.cert-manager.io, kind: Bundle}     # writes only where trust-manager may (its targetNamespaces)
+  - {group: angband.io, kind: User}                  # phase 8: one per entry of users[] (angband-users renders the rest)
   # angband-controller (phase 7d): what its grants and Jobs may hold, bound to its ServiceAccount only. Cluster-scoped
   # by Kubernetes' design: whoever can change this repository can change them, as for the CRD.
   - {group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicy}

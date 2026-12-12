@@ -8,14 +8,14 @@
 # Policies are checked after a Service address is translated to the pod (or, for the API server, to its
 # endpoint), so rules name pod labels and pod ports, not Service ports.
 {{- $egress := .Values.namespaces.egress -}}
-# --- Agents' namespaces (the shared one, each user's): default deny; only the gateway's 8443 and DNS.
-{{- range include "angband.agentNamespaces" . | fromJsonArray }}
+# --- The shared agents' namespace: default deny; only the gateway's 8443 and DNS. angband-users copies both
+# policies into each user's namespace.
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny-all
-  namespace: {{ .name }}
+  namespace: {{ .Values.namespaces.agents }}
   labels: {{- $labels | nindent 4 }}
 spec:
   podSelector: {}
@@ -25,7 +25,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: agent-egress-gateway-and-dns
-  namespace: {{ .name }}
+  namespace: {{ .Values.namespaces.agents }}
   labels: {{- $labels | nindent 4 }}
 spec:
   podSelector: {}
@@ -42,7 +42,6 @@ spec:
     ports:
     - {protocol: UDP, port: 53}
     - {protocol: TCP, port: 53}
-{{- end }}
 ---
 # --- Egress namespace: default deny, then one allow policy per pod.
 apiVersion: networking.k8s.io/v1

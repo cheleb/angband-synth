@@ -720,3 +720,45 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **A test CA with a lifetime needs renewing in the script that made it.** The e2e CA lasts 7 days. A week after
   setup, angband-api's login to the fake GitHub failed with "certificate has expired", which looked like a code
   failure. `setup.sh` now makes the CA again when it has less than a day left, and restarts everything that trusts it.
+
+## 44. Phase 8, step 5a: users as objects, angband-users (2026-12-12)
+
+- **A reconciler that writes RBAC should bind ClusterRoles, not write Roles.** Kubernetes lets you create a Role only
+  if you hold every permission in it, or have `escalate`. To write the users' Roles, angband-users would have needed
+  everything an agent operator can do, in every namespace. Instead, the chart defines the rules once as ClusterRoles,
+  and angband-users binds them per namespace, with `bind` limited to those three names. Its rights are now "make
+  RoleBindings to these", not "grant anything".
+- **What RBAC can't scope, an admission policy can.** angband-users must write ConfigMaps, NetworkPolicies and
+  RoleBindings in namespaces that don't exist when the chart is rendered, so its ClusterRole is cluster-wide. A
+  ValidatingAdmissionPolicy, matched on its ServiceAccount, holds those writes to namespaces labelled as a user's,
+  checks the namespaces it makes, and forbids deleting one.
+- **A powerful ServiceAccount never lives where users create pods.** A pod may name any ServiceAccount in its own
+  namespace. angband-users runs in the egress namespace, as `scripts/user-context.sh`'s accounts live in
+  `angband-users`, not in an agents' namespace.
+- **Copy from the shared namespace instead of rendering twice.** The agents' defaults, the NetworkPolicies and the CA
+  bundle are copied from the shared namespace, so the chart stays their only source. A watch on the source keeps the
+  copies current, and trust-manager no longer needs a list of every user's namespace.
+- **Parity is about effect, not objects.** The objects changed (Roles became ClusterRoles, bindings were renamed),
+  so a YAML diff against 7g would fail for no reason. The test expands every binding into the
+  (group, resource, name, verb) tuples each subject holds in each namespace, and compares those with a fixture of 7g's
+  render. It caught a removed rule when tried; Go's test cache had first hidden that (`-count=1`).
+- **Taking objects over from Helm needs care on both sides.** A Helm upgrade deletes what the new chart no longer
+  renders, a namespace included, unless the live object has `helm.sh/resource-policy: keep`. `setup.sh` sets it
+  before the upgrade, and ArgoCD's `Prune=false` does the same on OrbStack. On the reconciler's side, an object has
+  only one controller: trust-manager's bundle copies, owned by its Bundle, are deleted and recreated rather than
+  applied over.
+- **An envtest as admin can't catch a cache wider than the RBAC.** The manager watched ExternalSecrets cluster-wide,
+  but angband-users may read them only in the egress namespace. On kind, the cache never synced and nothing was
+  reconciled, while envtest, running as admin, passed. Each cached type's scope must match its Role:
+  `cache.ByObject` limits ExternalSecrets to the egress namespace, and ConfigMaps and NetworkPolicies to its own
+  label outside the shared namespace.
+- **An admission policy's rules apply to deletes too, on the old object.** "What it writes carries the user's
+  label" refused deleting trust-manager's unlabelled bundle copy. The label rule now covers writes only; a delete is
+  still held to a user's namespace.
+- **ArgoCD and Helm must not see the reconciler's objects as theirs.** Its objects carry
+  `app.kubernetes.io/managed-by: angband-users` and never the chart's labels, which ArgoCD would take for its own and
+  prune.
+- **An e2e cleanup shouldn't go through the path under test.** T116's `down` went through the API and the tests'
+  port-forward; when that broke (CI, a reset after a WebSocket), the agent stayed, and the next run's `up` found it
+  already there and never wrote a fresh `allow`. Cleanups now delete with the tests' own rights. Read-only CLI
+  commands are retried once on an EOF or a reset; a command that changes something never is.

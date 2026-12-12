@@ -2,7 +2,7 @@
 # The digest PR (plans/image-digests.md): after CI publishes new images on master, write their digests into the
 # values files that pin them, and open (or update) one PR on the branch bot/image-digests.
 #
-#   scripts/image-digests.sh [--dry-run|--files-only] authz=sha256:… controller=sha256:… cache=sha256:… api=sha256:…
+#   scripts/image-digests.sh [--dry-run|--files-only] authz=sha256:… controller=sha256:… cache=sha256:… users=sha256:… api=sha256:…
 #
 # Only the images given (those CI just built), and in each values file only the images it already pins (a non-empty
 # <image>.image.digest): an image or an environment left on its tag is never touched. The old digest is replaced
@@ -17,7 +17,9 @@ case ${1:-} in --dry-run) dry=true; shift ;; --files-only) files_only=true; shif
 repo=${GITHUB_REPOSITORY:-cheleb/angband-synth}
 owner=${repo%%/*}
 branch=bot/image-digests
-declare -A image=([authz]=angband-authz [cache]=angband-cache [controller]=angband-controller [api]=angband-api)
+declare -A image=([authz]=angband-authz [cache]=angband-cache [controller]=angband-controller [users]=angband-users [api]=angband-api)
+# The values key of an image, where it isn't the image's short name.
+declare -A key=([users]=reconciler)
 
 die() { echo "image-digests: $*" >&2; exit 1; }
 command -v yq >/dev/null || die "needs yq"
@@ -43,7 +45,7 @@ Merging this rolls them out through ArgoCD.
 changed=()
 for f in deploy/values/*.yaml; do
   for k in "${!new[@]}"; do
-    old=$(yq ".$k.image.digest // \"\"" "$f")
+    old=$(yq ".${key[$k]:-$k}.image.digest // \"\"" "$f")
     [[ -n $old && $old != "${new[$k]}" ]] || continue   # not pinned here, or already this one
     $dry || OLD=$old NEW=${new[$k]} perl -pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' "$f"
     changed+=("$f")

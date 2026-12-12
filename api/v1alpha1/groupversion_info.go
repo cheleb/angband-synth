@@ -14,9 +14,12 @@ var GroupVersion = schema.GroupVersion{Group: "angband.io", Version: "v1alpha1"}
 // AgentGrantResource is the AgentGrant resource, for dynamic clients and informers.
 var AgentGrantResource = GroupVersion.WithResource("agentgrants")
 
+// UserResource is the (cluster-scoped) User resource.
+var UserResource = GroupVersion.WithResource("users")
+
 // AddToScheme registers the types with a scheme.
 func AddToScheme(s *runtime.Scheme) error {
-	s.AddKnownTypes(GroupVersion, &AgentGrant{}, &AgentGrantList{})
+	s.AddKnownTypes(GroupVersion, &AgentGrant{}, &AgentGrantList{}, &User{}, &UserList{})
 	metav1AddToGroupVersion(s)
 	return nil
 }

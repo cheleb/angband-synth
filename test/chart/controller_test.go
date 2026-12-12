@@ -116,9 +116,10 @@ func TestControllerRefusedValues(t *testing.T) {
 
 func str(v any) string { s, _ := v.(string); return s }
 
-// Runs as the labeller (plans/phase-7g-users.md, step 4): with a labeller trigger (e2e's), the controller's Role is
-// in each user's namespace too, reading their preferences; its config has the users; the policies bind by the agents'
-// label and hold the user label to the namespace's. Without one (the control), only the shared namespace's.
+// Runs as the labeller (plans/phase-7g-users.md, step 4): with a labeller trigger (e2e's), the controller's rules for
+// a user's namespace (a ClusterRole, which angband-users binds there: phase 8, step 5a) read their preferences; its
+// config has the users; the policies bind by the agents' label and hold the user label to the namespace's. Without
+// one (the control), neither the ClusterRole nor angband-users' binding.
 func TestControllerLabeller(t *testing.T) {
 	roles := func(objs []map[string]any) map[string]map[string]any {
 		out := map[string]map[string]any{}
@@ -129,18 +130,28 @@ func TestControllerLabeller(t *testing.T) {
 		}
 		return out
 	}
-	objs := renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1")
-	r := roles(objs)
-	for _, ns := range []string{"angband-agents", "angband-u-" + alice, "angband-u-" + bob, "angband-u-ca401000-0000-4000-8000-000000000003"} {
-		if r[ns] == nil {
-			t.Errorf("no controller Role in %s", ns)
+	userRole := func(objs []map[string]any) (rules []byte, bound bool) {
+		for _, o := range objs {
+			switch {
+			case o["kind"] == "ClusterRole" && dig(o, "metadata", "name") == "angband-u-controller":
+				rules, _ = json.Marshal(dig(o, "rules"))
+			case o["kind"] == "ConfigMap" && dig(o, "metadata", "name") == "angband-users":
+				bound = strings.Contains(str(dig(o, "data", "config.yaml")), "clusterRole: angband-u-controller")
+			}
 		}
+		return rules, bound
 	}
-	rules, _ := json.Marshal(r["angband-u-"+alice])
-	if !strings.Contains(string(rules), `"angband-user"`) || strings.Contains(string(rules), "leases") {
-		t.Errorf("a user's namespace: the Role reads angband-user and holds no lease: %s", rules)
+	objs := renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1")
+	if r := roles(objs); r["angband-agents"] == nil || len(r) != 2 {
+		t.Errorf("controller Roles in %v, want the shared namespace and the egress one", keys(r))
+	}
+	if rules, bound := userRole(objs); !strings.Contains(string(rules), `"angband-user"`) || strings.Contains(string(rules), "leases") || !bound {
+		t.Errorf("users' namespaces: the ClusterRole reads angband-user and holds no lease (%s); angband-users binds it: %v", rules, bound)
 	}
 	for _, o := range objs {
+		if !strings.HasPrefix(str(dig(o, "metadata", "name")), "angband-controller") {
+			continue
+		}
 		switch {
 		case o["kind"] == "ConfigMap" && dig(o, "metadata", "name") == "angband-controller":
 			var cfg struct {
@@ -166,8 +177,8 @@ func TestControllerLabeller(t *testing.T) {
 	}
 	// The control: the labeller trigger made federated, only the shared namespace's Role; personal allowed, the
 	// subscription joins the policy's secrets.
-	if r := roles(renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.triggers[3].runAs=federated")); len(r) != 2 || r["angband-agents"] == nil {
-		t.Errorf("federated only: Roles in %v, want the shared namespace and the egress one", keys(r))
+	if rules, bound := userRole(renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.triggers[3].runAs=federated")); rules != nil || bound {
+		t.Errorf("federated only: the users' ClusterRole %s, bound by angband-users %v", rules, bound)
 	}
 	for _, o := range renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.allowPersonal=true") {
 		if dig(o, "metadata", "name") == "angband-controller-policy" {
