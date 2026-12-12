@@ -204,7 +204,7 @@ func TestLoginThenTheAPI(t *testing.T) {
 	if _, err := os.Stat(login); !os.IsNotExist(err) {
 		t.Errorf("the login is still there: %v", err)
 	}
-	if _, _, errs := runCLI(t, "", "status"); strings.Contains(errs, "angband-api") {
-		t.Errorf("after logout, still the API: %q", errs)
+	if code, _, errs := runCLI(t, "", "status"); code != 1 || !strings.Contains(errs, "not logged in") {
+		t.Errorf("after logout, want a refusal pointing at angband login: %d %q", code, errs)
 	}
 }

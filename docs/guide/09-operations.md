@@ -77,7 +77,7 @@ angband-authz, angband-controller and angband-cache are published by CI as `ghcr
 - **A new image is private at first.** GitHub makes a new container package private, and a cluster that pulls
   without credentials gets `denied` (ImagePullBackOff). After CI first publishes it, open the package's settings
   (`https://github.com/users/<owner>/packages/container/<image>/settings`) and change its visibility to public.
-  GitHub's API can't do it. angband-logs needed it (7g step 2b).
+  GitHub's API can't do it. angband-logs (7g step 2b, since retired) and angband-api needed it.
 - **CI compares a push with the last successful run on the branch**, not with the previous push. Only one run per
   branch may wait: a newer push replaces it, and its changes would otherwise be built by no one (#76's new Go version
   was skipped that way).

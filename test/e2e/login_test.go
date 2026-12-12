@@ -89,8 +89,8 @@ func TestCLILogin(t *testing.T) {
 		if r := alice.run(t, "", "logout"); r.code != 0 || !strings.Contains(r.stdout, "logged out of https://"+apiName) {
 			t.Errorf("logout: %s", r)
 		}
-		if r := alice.run(t, "", "status"); r.code == 0 || strings.Contains(r.stderr, "angband-api") {
-			t.Errorf("after logout, without a kubeconfig: %s", r)
+		if r := alice.run(t, "", "status"); r.code != 1 || !strings.Contains(r.stderr, "not logged in: angband login") {
+			t.Errorf("after logout, want a refusal pointing at angband login, not the kubeconfig: %s", r)
 		}
 	})
 

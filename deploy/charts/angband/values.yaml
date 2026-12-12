@@ -67,19 +67,6 @@ gateway:
 # angband-cache (plans/phase-7f-artifact-cache.md): the shared artifact cache, deployed when a provider has cache:
 # true. One replica on a ReadWriteOnce volume; the admin API is reached through the API server's service proxy, by
 # people bound to the Role angband-cache-admin (bound to nobody here).
-# angband-logs (plans/phase-7g-users.md, decision 13): `angband logs` goes through it, and users no longer read
-# angband-authz's pods' logs: it answers for one agents' namespace, to whoever may read pods' logs there.
-logs:
-  name: angband-logs
-  replicas: 1
-  image:
-    repository: ghcr.io/cheleb/angband-logs
-    tag: master
-    digest: ""                          # set it to pin: repository@digest wins over the tag
-    pullPolicy: IfNotPresent
-  resources:
-    requests: {cpu: 10m, memory: 32Mi}
-    limits: {memory: 128Mi}
 
 # angband-api (plans/phase-8-api-and-web.md): the HTTP API (api/openapi.yaml). People log in with GitHub (device flow,
 # through the API), get its own tokens, and every call is made in Kubernetes as them (impersonation of their kube

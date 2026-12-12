@@ -52,7 +52,7 @@ const DefaultNamespace = "angband-agents"
 const usage = `usage: angband [global flags] <command> [flags] [args]
 
   login               log in to angband-api with GitHub; user commands then go through it  --api --ca --address
-  logout              forget the login: user commands go through the kubeconfig again
+  logout              forget the login
   up <owner/repo>     start an agent for the repository (or resume a start)   --name --profile --ttl
                       --anthropic federated|personal (or --credential provider=choice, repeatable)
   exec <agent> -- …   run a command in the agent, in its clone               -T (no terminal)
@@ -67,8 +67,9 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   cache ls [prefix]   what angband-cache holds under <host>/<path>          --limit
   cache rm <prefix>   wipe it: the next request downloads again             --all --yes
 
-global flags, before or after the command: --kubeconfig, --context, -n/--namespace (as kubectl: the kubeconfig's
-way, even when logged in); --api URL (angband-api's way, with the login saved for that URL)
+global flags, before or after the command: --api URL (angband-api's way, with the login saved for that URL);
+--kubeconfig, --context, -n/--namespace (as kubectl: the kubeconfig's way, an admin's, even when logged in; cache
+always goes that way)
 `
 
 func main() {

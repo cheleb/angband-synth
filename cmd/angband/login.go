@@ -22,8 +22,8 @@ func apiURL(u string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(u), "/"), "/v1")
 }
 
-// backend is the way a user command goes: angband-api when logged in (or asked with --api), the kubeconfig when
-// not, or when a kubectl flag asks for it.
+// backend is the way a user command goes: angband-api, logged in (or asked with --api); the kubeconfig only when a
+// kubectl flag asks for it, an admin's way (break-glass: plans/phase-8-api-and-web.md, decision 14).
 func (c *cli) backend() (backend, error) {
 	if c.g.kubeconfigAsked() {
 		if c.g.api != "" {
@@ -39,11 +39,10 @@ func (c *cli) backend() (backend, error) {
 		return nil, fmt.Errorf("not logged in to %s: angband login --api %s", apiURL(c.g.api), apiURL(c.g.api))
 	}
 	if l == nil {
-		return c.kube()
+		return nil, errors.New("not logged in: angband login --api https://<host> (an admin's kubeconfig: --kubeconfig, --context or -n)")
 	}
 	if time.Now().After(l.ExpiresAt) {
-		return nil, fmt.Errorf("your login to %s expired at %s: angband login (or angband logout, for the kubeconfig's way)",
-			l.API, l.ExpiresAt.Local().Format(time.RFC1123))
+		return nil, fmt.Errorf("your login to %s expired at %s: angband login", l.API, l.ExpiresAt.Local().Format(time.RFC1123))
 	}
 	cl, err := l.Client(clientHeader())
 	if err != nil {

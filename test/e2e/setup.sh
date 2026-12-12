@@ -43,17 +43,16 @@ TAG=e2e
 BROKEN="angband-e2e-agent-broken-contract:$TAG angband-e2e-agent-broken-version:$TAG angband-e2e-agent-broken-trust:$TAG"
 if [[ ${E2E_PREBUILT:-} == 1 ]]; then
   # CI builds the images before this script, with a build cache kept between runs (.github/workflows/ci.yml).
-  docker image inspect angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-logs:$TAG angband-api:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN >/dev/null
+  docker image inspect angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-api:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN >/dev/null
 else
   # In parallel (the CI time budget: decision 10); each build's failure still stops the script.
   docker build -q -f images/angband-authz/Dockerfile -t angband-authz:$TAG . >/dev/null & b1=$!
   docker build -q -f images/angband-fake-upstream/Dockerfile -t angband-fake-upstream:$TAG . >/dev/null & b2=$!
   docker build -q -f images/angband-cache/Dockerfile -t angband-cache:$TAG . >/dev/null & b4=$!
   docker build -q -f images/angband-controller/Dockerfile -t angband-controller:$TAG . >/dev/null & b5=$!
-  docker build -q -f images/angband-logs/Dockerfile -t angband-logs:$TAG . >/dev/null & b6=$!
   docker build -q -f images/angband-api/Dockerfile -t angband-api:$TAG . >/dev/null & b7=$!
   docker build -q --target e2e -t angband-e2e-agent:$TAG images/agent >/dev/null & b3=$!   # images/agent without claude
-  wait $b1 && wait $b2 && wait $b3 && wait $b4 && wait $b5 && wait $b6 && wait $b7
+  wait $b1 && wait $b2 && wait $b3 && wait $b4 && wait $b5 && wait $b7
   # The broken agents (angband check's negative controls): small layers on the e2e target, built after it.
   for b in contract version trust; do docker build -q --target "broken-$b" -t "angband-e2e-agent-broken-$b:$TAG" images/agent >/dev/null; done
 fi
@@ -62,7 +61,7 @@ JDK=eclipse-temurin:21-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbc
 # Built FROM it, not tagged: a pulled multi-arch image keeps its index, and kind load then looks for every platform's
 # layers ("content digest … not found", CI's Docker); a build holds this machine's platform only.
 docker image inspect angband-e2e-jdk:$TAG >/dev/null 2>&1 || echo "FROM $JDK" | docker build -q -t angband-e2e-jdk:$TAG - >/dev/null
-kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-logs:$TAG angband-api:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN angband-e2e-jdk:$TAG
+kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-api:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN angband-e2e-jdk:$TAG
 
 step "made-up credentials ($CREDS)"
 mkdir -p "$CREDS"; chmod 700 "$CREDS"
@@ -82,7 +81,9 @@ if [[ ! -s $CREDS/github-app.pem ]]; then
   (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CREDS/github-app.pem" 2>/dev/null)
 fi
 openssl pkey -in "$CREDS/github-app.pem" -pubout -out "$CREDS/github-app.pub.pem" 2>/dev/null
-if [[ ! -s $CREDS/test-ca.key ]]; then
+# A week's CA: made again when it has less than a day left (the fake's certificates, the gateway's and the API's
+# trust of it, all restarted below).
+if [[ ! -s $CREDS/test-ca.key ]] || ! openssl x509 -checkend 86400 -noout -in "$CREDS/test-ca.crt" >/dev/null 2>&1; then
   (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 \
     -keyout "$CREDS/test-ca.key" -out "$CREDS/test-ca.crt" -subj "/CN=Angband e2e test CA" 2>/dev/null)
 fi
@@ -157,13 +158,12 @@ for n in "${AGENT_NAMESPACES[@]}" $EGRESS $API_NS; do
 done
 # --force-conflicts: the tests edit the catalog's ConfigMap (their own field manager); the chart takes it back here.
 helm upgrade --install angband deploy/charts/angband --namespace default -f deploy/values/e2e.yaml --set cluster.apiServer.ip="$API_IP" --force-conflicts
-kubectl -n $EGRESS rollout restart deploy/angband-authz deploy/angband-cache deploy/angband-logs >/dev/null
+kubectl -n $EGRESS rollout restart deploy/angband-authz deploy/angband-cache >/dev/null
 kubectl -n $API_NS rollout restart deploy/angband-api >/dev/null
 kubectl -n $NS rollout restart deploy/angband-controller >/dev/null
 kubectl -n $EGRESS rollout status deploy/angband-authz --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-egress-gateway --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-cache --timeout=180s
-kubectl -n $EGRESS rollout status deploy/angband-logs --timeout=180s
 kubectl -n $NS rollout status deploy/angband-controller --timeout=180s
 kubectl -n $API_NS rollout status deploy/angband-api --timeout=180s
 kubectl -n angband-ingress rollout status deploy/angband-ingress --timeout=180s
