@@ -29,13 +29,9 @@ func cliLogin(t *testing.T, c *apiConn, who, loginFile string) cliResult {
 	if err := os.WriteFile(ca, []byte(c.ca), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	addr, err := c.fwd.current()
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithTimeout(bg(t), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, angbandBin(t), "login", "--api", "https://"+apiName, "--ca", ca, "--address", addr)
+	cmd := exec.CommandContext(ctx, angbandBin(t), "login", "--api", "https://"+apiName, "--ca", ca, "--address", c.fwd.addr)
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+filepath.Join(t.TempDir(), "none"), apiclient.LoginEnv+"="+loginFile)
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out

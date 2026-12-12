@@ -60,6 +60,22 @@ func TestUsers(t *testing.T) {
 			t.Errorf("no ClusterRole %s", r)
 		}
 	}
+	// trust-manager writes the CA bundle to the shared namespace only: angband-users owns the users' copies, and an
+	// object has one controller.
+	sel, _ := dig(have[key{"Bundle", "", "angband-ca"}], "spec", "target", "namespaceSelector", "matchLabels").(map[string]any)
+	if len(sel) == 0 {
+		t.Error("the Bundle angband-ca selects every namespace")
+	}
+	shared, _ := dig(have[key{"Namespace", "", "angband-agents"}], "metadata", "labels").(map[string]any)
+	theirs := users.Namespace(&v1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: alice}}).GetLabels()
+	inShared, inTheirs := true, true
+	for k, v := range sel {
+		inShared = inShared && shared[k] == v
+		inTheirs = inTheirs && theirs[k] == v
+	}
+	if !inShared || inTheirs {
+		t.Errorf("the Bundle's selector %v: selects the shared namespace %v (want true), a user's %v (want false)", sel, inShared, inTheirs)
+	}
 	// angband-users binds those and nothing else, and writes no Role.
 	ur := have[key{"ClusterRole", "", "angband-users"}]
 	for _, r := range dig(ur, "rules").([]any) {
