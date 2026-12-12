@@ -264,7 +264,7 @@ func TestAPI(t *testing.T) {
 	_, _ = chartUser(t, "e2e-bob", bobID) // Bob's ServiceAccount: the API impersonates it
 	aliceNS, bobNS := "angband-u-"+aliceID, "angband-u-"+bobID
 	const name, run = "t119", "t119-run01"
-	t.Cleanup(func() { alice.run(t, "", "down", name, "--yes") })
+	t.Cleanup(func() { agentDown(t, alice.ns, name) }) // the tests' rights: a broken port-forward can't leave it behind
 
 	// Alice's agent, started the usual way (through the gateway, so angband-authz has decisions for it), and a run
 	// of hers (a suspended Job: listed, never started).

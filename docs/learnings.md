@@ -758,3 +758,7 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **ArgoCD and Helm must not see the reconciler's objects as theirs.** Its objects carry
   `app.kubernetes.io/managed-by: angband-users` and never the chart's labels, which ArgoCD would take for its own and
   prune.
+- **An e2e cleanup shouldn't go through the path under test.** T116's `down` went through the API and the tests'
+  port-forward; when that broke (CI, a reset after a WebSocket), the agent stayed, and the next run's `up` found it
+  already there and never wrote a fresh `allow`. Cleanups now delete with the tests' own rights. Read-only CLI
+  commands are retried once on an EOF or a reset; a command that changes something never is.

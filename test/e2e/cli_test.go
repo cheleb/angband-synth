@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -127,8 +128,35 @@ type cliResult struct {
 }
 
 // run runs the CLI as the user, with stdin (empty: no answer to a question). Its output is redacted like every
-// other test output.
+// other test output. Through the API, a command that only reads is run again once if the connection broke: the
+// tests' port-forward to the ingress gateway resets a connection now and then after a WebSocket (client-go's, not
+// Angband's: docs/learnings.md §41), and the request in flight then gets an EOF. A command that changes something is
+// never run again: the server may have done it.
 func (u user) run(t *testing.T, stdin string, args ...string) cliResult {
+	t.Helper()
+	r := u.run1(t, stdin, args...)
+	if u.login != "" && r.code != 0 && readOnly(args) && transportBroke(r.stderr) {
+		t.Logf("angband %v: the port-forward broke (%s): once more", args, trunc(r.stderr, 200))
+		r = u.run1(t, stdin, args...)
+	}
+	return r
+}
+
+// readOnly says whether a command line only reads (its command is the first argument that isn't a flag).
+func readOnly(args []string) bool {
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			return slices.Contains([]string{"logs", "status", "runs", "output", "check"}, a)
+		}
+	}
+	return false
+}
+
+func transportBroke(stderr string) bool {
+	return strings.Contains(stderr, "unexpected EOF") || strings.Contains(stderr, "connection reset by peer")
+}
+
+func (u user) run1(t *testing.T, stdin string, args ...string) cliResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -294,7 +322,7 @@ func cliChecks(t, top *testing.T, op user, repo, other string) {
 		} {
 			t.Run(c.profile, func(t *testing.T) {
 				name := "t88-" + strings.TrimPrefix(c.profile, "broken-")
-				t.Cleanup(func() { op.run(t, "", "down", name, "--yes") })
+				t.Cleanup(func() { agentDown(t, op.ns, name) }) // the tests' rights: a broken port-forward can't leave it behind
 				up := op.run(t, "", "up", owner+"/"+repo, "--name", name, "--profile", c.profile, "--ttl", "10m")
 				switch {
 				case c.upRefusal != "" && (up.code != 1 || !strings.Contains(up.stderr, c.upRefusal) || !strings.Contains(up.stderr, "angband check "+name)):

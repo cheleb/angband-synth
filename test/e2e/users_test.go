@@ -55,7 +55,7 @@ func TestUsers(t *testing.T) {
 	bob, bobKC := apiUser(t, c, "e2e-bob", bobID)
 	aliceNS := "angband-u-" + aliceID
 	const name = "t116"
-	t.Cleanup(func() { alice.run(t, "", "down", name, "--yes") })
+	t.Cleanup(func() { agentDown(t, alice.ns, name) }) // the tests' rights: a broken port-forward can't leave it behind
 
 	t.Run("T116a a user's agent runs in their namespace, through the gateway", func(t *testing.T) {
 		start := time.Now()
@@ -183,7 +183,7 @@ func TestPersonalSecrets(t *testing.T) {
 	bob, _ := apiUser(t, c, "e2e-bob", bobID)
 	const name = "t117"
 	bobNS := "angband-u-" + bobID
-	t.Cleanup(func() { bob.run(t, "", "down", name, "--yes") })
+	t.Cleanup(func() { agentDown(t, bob.ns, name) }) // the tests' rights: a broken port-forward can't leave it behind
 
 	t.Run("T117a Bob's agent, with the same credential choice as Alice's, gets Bob's value", func(t *testing.T) {
 		if r := bob.run(t, "", "up", E.repo, "--name", name, "--anthropic", "personal", "--ttl", "20m"); r.code != 0 {
@@ -198,7 +198,7 @@ func TestPersonalSecrets(t *testing.T) {
 
 	t.Run("T117b a user with no value: refused, saying what to do", func(t *testing.T) {
 		carol, _ := apiUser(t, c, "e2e-carol", carolID)
-		t.Cleanup(func() { carol.run(t, "", "down", "t117b", "--yes") })
+		t.Cleanup(func() { agentDown(t, carol.ns, "t117b") }) // the tests' rights: a broken port-forward can't leave it behind
 		r := carol.run(t, "", "up", E.repo, "--name", "t117b", "--anthropic", "personal", "--ttl", "5m")
 		if out := r.stdout + r.stderr; r.code == 0 || !strings.Contains(out, "NoPersonalValue") ||
 			!strings.Contains(out, "no CLAUDE_OAUTH for user "+carolID+": store it with scripts/store.sh put --env <env> --user "+carolID) {
@@ -211,7 +211,7 @@ func TestPersonalSecrets(t *testing.T) {
 
 	t.Run("T117c personal in the shared namespace: refused (no one's value)", func(t *testing.T) {
 		op := newUser(t, t, "angband-e2e-shared", true)
-		t.Cleanup(func() { op.run(t, "", "down", "t117c", "--yes") })
+		t.Cleanup(func() { agentDown(t, op.ns, "t117c") }) // the tests' rights: a broken port-forward can't leave it behind
 		r := op.run(t, "", "up", E.repo, "--name", "t117c", "--anthropic", "personal", "--ttl", "5m")
 		if out := r.stdout + r.stderr; r.code == 0 || !strings.Contains(out, "namespace "+E.ns+" has no user") {
 			t.Fatalf("personal in %s: %s", E.ns, r)
