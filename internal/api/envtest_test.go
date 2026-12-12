@@ -28,7 +28,7 @@ import (
 )
 
 // The API against a real API server, with RBAC (envtest): every call is made as the user, so Kubernetes, not the
-// API, decides what they reach. Alice is known to Kubernetes by name, Bob by group (the two forms of users[].kube).
+// API, decides what they reach. Both are angband:user:<id> there, the name their bindings have (angband-users').
 
 const (
 	aliceID = "a11ce000-0000-4000-8000-000000000001"
@@ -106,8 +106,8 @@ func seed(t *testing.T, ctx context.Context, kc kubernetes.Interface, dyn dynami
 		},
 	}, metav1.CreateOptions{}))
 	for ns, subject := range map[string]rbacv1.Subject{
-		alice: {Kind: "User", Name: "alice@example.com", APIGroup: rbacv1.GroupName},
-		bob:   {Kind: "Group", Name: "team-bob", APIGroup: rbacv1.GroupName},
+		alice: {Kind: "User", Name: "angband:user:" + aliceID, APIGroup: rbacv1.GroupName},
+		bob:   {Kind: "User", Name: "angband:user:" + bobID, APIGroup: rbacv1.GroupName},
 	} {
 		must[*corev1.Namespace](t)(kc.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}))
 		must[*corev1.ConfigMap](t)(kc.CoreV1().ConfigMaps(ns).Create(ctx, &corev1.ConfigMap{
@@ -349,12 +349,10 @@ func TestAsTheUser(t *testing.T) {
 		}
 	})
 
-	t.Run("a user removed is refused at once", func(t *testing.T) {
-		c := *s.Config.Get()
-		c.Users = c.Users[1:] // without alice
-		s.Config.cur.Store(&c)
+	t.Run("a user suspended or deleted is refused at once", func(t *testing.T) {
+		s.Users.Remove(aliceID)
 		st, h, b := do(t, hs, call{method: "GET", path: "/v1/agents", token: alice})
-		problem(t, "alice, removed", st, h, b, 401, gen.Unauthenticated)
+		problem(t, "alice, no longer active", st, h, b, 401, gen.Unauthenticated)
 		if get("/v1/agents", bob, nil) != 200 {
 			t.Error("bob refused too")
 		}
@@ -380,7 +378,7 @@ func grantWriter(t *testing.T, ctx context.Context, kc kubernetes.Interface) {
 	must[*rbacv1.Role](t)(kc.RbacV1().Roles("angband-egress").Create(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "gateway"},
 		Rules: []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"services"}, ResourceNames: []string{"angband-egress"}, Verbs: []string{"get"}}},
 	}, metav1.CreateOptions{}))
-	users := []rbacv1.Subject{{Kind: "User", Name: "alice@example.com", APIGroup: rbacv1.GroupName}, {Kind: "Group", Name: "team-bob", APIGroup: rbacv1.GroupName}}
+	users := []rbacv1.Subject{{Kind: "User", Name: "angband:user:" + aliceID, APIGroup: rbacv1.GroupName}, {Kind: "User", Name: "angband:user:" + bobID, APIGroup: rbacv1.GroupName}}
 	must[*rbacv1.RoleBinding](t)(kc.RbacV1().RoleBindings("angband-egress").Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "gateway"},
 		Subjects: users, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "gateway"}}, metav1.CreateOptions{}))
 	for i, ns := range []string{agent.UserNamespace(aliceID), agent.UserNamespace(bobID)} {

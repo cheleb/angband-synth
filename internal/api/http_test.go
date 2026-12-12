@@ -13,6 +13,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/cheleb/angband-synth/internal/api/gen"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 // fakeGitHub answers the device flow by device code, and /user by token: enough to drive every path of a login.
@@ -96,7 +97,8 @@ func testServer(t *testing.T, gh *fakeGitHub, kube *rest.Config) (*Server, *http
 	if kube == nil {
 		kube = &rest.Config{Host: "https://127.0.0.1:1"}
 	}
-	s := &Server{Config: StaticConfig(c), Tokens: NewTokens(newKey(t)), GitHub: &GitHubLogin{}, Version: "1.0.0-test",
+	users := userdir.Static(userdir.User{ID: aliceID, GitHub: "alice", GitHubID: 1001}, userdir.User{ID: bobID, GitHub: "bob", GitHubID: 1002})
+	s := &Server{Config: StaticConfig(c), Users: users, Tokens: NewTokens(newKey(t)), GitHub: &GitHubLogin{}, Version: "1.0.0-test",
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Kube: kube}
 	hs := httptest.NewServer(s.Handler())
 	t.Cleanup(hs.Close)

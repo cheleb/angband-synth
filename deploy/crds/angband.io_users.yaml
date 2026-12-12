@@ -70,8 +70,8 @@ spec:
                 type: integer
               kube:
                 description: |-
-                  Who Kubernetes authenticates as this user, for kubectl and the kubeconfig's way (decision 9). Optional: a
-                  user who signed up has none.
+                  Who Kubernetes authenticates as this user, for kubectl (the kubeconfig's way). Optional: through angband-api a
+                  user is angband:user:<id>, whether they have one or not.
                 properties:
                   group:
                     minLength: 1

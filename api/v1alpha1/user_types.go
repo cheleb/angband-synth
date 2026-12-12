@@ -1,6 +1,8 @@
 package v1alpha1
 
 import (
+	"strings"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -50,8 +52,8 @@ type UserSpec struct {
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$`
 	GitHub string `json:"github"`
 
-	// Who Kubernetes authenticates as this user, for kubectl and the kubeconfig's way (decision 9). Optional: a
-	// user who signed up has none.
+	// Who Kubernetes authenticates as this user, for kubectl (the kubeconfig's way). Optional: through angband-api a
+	// user is angband:user:<id>, whether they have one or not.
 	// +optional
 	Kube *UserKube `json:"kube,omitempty"`
 
@@ -97,3 +99,16 @@ type UserList struct {
 
 // UserNamespace is the namespace of the user with this id.
 func UserNamespace(id string) string { return "angband-u-" + id }
+
+// UserIdentityPrefix starts the Kubernetes user name angband-api acts as for a user (decisions 9 and 20). Nobody
+// authenticates with it: only an impersonation, which angband-users' list allows name by name, makes it.
+const UserIdentityPrefix = "angband:user:"
+
+// UserIdentity is the Kubernetes user name angband-api impersonates for the user with this id.
+func UserIdentity(id string) string { return UserIdentityPrefix + id }
+
+// UserSecretName is the Secret (and ExternalSecret) of a user's value of one personal key, in the personal secrets'
+// namespace.
+func UserSecretName(id, key string) string {
+	return "angband-user-" + id + "-" + strings.ReplaceAll(strings.ToLower(key), "_", "-")
+}

@@ -1,6 +1,7 @@
 package users
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +21,8 @@ copy: {configMaps: [angband-agents, angband-ca], networkPolicies: [default-deny-
 roles: {agents: angband-u-agents, preferences: angband-u-preferences}
 gatewayRole: angband-agent-logs
 controller: {serviceAccount: angband-controller, namespace: angband-agents, clusterRole: angband-u-controller}
-personal: {keys: [CLAUDE_OAUTH, OTHER_KEY], env: e2e, store: angband-store, refreshInterval: 1m}
+api: {clusterRole: angband-api-users}
+personal: {namespace: angband-user-secrets, keys: [CLAUDE_OAUTH, OTHER_KEY], env: e2e, store: angband-store, refreshInterval: 1m}
 `
 )
 
@@ -55,10 +57,12 @@ func TestParseConfig(t *testing.T) {
 		t.Fatalf("%+v %v", c, err)
 	}
 	for name, bad := range map[string]string{
-		"unknown field": testCfg + "extra: 1\n",
-		"no shared":     strings.Replace(testCfg, "sharedNamespace: angband-agents", "", 1),
-		"controller":    strings.Replace(testCfg, "clusterRole: angband-u-controller", "", 1),
-		"personal":      strings.Replace(testCfg, "env: e2e, ", "", 1),
+		"unknown field":   testCfg + "extra: 1\n",
+		"no shared":       strings.Replace(testCfg, "sharedNamespace: angband-agents", "", 1),
+		"controller":      strings.Replace(testCfg, "clusterRole: angband-u-controller", "", 1),
+		"personal":        strings.Replace(testCfg, "env: e2e, ", "", 1),
+		"personal, where": strings.Replace(testCfg, "namespace: angband-user-secrets, ", "", 1),
+		"api":             strings.Replace(testCfg, "{clusterRole: angband-api-users}", "{}", 1),
 	} {
 		if _, err := ParseConfig([]byte(bad)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -92,7 +96,7 @@ func TestRender(t *testing.T) {
 		"ConfigMap " + ns + "/angband-agents", "ConfigMap " + ns + "/angband-ca", "NetworkPolicy " + ns + "/default-deny-all",
 		"RoleBinding " + ns + "/angband-u-agents", "RoleBinding " + ns + "/angband-u-preferences",
 		"RoleBinding angband-egress/angband-agent-logs-" + aliceID, "RoleBinding " + ns + "/angband-u-controller",
-		"ExternalSecret angband-egress/angband-user-" + aliceID + "-claude-oauth", "ExternalSecret angband-egress/angband-user-" + aliceID + "-other-key",
+		"ExternalSecret angband-user-secrets/angband-user-" + aliceID + "-claude-oauth", "ExternalSecret angband-user-secrets/angband-user-" + aliceID + "-other-key",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("rendered\n%v\nwant\n%v", got, want)
@@ -108,7 +112,7 @@ func TestRender(t *testing.T) {
 	if r, _, _ := unstructured.NestedString(rb.Object, "roleRef", "kind"); r != "ClusterRole" {
 		t.Errorf("roleRef kind %s", r)
 	}
-	if s := rb.Object["subjects"].([]any)[0].(map[string]any); s["kind"] != "User" || s["name"] != "alice" {
+	if s := rb.Object["subjects"].([]any)[0].(map[string]any); s["kind"] != "User" || s["name"] != "angband:user:"+aliceID {
 		t.Errorf("subject %v", s)
 	}
 	if s := byName["RoleBinding "+ns+"/angband-u-controller"].Object["subjects"].([]any)[0].(map[string]any); s["kind"] != "ServiceAccount" || s["namespace"] != "angband-agents" {
@@ -117,7 +121,7 @@ func TestRender(t *testing.T) {
 	if r, _, _ := unstructured.NestedString(byName["RoleBinding angband-egress/angband-agent-logs-"+aliceID].Object, "roleRef", "kind"); r != "Role" {
 		t.Errorf("the gateway's binding: roleRef kind %s", r)
 	}
-	es := byName["ExternalSecret angband-egress/angband-user-"+aliceID+"-claude-oauth"]
+	es := byName["ExternalSecret angband-user-secrets/angband-user-"+aliceID+"-claude-oauth"]
 	if k, _, _ := unstructured.NestedSlice(es.Object, "spec", "data"); len(k) != 1 || k[0].(map[string]any)["remoteRef"].(map[string]any)["key"] != "e2e/users/"+aliceID+"/CLAUDE_OAUTH" {
 		t.Errorf("remoteRef %v", k)
 	}
@@ -150,17 +154,45 @@ func TestRenderMissingAndOptional(t *testing.T) {
 	}
 }
 
-func TestSubject(t *testing.T) {
+func TestSubjects(t *testing.T) {
 	u := alice()
+	names := func() (out []string) {
+		for _, s := range Subjects(u) {
+			m := s.(map[string]any)
+			out = append(out, m["kind"].(string)+" "+m["name"].(string))
+		}
+		return out
+	}
+	// Always the name angband-api acts as; their own subject besides, for kubectl.
+	if got := names(); !reflect.DeepEqual(got, []string{"User angband:user:" + aliceID, "User alice"}) {
+		t.Errorf("a kube user: %v", got)
+	}
 	u.Spec.Kube = &v1alpha1.UserKube{Group: "alices"}
-	if s := Subject(u); s["kind"] != "Group" || s["name"] != "alices" {
-		t.Errorf("group: %v", s)
+	if got := names(); !reflect.DeepEqual(got, []string{"User angband:user:" + aliceID, "Group alices"}) {
+		t.Errorf("a kube group: %v", got)
 	}
 	u.Spec.Kube = nil
-	if s := Subject(u); s["kind"] != "User" || s["name"] != "angband:user:"+aliceID {
-		t.Errorf("no kube subject: %v (want the name angband-api impersonates)", s)
+	if got := names(); !reflect.DeepEqual(got, []string{"User angband:user:" + aliceID}) {
+		t.Errorf("no kube subject: %v", got)
 	}
-	if SecretName(aliceID, "CLAUDE_OAUTH") != "angband-user-"+aliceID+"-claude-oauth" {
-		t.Error(SecretName(aliceID, "CLAUDE_OAUTH"))
+}
+
+func TestImpersonation(t *testing.T) {
+	bob := *alice()
+	bob.Name, bob.Spec.State = "00b00000-0000-4000-8000-000000000002", v1alpha1.UserActive
+	pending, suspended, gone := *alice(), *alice(), *alice()
+	pending.Name, pending.Spec.State = "c0000000-0000-4000-8000-000000000003", v1alpha1.UserPending
+	suspended.Name, suspended.Spec.State = "d0000000-0000-4000-8000-000000000004", v1alpha1.UserSuspended
+	now := metav1.Now()
+	gone.Name, gone.DeletionTimestamp = "e0000000-0000-4000-8000-000000000005", &now
+	o := Impersonation("angband-api-users", []v1alpha1.User{*alice(), pending, bob, suspended, gone})
+	want := []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"users"}, "verbs": []any{"impersonate"},
+		"resourceNames": []any{"angband:user:" + bob.Name, "angband:user:" + aliceID}}}
+	if !reflect.DeepEqual(o.Object["rules"], want) {
+		t.Errorf("rules %v", o.Object["rules"])
+	}
+	// No one active: no rule at all (one without resourceNames would be everyone).
+	if r := Impersonation("angband-api-users", []v1alpha1.User{pending}).Object["rules"].([]any); len(r) != 0 {
+		t.Errorf("no active user: %v", r)
 	}
 }

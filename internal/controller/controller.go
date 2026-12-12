@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 // The labels and annotations on a run the controller started (its Job, pod and grant).
@@ -64,6 +65,7 @@ type Runs interface {
 // Controller is one poll after another.
 type Controller struct {
 	Cfg      *Config
+	Users    *userdir.Dir // the active Users: who a label's author is (nil: no trigger runs as its labeller)
 	GitHub   *GitHub
 	Runs     Runs
 	Log      *slog.Logger
@@ -248,7 +250,7 @@ func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, 
 // target is where a run goes and what it acts as.
 type target struct {
 	namespace   string            // "": the shared one
-	user        User              // zero: no one
+	user        userdir.User      // zero: no one
 	credentials map[string]string // nil: the controller's
 }
 
@@ -258,7 +260,7 @@ func (c *Controller) runAs(ctx context.Context, t *Trigger, actor string) (targe
 	if t.RunAs == RunAsFederated {
 		return target{}, "", nil
 	}
-	u, ok := c.Cfg.UserOf(actor)
+	u, ok := c.Users.ByHandle(actor)
 	if !ok {
 		if t.RunAs == RunAsLabellerOrFederated {
 			return target{}, "", nil

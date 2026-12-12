@@ -33,9 +33,10 @@ each user's value lives at `angband/<env>/users/<id>/CLAUDE_OAUTH`. An agent get
 value, never another's, whatever its grant says: one catalog entry, one `--anthropic personal`, for everyone.
 
 - **The environment:** `scope: user` on the catalog's `CLAUDE_OAUTH`, and `secretStore.personalKeys: [CLAUDE_OAUTH]`
-  in its values, in place of `secretStore.keys`. The chart writes one ExternalSecret per user, into a Secret
-  `angband-user-<id>-claude-oauth` in the egress namespace (never the user's), and angband-authz mounts them all.
-  Adding a user rolls angband-authz once.
+  in its values, in place of `secretStore.keys`. angband-users writes one ExternalSecret per user, into a
+  Secret `angband-user-<id>-claude-oauth` in `angband-user-secrets` (never the user's namespace), which angband-authz
+  watches: adding a user restarts nothing. That namespace needs its own External Secrets
+  ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md#the-users-personal-secrets)).
 - **A user's value:** the admin runs `scripts/store.sh setup-user --env E --user <id>` once. It makes a store token
   that can write that user's values and nothing else, in a file to hand to them (same path on their machine). The user
   then runs `claude setup-token`, and `scripts/store.sh put --env E --user <id> CLAUDE_OAUTH -`. An admin can also

@@ -20,6 +20,7 @@ import (
 
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/controller"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 func env(k, def string) string {
@@ -79,10 +80,20 @@ func main() {
 	if err != nil {
 		fatal("gateway", err)
 	}
+	// The users, when a label's author may be one: their handles, and their namespaces.
+	var users *userdir.Dir
+	count := 0
+	if cfg.Labeller() {
+		if users, err = userdir.Watch(ctx, dyn, log); err != nil {
+			fatal("users", err)
+		}
+		count = len(users.All())
+	}
 	c := &controller.Controller{
 		Cfg:    cfg,
+		Users:  users,
 		GitHub: &controller.GitHub{BaseURL: env("ANGBAND_GITHUB_API", "https://api.github.com"), Token: os.Getenv("GITHUB_TOKEN"), HTTP: httpc},
-		Runs: &controller.KubeRuns{Agents: &agent.Client{KC: kc, Dyn: dyn, REST: rc, Namespace: ns}, Namespaces: cfg.Namespaces(ns),
+		Runs: &controller.KubeRuns{Agents: &agent.Client{KC: kc, Dyn: dyn, REST: rc, Namespace: ns}, Users: users, Log: log,
 			Credentials: cfg.Credentials},
 		Log:         log,
 		Deadline:    deadline,
@@ -94,7 +105,7 @@ func main() {
 	lock := &resourcelock.LeaseLock{LeaseMeta: metav1.ObjectMeta{Name: "angband-controller", Namespace: ns},
 		Client: kc.CoordinationV1(), LockConfig: resourcelock.ResourceLockConfig{Identity: id}}
 	log.Info("angband-controller", "repositories", cfg.Repositories, "triggers", len(cfg.Triggers), "pollInterval", cfg.Interval().String(),
-		"maxRuns", cfg.MaxRuns, "apiCallsPerHour", apiCalls(cfg), "users", len(cfg.Users), "labeller", cfg.Labeller(),
+		"maxRuns", cfg.MaxRuns, "apiCallsPerHour", apiCalls(cfg), "users", count, "labeller", cfg.Labeller(),
 		"allowPersonal", cfg.AllowPersonal)
 	leaderelection.RunOrDie(ctx, leaderelection.LeaderElectionConfig{
 		Lock: lock, ReleaseOnCancel: true,

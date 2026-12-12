@@ -131,6 +131,8 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | Build the agent image on OrbStack (images/agent, with claude; before the first `up`, and after each change to it) | `make agent-image` |
 | Which agent image `up` will use | `kubectl -n angband-agents get configmap angband-agents -o jsonpath='{.data.config\.yaml}' \| grep -E '^(image\|imagePullPolicy):'` |
 | Add a user, with a namespace of their own (cluster admin; [page 14](guide/14-users.md#adding-a-user)) | In the values' `users`: `{id: <uuidgen \| tr A-F a-f>, github: <handle>, githubId: <number>, kube: {user: <name>}}`; after the sync, angband-users makes their namespace (`kubectl get user <id>`: `Ready`); for kubectl, a kubeconfig whose context names `angband-u-<id>` |
+| Suspend a user (refused at once; their namespace and agents stay) | In GitOps, remove them from `users`. At once: `kubectl patch user <id> --type merge -p '{"spec":{"state":"suspended"}}'` (ArgoCD puts a listed user back at its next sync) |
+| Each user's personal Secrets, and whether they're synced | `kubectl -n angband-user-secrets get externalsecrets` |
 | The users, and whether each one's namespace and bindings are in place | `kubectl get users` (`kubectl get user <id> -o yaml`: the reason in `status.conditions`) |
 | A user's ServiceAccount and kubeconfig (cluster admin; run again to renew its token) | `scripts/user-context.sh <name> <id>`, then `export KUBECONFIG=~/.kube/angband-<name>` |
 | Your default Anthropic credential (a user, in your namespace) | `kubectl create configmap angband-user --from-literal=anthropic=personal` (`--anthropic` on `up` still wins) |
@@ -214,9 +216,9 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | A user's GitHub account number (`users[].githubId`) | `gh api users/<handle> --jq .id` |
 | Is it up, which version | `curl --cacert <angband-ca> https://<api.host>/v1/info` |
 | Log in (device flow): start, approve the code on github.com/login/device, then ask for the token | `curl -X POST …/v1/login/device`, then `curl -X POST …/v1/login/device/token -H 'Content-Type: application/json' -d '{"loginId":"…"}'` |
-| Whom it may impersonate | `kubectl get clusterrole angband-api-impersonate -o yaml`, and `kubectl get role -A \| grep angband-api-impersonate` (ServiceAccount users) |
+| Whom it may impersonate | `kubectl get clusterrole angband-api-users -o yaml` (angband-users writes it) |
 | Its log (logins refused, calls) | `kubectl -n angband-api logs deploy/angband-api` |
-| Its configuration as it reads it (users, OAuth app) | `kubectl -n angband-api get configmap angband-api -o jsonpath='{.data.config\.yaml}'` |
+| Its configuration as it reads it (the OAuth app, defaults; the users are `kubectl get users`) | `kubectl -n angband-api get configmap angband-api -o jsonpath='{.data.config\.yaml}'` |
 | The ingress gateway's address and certificate | `kubectl -n angband-ingress get svc angband-ingress`, `kubectl -n angband-ingress get certificate angband-api-tls` |
 | Start an agent, each step as it happens | `curl -N -X PUT …/v1/agents/<name> -H 'Accept: text/event-stream' -H 'Content-Type: application/json' -d '{"repository":"owner/repo"}'` |
 | Extend, check, delete an agent | `curl -X POST …/v1/agents/<name>/extend -d '{"ttlSeconds":7200}'`, `curl …/v1/agents/<name>/check`, `curl -X DELETE …/v1/agents/<name>` |

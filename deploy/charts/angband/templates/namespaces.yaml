@@ -51,8 +51,27 @@ metadata:
   name: {{ .Values.namespaces.egress }}
   labels:
     {{- include "angband.labels" . | nindent 4 }}
-    angband.io/egress: "true"           # trust-manager writes the store CA here (secretStore)
+    angband.io/egress: "true"           # the store and the monitoring let this namespace in, by this label
+    angband.io/store-ca: "true"         # trust-manager writes the store CA here (secretStore)
   annotations:
     argocd.argoproj.io/sync-options: Delete=false,Prune=false
     argocd.argoproj.io/sync-wave: "-1"
+{{- if include "angband.personalKeys" . | fromJsonArray }}
+---
+# The users' personal secrets (plans/phase-8-api-and-web.md, step 5b), apart: angband-authz may read every Secret here,
+# and no pod runs here (Pod Security admits the most harmless only), so nothing else can mount one.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.userSecrets }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    istio-injection: disabled
+    angband.io/store-ca: "true"         # trust-manager writes the store CA here, for its SecretStore
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+    argocd.argoproj.io/sync-wave: "-1"
+{{- end }}
 {{- end }}

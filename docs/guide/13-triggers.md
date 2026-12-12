@@ -47,7 +47,7 @@ A trigger's **`runAs`** says whose identity its runs act with ([plan 7g](../../p
 | `runAs` | Where the run goes, and its credentials |
 |---------|------------------------------------------|
 | **`federated`** (the default) | The shared agents' namespace, as no one, with `controller.credentials` (the organization's): the runs above |
-| **`labeller`** | The label's author, who must be one of the chart's `users` ([page 14](14-users.md)) (their GitHub handle, ignoring case): **in their namespace** ([page 6](06-agents.md)), with **their own default credentials** (their `angband-user` preference, else the cluster's default). Anyone else's label is refused, with a comment |
+| **`labeller`** | The label's author, who must be an active `User` ([page 14](14-users.md)) (their GitHub handle, ignoring case): **in their namespace** ([page 6](06-agents.md)), with **their own default credentials** (their `angband-user` preference, else the cluster's default). Anyone else's label is refused, with a comment |
 | **`labeller-or-federated`** | The author's, as `labeller`, if they're a user; anyone else's (still with `write`), federated |
 
 - **A personal subscription is refused unless allowed.** If the author's preference is their subscription
@@ -111,8 +111,7 @@ control (the same request as an admin) in T113. CEL has no clock: the policy bou
    ```
 
    The chart refuses to render an interval under 15 s, `maxRuns` under 1, an unknown profile, federated runs whose
-   Anthropic credential (`controller.credentials`, else the default) is `CLAUDE_OAUTH`, an unknown `runAs`, or
-   `runAs: labeller` with no `users`.
+   Anthropic credential (`controller.credentials`, else the default) is `CLAUDE_OAUTH`, or an unknown `runAs`.
 5. **The label** exists on the repository. Then put it on an issue, as someone with `write`.
 
 **A new controller image under the same tag** (`master`) isn't picked up by a sync: the Deployment's spec doesn't

@@ -161,8 +161,8 @@ func TestControllerLabeller(t *testing.T) {
 			if err := yaml.Unmarshal([]byte(str(dig(o, "data", "config.yaml"))), &cfg); err != nil {
 				t.Fatal(err)
 			}
-			if len(cfg.Users) != 3 || cfg.Users[0].ID != alice || cfg.Users[0].GitHub != "e2e-alice" {
-				t.Errorf("config users %+v", cfg.Users)
+			if len(cfg.Users) != 0 {
+				t.Errorf("config users %+v: they're User objects", cfg.Users)
 			}
 		case o["kind"] == "ValidatingAdmissionPolicyBinding":
 			if l := dig(o, "spec", "matchResources", "namespaceSelector", "matchLabels", "angband.io/agents"); l != "true" {

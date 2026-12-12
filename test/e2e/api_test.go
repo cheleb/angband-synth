@@ -28,7 +28,6 @@ import (
 	"k8s.io/client-go/tools/portforward"
 	"k8s.io/client-go/transport/spdy"
 	"k8s.io/streaming/pkg/httpstream"
-	"sigs.k8s.io/yaml"
 
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/api/gen"
@@ -283,7 +282,6 @@ func (c *apiConn) token(t *testing.T, who, wantID string) string {
 func TestAPI(t *testing.T) {
 	c := apiConnect(t)
 	alice, _ := apiUser(t, c, "e2e-alice", aliceID)
-	_, _ = chartUser(t, "e2e-bob", bobID) // Bob's ServiceAccount: the API impersonates it
 	aliceNS, bobNS := "angband-u-"+aliceID, "angband-u-"+bobID
 	const name, run = "t119", "t119-run01"
 	t.Cleanup(func() { agentDown(t, alice.ns, name) }) // the tests' rights: a broken port-forward can't leave it behind
@@ -392,50 +390,24 @@ func TestAPI(t *testing.T) {
 		}
 	})
 
-	t.Run("T119f a user removed from the list is refused at the next call", func(t *testing.T) {
-		cm, err := E.kc.CoreV1().ConfigMaps(apiNS).Get(bg(t), "angband-api", metav1.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		orig := cm.Data["config.yaml"]
-		var cfg map[string]any
-		if err := yaml.Unmarshal([]byte(orig), &cfg); err != nil {
-			t.Fatal(err)
-		}
-		users := cfg["users"].([]any)
-		cfg["users"] = slices.DeleteFunc(slices.Clone(users), func(u any) bool { return u.(map[string]any)["id"] == bobID })
-		b, _ := json.Marshal(cfg)
-		cm.Data["config.yaml"] = string(b) // JSON is YAML
-		if _, err := E.kc.CoreV1().ConfigMaps(apiNS).Update(bg(t), cm, metav1.UpdateOptions{}); err != nil {
-			t.Fatal(err)
-		}
-		restore := func() {
-			cm, err := E.kc.CoreV1().ConfigMaps(apiNS).Get(bg(t), "angband-api", metav1.GetOptions{})
-			if err == nil {
-				cm.Data["config.yaml"] = orig
-				_, err = E.kc.CoreV1().ConfigMaps(apiNS).Update(bg(t), cm, metav1.UpdateOptions{})
-			}
-			if err != nil {
-				t.Errorf("restoring the API's configuration: %v", err)
-			}
-		}
-		defer restore()
-		// The kubelet updates the mounted file (10 s sync on this cluster, plus its cache), the API re-reads it every 10 s.
+	t.Run("T119f a user suspended is refused at the next call", func(t *testing.T) {
+		t.Cleanup(func() { setUserState(t, bobID, "active") }) // whatever happens, for the tests after this one
+		setUserState(t, bobID, "suspended")
 		var last apiResp
-		if !eventually(2*time.Minute, 5*time.Second, func() bool {
+		if !eventually(30*time.Second, 500*time.Millisecond, func() bool {
 			last = c.call(t, nethttp.MethodGet, "/me", bobTok, nil)
 			return last.code == nethttp.StatusUnauthorized
 		}) {
-			t.Fatalf("Bob, removed, still gets: %s", last)
+			t.Fatalf("Bob, suspended, still gets: %s", last)
 		}
 		if r := c.call(t, nethttp.MethodGet, "/me", aliceTok, nil); r.code != nethttp.StatusOK {
 			t.Errorf("the control, Alice still in: %s", r)
 		}
-		restore()
-		if !eventually(2*time.Minute, 5*time.Second, func() bool {
-			return c.call(t, nethttp.MethodGet, "/me", bobTok, nil).code == nethttp.StatusOK
+		setUserState(t, bobID, "active")
+		if !eventually(30*time.Second, 500*time.Millisecond, func() bool {
+			return c.call(t, nethttp.MethodGet, "/agents", bobTok, nil).code == nethttp.StatusOK
 		}) {
-			t.Error("Bob, put back, is still refused")
+			t.Error("Bob, active again, is still refused")
 		}
 	})
 }

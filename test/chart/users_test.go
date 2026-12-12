@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,12 +82,13 @@ func TestUsers(t *testing.T) {
 	for _, r := range dig(ur, "rules").([]any) {
 		for _, v := range dig(r, "verbs").([]any) {
 			if v == "bind" && !reflect.DeepEqual(dig(r, "resourceNames"), []any{"angband-u-agents", "angband-u-preferences", "angband-u-controller"}) ||
-				v == "escalate" || v == "*" {
+				v == "escalate" && !reflect.DeepEqual(dig(r, "resourceNames"), []any{"angband-api-users"}) || v == "*" {
 				t.Errorf("angband-users may %s %v", v, dig(r, "resourceNames"))
 			}
 		}
 		for _, res := range dig(r, "resources").([]any) {
-			if res == "roles" || res == "clusterroles" && !reflect.DeepEqual(dig(r, "verbs"), []any{"bind"}) {
+			// But for the one list of whom the API may act as (TestAPIImpersonation).
+			if res == "roles" || res == "clusterroles" && !reflect.DeepEqual(dig(r, "verbs"), []any{"bind"}) && !reflect.DeepEqual(dig(r, "resourceNames"), []any{"angband-api-users"}) {
 				t.Errorf("angband-users may write %v: %v", res, dig(r, "verbs"))
 			}
 		}
@@ -120,7 +122,7 @@ func TestUsersRefused(t *testing.T) {
 		"the same id twice":  {"[{id: " + alice + ", github: a, githubId: 1, kube: {user: a}}, {id: " + alice + ", github: b, githubId: 2, kube: {user: b}}]", "twice"},
 		"the same handle":    {"[{id: " + alice + ", github: Alice, githubId: 1, kube: {user: a}}, {id: " + bob + ", github: alice, githubId: 2, kube: {user: b}}]", "another user's"},
 		"no handle":          {"[{id: " + alice + ", githubId: 1, kube: {user: a}}]", "github"},
-		"no kube subject":    {"[{id: " + alice + ", github: a, githubId: 1}]", "exactly one of user and group"},
+		"an empty subject":   {"[{id: " + alice + ", github: a, githubId: 1, kube: {name: a}}]", "exactly one of user and group"},
 		"both kube subjects": {"[{id: " + alice + ", github: a, githubId: 1, kube: {user: a, group: g}}]", "exactly one of user and group"},
 		"no githubId":        {"[{id: " + alice + ", github: a, kube: {user: a}}]", "githubId is required"},
 	} {
@@ -137,70 +139,96 @@ func TestUsersRefused(t *testing.T) {
 	}
 }
 
-// TestPersonalSecrets (plans/phase-7g-users.md, decision 5): each user's personal values have their own ExternalSecret
-// in the egress namespace (never the user's), made by angband-users (its configuration says which keys, from which
-// store), and angband-authz mounts them under users/<id>/<KEY>, optionally.
-func TestPersonalSecrets(t *testing.T) {
-	objs := renderRaw(t, e2eValues, "-f", usersValues(t), "--set", "cluster.apiServer.ip=10.0.0.1")
-	var mounted []any
-	ess := map[string]map[string]any{}
-	for _, o := range objs {
-		switch name, _ := dig(o, "metadata", "name").(string); {
-		case o["kind"] == "ExternalSecret" && strings.HasPrefix(name, "angband-user-"):
-			t.Errorf("the chart renders %s: angband-users' now", name)
-		case o["kind"] == "ConfigMap" && name == "angband-users":
-			cfg, err := users.ParseConfig([]byte(dig(o, "data", "config.yaml").(string)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if p := cfg.Personal; p == nil || !reflect.DeepEqual(p.Keys, []string{"CLAUDE_OAUTH"}) || p.Env != "e2e" || p.Store != "angband-store" || cfg.EgressNamespace != "angband-egress" {
-				t.Errorf("angband-users' personal secrets: %+v", p)
-			}
-			for _, id := range []string{alice, bob} {
-				u := &v1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: id}}
-				for _, es := range users.ExternalSecrets(u, cfg) {
-					ess[es.GetName()] = es.Object
-				}
-			}
-		case o["kind"] == "Deployment" && name == "angband-authz":
-			for _, v := range dig(o, "spec", "template", "spec", "volumes").([]any) {
-				if dig(v, "name") == "secrets" {
-					mounted = dig(v, "projected", "sources").([]any)
-				}
+// A user without a Kubernetes subject: angband-api only (decision 20).
+func TestUserWithoutKube(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "u.yaml")
+	if err := os.WriteFile(f, []byte("users: [{id: "+alice+", github: a, githubId: 1}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, o := range renderRaw(t, e2eValues, "-f", f, "--set", "cluster.apiServer.ip=10.0.0.1") {
+		if o["kind"] == "User" {
+			n++
+			if _, has := dig(o, "spec").(map[string]any)["kube"]; has {
+				t.Errorf("User %v", dig(o, "spec"))
 			}
 		}
+	}
+	if n != 1 {
+		t.Errorf("%d Users", n)
+	}
+}
+
+// TestPersonalSecrets (plans/phase-7g-users.md, decision 5; phase 8, step 5b): each user's personal values have their
+// own ExternalSecret, made by angband-users (its configuration says which keys, from which store), in a namespace of
+// their own, which angband-authz watches: nothing per user in its Deployment.
+func TestPersonalSecrets(t *testing.T) {
+	objs := apiObjects(t, "-f", usersValues(t))
+	const ns = "angband-user-secrets"
+	cfg, err := users.ParseConfig([]byte(str(dig(objs[objKey{"ConfigMap", "angband-egress", "angband-users"}], "data", "config.yaml"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := cfg.Personal; p == nil || !reflect.DeepEqual(p.Keys, []string{"CLAUDE_OAUTH"}) || p.Env != "e2e" || p.Store != "angband-store" || p.Namespace != ns {
+		t.Errorf("angband-users' personal secrets: %+v", p)
 	}
 	for _, id := range []string{alice, bob} {
 		name := "angband-user-" + id + "-claude-oauth"
-		es := ess[name]
-		if es == nil {
-			t.Fatalf("no ExternalSecret %s (have %v)", name, len(ess))
+		es := users.ExternalSecrets(&v1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: id}}, cfg)
+		if len(es) != 1 || es[0].GetName() != name || es[0].GetNamespace() != ns {
+			t.Fatalf("%s: %v", name, es)
 		}
-		data := dig(es, "spec", "data").([]any)
+		o := es[0].Object
+		data := dig(o, "spec", "data").([]any)
 		if len(data) != 1 || dig(data[0], "secretKey") != "CLAUDE_OAUTH" || dig(data[0], "remoteRef", "key") != "e2e/users/"+id+"/CLAUDE_OAUTH" ||
-			dig(es, "spec", "target", "name") != name || dig(es, "spec", "target", "deletionPolicy") != "Delete" {
-			t.Errorf("%s: %v", name, dig(es, "spec"))
+			dig(o, "spec", "target", "name") != name || dig(o, "spec", "target", "deletionPolicy") != "Delete" {
+			t.Errorf("%s: %v", name, dig(o, "spec"))
 		}
-		found := false
-		for _, s := range mounted {
-			if dig(s, "secret", "name") == name {
-				found = true
-				items := dig(s, "secret", "items").([]any)
-				if dig(s, "secret", "optional") != true || len(items) != 1 || dig(items[0], "path") != "users/"+id+"/CLAUDE_OAUTH" {
-					t.Errorf("%s mounted as %v", name, s)
-				}
+	}
+	for k := range objs {
+		if k.kind == "ExternalSecret" && strings.HasPrefix(k.name, "angband-user-") {
+			t.Errorf("the chart renders %v: angband-users' now", k)
+		}
+	}
+	// Their namespace: no pod but the most harmless, the store CA, its own store role (users/ only).
+	n := objs[objKey{"Namespace", "", ns}]
+	if l := dig(n, "metadata", "labels"); dig(l, "pod-security.kubernetes.io/enforce") != "restricted" || dig(l, "angband.io/agents") != nil {
+		t.Errorf("the namespace's labels: %v", l)
+	}
+	sel, _ := dig(objs[objKey{"Bundle", "", "angband-store-ca"}], "spec", "target", "namespaceSelector", "matchLabels").(map[string]any)
+	for _, in := range []string{ns, "angband-egress"} {
+		l := dig(objs[objKey{"Namespace", "", in}], "metadata", "labels")
+		if len(sel) == 0 {
+			t.Error("the store CA's Bundle selects every namespace")
+		}
+		for k, v := range sel {
+			if dig(l, k) != v {
+				t.Errorf("the store CA's Bundle doesn't select %s: %v", in, sel)
 			}
 		}
-		if !found {
-			t.Errorf("angband-authz doesn't mount %s", name)
+	}
+	for in, role := range map[string]string{ns: "angband-e2e-users", "angband-egress": "angband-e2e"} {
+		if r := dig(objs[objKey{"SecretStore", in, "angband-store"}], "spec", "provider", "vault", "auth", "kubernetes", "role"); r != role {
+			t.Errorf("%s: store role %v, want %s", in, r, role)
 		}
 	}
-	if len(ess) != 2 {
-		t.Errorf("%d users' ExternalSecrets, want 2", len(ess))
+	// angband-authz: the environment's values mounted, the users' watched, in that namespace only.
+	d := objs[objKey{"Deployment", "angband-egress", "angband-authz"}]
+	if s := fmt.Sprint(d); strings.Contains(s, alice) || strings.Contains(s, "angband-user-"+bob) {
+		t.Error("angband-authz's Deployment names a user: adding one would restart it")
 	}
-	// The environment's own values first, required.
-	if len(mounted) == 0 || dig(mounted[0], "secret", "name") != "angband-real-secrets" || dig(mounted[0], "secret", "optional") != nil {
-		t.Errorf("the environment's Secret: %v", mounted)
+	if !strings.Contains(fmt.Sprint(dig(d, "spec", "template", "spec", "containers", 0, "env")), "name:ANGBAND_PERSONAL_NAMESPACE value:"+ns) {
+		t.Error("angband-authz isn't told the namespace")
+	}
+	for k, o := range objs {
+		if (k.kind == "Role" && k.ns == ns || k.kind == "ClusterRole") && strings.Contains(fmt.Sprint(dig(o, "rules")), "resources:[secrets]") && k != (objKey{"Role", ns, "angband-authz-personal"}) {
+			t.Errorf("%v reads Secrets: %v", k, dig(o, "rules"))
+		}
+	}
+	// No personal key: no namespace, nothing watched.
+	none := apiObjects(t, "--set", "secretStore.personalKeys=null", "--set", "catalog.create=false")
+	if none[objKey{"Namespace", "", ns}] != nil || strings.Contains(fmt.Sprint(none[objKey{"Deployment", "angband-egress", "angband-authz"}]), "ANGBAND_PERSONAL_NAMESPACE") {
+		t.Error("no personal key, but their namespace")
 	}
 }
 

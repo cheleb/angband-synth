@@ -33,31 +33,30 @@ client ──HTTPS──▶ ingress gateway ──HTTP──▶ angband-api ─�
 2. The person opens `https://github.com/login/device`, signs in, types the code, and approves the app.
 3. The client asks for the token (`POST /v1/login/device/token`): 202 while the person hasn't approved, then 200.
    The API gets GitHub's token, asks `api.github.com/user` **whose** it is, and throws it away.
-4. The account's **number** (`id`, not the handle: a handle can be renamed, then taken) is looked up in `users[]`'s
-   `githubId`. Not there: 403 `not_a_user`, no token. There: an Angband token, 12 hours by default.
+4. The account's **number** (`id`, not the handle: a handle can be renamed, then taken) is looked up in the active
+   `User`s' `githubId` ([page 14](14-users.md)). Not there: 403 `not_a_user`, no token. There: an Angband token, 12 hours by default.
 
 The API keeps no state between the calls: the login's handle is GitHub's device code. Its tokens are signed with an
 Ed25519 key (`ang1.<payload>.<signature>`); the key is a cert-manager certificate's, kept across renewals, so only a
 new key logs everyone out.
 
-**Every call checks the list again.** A user removed from `users[]` is refused at their next call (401), whatever
-their token says: the API re-reads its configuration every 10 seconds. No revocation list is needed.
+**Every call checks the user again.** One suspended or deleted is refused at their next call (401), whatever their
+token says: the API watches the `User` objects. No revocation list is needed.
 
 ## Acting as the user: impersonation
 
-The API calls Kubernetes with the user's own identity (`Impersonate-User`), so **RBAC, the admission policies and the
-per-user namespaces stay the boundary**: Bob asking the API for Alice's agent gets what Kubernetes gives Bob, nothing
-(404). Its ClusterRole may impersonate **only the users' subjects, by name**, rendered from `users[]`:
+The API calls Kubernetes as **`angband:user:<id>`** (`Impersonate-User`), the name the user's RoleBindings have, so
+**RBAC, the admission policies and the per-user namespaces stay the boundary**: Bob asking the API for Alice's agent
+gets what Kubernetes gives Bob, nothing (404). Nobody authenticates with such a name: it exists only for this. So a
+user needs no Kubernetes account; their `kube` subject, if any, is for `kubectl`, with the same rights.
 
-| `kube` in `users[]` | Impersonated as | Its rule |
-|---------------------|-----------------|----------|
-| `{user: alice@example.com}` | user `alice@example.com` | `users` `impersonate`, by name |
-| `{group: team-bob}` | user `angband-api:<id>` in group `team-bob` | `users` and `groups` `impersonate`, by name |
-| `{user: "system:serviceaccount:<ns>:<name>"}` | that ServiceAccount | a Role in `<ns>`: `serviceaccounts` `impersonate`, by name (Kubernetes checks a ServiceAccount's impersonation on the ServiceAccount) |
+**Whom it may act as** is one ClusterRole, `angband-api-users`: `impersonate` on `users`, by name, the active ones
+only. angband-users writes it as users come, go or are suspended ([page 14](14-users.md)), and an admission policy
+refuses anything else in it: another name, a group, a ServiceAccount, or a rule without names (which would mean
+anyone). With no active user it has no rule at all.
 
-An empty `resourceNames` would mean anyone: the chart never renders one, and `test/chart` checks it.
-
-The one thing the API reads as itself is angband-authz's logs, an agent's decisions: it first looks the agent up **as
+It reads two things as itself: the `User` objects (who is logging in), and angband-authz's logs, an agent's
+decisions, for which it first looks the agent up **as
 the user**, and answers only for the user's namespace.
 
 ## Setting it up
@@ -155,8 +154,9 @@ curl doesn't speak `angband.exec.v1`; the CLI does (`angband exec`, once logged 
 
 **T119** (e2e, kind, the fake GitHub's device flow, through the ingress gateway): a user logs in; no token, a forged
 one or a client too old is refused; Alice sees her agent, run and decisions; Bob, through the API, sees none of
-them (404 on each); a GitHub account not in the list gets no token; a user removed from the list is refused at the
-next call, and let back in when restored.
+them (404 on each); a GitHub account that isn't a user gets no token; a user suspended is refused at the next
+call, and let back in when active again. **T123** ([page 14](14-users.md#tests)): the same for a user with no
+Kubernetes account.
 
 **T120** (e2e, the same way in): Alice starts an agent, each step an event, then `done`; asking again resumes, and
 the same name for another repository is `name_taken`; she extends and checks it; `exec` passes input, output, error

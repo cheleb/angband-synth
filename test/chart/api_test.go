@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cheleb/angband-synth/internal/api"
+	"github.com/cheleb/angband-synth/internal/users"
 )
 
 // angband-api (plans/phase-8-api-and-web.md, step 2): off unless asked for; when on, it may impersonate the users'
@@ -54,7 +56,7 @@ func TestAPIOn(t *testing.T) {
 		{"ServiceAccount", "angband-api", "angband-api"}, {"ConfigMap", "angband-api", "angband-api"},
 		{"Deployment", "angband-api", "angband-api"}, {"Service", "angband-api", "angband-api"},
 		{"Certificate", "angband-api", "angband-api-signing"}, {"Certificate", "angband-ingress", "angband-api-tls"},
-		{"ClusterRole", "", "angband-api-impersonate"}, {"Role", "angband-egress", "angband-api"},
+		{"ClusterRole", "", "angband-api"}, {"ClusterRoleBinding", "", "angband-api-users"}, {"Role", "angband-egress", "angband-api"},
 		{"Deployment", "angband-ingress", "angband-ingress"}, {"Gateway", "angband-ingress", "angband-ingress"},
 		{"VirtualService", "angband-ingress", "angband-api"},
 		{"NetworkPolicy", "angband-api", "default-deny-all"}, {"NetworkPolicy", "angband-api", "angband-api"},
@@ -69,12 +71,12 @@ func TestAPIOn(t *testing.T) {
 	if l := dig(ns, "metadata", "labels"); dig(l, "pod-security.kubernetes.io/enforce") != "restricted" || dig(l, "istio-injection") != "disabled" {
 		t.Errorf("angband-api's namespace labels: %v", l)
 	}
-	// The configuration is one the API accepts, with every user of the chart.
+	// The configuration is one the API accepts (the users aren't in it: they're User objects).
 	cfg, err := api.ParseConfig([]byte(str(dig(objs[objKey{"ConfigMap", "angband-api", "angband-api"}], "data", "config.yaml"))))
 	if err != nil {
 		t.Fatalf("the API refuses the chart's configuration: %v", err)
 	}
-	if len(cfg.Users) != 3 || cfg.UserByGitHubID(90001) == nil || cfg.GitHub.ClientID == "" || len(cfg.PersonalSecrets) != 1 {
+	if cfg.GitHub.ClientID == "" || len(cfg.PersonalSecrets) != 1 {
 		t.Errorf("configuration: %+v", cfg)
 	}
 	// The ingress routes the API's name to the API, and nothing else.
@@ -119,47 +121,44 @@ func TestAPIOn(t *testing.T) {
 	}
 }
 
-// Impersonation (decision 9): exactly the users' subjects, by name. A group user is impersonated as
-// angband-api:<id> in their group; ServiceAccounts in their own namespace.
+// Impersonation (decision 9): the API is bound to one ClusterRole for it, which the chart doesn't write: angband-users
+// does, of the active users only, held to their names by an admission policy (the e2e tests try it). Nothing the chart
+// renders impersonates anyone.
 func TestAPIImpersonation(t *testing.T) {
 	objs := apiObjects(t, "-f", usersValues(t))
-	cr := objs[objKey{"ClusterRole", "", "angband-api-impersonate"}]
-	want := map[string][]string{"users": {"alice", "angband-api:" + bob}, "groups": {"bobs"}}
-	got := map[string][]string{}
-	for _, r := range dig(cr, "rules").([]any) {
-		if v := strs(dig(r, "verbs")); !slices.Equal(v, []string{"impersonate"}) {
-			t.Errorf("verbs %v", v)
+	for k, o := range objs {
+		if k.kind != "ClusterRole" && k.kind != "Role" {
+			continue
 		}
-		names := strs(dig(r, "resourceNames"))
-		if len(names) == 0 {
-			t.Errorf("a rule without resourceNames impersonates anyone: %v", r)
-		}
-		for _, res := range strs(dig(r, "resources")) {
-			got[res] = append(got[res], names...)
+		for _, r := range list2(dig(o, "rules")) {
+			if v := strs(dig(r, "verbs")); slices.Contains(v, "impersonate") || slices.Contains(v, "*") {
+				t.Errorf("%v: %v", k, r)
+			}
+			if slices.Contains(strs(dig(r, "verbs")), "escalate") && (k.name != "angband-users" || !slices.Equal(strs(dig(r, "resourceNames")), []string{"angband-api-users"})) {
+				t.Errorf("%v may escalate %v", k, dig(r, "resourceNames"))
+			}
 		}
 	}
-	if len(got) != len(want) || !slices.Equal(got["users"], want["users"]) || !slices.Equal(got["groups"], want["groups"]) {
-		t.Errorf("impersonates %v, want %v", got, want)
+	b := objs[objKey{"ClusterRoleBinding", "", "angband-api-users"}]
+	if objs[objKey{"ClusterRole", "", "angband-api-users"}] != nil || dig(b, "roleRef", "name") != "angband-api-users" ||
+		dig(b, "subjects", 0, "name") != "angband-api" || dig(b, "subjects", 0, "namespace") != "angband-api" || dig(b, "subjects", 1) != nil {
+		t.Errorf("the binding %v; the ClusterRole is angband-users' to write", b)
 	}
-	cfg, err := api.ParseConfig([]byte(str(dig(objs[objKey{"ConfigMap", "angband-api", "angband-api"}], "data", "config.yaml"))))
-	if err != nil {
-		t.Fatal(err)
+	cfg, err := users.ParseConfig([]byte(str(dig(objs[objKey{"ConfigMap", "angband-egress", "angband-users"}], "data", "config.yaml"))))
+	if err != nil || cfg.API == nil || cfg.API.ClusterRole != "angband-api-users" {
+		t.Errorf("angband-users' configuration: %+v %v", cfg, err)
 	}
-	// A large account number stays a number (Helm reads YAML numbers as floats).
-	if u := cfg.UserByGitHubID(123456789); u == nil || u.ID != bob {
-		t.Errorf("githubId 123456789: %+v", cfg.Users)
+	if objs[objKey{"ValidatingAdmissionPolicy", "", "angband-users-impersonation"}] == nil || objs[objKey{"ValidatingAdmissionPolicyBinding", "", "angband-users-impersonation"}] == nil {
+		t.Error("no admission policy on the impersonation list")
 	}
-	// The e2e users are ServiceAccounts: a Role in their namespace, on serviceaccounts, by name.
-	objs = apiObjects(t)
-	if r := objs[objKey{"Role", "angband-agents", "angband-api-impersonate"}]; r == nil {
-		t.Error("no impersonation Role for the e2e users' ServiceAccounts")
-	} else if n := strs(dig(r, "rules", 0, "resourceNames")); !slices.Equal(n, []string{"e2e-alice", "e2e-bob", "e2e-carol"}) || !slices.Equal(strs(dig(r, "rules", 0, "resources")), []string{"serviceaccounts"}) {
-		t.Errorf("impersonation Role: %v", dig(r, "rules"))
-	}
-	if rules, _ := dig(objs[objKey{"ClusterRole", "", "angband-api-impersonate"}], "rules").([]any); len(rules) != 0 {
-		t.Errorf("ServiceAccount users only, but the ClusterRole has %v", rules)
+	// Without the API: no list, no right to write one.
+	off := apiObjects(t, "--set", "api.enabled=false")
+	if strings.Contains(fmt.Sprint(off[objKey{"ClusterRole", "", "angband-users"}]), "escalate") || off[objKey{"ValidatingAdmissionPolicy", "", "angband-users-impersonation"}] != nil {
+		t.Error("the API off, but angband-users may write its list")
 	}
 }
+
+func list2(v any) []any { l, _ := v.([]any); return l }
 
 func TestAPIRefused(t *testing.T) {
 	u := func(gid string) string {

@@ -11,6 +11,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -65,11 +66,15 @@ func main() {
 		&networkingv1.NetworkPolicy{}: mine,
 		&rbacv1.RoleBinding{}:         {Label: users.Selector()},
 	}
+	if cfg.API != nil {
+		// One ClusterRole, by name: all its ClusterRole lets it read.
+		byObject[&rbacv1.ClusterRole{}] = cache.ByObject{Field: fields.OneTermEqualSelector("metadata.name", cfg.API.ClusterRole)}
+	}
 	if cfg.Personal != nil {
-		// The personal ExternalSecrets are in the egress namespace only, where its Role lets it read them.
+		// The personal ExternalSecrets are in their own namespace only, where its Role lets it read them.
 		es := &unstructured.Unstructured{}
 		es.SetGroupVersionKind(users.GVKExternalSecret)
-		byObject[es] = cache.ByObject{Namespaces: map[string]cache.Config{cfg.EgressNamespace: {}}}
+		byObject[es] = cache.ByObject{Namespaces: map[string]cache.Config{cfg.Personal.Namespace: {}}}
 	}
 	mgr, err := ctrl.NewManager(rc, ctrl.Options{
 		Scheme:                  scheme,
@@ -85,7 +90,7 @@ func main() {
 	if err := (&users.Reconciler{Client: mgr.GetClient(), Config: cfg}).SetupWithManager(mgr); err != nil {
 		fatal("reconciler", err)
 	}
-	log.Info("angband-users", "shared", cfg.SharedNamespace, "egress", cfg.EgressNamespace, "personal", cfg.Personal != nil, "controller", cfg.Controller != nil)
+	log.Info("angband-users", "shared", cfg.SharedNamespace, "egress", cfg.EgressNamespace, "personal", cfg.Personal != nil, "api", cfg.API != nil, "controller", cfg.Controller != nil)
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		fatal("manager", err)
 	}

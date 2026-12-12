@@ -774,3 +774,25 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **`Prune=false` keeps an object, but ArgoCD still tracks it.** A user's namespace from before 5a stayed, as meant,
   and kept the application OutOfSync. Once its `User` is Ready, an admin hands it over by removing the tracking
   annotation: `kubectl annotate namespace angband-u-<id> argocd.argoproj.io/tracking-id-`.
+
+## 45. Phase 8, step 5b: a user needs no Kubernetes account (2026-12-12)
+
+- **Impersonate one kind of name, made for it.** The API used to act as each user's `kube` subject, which took three
+  forms (a user, a group, a ServiceAccount), each with its own impersonation rule. Acting as `angband:user:<id>` for
+  everyone leaves one form, which nobody authenticates with. So an admission policy can check it with one regular
+  expression, and the same binding serves a user with no Kubernetes account.
+- **A rule without `resourceNames` means everyone.** With no active user, the impersonation list must have no rule at
+  all, not a rule with an empty list. The renderer, its unit test and the admission policy each hold that.
+- **`escalate` can be limited to one object.** angband-users must write a ClusterRole that grants what it doesn't hold
+  itself. With `resourceNames` on that one ClusterRole, and an admission policy on its content, `escalate` gives no
+  more than the list needs. With server-side apply, even the first create is authorized with the name.
+- **Nobody should share the rules of one object with a GitOps tool.** The list has a name of its own, which the chart
+  binds but never renders; otherwise ArgoCD would put back its own version at each sync.
+- **Watching a namespace beats mounting a list.** angband-authz mounted one Secret per user, so its Deployment changed
+  with each user. It now watches the personal Secrets' namespace: a value is in use within a second of its sync. The
+  price is the right to read every Secret there, which is why nothing else lives in that namespace.
+- **One External Secrets release, one namespace.** `scopedNamespace` takes a single namespace; the alternative is
+  cluster-wide rights on Secrets. A second release with the controller only costs one small pod and keeps both scopes,
+  in Kubernetes and in the store.
+- **A configuration check can outlive its reason.** "runAs labeller, but there are no users" was right when users were
+  a list in the values. They now come and go while everything runs, so the check was removed.

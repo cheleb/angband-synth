@@ -19,13 +19,11 @@ inside a grant or a Job (the policies were tested case by case in step 1: plans/
 {{- $secrets := list -}}
 {{- $images := list -}}
 {{- /* Whose identity a trigger's runs act with (plans/phase-7g-users.md, decision 10). */ -}}
-{{- $users := include "angband.users" . | fromJsonArray -}}
 {{- $labeller := false -}}
 {{- range $c.triggers }}
 {{- $runAs := .runAs | default "federated" }}
 {{- if not (has $runAs (list "federated" "labeller" "labeller-or-federated")) }}{{ fail (printf "controller.triggers: label %s: runAs %s: want federated, labeller or labeller-or-federated" .label $runAs) }}{{ end }}
 {{- if ne $runAs "federated" }}{{ $labeller = true }}{{ end }}
-{{- if and (eq $runAs "labeller") (not $users) }}{{ fail (printf "controller.triggers: label %s: runAs labeller, but there are no users" .label) }}{{ end }}
 {{- if not (hasKey $.Values.agents.profiles .profile) }}{{ fail (printf "controller.triggers: label %s: no profile %s in agents.profiles" .label .profile) }}{{ end }}
 {{- $p := index $.Values.agents.profiles .profile }}
 {{- if has "CLAUDE_OAUTH" $p.secrets }}{{ fail (printf "controller.triggers: label %s: profile %s holds CLAUDE_OAUTH, a person's subscription: not for unattended runs" .label .profile) }}{{ end }}
@@ -48,8 +46,6 @@ inside a grant or a Job (the policies were tested case by case in step 1: plans/
 {{- end }}
 {{- end }}
 {{- end }}
-{{- $ctlUsers := list -}}
-{{- range $users }}{{ $ctlUsers = append $ctlUsers (dict "id" .id "github" .github) }}{{ end -}}
 {{- $repos := list -}}
 {{- range $c.repositories }}{{ $repos = append $repos (splitList "/" . | last) }}{{ end }}
 {{- $deadline := default .Values.agents.runs.deadline $c.deadline }}
@@ -70,7 +66,6 @@ data:
   config.yaml: |
     {{- $cfg := dict "pollInterval" $pi "maxRuns" (int $c.maxRuns) "repositories" $c.repositories "triggers" $c.triggers "credentials" $c.credentials }}
     {{- if $c.deadline }}{{ $_ := set $cfg "deadline" $c.deadline }}{{ end }}
-    {{- if $ctlUsers }}{{ $_ := set $cfg "users" $ctlUsers }}{{ end }}
     {{- if $c.allowPersonal }}{{ $_ := set $cfg "allowPersonal" true }}{{ end }}
     {{- toYaml $cfg | nindent 4 }}
 ---
@@ -123,6 +118,23 @@ rules:
 - {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, patch, delete]}
 - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
 - {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents, angband-user], verbs: [get]}  # the user's preferences
+---
+# Who a label's author is: the User objects (a handle, an account's number, a state: nothing secret).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $c.name }}-users
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [angband.io], resources: [users], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $c.name }}-users
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $c.name }}-users}
+subjects: [{kind: ServiceAccount, name: {{ $c.name }}, namespace: {{ $ns }}}]
 {{- end }}
 ---
 # The gateway Service's address goes in a run's hostAliases.

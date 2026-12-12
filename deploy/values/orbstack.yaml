@@ -27,8 +27,8 @@ secretStore:
   # angband/orbstack/users/<id>/CLAUDE_OAUTH (scope user in deploy/catalog/grants.yaml).
   personalKeys: [CLAUDE_OAUTH]
 
-# The users (plans/phase-7g-users.md; docs/guide/14-users.md): each gets angband-u-<id>, which must also be in
-# trust-manager's app.targetNamespaces. kube: a ServiceAccount in angband-users, made by scripts/user-context.sh.
+# The users (plans/phase-7g-users.md; docs/guide/14-users.md): each gets angband-u-<id>, made by
+# angband-users. kube (kubectl only; angband-api needs none): a ServiceAccount in angband-users, made by scripts/user-context.sh.
 users:
 - {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, githubId: 378539, kube: {user: "system:serviceaccount:angband-users:cheleb"}}
 
