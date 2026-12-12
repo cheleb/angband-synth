@@ -18,12 +18,14 @@ import (
 	"syscall"
 	"time"
 
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/cheleb/angband-synth/internal/api"
 	"github.com/cheleb/angband-synth/internal/egress"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 // version is set at build time (-ldflags "-X main.version=…").
@@ -71,13 +73,21 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	dyn, err := dynamic.NewForConfig(kcfg)
+	if err != nil {
+		return err
+	}
+	users, err := userdir.Watch(ctx, dyn, log)
+	if err != nil {
+		return err
+	}
 	base, err := egress.Transport(os.Getenv("ANGBAND_EXTRA_ROOTS"))
 	if err != nil {
 		return err
 	}
 	via := os.Getenv("ANGBAND_EGRESS")
 	gh := &api.GitHubLogin{HTTP: egress.Client(via, base, 15*time.Second)}
-	s := &api.Server{Config: conf, Tokens: api.NewTokens(key), GitHub: gh, Version: version, Log: log,
+	s := &api.Server{Config: conf, Users: users, Tokens: api.NewTokens(key), GitHub: gh, Version: version, Log: log,
 		Kube: kcfg, Own: own}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", s.Handler())
@@ -89,7 +99,7 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	log.Info("listening", "addr", srv.Addr, "version", version, "users", len(conf.Get().Users), "egress", via,
+	log.Info("listening", "addr", srv.Addr, "version", version, "users", len(users.All()), "egress", via,
 		"extraRoots", os.Getenv("ANGBAND_EXTRA_ROOTS") != "")
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

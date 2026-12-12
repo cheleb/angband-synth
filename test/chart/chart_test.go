@@ -133,8 +133,8 @@ func TestCertificateCoversDecryptedHosts(t *testing.T) {
 }
 
 // The ExternalSecret writes the Secret angband-authz mounts, one entry per key, each from angband/<env>/<KEY>.
-// A different name would leave angband-authz on a Secret nobody updates. Since 7g step 3 the mount is projected: the
-// environment's Secret first and required, then each user's optional personal values (TestPersonalSecrets).
+// A different name would leave angband-authz on a Secret nobody updates. The users' personal values aren't mounted: they're
+// watched (TestPersonalSecrets).
 func TestExternalSecretFeedsAuthz(t *testing.T) {
 	if os.Getenv("CHART_TEST") == "" {
 		t.Skip("CHART_TEST not set (run through make chart)")

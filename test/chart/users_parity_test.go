@@ -23,7 +23,9 @@ import (
 // ClusterRoles bound per namespace, and the names of the bindings changed), but in effect:
 //   - each subject holds the same rules in each namespace;
 //   - the namespace has the same labels, the same NetworkPolicies and the same agents' defaults;
-//   - the personal ExternalSecrets are the same.
+//   - the personal ExternalSecrets are the same, but for their namespace (step 5b).
+//
+// Since step 5b each user also has a second subject, the name angband-api acts as: it holds exactly what theirs does.
 func TestUsersParity(t *testing.T) {
 	old := readFixture(t, "testdata/users-7g.yaml")
 	objs := renderRaw(t, e2eValues, "-f", usersValues(t), "--set", "cluster.apiServer.ip=10.0.0.1")
@@ -93,12 +95,29 @@ func TestUsersParity(t *testing.T) {
 			newRoles["Role angband-egress/"+dig(o, "metadata", "name").(string)] = r
 		}
 	}
-	if o, n := grants(t, old, oldRoles), grants(t, now, newRoles); !reflect.DeepEqual(o, n) {
+	o, n := grants(t, old, oldRoles), grants(t, now, newRoles)
+	for id, own := range map[string]string{alice: "User <nil> alice", bob: "Group <nil> bobs"} {
+		for _, ns := range []string{v1alpha1.UserNamespace(id), "angband-egress"} {
+			k := "User <nil> " + v1alpha1.UserIdentity(id) + " in " + ns
+			if len(n[k]) == 0 || !reflect.DeepEqual(n[k], n[own+" in "+ns]) {
+				t.Errorf("%s: %v, want what %s holds: %v", k, n[k], own, n[own+" in "+ns])
+			}
+			delete(n, k)
+		}
+	}
+	if !reflect.DeepEqual(o, n) {
 		t.Errorf("rules per subject and namespace differ:\n7g:  %s\nnow: %s", show(o), show(n))
 	}
 
 	for _, kind := range []string{"Namespace", "NetworkPolicy", "ConfigMap", "ExternalSecret"} {
 		o, n := byKey(old, kind), byKey(now, kind)
+		if kind == "ExternalSecret" {
+			moved := map[string]map[string]any{}
+			for k, v := range n {
+				moved[strings.Replace(k, "angband-user-secrets/", "angband-egress/", 1)] = v
+			}
+			n = moved
+		}
 		for k, ov := range o {
 			nv, ok := n[k]
 			switch {

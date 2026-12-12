@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -11,12 +12,14 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 // KubeRuns are runs in the cluster, through internal/agent: the same Jobs and grants as every run.
 type KubeRuns struct {
-	Agents      *agent.Client     // in the shared agents' namespace
-	Namespaces  []string          // every namespace its runs may be in (Config.Namespaces)
+	Agents      *agent.Client // in the shared agents' namespace
+	Users       *userdir.Dir  // the active Users, whose namespaces its runs may be in too (nil: the shared one only)
+	Log         *slog.Logger
 	Credentials map[string]string // the federated runs' credentials (Config.Credentials)
 }
 
@@ -28,6 +31,18 @@ func (k *KubeRuns) in(ns string) *agent.Client {
 	c := *k.Agents
 	c.Namespace = ns
 	return &c
+}
+
+// namespaces are those its runs may be in: the shared one, then each active user's when a trigger may run as its
+// labeller.
+func (k *KubeRuns) namespaces() []string {
+	out := []string{k.Agents.Namespace}
+	if k.Users != nil {
+		for _, u := range k.Users.All() {
+			out = append(out, agent.UserNamespace(u.ID))
+		}
+	}
+	return out
 }
 
 // Start starts a run for the issue (its labels and annotations say which).
@@ -58,8 +73,14 @@ func (k *KubeRuns) Preferences(ctx context.Context, namespace string) (map[strin
 // one after its TTL).
 func (k *KubeRuns) List(ctx context.Context) ([]Run, error) {
 	var out []Run
-	for _, ns := range k.Namespaces {
+	for _, ns := range k.namespaces() {
 		all, err := k.in(ns).Runs(ctx, "")
+		if ns != k.Agents.Namespace && apierrors.IsForbidden(err) {
+			// A user just made, or just suspended: angband-users binds and unbinds the controller there in its own time.
+			// One user's namespace doesn't stop the others' runs.
+			k.Log.Warn("runs: not allowed in a user's namespace (yet, or no longer): skipped", "namespace", ns)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

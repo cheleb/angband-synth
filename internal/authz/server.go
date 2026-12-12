@@ -112,8 +112,10 @@ func (s *server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 
 // Config is angband-authz's configuration. cmd/angband-authz fills it from the environment.
 type Config struct {
-	SecretsDir string        // mounted real values, one file per key
-	ValuesPoll time.Duration // how often SecretsDir is checked for new values (0 = 10 s)
+	SecretsDir string // mounted real values, one file per key
+	// PersonalNamespace holds the personal secrets, a Secret per user and key, watched ("": none).
+	PersonalNamespace string
+	ValuesPoll        time.Duration // how often SecretsDir is checked for new values (0 = 10 s)
 	// AgentNamespaceSelector selects the agents' namespaces (a label selector; "" = DefaultAgentNamespaceSelector):
 	// pods and AgentGrants are watched in every namespace, and trusted only in those.
 	AgentNamespaceSelector string
@@ -265,8 +267,10 @@ func Run(ctx context.Context, c Config) error {
 	newGitHubApp := func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource {
 		return &GitHubAppFamily{Name: name, Cfg: cfg, Signer: signer, Get: getApp}
 	}
+	// The personal secrets' values: an informer's, below (none without their namespace).
+	personal := NewPersonalValues()
 	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp, ExtraTokenHosts: c.ExtraTokenHosts,
-		UserValues: func(name string) map[string]string { return readUserValues(secretsDir, name, log) }}
+		UserValues: personal.Values}
 	// The secret store's Transit engine: the GitHub App's key stays in the store, which signs the App's JWTs.
 	if c.StoreAddr != "" {
 		sc, err := newStoreClient(c, mint)
@@ -378,8 +382,13 @@ func Run(ctx context.Context, c Config) error {
 	}
 
 	// The grants ConfigMap → the secret catalog (swapped in one step; a bad file keeps the previous one).
+	// One load at a time: the ConfigMap's events, the files' and the personal Secrets' each cause one, and the last to
+	// finish must have read the newest values.
 	var lastCM atomic.Pointer[corev1.ConfigMap]
+	var loading sync.Mutex
 	load := func(o any) {
+		loading.Lock()
+		defer loading.Unlock()
 		cm := o.(*corev1.ConfigMap)
 		lastCM.Store(cm)
 		p, err := ParseGrants([]byte(cm.Data["grants.yaml"]), readValue, sources)
@@ -414,6 +423,32 @@ func Run(ctx context.Context, c Config) error {
 		},
 	})
 
+	// The personal secrets, in their own namespace (phase 8, step 5b): a user's new value is picked up as it appears.
+	synced := []cache.InformerSynced{nsInf.HasSynced, podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced}
+	changed := newPending()
+	startPersonal := func(<-chan struct{}) {}
+	if c.PersonalNamespace != "" {
+		f := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(c.PersonalNamespace))
+		inf := f.Core().V1().Secrets().Informer()
+		reg, err := inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+			AddFunc:    func(o any) { changed.add(personal.Upsert(o.(*corev1.Secret))) },
+			UpdateFunc: func(_, o any) { changed.add(personal.Upsert(o.(*corev1.Secret))) },
+			DeleteFunc: func(o any) {
+				if t, ok := o.(cache.DeletedFinalStateUnknown); ok {
+					o = t.Obj
+				}
+				if s, ok := o.(*corev1.Secret); ok {
+					changed.add(personal.Delete(s.Name))
+				}
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("personal secrets: %w", err)
+		}
+		synced = append(synced, reg.HasSynced) // the handler has them all, not only the cache
+		startPersonal = f.Start
+	}
+
 	lis, err := net.Listen("tcp", c.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -438,7 +473,19 @@ func Run(ctx context.Context, c Config) error {
 		}
 	})
 
+	reloadPersonal := func() {
+		keys := changed.take()
+		if len(keys) == 0 {
+			return
+		}
+		log.Info("personal secret values changed", "keys", keys)
+		recordValuesReload()
+		if cm := lastCM.Load(); cm != nil {
+			load(cm)
+		}
+	}
 	stop := run.Done()
+	startPersonal(stop)
 	nsFactory.Start(stop)
 	podFactory.Start(stop)
 	cmFactory.Start(stop)
@@ -448,12 +495,23 @@ func Run(ctx context.Context, c Config) error {
 	go func() {
 		ctx, cancel := context.WithTimeout(run, 60*time.Second)
 		defer cancel()
-		if !cache.WaitForCacheSync(ctx.Done(), nsInf.HasSynced, podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced) {
-			err := fmt.Errorf("cache sync (is the AgentGrant CRD installed?): %w", ctx.Err())
+		if !cache.WaitForCacheSync(ctx.Done(), synced...) {
+			err := fmt.Errorf("cache sync (is the AgentGrant CRD installed? may it read the personal secrets' namespace?): %w", ctx.Err())
 			syncErr.Store(&err)
 			g.Stop()
 			return
 		}
+		reloadPersonal() // the users' values are in the catalog before the first decision
+		go func() {
+			for {
+				select {
+				case <-run.Done():
+					return
+				case <-changed.wake:
+					reloadPersonal()
+				}
+			}
+		}()
 		resyncStatus()
 		hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 		serving.Store(sigterm.Err() == nil) // not if SIGTERM came first

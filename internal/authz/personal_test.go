@@ -1,14 +1,13 @@
 package authz
 
 import (
-	"io"
-	"log/slog"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // Personal secrets (plans/phase-7g-users.md, decisions 5 and 8): one catalog entry, each user's own value.
@@ -144,33 +143,70 @@ func TestGrantStoreSetsTheNamespacesUser(t *testing.T) {
 	}
 }
 
-func TestReadUserValues(t *testing.T) {
-	k := &kubeletDir{t: t, dir: t.TempDir()}
-	k.write(map[string]string{"GITHUB_TOKEN": "g",
-		"users/" + alice + "/CLAUDE_OAUTH": "sk-alice", "users/" + bob + "/OTHER": "o", "users/not-an-id/CLAUDE_OAUTH": "x"})
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if got := readUserValues(k.dir, "CLAUDE_OAUTH", log); !reflect.DeepEqual(got, map[string]string{alice: "sk-alice"}) {
+// The values come from the Secrets of their own namespace: one user and one key each, the name saying both.
+func TestPersonalValues(t *testing.T) {
+	secret := func(name string, data map[string]string) *corev1.Secret {
+		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name}, Data: map[string][]byte{}}
+		for k, v := range data {
+			s.Data[k] = []byte(v)
+		}
+		return s
+	}
+	p := NewPersonalValues()
+	a := "angband-user-" + alice + "-claude-oauth"
+	if k := p.Upsert(secret(a, map[string]string{"CLAUDE_OAUTH": "sk-1"})); k != "CLAUDE_OAUTH" {
+		t.Errorf("a new value changed %q", k)
+	}
+	if k := p.Upsert(secret(a, map[string]string{"CLAUDE_OAUTH": "sk-1"})); k != "" {
+		t.Errorf("the same value again changed %q", k)
+	}
+	for name, s := range map[string]*corev1.Secret{
+		"not a user's":              secret("angband-store-ca", map[string]string{"CLAUDE_OAUTH": "x"}),
+		"not an id":                 secret("angband-user-alice-claude-oauth", map[string]string{"CLAUDE_OAUTH": "x"}),
+		"another key than the name": secret("angband-user-"+bob+"-claude-oauth", map[string]string{"GITHUB_TOKEN": "x"}),
+		"two keys":                  secret("angband-user-"+carol+"-claude-oauth", map[string]string{"CLAUDE_OAUTH": "x", "GITHUB_TOKEN": "y"}),
+		"a name cut short":          secret("angband-user-"+bob, map[string]string{"CLAUDE_OAUTH": "x"}),
+	} {
+		if k := p.Upsert(s); k != "" {
+			t.Errorf("%s: changed %q", name, k)
+		}
+	}
+	p.Upsert(secret("angband-user-"+bob+"-claude-oauth", map[string]string{"CLAUDE_OAUTH": "sk-bob"}))
+	if got := p.Values("CLAUDE_OAUTH"); !reflect.DeepEqual(got, map[string]string{alice: "sk-1", bob: "sk-bob"}) {
 		t.Errorf("%v", got)
 	}
-	if got := readUserValues(t.TempDir(), "CLAUDE_OAUTH", log); len(got) != 0 {
-		t.Errorf("no users/: %v", got)
+	if got := p.Values("GITHUB_TOKEN"); len(got) != 0 {
+		t.Errorf("a key no one has: %v", got)
 	}
-	// The name is a file name only.
-	if err := os.WriteFile(filepath.Join(k.dir, "SECRET"), []byte("s"), 0o644); err != nil {
-		t.Fatal(err)
+	p.Upsert(secret(a, map[string]string{"CLAUDE_OAUTH": "sk-2"})) // rotated
+	if k := p.Delete("angband-user-" + bob + "-claude-oauth"); k != "CLAUDE_OAUTH" {
+		t.Errorf("a value gone changed %q", k)
 	}
-	if got := readUserValues(k.dir, "../../SECRET", log); len(got) != 0 {
-		t.Errorf("a path: %v", got)
+	// A Secret emptied is a value gone.
+	if got := p.Values("CLAUDE_OAUTH"); !reflect.DeepEqual(got, map[string]string{alice: "sk-2"}) {
+		t.Errorf("after the rotation and the deletion: %v", got)
+	}
+	if k := p.Upsert(secret(a, nil)); k != "CLAUDE_OAUTH" || len(p.Values("CLAUDE_OAUTH")) != 0 {
+		t.Errorf("an emptied Secret: changed %q, %v", k, p.Values("CLAUDE_OAUTH"))
 	}
 }
 
-func TestWatchValuesSeesAUsersValue(t *testing.T) {
-	k := &kubeletDir{t: t, dir: t.TempDir()}
-	k.write(map[string]string{"GITHUB_TOKEN": "g"})
-	c := startWatch(t, k.dir)
-	k.write(map[string]string{"GITHUB_TOKEN": "g", "users/" + alice + "/CLAUDE_OAUTH": "sk-alice"})
-	settle()
-	if got := c.all(); !reflect.DeepEqual(got, [][]string{{"users/" + alice + "/CLAUDE_OAUTH"}}) {
-		t.Fatalf("got %v", got)
+func TestPendingCoalesces(t *testing.T) {
+	p := newPending()
+	p.add("")
+	select {
+	case <-p.wake:
+		t.Fatal("woken for nothing")
+	default:
+	}
+	p.add("B")
+	p.add("A")
+	p.add("B")
+	<-p.wake
+	if got := p.take(); !reflect.DeepEqual(got, []string{"A", "B"}) {
+		t.Errorf("%v", got)
+	}
+	if len(p.take()) != 0 {
+		t.Error("taken twice")
 	}
 }

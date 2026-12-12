@@ -11,12 +11,12 @@ Angband's real values (the GitHub token, the Anthropic API key, the GitHub App's
 | OpenBao, namespace `openbao` | you, with `helm` | one server, data on a volume (Raft), **sealed** at each start. Reached only from the `external-secrets` namespace (NetworkPolicy), and by you through `kubectl port-forward` |
 | The store CA (`angband-store-ca`, in `cert-manager`) and the listener certificate (`openbao-tls`) | you: `store-tls.yaml` | cert-manager. The CA's key never leaves the `cert-manager` namespace |
 | ESO, namespace `external-secrets` | you, with `helm` | **scoped to the egress namespace**: it has no rights on Secrets anywhere else, and no cluster-wide stores |
-| The KV engine `angband/`, the Kubernetes auth method, the policies, ESO's role | you: `scripts/store.sh setup` | ESO's role reads `angband/<env>/*` only, and only for the ServiceAccount `angband-secrets` of the egress namespace |
+| The KV engine `angband/`, the Kubernetes auth method, the policies, ESO's role | you: `scripts/store.sh setup` | ESO's role `angband-<env>` reads `angband/<env>/<KEY>` only, and only for the ServiceAccount `angband-secrets` of the egress namespace; `angband-<env>-users` reads `angband/<env>/users/` only, for the one in `angband-user-secrets` |
 | The values, one per key at `angband/<env>/<KEY>` (field `value`) | you: `scripts/store.sh put` | never in git, never on a command line |
-| Each user's personal values, at `angband/<env>/users/<id>/<KEY>` | the user, with the token `scripts/store.sh setup-user` made for them, or you: `put --user` | the user's token writes their own path only (policy `angband-<env>-user-<id>`); ESO's role reads them like the rest |
+| Each user's personal values, at `angband/<env>/users/<id>/<KEY>` | the user, with the token `scripts/store.sh setup-user` made for them, or you: `put --user` | the user's token writes their own path only (policy `angband-<env>-user-<id>`); a second ESO reads them, [below](#the-users-personal-secrets) |
 | The `SecretStore`, the `ExternalSecret`, the ServiceAccount `angband-secrets`, the Bundle `angband-store-ca` | ArgoCD (the Angband chart) | |
 | The Secret `angband-real-secrets` | ESO | don't edit it by hand: ESO puts it back |
-| An `ExternalSecret` and Secret `angband-user-<id>-<key>` per user and personal key (`secretStore.personalKeys`) | ArgoCD, then ESO | in the egress namespace; deleted with the value, or the user |
+| An `ExternalSecret` and Secret `angband-user-<id>-<key>` per user and personal key (`secretStore.personalKeys`) | angband-users, then the second ESO | in `angband-user-secrets`, which angband-authz watches; deleted with the value, or the user |
 
 `scripts/store.sh` talks to the store's API through a port-forward, over TLS checked against the store CA. It keeps the unseal key, the root token and a writer token in `~/.config/angband-store/<kube context>/`, mode 600, and never prints them. **Back that directory up**: without the unseal key, the store's data is lost.
 
@@ -99,6 +99,23 @@ Each prints the key and its new version; the import also prints the App key's fi
 scripts/check-prereqs.sh --egress-namespace angband-egress --agents-namespaces angband-agents   # OrbStack
 ```
 Every line must start with `OK`.
+
+## The users' personal secrets
+
+Only with `secretStore.personalKeys` in the values ([page 14](../../docs/guide/14-users.md#personal-secrets)). They live apart, in `angband-user-secrets`, where no pod runs and angband-authz may read every Secret. One External Secrets release has rights in **one** namespace, so this one gets its own, with a store role that reads `angband/<env>/users/` and nothing else. After the steps above:
+
+```sh
+kubectl create namespace angband-user-secrets          # the chart adopts it (its labels included)
+helm upgrade trust-manager oci://quay.io/jetstack/charts/trust-manager --version v0.26.0 \
+  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml \
+  --set 'app.targetNamespaces={angband-agents,angband-egress,angband-user-secrets}'      # OrbStack
+scripts/store.sh setup --env orbstack --egress-namespace angband-egress                  # again: the role angband-<env>-users
+helm install external-secrets-users external-secrets/external-secrets --version 2.15.0 \
+  --namespace external-secrets -f deploy/secret-store/external-secrets-users.values.yaml
+```
+Check: `scripts/check-prereqs.sh` shows `external-secrets-users` scoped to `angband-user-secrets`; after the sync, `kubectl -n angband-user-secrets get externalsecrets` says `SecretSynced` for each user who stored a value. Upgrade both releases together: the CRDs and the webhook are the first one's.
+
+**Coming from before phase 8's step 5b,** the users' ExternalSecrets were in the egress namespace. From `setup` on, the first ESO may no longer read the users' values: those ExternalSecrets show an error and their Secrets keep the last value, until the new chart is synced. Then remove them: `kubectl -n angband-egress delete externalsecrets -l app.kubernetes.io/managed-by=angband-users`.
 
 ## The GitHub App's key in Transit
 

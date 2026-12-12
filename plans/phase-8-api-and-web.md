@@ -53,7 +53,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
 | 6 | **Who the caller is: login** | **The API owns login, with GitHub as the identity provider.** The CLI uses GitHub's **device flow** through the API (`angband login` shows a code; the person approves it on github.com; the CLI never talks to GitHub itself). The web backend uses the **authorization code flow**, also through the API, with its callback registered. Either way, the API maps the GitHub account to an entry of `users[]`, **discards the GitHub token**, and issues its own. A GitHub account not in the list gets nothing. |
 | 7 | **Angband's tokens** | **Short-lived signed tokens** (12 hours, Ed25519, the key in a Secret in the API's namespace), carrying the user's `id`. The list is checked on every request: removing a user from `users[]` cuts them off at their next call, without a revocation list. Rotating the key logs everyone out, which is acceptable. |
 | 8 | **Matching GitHub accounts** | **`users[]` gains `githubId`**, the numeric id, and the API matches on it: a handle can be renamed and then taken by someone else. The handle stays for triggers' messages, and triggers move to the id too (a small change in the controller). |
-| 9 | **Acting as the user: impersonation** | The API calls Kubernetes with `Impersonate-User` set to the user's `kube.user`; for a `kube.group` user, `Impersonate-User: angband-api:<id>` plus `Impersonate-Group: <group>`. **Its ClusterRole allows `impersonate` only on those names** (`resourceNames`, rendered by the chart from `users[]`), and nothing else beyond reading what it needs to answer (decision 10). **`angband-api` is the only component that may impersonate.** It runs alone in its own namespace, `angband-api`, Pod Security `restricted`. Rejected: the API acting with its own rights and checking itself who may do what (a second authorization model that can drift from RBAC). |
+| 9 | **Acting as the user: impersonation** | The API calls Kubernetes with `Impersonate-User: angband:user:<id>`, for every user. *Amended in 5b:* until then it used the user's `kube` subject; now that is for `kubectl` only, and each RoleBinding names both. One kind of name, which nobody authenticates with, is what the API can be held to. **Its ClusterRole allows `impersonate` only on those names** (`resourceNames`), kept by `angband-users` from the active `User`s and held to that form by an admission policy; and nothing else beyond reading what it needs to answer (decision 10). **`angband-api` is the only component that may impersonate.** It runs alone in its own namespace, `angband-api`, Pod Security `restricted`. Rejected: the API acting with its own rights and checking itself who may do what (a second authorization model that can drift from RBAC). |
 | 10 | **Decisions (logs)** | **`angband-logs` folds into `angband-api`:** reading an agent's decisions becomes an endpoint. The API reads angband-authz's pods' logs itself and answers for the caller's namespace only, after a SubjectAccessReview for the impersonated user, as `angband-logs` does today. `angband-logs` is retired once the CLI goes through the API (step 4). Its later Loki backend (7g, decision 13) goes behind the API instead. |
 | 11 | **Reaching the API** | **A new Istio ingress gateway**, TLS from cert-manager, routing to `angband-api` only. *Amended in 2b:* Istio's own `Gateway` and `VirtualService` (`networking.istio.io/v1`, stable), on an injected gateway Deployment like the egress gateway, instead of the Gateway API's `Gateway` and `HTTPRoute`: neither cluster has the Gateway API CRDs, and they would be a new prerequisite for the same result. It has its own namespace, `angband-ingress` (the API runs alone, decision 9). On OrbStack, a LoadBalancer on the host; on kind, a ClusterIP the e2e tests reach by port-forward (no NodePort mapping needed). The OAuth traffic from the API to `github.com` and `api.github.com` goes out through the egress gateway's pass-through listener (8444), as angband-authz's token traffic does. |
 | 12 | **The web UI** | **Its own repository, `angband-web`**, like `angband-orca`: scaffolded with sbt, ZIO HTTP, Tapir and Laminar; it builds and publishes its image. This repo's chart deploys it, with its own namespace and NetworkPolicies. Its Tapir endpoints are generated from a pinned `api/openapi.yaml` (Tapir's OpenAPI code generator; written by hand and checked against the file if the generator falls short). |
@@ -114,7 +114,14 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
    - **5b, the identity.** The synthetic `angband:user:<id>`; angband-api and angband-controller read `User`
      objects instead of their ConfigMaps' lists, and the reconciler keeps the API's impersonation list in step. The
      personal Secrets move to their own namespace, `angband-user-secrets`, and angband-authz watches Secrets there
-     instead of mounting each user's: a new user no longer rolls it.
+     instead of mounting each user's: a new user no longer rolls it. **Settled while building it:**
+     - The API impersonates `angband:user:<id>` for every user, not only those without a `kube` subject (decision 9).
+     - The list is one ClusterRole, `angband-api-users`, which angband-users writes and the chart only binds.
+       Writing it takes `escalate`, on that name only; a second ValidatingAdmissionPolicy allows nothing in it but
+       impersonating users named `angband:user:<uuid>`.
+     - External Secrets has rights in one namespace per release, on purpose, so `angband-user-secrets` gets a second,
+       small release, with a store role that reads `angband/<env>/users/` only. The environment's role no longer
+       reads the users' values.
 6. **Signing up** (decisions 21, 22). `signup`, approval, the admission policy, preferences, write-only personal
    secrets. **e2e:** an account signs up, is approved, stores its subscription, starts an agent; a pending user can do
    nothing else; the API can't make a user active by itself.
@@ -174,7 +181,8 @@ Things only a person can do. 2a built the service, 2b the chart, which reads wha
 - ~~angband-authz and new users~~: **decided (step 5):** the personal Secrets get their own namespace, which
   angband-authz watches (5b).
 - ~~The reconciler's rights~~: **decided (step 5):** its own service, `angband-users`, with `bind` on three
-  ClusterRoles by name, no `escalate`, and an admission policy on its writes.
+  ClusterRoles by name, and admission policies on its writes; `escalate` on one ClusterRole, the API's impersonation
+  list (5b).
 - **Whether `angband up` requires a declared repository**, and whether other users may start agents on a repository
   someone else declared.
 - **Who approves:** admins only, organizations automatically, or both (decision 21 allows both).

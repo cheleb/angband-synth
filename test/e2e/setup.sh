@@ -16,10 +16,11 @@ CLUSTER=${E2E_CLUSTER:-angband-e2e}
 E2E_DIR=${E2E_DIR:-$ROOT/.scratch/e2e}
 export KUBECONFIG=$E2E_DIR/kubeconfig
 CREDS=$E2E_DIR/creds
-NS=angband-agents EGRESS=angband-egress FAKE_NS=angband-e2e-upstream API_NS=angband-api
+NS=angband-agents EGRESS=angband-egress FAKE_NS=angband-e2e-upstream API_NS=angband-api PERSONAL_NS=angband-user-secrets
 # The users' ids and namespaces (phase 7g): angband-users makes the namespaces (phase 8, step 5a).
 USER_IDS=()
 while IFS= read -r id; do [ -n "$id" ] && USER_IDS+=("$id"); done < <(yq '.users[].id' deploy/values/e2e.yaml)
+DAN_ID=da400000-0000-4000-8000-000000000004   # = danID in the tests
 # Pinned like the READMEs.
 CERT_MANAGER=v1.21.3 TRUST_MANAGER=v0.26.0 OPENBAO=0.30.8 ESO=2.15.0
 
@@ -90,7 +91,7 @@ if [[ ! -s $CREDS/test-ca.key ]] || ! openssl x509 -checkend 86400 -noout -in "$
 fi
 
 step "namespaces"
-for n in $NS $EGRESS $API_NS $FAKE_NS openbao; do kubectl get ns $n >/dev/null 2>&1 || kubectl create namespace $n; done
+for n in $NS $EGRESS $API_NS $PERSONAL_NS $FAKE_NS openbao; do kubectl get ns $n >/dev/null 2>&1 || kubectl create namespace $n; done
 
 step "Istio (deploy/istio/README.md)"
 istioctl install -y -f deploy/istio/overlay.yaml
@@ -99,7 +100,7 @@ step "cert-manager and trust-manager (deploy/cert-manager/README.md)"
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version $CERT_MANAGER \
   --namespace cert-manager --create-namespace -f deploy/cert-manager/cert-manager.values.yaml --wait
 helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager --version $TRUST_MANAGER \
-  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$NS,$EGRESS}" --wait
+  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$NS,$EGRESS,$PERSONAL_NS}" --wait
 kubectl get clusterissuer angband-ca >/dev/null 2>&1 || scripts/rotate-ca.sh init
 
 step "the fake upstream"
@@ -138,6 +139,8 @@ scripts/store.sh setup --env e2e --egress-namespace $EGRESS
 helm upgrade --install external-secrets external-secrets/external-secrets --version $ESO \
   --namespace external-secrets --create-namespace -f deploy/secret-store/external-secrets.values.yaml \
   --set scopedNamespace=$EGRESS --wait
+helm upgrade --install external-secrets-users external-secrets/external-secrets --version $ESO \
+  --namespace external-secrets -f deploy/secret-store/external-secrets-users.values.yaml --wait
 scripts/store.sh put --env e2e GITHUB_TOKEN "$CREDS/github-token"
 scripts/store.sh put --env e2e ANTHROPIC_API_KEY "$CREDS/anthropic-api-key"
 scripts/store.sh delete --env e2e CLAUDE_OAUTH 2>/dev/null || true   # the environment's own, before 7g step 3
@@ -146,6 +149,8 @@ scripts/store.sh delete --env e2e CLAUDE_OAUTH 2>/dev/null || true   # the envir
 scripts/store.sh setup-user --env e2e --user a11ce000-0000-4000-8000-000000000001
 scripts/store.sh put --env e2e --user a11ce000-0000-4000-8000-000000000001 CLAUDE_OAUTH - < "$CREDS/claude-oauth-alice"
 scripts/store.sh put --env e2e --user b0b00000-0000-4000-8000-000000000002 CLAUDE_OAUTH - < "$CREDS/claude-oauth-bob"
+# Dan isn't a user (yet): the tests make him one while everything runs (T123), and his value is here already.
+scripts/store.sh put --env e2e --user "$DAN_ID" CLAUDE_OAUTH - < "$CREDS/claude-oauth-bob"
 scripts/store.sh put --env e2e E2E_MIRROR_READ "$CREDS/mirror-read"
 scripts/store.sh import-app-key --env e2e "$CREDS/github-app.pem"
 
@@ -153,7 +158,7 @@ step "Angband (the chart, with helm: deploy/values/e2e.yaml)"
 kubectl apply --server-side -f deploy/crds/
 # The chart owns its namespaces (labels included): the shared agents' one, the egress one, the API's. They exist
 # already (the store and trust-manager needed them), so mark them for helm to adopt, as ArgoCD does.
-for n in $NS $EGRESS $API_NS; do
+for n in $NS $EGRESS $API_NS $PERSONAL_NS; do
   kubectl label ns $n app.kubernetes.io/managed-by=Helm --overwrite >/dev/null
   kubectl annotate ns $n meta.helm.sh/release-name=angband meta.helm.sh/release-namespace=default --overwrite >/dev/null
 done
@@ -173,13 +178,15 @@ kubectl -n $EGRESS rollout status deploy/angband-cache --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-users --timeout=180s
 # Each user's namespace and bindings, then the personal values stored above (Carol has none: not Ready, by design).
 kubectl wait users --all --for=condition=Ready --timeout=120s
-kubectl -n $EGRESS wait externalsecret angband-user-${USER_IDS[0]}-claude-oauth angband-user-${USER_IDS[1]}-claude-oauth --for=condition=Ready --timeout=120s
+# From before step 5b, in the egress namespace: no one reads them any more.
+kubectl -n $EGRESS delete externalsecrets -l app.kubernetes.io/managed-by=angband-users --ignore-not-found
+kubectl -n $PERSONAL_NS wait externalsecret angband-user-${USER_IDS[0]}-claude-oauth angband-user-${USER_IDS[1]}-claude-oauth --for=condition=Ready --timeout=120s
 kubectl -n $NS rollout status deploy/angband-controller --timeout=180s
 kubectl -n $API_NS rollout status deploy/angband-api --timeout=180s
 kubectl -n angband-ingress rollout status deploy/angband-ingress --timeout=180s
-# The users' personal values reach angband-authz after their Secrets do (ESO, then the kubelet's sync of the projected
-# volume): wait until every replica has as many as there are Secrets, or the first `up --anthropic personal` is refused.
-want=$(kubectl -n $EGRESS get secrets -o name | grep -c '^secret/angband-user-' || true)
+# The users' personal values reach angband-authz as their Secrets appear (a watch): wait until every replica has as many
+# as there are Secrets, or the first `up --anthropic personal` is refused.
+want=$(kubectl -n $PERSONAL_NS get secrets -o name | grep -c '^secret/angband-user-' || true)
 for _ in $(seq 1 60); do
   ok=1
   for p in $(kubectl -n $EGRESS get pods -l app=angband-authz -o name); do

@@ -14,9 +14,6 @@ github: {clientId: Iv1.test}
 tokenTTL: 2h
 minClientVersions: {angband-cli: 1.2.0}
 personalSecrets: [CLAUDE_OAUTH]
-users:
-- {id: a11ce000-0000-4000-8000-000000000001, github: alice, githubId: 1001, kube: {user: alice@example.com}}
-- {id: b0b00000-0000-4000-8000-000000000002, github: bob, githubId: 1002, kube: {group: team-bob}}
 `
 
 func TestParseConfig(t *testing.T) {
@@ -27,25 +24,13 @@ func TestParseConfig(t *testing.T) {
 	if c.GitHub.URL != "https://github.com" || c.GitHub.APIURL != "https://api.github.com" {
 		t.Errorf("GitHub's defaults: %+v", c.GitHub)
 	}
-	if u := c.UserByGitHubID(1002); u == nil || u.GitHub != "bob" {
-		t.Errorf("UserByGitHubID(1002) = %+v", u)
-	}
-	if c.UserByGitHubID(9) != nil || c.UserByID("nobody") != nil {
-		t.Error("found a user who isn't there")
-	}
 
 	bad := map[string][2]string{
-		"no client id":       {"github: {clientId: Iv1.test}", "github: {}"},
-		"an unknown field":   {"tokenTTL: 2h", "tokenTTL: 2h\ncolour: blue"},
-		"a short token TTL":  {"tokenTTL: 2h", "tokenTTL: 30s"},
-		"not a version":      {"angband-cli: 1.2.0", "angband-cli: latest"},
-		"an id not a UUID":   {"id: a11ce000-0000-4000-8000-000000000001", "id: alice"},
-		"an id twice":        {"id: b0b00000-0000-4000-8000-000000000002", "id: a11ce000-0000-4000-8000-000000000001"},
-		"no githubId":        {"githubId: 1001, ", ""},
-		"a githubId twice":   {"githubId: 1002", "githubId: 1001"},
-		"kube: neither":      {"kube: {user: alice@example.com}", "kube: {}"},
-		"kube: both":         {"kube: {group: team-bob}", "kube: {group: team-bob, user: bob}"},
-		"an upper-case UUID": {"id: a11ce000-0000-4000-8000-000000000001", "id: A11CE000-0000-4000-8000-000000000001"},
+		"no client id":      {"github: {clientId: Iv1.test}", "github: {}"},
+		"an unknown field":  {"tokenTTL: 2h", "tokenTTL: 2h\ncolour: blue"},
+		"a short token TTL": {"tokenTTL: 2h", "tokenTTL: 30s"},
+		"not a version":     {"angband-cli: 1.2.0", "angband-cli: latest"},
+		"users (they're the cluster's User objects)": {"tokenTTL: 2h", "tokenTTL: 2h\nusers: []"},
 	}
 	for name, r := range bad {
 		if !strings.Contains(testAPIConfig, r[0]) {
@@ -57,7 +42,7 @@ func TestParseConfig(t *testing.T) {
 	}
 }
 
-// A user removed from the file is gone at the next read; a file that no longer parses keeps the last good one.
+// A changed file is read again; one that no longer parses keeps the last good one.
 func TestConfigFileReload(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(testAPIConfig), 0o600); err != nil {
@@ -67,18 +52,14 @@ func TestConfigFileReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.Get().Users) != 2 {
-		t.Fatalf("users: %d", len(f.Get().Users))
-	}
-	i := strings.Index(testAPIConfig, "- {id: b0b0")
-	_ = os.WriteFile(path, []byte(testAPIConfig[:i]), 0o600)
+	_ = os.WriteFile(path, []byte(strings.Replace(testAPIConfig, "tokenTTL: 2h", "tokenTTL: 3h", 1)), 0o600)
 	f.reload()
-	if f.Get().UserByID("b0b00000-0000-4000-8000-000000000002") != nil {
-		t.Error("bob still there after his removal")
+	if f.Get().TokenTTL != "3h" {
+		t.Errorf("tokenTTL %s after the change", f.Get().TokenTTL)
 	}
-	_ = os.WriteFile(path, []byte("users: ["), 0o600)
+	_ = os.WriteFile(path, []byte("github: ["), 0o600)
 	f.reload()
-	if f.Get().UserByID("a11ce000-0000-4000-8000-000000000001") == nil {
+	if f.Get().TokenTTL != "3h" {
 		t.Error("a broken file replaced the last good configuration")
 	}
 }

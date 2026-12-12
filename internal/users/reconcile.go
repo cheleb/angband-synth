@@ -43,7 +43,15 @@ const (
 func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 	var u v1alpha1.User
 	if err := r.Client.Get(ctx, req.NamespacedName, &u); err != nil {
-		return reconcile.Result{}, client.IgnoreNotFound(err)
+		if apierrors.IsNotFound(err) { // deleted, or the list itself changed (SetupWithManager)
+			err = r.impersonation(ctx)
+		}
+		return reconcile.Result{}, err
+	}
+	// Before anything else: an active user's bindings below are of no use to angband-api without it, and one no longer
+	// active leaves the list first.
+	if err := r.impersonation(ctx); err != nil {
+		return reconcile.Result{}, r.status(ctx, &u, metav1.ConditionFalse, ReasonFailed, "", err)
 	}
 	if !u.DeletionTimestamp.IsZero() {
 		return reconcile.Result{}, nil // the garbage collector takes what it owns; the namespace stays
@@ -75,6 +83,18 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		return reconcile.Result{}, r.status(ctx, &u, metav1.ConditionFalse, ReasonMissingSource, "not in the shared namespace yet: "+strings.Join(missing, ", "), nil)
 	}
 	return reconcile.Result{}, r.status(ctx, &u, metav1.ConditionTrue, ReasonRendered, "namespace "+v1alpha1.UserNamespace(u.Name)+" and its bindings in place", nil)
+}
+
+// impersonation keeps the ClusterRole of whom angband-api may act as equal to the active users.
+func (r *Reconciler) impersonation(ctx context.Context) error {
+	if r.Config.API == nil {
+		return nil
+	}
+	var l v1alpha1.UserList
+	if err := r.Client.List(ctx, &l); err != nil {
+		return err
+	}
+	return r.apply(ctx, Impersonation(r.Config.API.ClusterRole, l.Items))
 }
 
 // apply writes an object with server-side apply, as angband-users, taking over fields another manager held (the
@@ -124,7 +144,7 @@ func (r *Reconciler) prune(ctx context.Context, u *v1alpha1.User, keep []*unstru
 	if r.Config.Personal != nil {
 		es := &unstructured.UnstructuredList{}
 		es.SetGroupVersionKind(GVKExternalSecret.GroupVersion().WithKind("ExternalSecretList"))
-		if err := r.Client.List(ctx, es, sel, client.InNamespace(r.Config.EgressNamespace)); err != nil {
+		if err := r.Client.List(ctx, es, sel, client.InNamespace(r.Config.Personal.Namespace)); err != nil {
 			return err
 		}
 		for i := range es.Items {
@@ -223,6 +243,12 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&corev1.Namespace{}, byLabel, builder.WithPredicates(predicate.NewPredicateFuncs(func(o client.Object) bool {
 			return o.GetLabels()[LabelUser] != ""
 		})))
+	if r.Config.API != nil {
+		// Changed or deleted by hand: a request for no User in particular puts it back (also at the start, with no User).
+		b = b.Watches(&rbacv1.ClusterRole{}, handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
+			return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: r.Config.API.ClusterRole}}}
+		}), builder.WithPredicates(predicate.NewPredicateFuncs(func(o client.Object) bool { return o.GetName() == r.Config.API.ClusterRole })))
+	}
 	if r.Config.Personal != nil {
 		es := &unstructured.Unstructured{}
 		es.SetGroupVersionKind(GVKExternalSecret)

@@ -4,6 +4,10 @@
 {{- $sa := printf "system:serviceaccount:%s:%s" $egress $r.name -}}
 {{- $labeller := include "angband.labeller" . -}}
 {{- $personal := include "angband.personalKeys" . | fromJsonArray -}}
+{{- $store := and .Values.secretStore.enabled $personal -}}
+{{- $pns := .Values.namespaces.userSecrets -}}
+{{- $api := .Values.api.enabled -}}
+{{- $apiRole := printf "%s-users" .Values.api.name -}}
 {{- $roles := list "angband-u-agents" "angband-u-preferences" -}}
 {{- if $labeller }}{{ $roles = append $roles "angband-u-controller" }}{{ end -}}
 {{- /* Users (plans/phase-8-api-and-web.md, decision 20): one per entry of users[], active. angband-users renders the
@@ -17,12 +21,15 @@ metadata:
 spec:
   githubId: {{ .githubId }}
   github: {{ .github | quote }}
+  {{- if .kube }}
   kube: {{ toJson .kube }}
+  {{- end }}
   state: active
 ---
 {{- end }}
-# angband-users (step 5a): from each active User, its namespace, the shared namespace's defaults, CA bundle and
-# NetworkPolicies copied in, the user's bindings, and their personal ExternalSecrets.
+# angband-users (step 5): from each active User, its namespace, the shared namespace's defaults, CA bundle and
+# NetworkPolicies copied in, the user's bindings, their personal ExternalSecrets, and their name among those
+# angband-api may act as.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -38,7 +45,8 @@ data:
           "roles" (dict "agents" "angband-u-agents" "preferences" "angband-u-preferences")
           "gatewayRole" "angband-agent-logs" }}
     {{- if $labeller }}{{ $_ := set $cfg "controller" (dict "serviceAccount" .Values.controller.name "namespace" .Values.namespaces.agents "clusterRole" "angband-u-controller") }}{{ end }}
-    {{- if and .Values.secretStore.enabled $personal }}{{ $_ := set $cfg "personal" (dict "keys" $personal "env" .Values.secretStore.env "store" "angband-store" "refreshInterval" .Values.secretStore.refreshInterval) }}{{ end }}
+    {{- if $api }}{{ $_ := set $cfg "api" (dict "clusterRole" $apiRole) }}{{ end }}
+    {{- if $store }}{{ $_ := set $cfg "personal" (dict "namespace" $pns "keys" $personal "env" .Values.secretStore.env "store" "angband-store" "refreshInterval" .Values.secretStore.refreshInterval) }}{{ end }}
     {{- toYaml $cfg | nindent 4 }}
 ---
 apiVersion: v1
@@ -65,6 +73,11 @@ rules:
 - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, watch, create, update, patch, delete]}
 - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [get, list, watch, create, update, patch, delete]}
 - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: {{ toJson $roles }}, verbs: [bind]}
+{{- if $api }}
+# Whom angband-api may act as: this one ClusterRole. escalate, because angband-users may not impersonate anyone itself;
+# the policy {{ $r.name }}-impersonation says what it may write there.
+- {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [{{ $apiRole }}], verbs: [get, list, watch, create, update, patch, escalate]}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -75,8 +88,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $r.na
 subjects:
 - {kind: ServiceAccount, name: {{ $r.name }}, namespace: {{ $egress }}}
 ---
-# In the egress namespace: each user's binding of the gateway's Role, their personal ExternalSecrets, and its own
-# leader election.
+# In the egress namespace: each user's binding of the gateway's Role, and its own leader election.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -85,7 +97,6 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 rules:
 - {apiGroups: [rbac.authorization.k8s.io], resources: [roles], resourceNames: [angband-agent-logs], verbs: [bind]}
-- {apiGroups: [external-secrets.io], resources: [externalsecrets], verbs: [get, list, watch, create, update, patch, delete]}
 - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create]}
 - {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [{{ $r.name }}], verbs: [get, update]}
 - {apiGroups: [""], resources: [events], verbs: [create, patch]}
@@ -99,10 +110,68 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $r.name }}}
 subjects:
 - {kind: ServiceAccount, name: {{ $r.name }}, namespace: {{ $egress }}}
+{{- if $store }}
+---
+# Their personal ExternalSecrets, in their own namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $r.name }}
+  namespace: {{ $pns }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [external-secrets.io], resources: [externalsecrets], verbs: [get, list, watch, create, update, patch, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $r.name }}
+  namespace: {{ $pns }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $r.name }}}
+subjects:
+- {kind: ServiceAccount, name: {{ $r.name }}, namespace: {{ $egress }}}
+{{- end }}
+{{- if $api }}
+---
+# The one ClusterRole angband-users writes: whom angband-api may act as. Impersonation only, of names only a user has
+# (angband:user:<id>, which nobody authenticates with): never an admin, a group, a ServiceAccount, or everyone (a rule
+# without names).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $r.name }}-impersonation
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [rbac.authorization.k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [clusterroles]}
+  matchConditions:
+  - {name: angband-users, expression: "request.userInfo.username == '{{ $sa }}'"}
+  validations:
+  - expression: "request.operation != 'DELETE' && object.metadata.name == '{{ $apiRole }}' && !has(object.aggregationRule)"
+    message: "only {{ $apiRole }}, not deleted, not aggregated"
+  - expression: >-
+      request.operation == 'DELETE' || !has(object.rules) || object.rules.all(r,
+      r.verbs == ['impersonate'] && has(r.apiGroups) && r.apiGroups == [''] && has(r.resources) && r.resources == ['users'] &&
+      !has(r.nonResourceURLs) && has(r.resourceNames) && size(r.resourceNames) > 0 &&
+      r.resourceNames.all(n, n.matches('^angband:user:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')))
+    message: "only impersonating users named angband:user:<id>"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $r.name }}-impersonation
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $r.name }}-impersonation
+  validationActions: [Deny]
+{{- end }}
 ---
 # What angband-users may write: a user's namespace (named for them, labelled as theirs, Pod Security restricted; it
-# deletes none), objects in a namespace that is a user's, and in the egress namespace only its gateway bindings and
-# personal ExternalSecrets. Its RBAC can't say "a user's namespace": the namespaces don't exist when the chart runs.
+# deletes none), objects in a namespace that is a user's, its gateway bindings in the egress namespace, and the personal
+# ExternalSecrets in theirs. Its RBAC can't say "a user's namespace": the namespaces don't exist when the chart runs.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -134,12 +203,12 @@ spec:
       variables.ns ||
       variables.inUsers && namespaceObject.metadata.?labels[?'angband.io/user'].orValue('') == variables.user ||
       request.namespace == '{{ $egress }}' && (
-        request.resource.resource == 'rolebindings' && variables.o.metadata.name.startsWith('angband-agent-logs-') && variables.o.roleRef.kind == 'Role' && variables.o.roleRef.name == 'angband-agent-logs' ||
-        request.resource.resource == 'externalsecrets' && variables.o.metadata.name.startsWith('angband-user-'))
-    message: "only in a user's namespace, and in the egress namespace only the gateway's bindings and the personal ExternalSecrets"
+        request.resource.resource == 'rolebindings' && variables.o.metadata.name.startsWith('angband-agent-logs-') && variables.o.roleRef.kind == 'Role' && variables.o.roleRef.name == 'angband-agent-logs') ||
+      request.namespace == '{{ $pns }}' && request.resource.resource == 'externalsecrets' && variables.o.metadata.name.startsWith('angband-user-')
+    message: "only in a user's namespace, the gateway's bindings in the egress namespace, and the personal ExternalSecrets in theirs"
   # On writes; a delete may take an object it didn't make, in a user's namespace only (trust-manager's bundle, from
   # before step 5a).
-  - expression: "variables.ns || request.operation == 'DELETE' || object.metadata.?labels[?'angband.io/user'].orValue('') == variables.user || request.namespace == '{{ $egress }}' && object.metadata.?labels[?'angband.io/user'].orValue('') != ''"
+  - expression: "variables.ns || request.operation == 'DELETE' || object.metadata.?labels[?'angband.io/user'].orValue('') == variables.user || request.namespace in ['{{ $egress }}', '{{ $pns }}'] && object.metadata.?labels[?'angband.io/user'].orValue('') != ''"
     message: "what it writes carries the user's label"
 ---
 apiVersion: admissionregistration.k8s.io/v1

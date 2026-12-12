@@ -42,6 +42,28 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-g
 subjects:
 - {kind: ServiceAccount, name: {{ .Values.authz.name }}, namespace: {{ .Values.namespaces.egress }}}
 ---
+{{- if include "angband.personalKeys" . | fromJsonArray }}
+# The users' personal secrets: every Secret of their namespace, and of no other (phase 8, step 5b).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-authz-personal
+  namespace: {{ .Values.namespaces.userSecrets }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [secrets], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-authz-personal
+  namespace: {{ .Values.namespaces.userSecrets }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: angband-authz-personal}
+subjects:
+- {kind: ServiceAccount, name: {{ .Values.authz.name }}, namespace: {{ .Values.namespaces.egress }}}
+---
+{{- end }}
 # Federation: fresh tokens for its OWN ServiceAccount, one per exchange (a JWT with a jti is accepted only once).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

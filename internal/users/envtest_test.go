@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -121,6 +122,42 @@ func TestReconcile(t *testing.T) {
 		must(t, c.Get(ctx, k, &rbacv1.RoleBinding{}))
 	}
 
+	// Whom angband-api may act as (decision 9): asked of Kubernetes, for a ServiceAccount bound to the list as the chart
+	// binds it.
+	must(t, c.Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "angband-api-users"},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "angband-api-users"},
+		Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "angband-api", Name: "angband-api"}}}))
+	mayBe := func(resource, name string) bool {
+		r := &authv1.SubjectAccessReview{Spec: authv1.SubjectAccessReviewSpec{User: "system:serviceaccount:angband-api:angband-api",
+			ResourceAttributes: &authv1.ResourceAttributes{Verb: "impersonate", Resource: resource, Name: name}}}
+		must(t, c.Create(ctx, r))
+		return r.Status.Allowed
+	}
+	onlyAlice := func(t *testing.T, want bool) {
+		t.Helper()
+		eventually(t, "impersonating alice", func() bool { return mayBe("users", v1alpha1.UserIdentity(aliceID)) == want })
+		for _, n := range []string{v1alpha1.UserIdentity("b0b00000-0000-4000-8000-000000000002"), "alice", "system:admin", ""} {
+			if mayBe("users", n) {
+				t.Errorf("angband-api may act as %q", n)
+			}
+		}
+		if mayBe("groups", "system:masters") {
+			t.Error("angband-api may act in system:masters")
+		}
+	}
+	onlyAlice(t, true)
+
+	t.Run("the impersonation list edited or deleted by hand: put back", func(t *testing.T) {
+		var cr rbacv1.ClusterRole
+		must(t, c.Get(ctx, types.NamespacedName{Name: "angband-api-users"}, &cr))
+		cr.Rules[0].ResourceNames = nil // anyone
+		must(t, c.Update(ctx, &cr))
+		eventually(t, "the list", func() bool { return !mayBe("users", "system:admin") })
+		onlyAlice(t, true)
+		must(t, c.Delete(ctx, &cr))
+		onlyAlice(t, true)
+	})
+
 	t.Run("the shared namespace's CA changes: the copy follows", func(t *testing.T) {
 		var src corev1.ConfigMap
 		must(t, c.Get(ctx, types.NamespacedName{Namespace: "angband-agents", Name: "angband-ca"}, &src))
@@ -154,9 +191,11 @@ func TestReconcile(t *testing.T) {
 		if cond := meta.FindStatusCondition(got.Status.Conditions, "Ready"); cond == nil || cond.Reason != ReasonNotActive {
 			t.Errorf("condition %+v", cond)
 		}
+		onlyAlice(t, false) // no user at all: no rule, not a rule for everyone
 		got.Spec.State = v1alpha1.UserActive
 		must(t, c.Update(ctx, &got))
 		ready()
+		onlyAlice(t, true)
 	})
 
 	t.Run("a pending user gets nothing", func(t *testing.T) {
@@ -170,6 +209,7 @@ func TestReconcile(t *testing.T) {
 		if err := c.Get(ctx, types.NamespacedName{Name: v1alpha1.UserNamespace(p.Name)}, &corev1.Namespace{}); !apierrors.IsNotFound(err) {
 			t.Errorf("a pending user's namespace: %v", err)
 		}
+		onlyAlice(t, true) // not Bob
 	})
 
 	t.Run("the CRD refuses a malformed User", func(t *testing.T) {

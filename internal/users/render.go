@@ -1,5 +1,5 @@
-// Package users is angband-users (plans/phase-8-api-and-web.md, step 5a): from each active User, its namespace and
-// what goes in it, and its personal ExternalSecrets, as the chart rendered them per entry of users[] in 7g.
+// Package users is angband-users (plans/phase-8-api-and-web.md, step 5): from each active User, its namespace and
+// what goes in it, its personal ExternalSecrets, and its name in the list of whom angband-api may impersonate.
 //
 // It creates no Role: the rules are ClusterRoles the chart defines, bound per namespace (bind on those names only).
 // What the shared agents' namespace holds and a user's must hold too (the agents' defaults, the CA bundle, the
@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -30,7 +29,7 @@ const LabelUser = "angband.io/user"
 type Config struct {
 	// The shared agents' namespace, whose ConfigMaps and NetworkPolicies are copied.
 	SharedNamespace string `json:"sharedNamespace"`
-	// The egress namespace: the gateway's Role binding and the personal ExternalSecrets.
+	// The egress namespace: the gateway's Role binding.
 	EgressNamespace string `json:"egressNamespace"`
 	Copy            struct {
 		ConfigMaps      []string `json:"configMaps"`
@@ -50,8 +49,15 @@ type Config struct {
 		Namespace      string `json:"namespace"`
 		ClusterRole    string `json:"clusterRole"`
 	} `json:"controller,omitempty"`
-	// The personal secrets (7g decision 5): one ExternalSecret per user and key. Absent without a store.
+	// angband-api, when it's on: the ClusterRole, bound to it by the chart, that says whom it may impersonate (phase 8,
+	// decision 9): the active users, by name. angband-users owns its rules.
+	API *struct {
+		ClusterRole string `json:"clusterRole"`
+	} `json:"api,omitempty"`
+	// The personal secrets (7g decision 5): one ExternalSecret per user and key, in their own namespace, which
+	// angband-authz watches (phase 8, step 5b). Absent without a store.
 	Personal *struct {
+		Namespace       string   `json:"namespace"`
 		Keys            []string `json:"keys"`
 		Env             string   `json:"env"`
 		Store           string   `json:"store"`
@@ -74,8 +80,11 @@ func ParseConfig(data []byte) (*Config, error) {
 	if c.Controller != nil && (c.Controller.ServiceAccount == "" || c.Controller.Namespace == "" || c.Controller.ClusterRole == "") {
 		return nil, fmt.Errorf("angband-users' configuration: controller needs serviceAccount, namespace and clusterRole")
 	}
-	if c.Personal != nil && (c.Personal.Env == "" || c.Personal.Store == "" || c.Personal.RefreshInterval == "") {
-		return nil, fmt.Errorf("angband-users' configuration: personal needs env, store and refreshInterval")
+	if c.API != nil && c.API.ClusterRole == "" {
+		return nil, fmt.Errorf("angband-users' configuration: api needs clusterRole")
+	}
+	if c.Personal != nil && (c.Personal.Namespace == "" || c.Personal.Env == "" || c.Personal.Store == "" || c.Personal.RefreshInterval == "") {
+		return nil, fmt.Errorf("angband-users' configuration: personal needs namespace, env, store and refreshInterval")
 	}
 	return &c, nil
 }
@@ -84,26 +93,48 @@ var (
 	GVKNamespace      = schema.GroupVersionKind{Version: "v1", Kind: "Namespace"}
 	GVKConfigMap      = schema.GroupVersionKind{Version: "v1", Kind: "ConfigMap"}
 	GVKNetworkPolicy  = schema.GroupVersionKind{Group: "networking.k8s.io", Version: "v1", Kind: "NetworkPolicy"}
+	GVKClusterRole    = schema.GroupVersionKind{Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "ClusterRole"}
 	GVKRoleBinding    = schema.GroupVersionKind{Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "RoleBinding"}
 	GVKExternalSecret = schema.GroupVersionKind{Group: "external-secrets.io", Version: "v1", Kind: "ExternalSecret"}
 )
 
-// Subject is who the user's bindings name: their Kubernetes subject if they have one, else the name angband-api
-// impersonates for them (decision 20).
-func Subject(u *v1alpha1.User) map[string]any {
-	switch {
-	case u.Spec.Kube != nil && u.Spec.Kube.User != "":
-		return map[string]any{"kind": "User", "apiGroup": "rbac.authorization.k8s.io", "name": u.Spec.Kube.User}
-	case u.Spec.Kube != nil && u.Spec.Kube.Group != "":
-		return map[string]any{"kind": "Group", "apiGroup": "rbac.authorization.k8s.io", "name": u.Spec.Kube.Group}
+// Subjects are who the user's bindings name: the name angband-api acts as for them (decision 20), and their own
+// Kubernetes subject if they have one, for kubectl.
+func Subjects(u *v1alpha1.User) []any {
+	out := []any{map[string]any{"kind": "User", "apiGroup": "rbac.authorization.k8s.io", "name": v1alpha1.UserIdentity(u.Name)}}
+	switch k := u.Spec.Kube; {
+	case k != nil && k.User != "":
+		out = append(out, map[string]any{"kind": "User", "apiGroup": "rbac.authorization.k8s.io", "name": k.User})
+	case k != nil && k.Group != "":
+		out = append(out, map[string]any{"kind": "Group", "apiGroup": "rbac.authorization.k8s.io", "name": k.Group})
 	}
-	return map[string]any{"kind": "User", "apiGroup": "rbac.authorization.k8s.io", "name": "angband:user:" + u.Name}
+	return out
 }
 
-// SecretName is the user's Secret (and ExternalSecret) for one personal key, in the egress namespace: as the chart's
-// angband.userSecret.
-func SecretName(id, key string) string {
-	return "angband-user-" + id + "-" + strings.ReplaceAll(strings.ToLower(key), "_", "-")
+// Impersonation is the ClusterRole that lets angband-api act as the active users: their names and no others. With no
+// user it has no rule: a rule without resourceNames would allow everyone.
+func Impersonation(name string, us []v1alpha1.User) *unstructured.Unstructured {
+	o := &unstructured.Unstructured{Object: map[string]any{}}
+	o.SetGroupVersionKind(GVKClusterRole)
+	o.SetName(name)
+	o.SetLabels(map[string]string{"app.kubernetes.io/part-of": "angband", "app.kubernetes.io/managed-by": Manager})
+	names := []string{}
+	for _, u := range us {
+		if u.Spec.State == v1alpha1.UserActive && u.DeletionTimestamp.IsZero() {
+			names = append(names, v1alpha1.UserIdentity(u.Name))
+		}
+	}
+	slices.Sort(names)
+	rules := []any{}
+	if len(names) > 0 {
+		l := make([]any, len(names))
+		for i, n := range names {
+			l[i] = n
+		}
+		rules = append(rules, map[string]any{"apiGroups": []any{""}, "resources": []any{"users"}, "verbs": []any{"impersonate"}, "resourceNames": l})
+	}
+	o.Object["rules"] = rules
+	return o
 }
 
 // Shared is what the shared namespace holds that a user's copies: the ConfigMaps and NetworkPolicies Config.Copy
@@ -163,7 +194,7 @@ func Render(u *v1alpha1.User, c *Config, s Shared) (out []*unstructured.Unstruct
 func Bindings(u *v1alpha1.User, c *Config) []*unstructured.Unstructured {
 	ns := v1alpha1.UserNamespace(u.Name)
 	own := ownerRef(u)
-	sub := []any{Subject(u)}
+	sub := Subjects(u)
 	out := []*unstructured.Unstructured{
 		binding(u, own, ns, c.Roles.Agents, "ClusterRole", c.Roles.Agents, sub),
 		binding(u, own, ns, c.Roles.Preferences, "ClusterRole", c.Roles.Preferences, sub),
@@ -176,8 +207,8 @@ func Bindings(u *v1alpha1.User, c *Config) []*unstructured.Unstructured {
 	return out
 }
 
-// ExternalSecrets are the user's personal values, one per key, in the egress namespace (someone who may create pods
-// in their own namespace could mount a Secret there). Deleted with the value: a user gone, or a value they deleted,
+// ExternalSecrets are the user's personal values, one per key, in the personal secrets' namespace, where no pod runs
+// (someone who may create pods in their own namespace could mount a Secret there). Deleted with the value: a user gone, or a value they deleted,
 // is gone from angband-authz too.
 func ExternalSecrets(u *v1alpha1.User, c *Config) []*unstructured.Unstructured {
 	p := c.Personal
@@ -186,8 +217,8 @@ func ExternalSecrets(u *v1alpha1.User, c *Config) []*unstructured.Unstructured {
 	}
 	var out []*unstructured.Unstructured
 	for _, k := range slices.Sorted(slices.Values(p.Keys)) {
-		name := SecretName(u.Name, k)
-		o := obj(GVKExternalSecret, c.EgressNamespace, name, nil, u, ownerRef(u))
+		name := v1alpha1.UserSecretName(u.Name, k)
+		o := obj(GVKExternalSecret, p.Namespace, name, nil, u, ownerRef(u))
 		o.Object["spec"] = map[string]any{
 			"refreshInterval": p.RefreshInterval,
 			"secretStoreRef":  map[string]any{"kind": "SecretStore", "name": p.Store},

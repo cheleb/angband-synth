@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -17,11 +16,9 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// Config is angband-api's configuration, a file the chart renders (a ConfigMap). It is read again while the API
-// runs: a user removed from it is refused at their next call, whatever their token says (decision 7).
+// Config is angband-api's configuration, a file the chart renders (a ConfigMap). It is read again while the API runs.
+// The users aren't in it: they're the cluster's User objects (internal/userdir).
 type Config struct {
-	// Users are the chart's users[] (plans/phase-7g-users.md, decision 1), with their GitHub account's numeric id.
-	Users  []User `json:"users"`
 	GitHub GitHub `json:"github"`
 	// TokenTTL is how long a token lasts (a Go duration). Default 12h.
 	TokenTTL string `json:"tokenTTL,omitempty"`
@@ -31,30 +28,12 @@ type Config struct {
 	PersonalSecrets []string `json:"personalSecrets,omitempty"`
 }
 
-// User is one user: who GitHub says they are, and who Kubernetes knows them as.
-type User struct {
-	ID string `json:"id"`
-	// GitHub is the handle, for people; GitHubID, the account's number, is what a login is matched on (decision 8):
-	// a handle can be renamed, then taken by someone else.
-	GitHub   string `json:"github"`
-	GitHubID int64  `json:"githubId"`
-	Kube     Kube   `json:"kube"`
-}
-
-// Kube is who Kubernetes authenticates the user as: exactly one of a user and a group (the RoleBindings' subject).
-type Kube struct {
-	User  string `json:"user,omitempty"`
-	Group string `json:"group,omitempty"`
-}
-
 // GitHub is the OAuth app the API logs users in with. Its URLs change only for tests (a fake GitHub).
 type GitHub struct {
 	ClientID string `json:"clientId"`
 	URL      string `json:"url,omitempty"`    // default https://github.com
 	APIURL   string `json:"apiUrl,omitempty"` // default https://api.github.com
 }
-
-var userID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // ParseConfig reads and checks a configuration.
 func ParseConfig(b []byte) (*Config, error) {
@@ -81,22 +60,6 @@ func ParseConfig(b []byte) (*Config, error) {
 			return nil, fmt.Errorf("angband-api config: minClientVersions.%s: %q is not a version (1.2.3)", name, v)
 		}
 	}
-	ids, gids := map[string]bool{}, map[int64]bool{}
-	for i, u := range c.Users {
-		switch {
-		case !userID.MatchString(u.ID):
-			return nil, fmt.Errorf("angband-api config: users[%d].id %q: want a lowercase UUID", i, u.ID)
-		case ids[u.ID]:
-			return nil, fmt.Errorf("angband-api config: users[%d].id %s: twice", i, u.ID)
-		case u.GitHubID <= 0:
-			return nil, fmt.Errorf("angband-api config: users[%d] (%s): no githubId (the account's number: gh api users/<handle> --jq .id)", i, u.ID)
-		case gids[u.GitHubID]:
-			return nil, fmt.Errorf("angband-api config: users[%d] (%s): githubId %d is another user's", i, u.ID, u.GitHubID)
-		case (u.Kube.User == "") == (u.Kube.Group == ""):
-			return nil, fmt.Errorf("angband-api config: users[%d] (%s): kube needs exactly one of user and group", i, u.ID)
-		}
-		ids[u.ID], gids[u.GitHubID] = true, true
-	}
 	return &c, nil
 }
 
@@ -109,25 +72,6 @@ func (c *Config) tokenTTL() (time.Duration, error) {
 		return 0, fmt.Errorf("angband-api config: tokenTTL %q: want a duration of at least 1m", c.TokenTTL)
 	}
 	return d, nil
-}
-
-// UserByID and UserByGitHubID find a user; nil if there is none.
-func (c *Config) UserByID(id string) *User {
-	for i := range c.Users {
-		if c.Users[i].ID == id {
-			return &c.Users[i]
-		}
-	}
-	return nil
-}
-
-func (c *Config) UserByGitHubID(id int64) *User {
-	for i := range c.Users {
-		if c.Users[i].GitHubID == id {
-			return &c.Users[i]
-		}
-	}
-	return nil
 }
 
 // ConfigFile is the configuration, read from a file and read again when it changes (a ConfigMap's update).
@@ -187,7 +131,7 @@ func (f *ConfigFile) reload() {
 	}
 	f.raw = b
 	f.cur.Store(c)
-	f.log.Info("config: reloaded", "users", len(c.Users))
+	f.log.Info("config: reloaded")
 }
 
 // StaticConfig is a configuration that never changes (tests).

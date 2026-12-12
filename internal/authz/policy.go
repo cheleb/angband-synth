@@ -26,7 +26,7 @@ type SecretSpec struct {
 	// to one of its hosts (a corporate repository manager's read account: plans/phase-7f-artifact-cache.md, 13).
 	Inject *InjectSpec `json:"inject,omitempty"`
 	// Scope "user": a personal secret (plans/phase-7g-users.md, decision 5), such as a Claude subscription. Its value
-	// is each user's own, from users/<id>/<NAME>; an agent gets the value of its namespace's user, never another's.
+	// is each user's own (PersonalValues); an agent gets the value of its namespace's user, never another's.
 	Scope string `json:"scope,omitempty"`
 }
 

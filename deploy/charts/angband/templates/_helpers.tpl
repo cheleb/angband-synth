@@ -83,7 +83,7 @@ angband-cache
 {{- end -}}
 
 {{/* The users (plans/phase-7g-users.md, decisions 1-2), checked: a JSON list of {id, github, githubId, kube,
-     namespace}. githubId (phase 8, decision 8) is the GitHub account's number, what angband-api matches a login on:
+     namespace}; kube is {} for a user without one (no kubectl). githubId (phase 8, decision 8) is the GitHub account's number, what angband-api matches a login on:
      required for every user when the API is on (api.enabled), checked whenever given. */}}
 {{- define "angband.users" -}}
 {{- $out := list -}}
@@ -101,8 +101,8 @@ angband-cache
 {{- if hasKey $handles $h }}{{ fail (printf "users[%d] (%s): github %s is another user's (handles are compared ignoring case)" $i $u.id $u.github) }}{{ end -}}
 {{- $_ := set $handles $h true -}}
 {{- $k := $u.kube | default dict -}}
-{{- if or (and $k.user $k.group) (and (not $k.user) (not $k.group)) -}}
-{{- fail (printf "users[%d] (%s): kube needs exactly one of user and group (who Kubernetes authenticates)" $i $u.id) -}}
+{{- if or (and $k.user $k.group) (and $u.kube (not $k.user) (not $k.group)) -}}
+{{- fail (printf "users[%d] (%s): kube needs exactly one of user and group (who Kubernetes authenticates), or leave it out (angband-api only)" $i $u.id) -}}
 {{- end -}}
 {{- $gid := "" -}}
 {{- if hasKey $u "githubId" -}}
@@ -165,11 +165,6 @@ is both personal and shared. A JSON list.
 {{- end -}}
 {{- end -}}
 {{- toJson $keys -}}
-{{- end }}
-
-{{/* A user's Secret for one personal key, in the egress namespace: (list id KEY). */}}
-{{- define "angband.userSecret" -}}
-{{- printf "angband-user-%s-%s" (index . 0) (index . 1 | lower | replace "_" "-") -}}
 {{- end }}
 
 {{/* A user's RoleBinding subject. */}}

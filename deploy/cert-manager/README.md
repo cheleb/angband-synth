@@ -38,7 +38,7 @@ The values set `enableCertificateOwnerRef: true`, so deleting any Certificate in
 
 **2. trust-manager**
 
-Set `app.targetNamespaces` to the shared agents' namespace (and the egress one, with a secret store). trust-manager
+Set `app.targetNamespaces` to the shared agents' namespace (and the egress one, with a secret store; and `angband-user-secrets`, with personal secrets). trust-manager
 can write only there. Users' namespaces aren't listed: angband-users copies the bundle into them.
 
 ```sh

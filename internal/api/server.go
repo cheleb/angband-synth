@@ -15,13 +15,16 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/api/gen"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 // Server implements api/openapi.yaml (gen.StrictServerInterface).
 type Server struct {
 	Config  *ConfigFile
+	Users   *userdir.Dir // the active Users: one suspended or deleted is refused at their next call (decision 7)
 	Tokens  *Tokens
 	GitHub  *GitHubLogin
 	Version string
@@ -56,7 +59,7 @@ type sessionKey struct{}
 
 // session is an authenticated call: the user, and a client acting as them in their namespace.
 type session struct {
-	user   *User
+	user   userdir.User
 	agents *agent.Client
 	// req is the call itself: what a handler can't get from the generated request object (Accept; the connection, for
 	// a WebSocket).
@@ -65,8 +68,8 @@ type session struct {
 
 func sessionOf(ctx context.Context) *session { s, _ := ctx.Value(sessionKey{}).(*session); return s }
 
-// authenticate checks the token of every operation but the open ones, and finds its user in the current
-// configuration: a user removed from it is refused, whatever their token says.
+// authenticate checks the token of every operation but the open ones, and finds its user among the active ones: one
+// who no longer is, is refused, whatever their token says.
 func (s *Server) authenticate(f gen.StrictHandlerFunc, op string) gen.StrictHandlerFunc {
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, req any) (any, error) {
 		if open[op] {
@@ -80,11 +83,11 @@ func (s *Server) authenticate(f gen.StrictHandlerFunc, op string) gen.StrictHand
 			return nil, nil
 		}
 		c, err := s.Tokens.Verify(tok)
-		var u *User
+		var u userdir.User
 		if err == nil {
-			u = s.Config.Get().UserByID(c.Subject)
+			u, ok = s.Users.ByID(c.Subject)
 		}
-		if u == nil {
+		if err != nil || !ok {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="angband", error="invalid_token"`)
 			writeProblem(w, unauth)
 			return nil, nil
@@ -100,12 +103,12 @@ func (s *Server) authenticate(f gen.StrictHandlerFunc, op string) gen.StrictHand
 	}
 }
 
-// actAs is a client that acts as the user, in their namespace (decision 9). A user Kubernetes knows by name is
-// impersonated by that name; a user it knows by group, as angband-api:<id> in that group. The API's own role allows
-// impersonating only those names.
-func (s *Server) actAs(u *User) (*agent.Client, error) {
+// actAs is a client that acts as the user, in their namespace (decision 9): as angband:user:<id>, which their
+// bindings name, whatever else Kubernetes knows them as. The API may impersonate only those names, the active users'
+// (angband-users keeps the list).
+func (s *Server) actAs(u userdir.User) (*agent.Client, error) {
 	cfg := rest.CopyConfig(s.Kube)
-	cfg.Impersonate = ImpersonationOf(u)
+	cfg.Impersonate = rest.ImpersonationConfig{UserName: v1alpha1.UserIdentity(u.ID)}
 	kc, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -115,14 +118,6 @@ func (s *Server) actAs(u *User) (*agent.Client, error) {
 		return nil, err
 	}
 	return &agent.Client{KC: kc, Dyn: dyn, REST: cfg, Namespace: agent.UserNamespace(u.ID)}, nil
-}
-
-// ImpersonationOf is who the API acts as for a user.
-func ImpersonationOf(u *User) rest.ImpersonationConfig {
-	if u.Kube.User != "" {
-		return rest.ImpersonationConfig{UserName: u.Kube.User}
-	}
-	return rest.ImpersonationConfig{UserName: "angband-api:" + u.ID, Groups: []string{u.Kube.Group}}
 }
 
 // GetInfo is the API's version and how to log in.
@@ -173,8 +168,8 @@ func (s *Server) FinishDeviceLogin(ctx context.Context, req gen.FinishDeviceLogi
 		s.Log.Error("login: who is it", "err", err)
 		return nil, &Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable, Detail: "GitHub didn't say who you are: try again"}
 	}
-	u := cfg.UserByGitHubID(gu.ID)
-	if u == nil {
+	u, ok := s.Users.ByGitHubID(gu.ID)
+	if !ok {
 		s.Log.Info("login: not a user", "github", gu.Login, "githubId", gu.ID)
 		return nil, &Problem{Status: http.StatusForbidden, Code: gen.NotAUser, Detail: "GitHub account " + gu.Login + " is not an Angband user: ask an admin"}
 	}
@@ -192,7 +187,7 @@ func (s *Server) FinishDeviceLogin(ctx context.Context, req gen.FinishDeviceLogi
 	return gen.FinishDeviceLogin200JSONResponse{Token: tok, ExpiresAt: exp.UTC(), User: me}, nil
 }
 
-func (s *Server) me(ctx context.Context, u *User, ac *agent.Client) (gen.Me, error) {
+func (s *Server) me(ctx context.Context, u userdir.User, ac *agent.Client) (gen.Me, error) {
 	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Namespace)
 	if err != nil {
 		return gen.Me{}, err

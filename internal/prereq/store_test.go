@@ -135,3 +135,32 @@ func TestCheckStore(t *testing.T) {
 		})
 	}
 }
+
+// The users' personal secrets have an External Secrets of their own: each release reads and writes one namespace.
+func TestCheckStorePersonal(t *testing.T) {
+	e := storeExpect
+	e.PersonalNamespace = "personal"
+	users := func(scope string) *appsv1.Deployment {
+		return inNS(deploy("external-secrets-users", "x:v2.15.0", 1, "--namespace="+scope), "external-secrets")
+	}
+	for name, c := range map[string]struct {
+		eso     *appsv1.Deployment
+		targets string
+		want    string
+	}{
+		"healthy":                      {users("personal"), "agents,egress,personal", ""},
+		"not installed":                {nil, "agents,egress,personal", "external-secrets-users: "},
+		"scoped elsewhere":             {users("egress"), "agents,egress,personal", "external-secrets-users is scoped to egress, want personal"},
+		"trust-manager can't reach it": {users("personal"), "agents,egress", "can't write in personal"},
+	} {
+		w := healthyStore()
+		w.kube[3] = deploy("trust-manager", "x:v0.26.0", 1, "--target-namespaces="+c.targets)
+		if c.eso != nil {
+			w.kube = append(w.kube, c.eso)
+		}
+		r := CheckStore(context.Background(), fake.NewSimpleClientset(w.kube...), dynClient(w.dyn...), e)
+		if got := strings.Join(r.Problems, "\n"); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: problems %q, want %q", name, got, c.want)
+		}
+	}
+}

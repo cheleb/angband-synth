@@ -11,25 +11,6 @@ caller, so Kubernetes' RBAC stays the boundary.
 {{- if not $a.host }}{{ fail "api.host: the name clients reach angband-api at is required with api.enabled" }}{{ end }}
 {{- if not $a.github.clientId }}{{ fail "api.github.clientId: the GitHub OAuth app's client ID is required with api.enabled (docs/guide/15-api.md)" }}{{ end }}
 {{- $gh := include "angband.apiGitHubHosts" . | fromJsonArray }}
-{{- $users := include "angband.users" . | fromJsonArray -}}
-{{- /* Whom it may impersonate (decision 9): each user's kube subject, by name. A group user is impersonated as
-     angband-api:<id> in their group. A ServiceAccount is impersonated by its own resource, in its namespace. */ -}}
-{{- $names := list -}}
-{{- $groups := list -}}
-{{- $sas := dict -}}
-{{- range $users }}
-{{- if .kube.group }}
-{{- $names = append $names (printf "angband-api:%s" .id) }}
-{{- $groups = append $groups .kube.group }}
-{{- else if regexMatch "^system:serviceaccount:[^:]+:[^:]+$" .kube.user }}
-{{- $p := splitList ":" .kube.user }}
-{{- $_ := set $sas (index $p 2) (append (get $sas (index $p 2) | default list) (index $p 3)) }}
-{{- else }}
-{{- $names = append $names .kube.user }}
-{{- end }}
-{{- end }}
-{{- $cfgUsers := list -}}
-{{- range $users }}{{ $cfgUsers = append $cfgUsers (dict "id" .id "github" .github "githubId" (int64 .githubId) "kube" .kube) }}{{ end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -37,51 +18,34 @@ metadata:
   namespace: {{ $ns }}
   labels: {{- $labels | nindent 4 }}
 ---
-# Impersonating the users, by name only. resourceNames is never empty here: an empty list would mean everyone.
+# Who the users are: the User objects. An active one only may log in, and is refused once it no longer is.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ $a.name }}-impersonate
+  name: {{ $a.name }}
   labels: {{- $labels | nindent 4 }}
 rules:
-{{- if $names }}
-- {apiGroups: [""], resources: [users], verbs: [impersonate], resourceNames: {{ toJson ($names | uniq | sortAlpha) }}}
-{{- end }}
-{{- if $groups }}
-- {apiGroups: [""], resources: [groups], verbs: [impersonate], resourceNames: {{ toJson ($groups | uniq | sortAlpha) }}}
-{{- end }}
-{{- if not (or $names $groups) }} []{{ end }}
+- {apiGroups: [angband.io], resources: [users], verbs: [get, list, watch]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ $a.name }}-impersonate
+  name: {{ $a.name }}
   labels: {{- $labels | nindent 4 }}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $a.name }}-impersonate}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $a.name }}}
 subjects:
 - {kind: ServiceAccount, name: {{ $a.name }}, namespace: {{ $ns }}}
-{{- range $sans, $sanames := $sas }}
 ---
-# Users who are ServiceAccounts of {{ $sans }}: Kubernetes checks their impersonation on the ServiceAccount itself.
+# Whom it may impersonate (decision 9): the active users, as angband:user:<id>, by name. The ClusterRole isn't here:
+# angband-users writes it as users come and go (templates/users.yaml), held by an admission policy to those names.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
+kind: ClusterRoleBinding
 metadata:
-  name: {{ $a.name }}-impersonate
-  namespace: {{ $sans }}
+  name: {{ $a.name }}-users
   labels: {{- $labels | nindent 4 }}
-rules:
-- {apiGroups: [""], resources: [serviceaccounts], verbs: [impersonate], resourceNames: {{ toJson ($sanames | uniq | sortAlpha) }}}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ $a.name }}-impersonate
-  namespace: {{ $sans }}
-  labels: {{- $labels | nindent 4 }}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $a.name }}-impersonate}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $a.name }}-users}
 subjects:
 - {kind: ServiceAccount, name: {{ $a.name }}, namespace: {{ $ns }}}
-{{- end }}
 ---
 # angband-authz's pods' logs, in its namespace only: an agent's decisions, answered for the caller's namespace.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -104,8 +68,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $a.name }}}
 subjects:
 - {kind: ServiceAccount, name: {{ $a.name }}, namespace: {{ $ns }}}
 ---
-# Its configuration (internal/api/config.go), read again while it runs: a user removed here is refused at their next
-# call.
+# Its configuration (internal/api/config.go), read again while it runs.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -114,7 +77,7 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 data:
   config.yaml: |
-    {{- $cfg := dict "users" $cfgUsers "github" $a.github "tokenTTL" (toString $a.tokenTTL) }}
+    {{- $cfg := dict "github" $a.github "tokenTTL" (toString $a.tokenTTL) }}
     {{- with $a.minClientVersions }}{{ $_ := set $cfg "minClientVersions" . }}{{ end }}
     {{- with include "angband.personalKeys" . | fromJsonArray }}{{ $_ := set $cfg "personalSecrets" . }}{{ end }}
     {{- toYaml $cfg | nindent 4 }}
