@@ -34,6 +34,7 @@ contexts:
 func TestMain(m *testing.M) {
 	os.Setenv("KUBECONFIG", filepath.Join(os.TempDir(), "angband-test-no-kubeconfig"))
 	os.Unsetenv("HOME")
+	os.Setenv("ANGBAND_LOGIN", filepath.Join(os.TempDir(), "angband-test-no-login.json")) // never the user's
 	os.Exit(m.Run())
 }
 

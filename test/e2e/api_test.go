@@ -25,12 +25,14 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/portforward"
 	"k8s.io/client-go/transport/spdy"
 	"sigs.k8s.io/yaml"
 
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/api/gen"
+	"github.com/cheleb/angband-synth/internal/apiclient"
 )
 
 // angband-api (plans/phase-8-api-and-web.md, step 2): T119. The tests are a client from outside the cluster: through
@@ -47,6 +49,8 @@ type apiConn struct {
 	http *nethttp.Client
 	tr   *nethttp.Transport // its dial and TLS, for a WebSocket
 	base string
+	fwd  *forwarder
+	ca   string // PEM: the CA that signs the API\'s certificate
 }
 
 // apiConnect port-forwards to an ingress gateway pod and returns a client that dials it, TLS checked against the
@@ -63,8 +67,8 @@ func apiConnect(t *testing.T) *apiConn {
 	}
 	u := E.kc.CoreV1().RESTClient().Post().Resource("pods").Namespace(ingressNS).Name(pods.Items[0].Name).SubResource("portforward").URL()
 	dialer := spdy.NewDialer(upgrader, &nethttp.Client{Transport: rt}, nethttp.MethodPost, u)
-	f := &forwarder{stop: make(chan struct{}), start: func(stop, ready chan struct{}) (*portforward.PortForwarder, error) {
-		return portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{"0:8443"}, stop, ready, io.Discard, io.Discard)
+	f := &forwarder{stop: make(chan struct{}), start: func(port string, stop, ready chan struct{}) (*portforward.PortForwarder, error) {
+		return portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{port + ":8443"}, stop, ready, io.Discard, io.Discard)
 	}}
 	t.Cleanup(func() { close(f.stop) })
 	if _, err := f.current(); err != nil {
@@ -82,15 +86,18 @@ func apiConnect(t *testing.T) *apiConn {
 		TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
 		DialContext:     f.dial,
 	}
-	return &apiConn{http: &nethttp.Client{Transport: tr, Timeout: 30 * time.Second}, tr: tr, base: "https://" + apiName + "/v1"}
+	return &apiConn{http: &nethttp.Client{Transport: tr, Timeout: 30 * time.Second}, tr: tr, base: "https://" + apiName + "/v1",
+		fwd: f, ca: ca.Data["ca.crt"]}
 }
 
 // forwarder is a port-forward to the ingress gateway that starts again when it ends. client-go's ends for good at the
 // first error on a connection, and the gateway resets one after each WebSocket (the client's close crossing its
-// own): through a LoadBalancer, as users go, that ends one connection, not the next ones.
+// own): through a LoadBalancer, as users go, that ends one connection, not the next ones. It starts again on the same
+// local port: the CLI's logins keep that address.
 type forwarder struct {
 	mu    sync.Mutex
-	start func(stop, ready chan struct{}) (*portforward.PortForwarder, error)
+	start func(port string, stop, ready chan struct{}) (*portforward.PortForwarder, error)
+	port  uint16
 	stop  chan struct{}
 	addr  string
 	ended chan struct{}
@@ -108,7 +115,7 @@ func (f *forwarder) current() (string, error) {
 		}
 	}
 	ready, ended := make(chan struct{}), make(chan struct{})
-	fw, err := f.start(f.stop, ready)
+	fw, err := f.start(fmt.Sprint(f.port), f.stop, ready)
 	if err != nil {
 		return "", err
 	}
@@ -124,7 +131,8 @@ func (f *forwarder) current() (string, error) {
 	if err != nil || len(ports) == 0 {
 		return "", fmt.Errorf("port-forward: %v", err)
 	}
-	f.addr, f.ended = fmt.Sprintf("127.0.0.1:%d", ports[0].Local), ended
+	f.port = ports[0].Local
+	f.addr, f.ended = fmt.Sprintf("127.0.0.1:%d", f.port), ended
 	return f.addr, nil
 }
 
@@ -252,7 +260,7 @@ func (c *apiConn) token(t *testing.T, who, wantID string) string {
 
 func TestAPI(t *testing.T) {
 	c := apiConnect(t)
-	alice, _ := chartUser(t, "e2e-alice", aliceID)
+	alice, _ := apiUser(t, c, "e2e-alice", aliceID)
 	_, _ = chartUser(t, "e2e-bob", bobID) // Bob's ServiceAccount: the API impersonates it
 	aliceNS, bobNS := "angband-u-"+aliceID, "angband-u-"+bobID
 	const name, run = "t119", "t119-run01"
@@ -408,4 +416,23 @@ func TestAPI(t *testing.T) {
 			t.Error("Bob, put back, is still refused")
 		}
 	})
+}
+
+// apiUser is a chart user (chartUser) logged in to angband-api: the GitHub account who, approved through the fake's
+// device flow, its token saved as angband login saves it, with the CA and the port-forward's address.
+func apiUser(t *testing.T, c *apiConn, who, id string) (user, *kubernetes.Clientset) {
+	t.Helper()
+	u, kc := chartUser(t, who, id)
+	addr, err := c.fwd.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := apiclient.Login{API: "https://" + apiName, CA: c.ca, Address: addr, Token: c.token(t, who, id),
+		ExpiresAt: time.Now().Add(time.Hour), GitHub: who}
+	b, _ := json.Marshal(l)
+	u.login = filepath.Join(t.TempDir(), who+"-login.json")
+	if err := os.WriteFile(u.login, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return u, kc
 }

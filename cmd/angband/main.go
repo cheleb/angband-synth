@@ -1,5 +1,7 @@
 // Command angband runs long-lived agents, one per repository (plans/phase-6-cli.md).
 //
+//	angband login [--api URL] [--ca FILE] [--address HOST:PORT]
+//	angband logout
 //	angband up <owner/repo> [--name N] [--profile P] [--ttl 8h]
 //	angband exec <agent> [-T] -- <command…>
 //	angband extend <agent> [--ttl 8h]
@@ -9,9 +11,11 @@
 //	angband down <agent> [--keep-workspace] [--yes]
 //	angband cache stats | ls [<host>/<prefix>] [--limit 100] | rm <host>/<prefix> [--yes] | rm --all [--yes]
 //
-// It talks to the cluster as kubectl does: --kubeconfig, else $KUBECONFIG, else ~/.kube/config; the current context
-// or --context; the namespace -n, else the context's, else angband-agents. Commands that change something print the
-// context and namespace first. It needs the Roles angband-agent-operator (agents' namespace) and angband-agent-logs
+// Once logged in (angband login), a user command goes through angband-api, as the user GitHub says they are, in
+// their own namespace (plans/phase-8-api-and-web.md, decision 14). Otherwise, or with --kubeconfig, --context or -n
+// (break-glass), and always for angband cache, it talks to the cluster as kubectl does: --kubeconfig, else
+// $KUBECONFIG, else ~/.kube/config; the current context or --context; the namespace -n, else the context's, else
+// angband-agents. Commands that change something say first where the change goes. It needs the Roles angband-agent-operator (agents' namespace) and angband-agent-logs
 // (egress namespace), bound by the cluster admin; angband cache needs angband-cache-admin (egress namespace). It never
 // reads a Secret: agents hold placeholders only.
 package main
@@ -47,6 +51,8 @@ const DefaultNamespace = "angband-agents"
 
 const usage = `usage: angband [global flags] <command> [flags] [args]
 
+  login               log in to angband-api with GitHub; user commands then go through it  --api --ca --address
+  logout              forget the login: user commands go through the kubeconfig again
   up <owner/repo>     start an agent for the repository (or resume a start)   --name --profile --ttl
                       --anthropic federated|personal (or --credential provider=choice, repeatable)
   exec <agent> -- …   run a command in the agent, in its clone               -T (no terminal)
@@ -61,21 +67,28 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   cache ls [prefix]   what angband-cache holds under <host>/<path>          --limit
   cache rm <prefix>   wipe it: the next request downloads again             --all --yes
 
-global flags, before or after the command: --kubeconfig, --context, -n/--namespace (as kubectl)
+global flags, before or after the command: --kubeconfig, --context, -n/--namespace (as kubectl: the kubeconfig's
+way, even when logged in); --api URL (angband-api's way, with the login saved for that URL)
 `
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// global are the kubectl-like flags every command takes.
-type global struct{ kubeconfig, context, namespace string }
+// global are the flags every command takes: kubectl's, and angband-api's URL.
+type global struct{ kubeconfig, context, namespace, api string }
 
 func (g *global) add(fs *flag.FlagSet) {
 	fs.StringVar(&g.kubeconfig, "kubeconfig", "", "the kubeconfig file (default $KUBECONFIG, else ~/.kube/config)")
 	fs.StringVar(&g.context, "context", "", "the kubeconfig context (default: the current one)")
 	fs.StringVar(&g.namespace, "namespace", "", "the agents' namespace (default: the context's, else "+DefaultNamespace+")")
 	fs.StringVar(&g.namespace, "n", "", "short for --namespace")
+	fs.StringVar(&g.api, "api", "", "angband-api's URL, https://host (default: the saved login's)")
+}
+
+// kubeconfigAsked says whether a kubectl flag asks for the kubeconfig's way.
+func (g *global) kubeconfigAsked() bool {
+	return g.kubeconfig != "" || g.context != "" || g.namespace != ""
 }
 
 // parse parses flags anywhere among the arguments (angband up o/r --ttl 2h) and returns the others. The caller
@@ -108,7 +121,7 @@ func command(args []string) (string, []string) {
 	for len(args) > 0 {
 		a := args[0]
 		name, _, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		if !strings.HasPrefix(a, "-") || a == "-" || a == "--" || !slices.Contains([]string{"kubeconfig", "context", "namespace", "n"}, name) {
+		if !strings.HasPrefix(a, "-") || a == "-" || a == "--" || !slices.Contains([]string{"kubeconfig", "context", "namespace", "n", "api"}, name) {
 			break
 		}
 		if hasValue || len(args) == 1 {
@@ -147,8 +160,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		noTTY, all            bool
 		limit                 int
 		egressNS              string
+		caFile, address       string
 	)
 	switch cmd {
+	case "login":
+		fs.StringVar(&caFile, "ca", "", "a PEM file of the CA that signs the API's certificate, when it isn't a public one")
+		fs.StringVar(&address, "address", "", "host:port to connect to in place of the API's host (a port-forward, a name not in DNS yet)")
 	case "up":
 		fs.StringVar(&name, "name", "", "the agent's name (default: the repository's, lower-cased)")
 		fs.StringVar(&profile, "profile", agent.DefaultProfile, "what the agent's grant holds (the cluster's angband-agents profiles)")
@@ -176,7 +193,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2},
-		"runs": {0, 1}, "output": {1, 1}}
+		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "logout": {0, 0}}
 	n, ok := want[cmd]
 	if !ok {
 		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)
@@ -186,13 +203,25 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	ac, err := c.client()
-	if err != nil {
-		fmt.Fprintln(stderr, "angband:", err)
-		return 1
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	switch cmd {
+	case "login":
+		return c.login(ctx, caFile, address)
+	case "logout":
+		return c.logout()
+	}
+	if cmd == "cache" {
+		ac, err := c.client()
+		if err != nil {
+			return c.fail(err)
+		}
+		return c.cache(ctx, ac, pos, egressNS, limit, yes, all)
+	}
+	b, err := c.backend()
+	if err != nil {
+		return c.fail(err)
+	}
 
 	switch cmd {
 	case "up":
@@ -210,14 +239,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err != nil {
 			return c.fail(err)
 		}
-		c.target(ac)
-		ac.Progress = func(f string, a ...any) { fmt.Fprintf(stdout, f+"\n", a...) }
-		return c.fail(ac.Up(ctx, agent.UpOptions{Owner: owner, Repo: repo, Name: name, Profile: profile, TTL: *ttl, Credentials: chosen}))
+		c.target(b)
+		return c.fail(b.Up(ctx, agent.UpOptions{Owner: owner, Repo: repo, Name: name, Profile: profile, TTL: *ttl, Credentials: chosen},
+			func(line string) { fmt.Fprintln(stdout, line) }))
 	case "exec":
-		return c.exec(ctx, ac, pos[0], tail, noTTY)
+		return c.exec(ctx, b, pos[0], tail, noTTY)
 	case "extend":
-		c.target(ac)
-		at, err := ac.Extend(ctx, pos[0], *ttl)
+		c.target(b)
+		at, err := b.Extend(ctx, pos[0], *ttl)
 		if err != nil {
 			return c.fail(err)
 		}
@@ -228,7 +257,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if len(pos) == 1 {
 			one = pos[0]
 		}
-		l, err := ac.List(ctx, one)
+		l, err := b.List(ctx, one)
 		if err != nil {
 			return c.fail(err)
 		}
@@ -247,7 +276,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_ = w.Flush()
 		return 0
 	case "check":
-		rs, err := ac.Check(ctx, pos[0])
+		rs, err := b.Check(ctx, pos[0])
 		if err != nil {
 			return c.fail(err)
 		}
@@ -281,25 +310,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stdout, x.Line())
 			}
 		}
-		l, err := ac.Logs(ctx, pos[0], time.Now().Add(-d))
-		if err != nil {
-			return c.fail(err)
-		}
-		for _, x := range l {
-			emit(x)
-		}
-		if follow {
-			return c.fail(ac.Follow(ctx, pos[0], emit))
-		}
-		return 0
-	case "cache":
-		return c.cache(ctx, ac, pos, egressNS, limit, yes, all)
+		return c.fail(b.Decisions(ctx, pos[0], time.Now().Add(-d), follow, emit))
 	case "runs":
 		var one string
 		if len(pos) == 1 {
 			one = pos[0]
 		}
-		l, err := ac.Runs(ctx, one)
+		l, err := b.Runs(ctx, one)
 		if err != nil {
 			return c.fail(err)
 		}
@@ -321,16 +338,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_ = w.Flush()
 		return 0
 	case "output":
-		return c.fail(ac.Output(ctx, pos[0], follow, stdout))
+		return c.fail(b.Output(ctx, pos[0], follow, stdout))
 	case "down":
-		c.target(ac)
+		c.target(b)
 		// Asked before anything reaches the cluster: an agent or a run goes the same way, with its grant.
 		q := fmt.Sprintf("delete %s: an agent with its grant%s, or a run with its pod and grant?", pos[0], map[bool]string{false: " and workspace", true: ""}[keep])
 		if !yes && !c.confirm(q) {
 			fmt.Fprintln(stderr, "angband: nothing deleted")
 			return 1
 		}
-		isRun, err := ac.IsRun(ctx, pos[0])
+		isRun, err := b.IsRun(ctx, pos[0])
 		if err != nil {
 			return c.fail(err)
 		}
@@ -338,13 +355,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if keep {
 				return c.fail(fmt.Errorf("run %s: --keep-workspace is for agents (a run's workspace goes with its pod): nothing deleted", pos[0]))
 			}
-			if err := ac.DownRun(ctx, pos[0]); err != nil {
+			if err := b.DownRun(ctx, pos[0]); err != nil {
 				return c.fail(err)
 			}
 			fmt.Fprintf(stdout, "run %s down\n", pos[0])
 			return 0
 		}
-		if err := ac.Down(ctx, pos[0], keep); err != nil {
+		if err := b.Down(ctx, pos[0], keep); err != nil {
 			return c.fail(err)
 		}
 		fmt.Fprintf(stdout, "agent %s down\n", pos[0])
@@ -397,8 +414,8 @@ func contextNamespace(raw clientcmdapi.Config, name string) string {
 }
 
 // target says where a change goes, before making it: switching contexts for something else is easy to forget.
-func (c *cli) target(ac *agent.Client) {
-	fmt.Fprintf(c.stderr, "context %s, namespace %s\n", c.ctx, ac.Namespace)
+func (c *cli) target(b backend) {
+	fmt.Fprintln(c.stderr, b.Where())
 }
 
 // confirm asks on stderr and reads one answer; anything but y or yes (or no answer) is no.
@@ -420,7 +437,7 @@ func (c *cli) fail(err error) int {
 // exec runs the command in the agent; a terminal when stdin and stdout are one (claude interactive), unless -T.
 // Without a terminal, stdin goes to the command only when it isn't a terminal itself (piped or redirected): a terminal
 // never ends its input, so a command reading it (claude -p waits for piped input) would wait for nothing.
-func (c *cli) exec(ctx context.Context, ac *agent.Client, name string, cmd []string, noTTY bool) int {
+func (c *cli) exec(ctx context.Context, ac backend, name string, cmd []string, noTTY bool) int {
 	o := agent.ExecOptions{Command: cmd, Stdin: c.stdin, Stdout: c.stdout, Stderr: c.stderr}
 	in, isFile := c.stdin.(*os.File)
 	out, outFile := c.stdout.(*os.File)

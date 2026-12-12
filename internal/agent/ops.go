@@ -540,7 +540,11 @@ func decisionFor(line, namespace, agent string) (Decision, bool) {
 // Line is a decision on one line: time, decision, method host path, and the reason of a deny.
 func (d Decision) Line() string {
 	str := func(k string) string { s, _ := d.Record[k].(string); return s }
-	line := fmt.Sprintf("%s %-5s %s %s%s", d.Time.Local().Format("15:04:05.000"), str("msg"), str("method"), str("host"), str("path"))
+	verdict := str("msg") // angband-authz's record
+	if verdict == "" {
+		verdict = str("verdict") // angband-api's decision
+	}
+	line := fmt.Sprintf("%s %-5s %s %s%s", d.Time.Local().Format("15:04:05.000"), verdict, str("method"), str("host"), str("path"))
 	if r := str("reason"); r != "" {
 		line += "  (" + r + ")"
 	}

@@ -221,7 +221,9 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Extend, check, delete an agent | `curl -X POST …/v1/agents/<name>/extend -d '{"ttlSeconds":7200}'`, `curl …/v1/agents/<name>/check`, `curl -X DELETE …/v1/agents/<name>` |
 | A run's output, followed; stop it | `curl -N '…/v1/runs/<run>/output?follow=true'`, `curl -X DELETE …/v1/runs/<run>` |
 | Change my credential choices | `curl -X PUT …/v1/me/preferences -H 'Content-Type: application/json' -d '{"credentials":{"anthropic":"personal"}}'` |
-| e2e: the API tests only | `make e2e E2E_ARGS="-run TestAPI"` (T119 reads, T120 actions) |
+| Use the CLI through the API (no kubeconfig needed) | `angband login --api https://<api.host> [--ca <angband-ca>]`, then any user command; `angband logout` to go back |
+| One command the kubeconfig's way while logged in | add `--context <ctx>` or `-n <ns>` (break-glass); `angband cache` always is |
+| e2e: the API tests only | `make e2e E2E_ARGS="-run TestAPI"` (T119 reads, T120 actions); `-run TestCLILogin` (T121) |
 
 ## When something is denied
 

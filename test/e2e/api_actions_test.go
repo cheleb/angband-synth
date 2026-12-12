@@ -18,8 +18,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/cheleb/angband-synth/internal/agent"
-	"github.com/cheleb/angband-synth/internal/api"
 	"github.com/cheleb/angband-synth/internal/api/gen"
+	"github.com/cheleb/angband-synth/internal/execproto"
 )
 
 // angband-api's actions (plans/phase-8-api-and-web.md, step 3): T120. What the CLI does, through the API, as the
@@ -68,16 +68,16 @@ func (c *apiConn) upStream(t *testing.T, tok, name string, body gen.AgentStart) 
 
 type execResult struct {
 	stdout, stderr string
-	exit           api.ExecExit
+	exit           execproto.ExitFrame
 	handshake      int // the HTTP status, when the upgrade was refused
 }
 
 // exec runs a command in an agent over angband.exec.v1: resizes first, then (with stdin) the input given and
 // close-stdin, except with a terminal, where the end of input is a hang-up: the command must end by itself.
-func (c *apiConn) exec(t *testing.T, tok, name string, q url.Values, stdin []byte, resizes ...api.ExecSize) execResult {
+func (c *apiConn) exec(t *testing.T, tok, name string, q url.Values, stdin []byte, resizes ...execproto.Size) execResult {
 	t.Helper()
 	d := websocket.Dialer{NetDialContext: c.tr.DialContext, TLSClientConfig: c.tr.TLSClientConfig,
-		Subprotocols: []string{api.ExecProtocol}, HandshakeTimeout: 30 * time.Second}
+		Subprotocols: []string{execproto.Protocol}, HandshakeTimeout: 30 * time.Second}
 	h := nethttp.Header{"Authorization": {"Bearer " + tok}, "Angband-Client": {apiClient}}
 	u := "wss://" + apiName + "/v1/agents/" + name + "/exec?" + q.Encode()
 	conn, resp, err := d.DialContext(bg(t), u, h)
@@ -88,7 +88,7 @@ func (c *apiConn) exec(t *testing.T, tok, name string, q url.Values, stdin []byt
 		t.Fatalf("exec: %v", err)
 	}
 	defer conn.Close()
-	if conn.Subprotocol() != api.ExecProtocol {
+	if conn.Subprotocol() != execproto.Protocol {
 		t.Fatalf("the server answers the subprotocol %q", conn.Subprotocol())
 	}
 	frame := func(ch byte, b []byte) {
@@ -98,12 +98,12 @@ func (c *apiConn) exec(t *testing.T, tok, name string, q url.Values, stdin []byt
 	}
 	for _, r := range resizes {
 		b, _ := json.Marshal(r)
-		frame(api.ChanResize, b)
+		frame(execproto.Resize, b)
 	}
 	if q.Get("stdin") == "true" {
-		frame(api.ChanStdin, stdin)
+		frame(execproto.Stdin, stdin)
 		if q.Get("tty") != "true" {
-			frame(api.ChanCloseStdin, nil)
+			frame(execproto.CloseStdin, nil)
 		}
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Minute))
@@ -118,11 +118,11 @@ func (c *apiConn) exec(t *testing.T, tok, name string, q url.Values, stdin []byt
 			t.Fatalf("a frame that isn't binary, or empty: %d %q", mt, b)
 		}
 		switch b[0] {
-		case api.ChanStdout:
+		case execproto.Stdout:
 			out.Write(b[1:])
-		case api.ChanStderr:
+		case execproto.Stderr:
 			errb.Write(b[1:])
-		case api.ChanExit:
+		case execproto.Exit:
 			if err := json.Unmarshal(b[1:], &res.exit); err != nil {
 				t.Fatalf("exit: %v: %s", err, b[1:])
 			}
@@ -212,13 +212,13 @@ func TestAPIActions(t *testing.T) {
 		if res := c.exec(t, aliceTok, name, q, nil); deref(res.exit.Code) != 0 || strings.TrimSpace(res.stdout) != "30 100" {
 			t.Errorf("a terminal's first size: exit %v %+v, stdout %q", deref(res.exit.Code), res.exit.Problem, res.stdout)
 		}
-		if res := c.exec(t, aliceTok, name, q, nil, api.ExecSize{Cols: 120, Rows: 40}); deref(res.exit.Code) != 0 || strings.TrimSpace(res.stdout) != "40 120" {
+		if res := c.exec(t, aliceTok, name, q, nil, execproto.Size{Cols: 120, Rows: 40}); deref(res.exit.Code) != 0 || strings.TrimSpace(res.stdout) != "40 120" {
 			t.Errorf("a terminal resized: exit %v %+v, stdout %q", deref(res.exit.Code), res.exit.Problem, res.stdout)
 		}
 	})
 
 	t.Run("T120d2 a frame against the protocol closes the session with 1002", func(t *testing.T) {
-		d := websocket.Dialer{NetDialContext: c.tr.DialContext, TLSClientConfig: c.tr.TLSClientConfig, Subprotocols: []string{api.ExecProtocol}}
+		d := websocket.Dialer{NetDialContext: c.tr.DialContext, TLSClientConfig: c.tr.TLSClientConfig, Subprotocols: []string{execproto.Protocol}}
 		h := nethttp.Header{"Authorization": {"Bearer " + aliceTok}, "Angband-Client": {apiClient}}
 		conn, _, err := d.DialContext(bg(t), "wss://"+apiName+"/v1/agents/"+name+"/exec?command=sleep&command=30", h)
 		if err != nil {
@@ -226,7 +226,7 @@ func TestAPIActions(t *testing.T) {
 		}
 		defer conn.Close()
 		// Standard input, when the session said it has none.
-		if err := conn.WriteMessage(websocket.BinaryMessage, []byte{api.ChanStdin, 'x'}); err != nil {
+		if err := conn.WriteMessage(websocket.BinaryMessage, []byte{execproto.Stdin, 'x'}); err != nil {
 			t.Fatal(err)
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
@@ -238,7 +238,7 @@ func TestAPIActions(t *testing.T) {
 				}
 				return
 			}
-			if len(b) > 0 && b[0] == api.ChanExit {
+			if len(b) > 0 && b[0] == execproto.Exit {
 				t.Errorf("an exit frame: %s", b[1:])
 			}
 		}

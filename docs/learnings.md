@@ -682,3 +682,23 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   deleting StatefulSets and grants, pod logs. By convention, the API server is not a node. `wiremap check` passes
   unchanged.
 
+## 42. Phase 8, step 4a: the CLI through the API (2026-12-11)
+
+- **A thin client keeps its output by answering in the old types.** The CLI's printing works on `internal/agent`'s
+  `Status`, `RunStatus`, `Result` and `Decision`. The API client turns the API's answers back into them, so `status`
+  and `runs` print the same either way. A test checks that `internal/api`'s words and the client's inverse give back
+  the original. Only two things differ, and the guide says so: where a change goes, and `logs --json`.
+- **Two ways behind one interface, chosen once.** Each command calls a `backend`, either the kubeconfig's or the
+  API's, chosen before the command runs. A kubectl flag still means the kubeconfig (break-glass); without a login,
+  nothing changes. The kubeconfig is no longer loaded for a command that doesn't use it: a user of the API may have
+  none.
+- **The exec protocol is its own package.** The client needs the channel numbers and frames. Importing them from
+  `internal/api` would have put the whole server in the CLI. `internal/execproto` holds them for both.
+- **Tests must never pick up the developer's own login.** The CLI reads `~/…/angband/login.json` by default. The unit
+  tests and every e2e CLI run without a login of their own set `ANGBAND_LOGIN` to a file that doesn't exist.
+  Otherwise, on a machine with a real login, the kubeconfig tests would have gone to a real API.
+- **A saved address must outlive a restarted port-forward.** The e2e logins save the port-forward's address. Since
+  §41, the port-forward starts again after a reset, so it now starts on the same local port.
+- **Only tracked files are formatted.** `make lint` runs `gofmt` on `git ls-files`. A new file isn't checked until
+  it is added, so CI found what the local lint didn't (step 3). `git add -N` on new files before linting closes the gap.
+

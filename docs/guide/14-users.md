@@ -41,7 +41,9 @@ Each user gets **`angband-u-<id>`**, rendered by the chart from the list:
 
 Only a cluster admin can label a namespace, so a user can't make one of theirs into someone else's. **angband-authz
 follows the label, not a list:** it watches pods and grants in every namespace labelled `angband.io/agents`, so a
-new user needs no restart. The user's kubeconfig names their namespace in its context, and the CLI follows it.
+new user needs no restart. Through the API (`angband login`, [page 15](15-api.md)), the namespace is the one their
+GitHub account maps to, with nothing to configure; through a kubeconfig, its context names their namespace, and the
+CLI follows it.
 
 **Removing a user from the list keeps their namespace** (ArgoCD's `Delete=false,Prune=false`, as for the shared
 one): their workspaces aren't lost by an edit. Deleting it is a cluster admin's act. `angband-agents` stays too, for
@@ -116,9 +118,11 @@ In this order: each step needs the one before it. It is how the first user was a
    again to renew the token). It lives in `angband-users`, not an agents' namespace: there, anyone who can create pods
    or Jobs (the controller included) could run a pod as it, and act as the user. Check it with `kubectl auth can-i
    create pods --subresource exec` (`can-i create pods/exec` always says no: a subresource is asked with `--subresource`).
-6. **Their first agent**, from their context: `export KUBECONFIG=~/.kube/angband-<name>`, `angband up <owner/repo>`
-   (with `--anthropic personal` for their subscription). Their preference, if any, is theirs to create: `angband-user`
-   in their namespace.
+6. **Their first agent.** With the API on: `angband login --api https://<api.host>` (with `--ca` when its CA isn't a
+   public one), then `angband up <owner/repo>` (with `--anthropic personal` for their subscription); their
+   `githubId` in the list is what lets them in. Without it, from their context: `export
+   KUBECONFIG=~/.kube/angband-<name>`, then the same commands. Their preference, if any, is theirs to set:
+   `angband-user` in their namespace (`PUT /v1/me/preferences` through the API).
 
 **Once per environment, the first time a key becomes personal** (OrbStack's `CLAUDE_OAUTH`, #108): move it from
 `secretStore.keys` to `secretStore.personalKeys` in the values, mark it `scope: user` in the catalog, and after the

@@ -49,8 +49,11 @@ func chartUser(t *testing.T, name, id string) (user, *kubernetes.Clientset) {
 }
 
 func TestUsers(t *testing.T) {
-	alice, aliceKC := chartUser(t, "e2e-alice", aliceID)
-	bob, bobKC := chartUser(t, "e2e-bob", bobID)
+	// Alice and Bob drive their agents through angband-api (phase 8, step 4); their kubeconfigs check what Kubernetes
+	// lets them do, and -n takes the kubeconfig's way (break-glass).
+	c := apiConnect(t)
+	alice, aliceKC := apiUser(t, c, "e2e-alice", aliceID)
+	bob, bobKC := apiUser(t, c, "e2e-bob", bobID)
 	aliceNS := "angband-u-" + aliceID
 	const name = "t116"
 	t.Cleanup(func() { alice.run(t, "", "down", name, "--yes") })
@@ -59,8 +62,9 @@ func TestUsers(t *testing.T) {
 		start := time.Now()
 		// up waits for angband-authz to accept the grant in Alice's namespace, and clones through the gateway with the
 		// CA bundle trust-manager wrote there: each a part of the namespace being an agents' one.
-		if r := alice.run(t, "", "up", E.repo, "--name", name, "--ttl", "20m"); r.code != 0 {
-			t.Fatalf("up as Alice: %s", r)
+		if r := alice.run(t, "", "up", E.repo, "--name", name, "--ttl", "20m"); r.code != 0 ||
+			!strings.Contains(r.stderr, "angband-api https://"+apiName+", as e2e-alice") {
+			t.Fatalf("up as Alice, through the API: %s", r)
 		}
 		if _, err := E.kc.AppsV1().StatefulSets(aliceNS).Get(bg(t), "agent-"+name, metav1.GetOptions{}); err != nil {
 			t.Fatalf("the agent isn't in Alice's namespace: %v", err)
@@ -76,6 +80,12 @@ func TestUsers(t *testing.T) {
 	})
 
 	t.Run("T116b another user can't drive or read it", func(t *testing.T) {
+		// Through the API, Bob's own namespace: no such agent.
+		if r := bob.run(t, "", "exec", name, "--", "echo", "bob-was-here"); r.code == 0 || strings.Contains(r.stdout, "bob-was-here") ||
+			!strings.Contains(r.stderr, "no agent "+name) {
+			t.Errorf("Bob's exec, through the API: %s", r)
+		}
+		// Through the kubeconfig, Alice's namespace: Kubernetes refuses.
 		if r := bob.run(t, "", "-n", aliceNS, "exec", name, "--", "echo", "bob-was-here"); r.code == 0 || strings.Contains(r.stdout, "bob-was-here") {
 			t.Errorf("Bob ran a command in Alice's agent: %s", r)
 		}
@@ -143,10 +153,18 @@ func TestUsers(t *testing.T) {
 	})
 
 	t.Run("T116d angband logs: a user sees their own agents' decisions, and nothing of another's", func(t *testing.T) {
-		// The control: Alice, her agent (its clone in T116a went through the gateway).
+		// The control: Alice, her agent (its clone in T116a went through the gateway). Through the API, its decisions.
 		r := alice.run(t, "", "logs", name, "--since", "30m", "--json")
+		if r.code != 0 || !strings.Contains(r.stdout, `"verdict":"allow"`) || strings.Contains(r.stdout, aliceNS) {
+			t.Fatalf("Alice's logs of her agent, through the API (no namespace in them): %s", r)
+		}
+		if r := bob.run(t, "", "logs", name, "--since", "30m"); r.code == 0 || strings.Contains(r.stdout, "allow") {
+			t.Errorf("Bob reads Alice's decisions through the API: %s", r)
+		}
+		// The kubeconfig's way (angband-logs, until step 4b retires it): angband-authz's records.
+		r = alice.run(t, "", "-n", aliceNS, "logs", name, "--since", "30m", "--json")
 		if r.code != 0 || !strings.Contains(r.stdout, `"msg":"allow"`) || !strings.Contains(r.stdout, aliceNS) {
-			t.Fatalf("Alice's logs of her agent: %s", r)
+			t.Fatalf("Alice's logs of her agent, through angband-logs: %s", r)
 		}
 		// Bob asks about Alice's namespace: angband-logs' access review refuses.
 		if r := bob.run(t, "", "-n", aliceNS, "logs", name, "--since", "30m"); r.code == 0 || strings.Contains(r.stdout, "allow") ||
@@ -176,7 +194,8 @@ func TestUsers(t *testing.T) {
 // Personal secrets (plans/phase-7g-users.md, step 3, decisions 5, 8 and 9): one catalog entry, CLAUDE_OAUTH, and each
 // user's own value. T99 is Alice's (TestSubscription).
 func TestPersonalSecrets(t *testing.T) {
-	bob, _ := chartUser(t, "e2e-bob", bobID)
+	c := apiConnect(t)
+	bob, _ := apiUser(t, c, "e2e-bob", bobID)
 	const name = "t117"
 	bobNS := "angband-u-" + bobID
 	t.Cleanup(func() { bob.run(t, "", "down", name, "--yes") })
@@ -193,7 +212,7 @@ func TestPersonalSecrets(t *testing.T) {
 	})
 
 	t.Run("T117b a user with no value: refused, saying what to do", func(t *testing.T) {
-		carol, _ := chartUser(t, "e2e-carol", carolID)
+		carol, _ := apiUser(t, c, "e2e-carol", carolID)
 		t.Cleanup(func() { carol.run(t, "", "down", "t117b", "--yes") })
 		r := carol.run(t, "", "up", E.repo, "--name", "t117b", "--anthropic", "personal", "--ttl", "5m")
 		if out := r.stdout + r.stderr; r.code == 0 || !strings.Contains(out, "NoPersonalValue") ||
