@@ -10,8 +10,9 @@
 {{- $apiRole := printf "%s-users" .Values.api.name -}}
 {{- $roles := list "angband-u-agents" "angband-u-preferences" -}}
 {{- if $labeller }}{{ $roles = append $roles "angband-u-controller" }}{{ end -}}
-{{- /* Users (plans/phase-8-api-and-web.md, decision 20): one per entry of users[], active. angband-users renders the
-rest from them. */ -}}
+{{- /* Users (plans/phase-8-api-and-web.md, decision 20): one per entry of users[]. angband-users renders the
+rest from them. No state: it's the CRD's default, active, unless an admin suspends them through the API (a state here would
+be put back by ArgoCD). */ -}}
 {{- range include "angband.users" . | fromJsonArray }}
 apiVersion: angband.io/v1alpha1
 kind: User
@@ -24,7 +25,6 @@ spec:
   {{- if .kube }}
   kube: {{ toJson .kube }}
   {{- end }}
-  state: active
 ---
 {{- end }}
 # angband-users (step 5): from each active User, its namespace, the shared namespace's defaults, CA bundle and

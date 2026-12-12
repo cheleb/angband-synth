@@ -1,6 +1,7 @@
 // Command angband runs long-lived agents, one per repository (plans/phase-6-cli.md).
 //
 //	angband login [--api URL] [--ca FILE] [--address HOST:PORT]
+//	angband signup [--api URL] [--ca FILE] [--address HOST:PORT]
 //	angband logout
 //	angband up <owner/repo> [--name N] [--profile P] [--ttl 8h]
 //	angband exec <agent> [-T] -- <command…>
@@ -9,6 +10,7 @@
 //	angband check <agent>
 //	angband logs <agent> [--since 10m] [-f] [--json]
 //	angband down <agent> [--keep-workspace] [--yes]
+//	angband users | users approve|suspend|reject <handle|id> [--yes]
 //	angband cache stats | ls [<host>/<prefix>] [--limit 100] | rm <host>/<prefix> [--yes] | rm --all [--yes]
 //
 // Once logged in (angband login), a user command goes through angband-api, as the user GitHub says they are, in
@@ -52,6 +54,7 @@ const DefaultNamespace = "angband-agents"
 const usage = `usage: angband [global flags] <command> [flags] [args]
 
   login               log in to angband-api with GitHub; user commands then go through it  --api --ca --address
+  signup              ask to join, with GitHub: an admin then approves you   --api --ca --address
   logout              forget the login
   up <owner/repo>     start an agent for the repository (or resume a start)   --name --profile --ttl
                       --anthropic federated|personal (or --credential provider=choice, repeatable)
@@ -63,6 +66,8 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   down <agent|run>    delete the agent, its grant and its workspace; or stop a run --keep-workspace --yes
   runs [<run>]        the runs in the namespace (started by angband-controller), or one
   output <run>        the run's output                                       -f
+  users               the users, those waiting for approval first (an admin's)
+  users approve <who> let a user in: their GitHub handle or id; also reject (a pending one), suspend --yes
   cache stats         angband-cache: size, entries, hosts, hits and misses  --egress-namespace
   cache ls [prefix]   what angband-cache holds under <host>/<path>          --limit
   cache rm <prefix>   wipe it: the next request downloads again             --all --yes
@@ -164,7 +169,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		caFile, address       string
 	)
 	switch cmd {
-	case "login":
+	case "login", "signup":
 		fs.StringVar(&caFile, "ca", "", "a PEM file of the CA that signs the API's certificate, when it isn't a public one")
 		fs.StringVar(&address, "address", "", "host:port to connect to in place of the API's host (a port-forward, a name not in DNS yet)")
 	case "up":
@@ -175,6 +180,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "down":
 		fs.BoolVar(&keep, "keep-workspace", false, "keep the workspace volume (the clone and HOME)")
 		fs.BoolVar(&yes, "yes", false, "don't ask for confirmation")
+	case "users":
+		fs.BoolVar(&yes, "yes", false, "suspend: don't ask for confirmation")
 	case "output":
 		fs.BoolVar(&follow, "f", false, "follow: until the run ends")
 	case "logs":
@@ -194,21 +201,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2},
-		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "logout": {0, 0}}
+		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 2}, "logout": {0, 0}}
 	n, ok := want[cmd]
 	if !ok {
 		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)
 		return 2
 	}
-	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) || (cmd == "cache" && !cacheArgs(pos, all)) {
+	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) || (cmd == "cache" && !cacheArgs(pos, all)) || (cmd == "users" && !usersArgs(pos)) {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	switch cmd {
-	case "login":
-		return c.login(ctx, caFile, address)
+	case "login", "signup":
+		return c.login(ctx, cmd == "signup", caFile, address)
 	case "logout":
 		return c.logout()
 	}
@@ -243,6 +250,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		c.target(b)
 		return c.fail(b.Up(ctx, agent.UpOptions{Owner: owner, Repo: repo, Name: name, Profile: profile, TTL: *ttl, Credentials: chosen},
 			func(line string) { fmt.Fprintln(stdout, line) }))
+	case "users":
+		return c.users(ctx, b, pos, yes)
 	case "exec":
 		return c.exec(ctx, b, pos[0], tail, noTTY)
 	case "extend":

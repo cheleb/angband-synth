@@ -36,6 +36,11 @@ client ──HTTPS──▶ ingress gateway ──HTTP──▶ angband-api ─�
 4. The account's **number** (`id`, not the handle: a handle can be renamed, then taken) is looked up in the active
    `User`s' `githubId` ([page 14](14-users.md)). Not there: 403 `not_a_user`, no token. There: an Angband token, 12 hours by default.
 
+**Asking to join** (`api.signup.enabled`): `angband signup` is the same flow, finished at `POST /v1/signup`. An account
+that isn't a user becomes a `pending` one, and its login is kept: until an admin approves it, it only answers "an admin
+has to approve you"; then the same login works. One suspended can't sign up again. [Page 14](14-users.md#signing-up)
+says who approves and what holds the API to it.
+
 The API keeps no state between the calls: the login's handle is GitHub's device code. Its tokens are signed with an
 Ed25519 key (`ang1.<payload>.<signature>`); the key is a cert-manager certificate's, kept across renewals, so only a
 new key logs everyone out.
@@ -55,8 +60,8 @@ only. angband-users writes it as users come, go or are suspended ([page 14](14-u
 refuses anything else in it: another name, a group, a ServiceAccount, or a rule without names (which would mean
 anyone). With no active user it has no rule at all.
 
-It reads two things as itself: the `User` objects (who is logging in), and angband-authz's logs, an agent's
-decisions, for which it first looks the agent up **as
+It does three things as itself: it reads the `User` objects (who is logging in), it creates a `pending` one for who
+signs up, and it reads angband-authz's logs, an agent's decisions, for which it first looks the agent up **as
 the user**, and answers only for the user's namespace.
 
 ## Setting it up
@@ -74,6 +79,8 @@ the user**, and answers only for the user's namespace.
      enabled: true
      host: angband.example.com        # what clients reach; the ingress certificate's name
      github: {clientId: Ov23li…}
+     admins: [a11ce000-0000-4000-8000-000000000001]   # who approve and suspend users (ids)
+     signup: {enabled: true}                          # optional: anyone with a GitHub account may ask to join
    ```
 
    `github.com` and `api.github.com` must be in `providers` (they are by default): the egress gateway passes them
@@ -109,6 +116,7 @@ to a minute for the run's pod to start; until the first byte, an error is still 
 ```sh
 angband login --api https://<api.host> [--ca angband-ca.crt]   # prints a code to type on github.com/login/device
 angband up owner/repo                                          # and every other user command, as before
+angband signup --api https://<api.host> [--ca angband-ca.crt]  # not a user yet: ask to join
 angband logout                                                 # forget the login
 ```
 

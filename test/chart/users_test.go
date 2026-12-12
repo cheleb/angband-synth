@@ -51,7 +51,7 @@ func TestUsers(t *testing.T) {
 		if u == nil {
 			t.Fatalf("no User %s", c.id)
 		}
-		if dig(u, "spec", "github") != c.github || dig(u, "spec", "githubId") != c.gid || dig(u, "spec", "state") != "active" ||
+		if dig(u, "spec", "github") != c.github || dig(u, "spec", "githubId") != c.gid || dig(u, "spec", "state") != nil /* the default, active: an admin's decision isn't put back */ ||
 			!reflect.DeepEqual(dig(u, "spec", "kube"), c.kube) {
 			t.Errorf("User %s: %v", c.id, dig(u, "spec"))
 		}

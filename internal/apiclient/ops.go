@@ -27,9 +27,9 @@ func (c *Client) StartLogin(ctx context.Context) (gen.DeviceLogin, error) {
 	return out, c.call(ctx, http.MethodPost, "/login/device", nil, nil, &out)
 }
 
-// FinishLogin asks whether the code has been approved: a token, or retry (seconds) while it hasn't.
-func (c *Client) FinishLogin(ctx context.Context, loginID string) (tok *gen.Token, retry int, err error) {
-	req, err := c.request(ctx, http.MethodPost, "/login/device/token", nil, gen.DeviceTokenRequest{LoginId: loginID}, "application/json")
+// finish asks, at a path, whether the code has been approved: a token, or retry (seconds) while it hasn't.
+func (c *Client) finish(ctx context.Context, path, loginID string) (tok *gen.Token, retry int, err error) {
+	req, err := c.request(ctx, http.MethodPost, path, nil, gen.DeviceTokenRequest{LoginId: loginID}, "application/json")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -52,9 +52,18 @@ func (c *Client) FinishLogin(ctx context.Context, loginID string) (tok *gen.Toke
 	return &t, 0, nil
 }
 
-// Login runs the device flow to the end: show is told the code to type and where, once; then it waits for the
-// approval, polling as GitHub asks.
+// Login runs GitHub's device flow through the API: show tells the person where to go and what code to type; it
+// returns the token once they have approved.
 func (c *Client) Login(ctx context.Context, show func(gen.DeviceLogin)) (*gen.Token, error) {
+	return c.device(ctx, "/login/device/token", show)
+}
+
+// SignUp is Login for an account that isn't a user yet: it becomes one, pending.
+func (c *Client) SignUp(ctx context.Context, show func(gen.DeviceLogin)) (*gen.Token, error) {
+	return c.device(ctx, "/signup", show)
+}
+
+func (c *Client) device(ctx context.Context, path string, show func(gen.DeviceLogin)) (*gen.Token, error) {
 	dl, err := c.StartLogin(ctx)
 	if err != nil {
 		return nil, err
@@ -67,12 +76,29 @@ func (c *Client) Login(ctx context.Context, show func(gen.DeviceLogin)) (*gen.To
 			return nil, ctx.Err()
 		case <-time.After(wait):
 		}
-		tok, retry, err := c.FinishLogin(ctx, dl.LoginId)
+		tok, retry, err := c.finish(ctx, path, dl.LoginId)
 		if err != nil || tok != nil {
 			return tok, err
 		}
 		wait = time.Duration(retry) * time.Second
 	}
+}
+
+// Users are all the users, the pending ones first (an admin's).
+func (c *Client) Users(ctx context.Context) ([]gen.User, error) {
+	var l gen.UserList
+	err := c.call(ctx, http.MethodGet, "/users", nil, nil, &l)
+	return l.Users, err
+}
+
+// SetUserState approves (active), suspends or lets back in a user (an admin's).
+func (c *Client) SetUserState(ctx context.Context, id string, st gen.UserUpdateState) error {
+	return c.call(ctx, http.MethodPatch, "/users/"+url.PathEscape(id), nil, gen.UserUpdate{State: st}, nil)
+}
+
+// RejectUser forgets a pending user (an admin's).
+func (c *Client) RejectUser(ctx context.Context, id string) error {
+	return c.call(ctx, http.MethodDelete, "/users/"+url.PathEscape(id), nil, nil, nil)
 }
 
 // Me is the token's user.

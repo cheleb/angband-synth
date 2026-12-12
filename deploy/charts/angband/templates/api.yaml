@@ -1,7 +1,8 @@
 {{- if .Values.api.enabled }}
 {{- /*
 angband-api (plans/phase-8-api-and-web.md): the HTTP API, alone in its namespace. Its own rights are to impersonate
-the users (and only them: decision 9) and to read angband-authz's logs (decision 10); everything else it does as the
+the users (and only them: decision 9), to read angband-authz's logs (decision 10), and to make a pending User of who
+signs up (decision 24); everything else it does as the
 caller, so Kubernetes' RBAC stays the boundary.
 */ -}}
 {{- $a := .Values.api -}}
@@ -10,6 +11,7 @@ caller, so Kubernetes' RBAC stays the boundary.
 {{- $labels := include "angband.labels" . -}}
 {{- if not $a.host }}{{ fail "api.host: the name clients reach angband-api at is required with api.enabled" }}{{ end }}
 {{- if not $a.github.clientId }}{{ fail "api.github.clientId: the GitHub OAuth app's client ID is required with api.enabled (docs/guide/15-api.md)" }}{{ end }}
+{{- $sa := printf "system:serviceaccount:%s:%s" $ns $a.name -}}
 {{- $gh := include "angband.apiGitHubHosts" . | fromJsonArray }}
 apiVersion: v1
 kind: ServiceAccount
@@ -26,6 +28,9 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 rules:
 - {apiGroups: [angband.io], resources: [users], verbs: [get, list, watch]}
+{{- if $a.signup.enabled }}
+- {apiGroups: [angband.io], resources: [users], verbs: [create]}   # who signs up: pending only (the policy below)
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -35,6 +40,69 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $a.name }}}
 subjects:
 - {kind: ServiceAccount, name: {{ $a.name }}, namespace: {{ $ns }}}
+{{- if $a.admins }}
+---
+# The admins (decision 21), as the API acts for them: they see every User, approve, suspend and reject. What each of
+# those may change is the policy's, below.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $a.name }}-admins
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [angband.io], resources: [users], verbs: [get, list, patch, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $a.name }}-admins
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $a.name }}-admins}
+subjects:
+{{- range $i, $id := $a.admins }}
+{{- if not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" (toString $id)) }}{{ fail (printf "api.admins[%d]: %v is not a user's id (a lowercase UUID)" $i $id) }}{{ end }}
+- {apiGroup: rbac.authorization.k8s.io, kind: User, name: "angband:user:{{ $id }}"}
+{{- end }}
+{{- end }}
+---
+# What angband-api, and a user it acts as, may do to User objects (decisions 21 and 24). The API itself: make a pending
+# one, with no Kubernetes subject; it can't make anyone active. An admin: change a state to active or suspended and
+# nothing else, not their own, and delete a pending one. Cluster admins and ArgoCD aren't concerned.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $a.name }}-signup
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [angband.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [users]}
+  matchConditions:
+  - {name: through-the-api, expression: "request.userInfo.username == '{{ $sa }}' || request.userInfo.username.startsWith('angband:user:')"}
+  variables:
+  - {name: itself, expression: "request.userInfo.username == '{{ $sa }}'"}
+  validations:
+  - expression: "!variables.itself || request.operation == 'CREATE' && object.spec.state == 'pending' && !has(object.spec.kube)"
+    message: "{{ $a.name }} may only create a pending user, with no kube subject"
+  - expression: >-
+      variables.itself ||
+      request.operation == 'UPDATE' && object.spec.state in ['active', 'suspended'] &&
+      object.spec.githubId == oldObject.spec.githubId && object.spec.github == oldObject.spec.github &&
+      has(object.spec.kube) == has(oldObject.spec.kube) && (!has(object.spec.kube) || object.spec.kube == oldObject.spec.kube) ||
+      request.operation == 'DELETE' && oldObject.spec.state == 'pending'
+    message: "an admin may only make a user active or suspended, or delete a pending one"
+  - expression: "variables.itself || request.userInfo.username != 'angband:user:' + request.name"
+    message: "an admin can't change their own state"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $a.name }}-signup
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $a.name }}-signup
+  validationActions: [Deny]
 ---
 # Whom it may impersonate (decision 9): the active users, as angband:user:<id>, by name. The ClusterRole isn't here:
 # angband-users writes it as users come and go (templates/users.yaml), held by an admission policy to those names.
@@ -79,6 +147,7 @@ data:
   config.yaml: |
     {{- $cfg := dict "github" $a.github "tokenTTL" (toString $a.tokenTTL) }}
     {{- with $a.minClientVersions }}{{ $_ := set $cfg "minClientVersions" . }}{{ end }}
+    {{- if $a.signup.enabled }}{{ $_ := set $cfg "signup" (dict "enabled" true "maxPending" (int $a.signup.maxPending)) }}{{ end }}
     {{- with include "angband.personalKeys" . | fromJsonArray }}{{ $_ := set $cfg "personalSecrets" . }}{{ end }}
     {{- toYaml $cfg | nindent 4 }}
 {{- if .Values.pki.enabled }}

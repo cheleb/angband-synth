@@ -81,7 +81,10 @@ spec:
                     type: string
                 type: object
               state:
-                description: pending (signed up, not approved), active, or suspended.
+                default: active
+                description: |-
+                  pending (signed up, not approved), active, or suspended. The chart leaves it out (active, by default): what an
+                  admin decides through angband-api then isn't a difference ArgoCD would put back.
                 enum:
                 - pending
                 - active
@@ -90,7 +93,6 @@ spec:
             required:
             - github
             - githubId
-            - state
             type: object
             x-kubernetes-validations:
             - message: kube names exactly one of user and group

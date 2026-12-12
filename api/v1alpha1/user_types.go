@@ -57,9 +57,11 @@ type UserSpec struct {
 	// +optional
 	Kube *UserKube `json:"kube,omitempty"`
 
-	// pending (signed up, not approved), active, or suspended.
-	// +required
-	State UserState `json:"state"`
+	// pending (signed up, not approved), active, or suspended. The chart leaves it out (active, by default): what an
+	// admin decides through angband-api then isn't a difference ArgoCD would put back.
+	// +optional
+	// +kubebuilder:default=active
+	State UserState `json:"state,omitempty"`
 }
 
 // UserKube is a Kubernetes subject: a user or a group, exactly one.

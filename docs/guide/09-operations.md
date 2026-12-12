@@ -144,7 +144,7 @@ Details that matter when recreating them:
 | Identity by pod IP needs no source NAT between agents and the gateway | Recheck on the production network plugin |
 | Upstream attribution is per service account (Anthropic) or per App (GitHub) | Per-agent attribution exists only in our logs |
 | Measured on one quiet node | Recheck latency, start-up timing and IP preservation on the target cluster |
-| Users are a list in the values, written by hand | No sign-up, no quotas per user; a user's store token is a file handed to them ([page 14](14-users.md#not-yet)) |
+| Users are a list in the values, or sign up and wait for an admin | No quotas per user; a user's store token is a file handed to them ([page 14](14-users.md#not-yet)) |
 | Not tested: other harnesses (`codex`, `opencode`, `pi`, `gemini`) | `claude` and Orca are, on OrbStack (Orca: 2026-12-07, angband-orca's plan 1) |
 
 ## What changes for production

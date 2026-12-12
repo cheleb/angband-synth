@@ -90,7 +90,7 @@ func TestOperations(t *testing.T) {
 // Only logging in and the API's own description are open without a token.
 func TestSecurity(t *testing.T) {
 	doc := load(t)
-	open := []string{"getInfo", "startDeviceLogin", "finishDeviceLogin"}
+	open := []string{"getInfo", "startDeviceLogin", "finishDeviceLogin", "signUp"}
 	if len(doc.Security) != 1 || doc.Security[0]["token"] == nil {
 		t.Fatalf("the default security must be the token, got %v", doc.Security)
 	}

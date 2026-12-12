@@ -88,3 +88,50 @@ func TestWatch(t *testing.T) {
 	}
 	is("deleted", bob, false)
 }
+
+// Only active users are found by a login's account, a label's handle or a token's id; signing up sees the others.
+func TestStates(t *testing.T) {
+	d := Static(User{ID: alice, GitHub: "alice", GitHubID: 1, State: v1alpha1.UserActive},
+		User{ID: bob, GitHub: "bob", GitHubID: 2, State: v1alpha1.UserPending}, User{ID: carol, GitHub: "carol", GitHubID: 3, State: v1alpha1.UserSuspended})
+	for _, u := range []struct {
+		id, gh string
+		n      int64
+		active bool
+	}{{alice, "alice", 1, true}, {bob, "bob", 2, false}, {carol, "carol", 3, false}} {
+		_, a := d.ByID(u.id)
+		_, b := d.ByGitHubID(u.n)
+		_, c := d.ByHandle(u.gh)
+		if a != u.active || b != u.active || c != u.active {
+			t.Errorf("%s: found %v %v %v, want %v", u.gh, a, b, c, u.active)
+		}
+		if l := d.Accounts(u.n); len(l) != 1 || l[0].ID != u.id {
+			t.Errorf("%s's accounts: %v", u.gh, l)
+		}
+	}
+	if _, ok := d.PendingByID(bob); !ok || d.Pending() != 1 || len(d.All()) != 1 {
+		t.Errorf("pending: %d, active: %d", d.Pending(), len(d.All()))
+	}
+	if _, ok := d.PendingByID(carol); ok {
+		t.Error("a suspended user is pending")
+	}
+	// What the watch said wins over what the API just made.
+	d.Add(User{ID: bob, State: v1alpha1.UserActive})
+	if _, ok := d.PendingByID(bob); !ok {
+		t.Error("Add replaced what was known")
+	}
+}
+
+func TestOf(t *testing.T) {
+	u := &v1alpha1.User{}
+	if x := Of(u); x.State != v1alpha1.UserActive || !x.Preparing {
+		t.Errorf("no state, no namespace yet: %+v", x)
+	}
+	u.Status.Namespace = "angband-u-x"
+	if Of(u).Preparing {
+		t.Error("its namespace is made")
+	}
+	u.Spec.State, u.Status.Namespace = v1alpha1.UserPending, ""
+	if x := Of(u); x.State != v1alpha1.UserPending || x.Preparing {
+		t.Errorf("pending: %+v", x)
+	}
+}

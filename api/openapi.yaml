@@ -2,7 +2,7 @@ openapi: 3.0.3
 # The contract of angband-api (plans/phase-8-api-and-web.md). Hand-written: this file is the source of truth. The Go
 # server is generated from it, and so are the Scala (Tapir) endpoints. Rules, checked by test/api:
 #   - Angband's vocabulary only: no Kubernetes concept (namespace, pod, Job, StatefulSet, ConfigMap, AgentGrant…).
-#   - Version 1 matches the angband CLI as of phase 7g, nothing more. Signing up and repositories come after.
+#   - Version 1 started as the angband CLI of phase 7g; signing up and its approval came next, repositories come after.
 #   - Additive changes stay in v1. A breaking change makes /v2.
 info:
   title: Angband API
@@ -12,7 +12,10 @@ info:
     agents, follows their runs, and shows what the egress gateway decided for each request an agent made.
 
     **Who you are decides where you act.** Every call acts as the user its token belongs to, on that user's agents
-    and runs only. No path names a user: the API knows whose agents they are.
+    and runs only. No path names a user, but an admin's `/users`: the API knows whose agents they are.
+
+    **Joining.** A GitHub account that isn't a user may ask to join (`POST /signup`), and is `pending` until an admin
+    approves it. A pending user may only ask who they are (`GET /me`); anything else is `403` (`pending_approval`).
 
     **Errors** are problem details (RFC 9457, `application/problem+json`) with a stable `code`.
 
@@ -35,6 +38,7 @@ tags:
 - {name: about, description: "The API itself."}
 - {name: login, description: "Logging in with GitHub, and the API's token."}
 - {name: me, description: "The user, and their preferences."}
+- {name: users, description: "Who the users are: an admin's."}
 - {name: catalog, description: "What a user may start agents with."}
 - {name: agents, description: "A user's agents: one per repository workspace, long-lived."}
 - {name: runs, description: "A user's runs: one command in a fresh agent, started by a trigger, ending on its own."}
@@ -79,8 +83,9 @@ paths:
       summary: Ask whether the user has approved, and get the token
       description: |
         `202` while the user hasn't approved yet: ask again after `retryAfter` seconds (it grows when asked too
-        often). `200` with the token once approved. A GitHub account that isn't an Angband user gets `403`
-        (`not_a_user`); a login that expired or was refused gets `400` (`login_expired`, `login_refused`). The
+        often). `200` with the token once approved, `user.state` saying whether an admin has let them in yet. A
+        GitHub account that isn't an Angband user gets `403` (`not_a_user`: `POST /signup` asks to join), a
+        suspended one `403` (`user_suspended`); a login that expired or was refused gets `400` (`login_expired`, `login_refused`). The
         GitHub token is never kept: only who the account is.
       security: []
       requestBody:
@@ -99,6 +104,85 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/LoginPending'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /signup:
+    post:
+      tags: [login]
+      operationId: signUp
+      summary: Ask to join, with a GitHub login
+      description: |
+        Like `POST /login/device/token`, for an account that isn't a user yet: start with `POST /login/device`, then ask
+        here. Once approved on GitHub, the account becomes a `pending` user, and `200` gives its token; an admin then
+        approves or rejects it. For an account that is a user already, it's a login. `403` (`forbidden`) when this
+        Angband takes no sign-ups; `503` (`unavailable`) when too many are waiting already.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeviceTokenRequest'}
+      responses:
+        '200':
+          description: Signed up, or a user already (`user.state` says which).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Token'}
+        '202':
+          description: Not approved on GitHub yet.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LoginPending'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: Every user, pending and suspended ones included (an admin's)
+      responses:
+        '200':
+          description: The users, the pending ones first.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserList'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /users/{user}:
+    parameters:
+    - name: user
+      in: path
+      required: true
+      description: The user's id.
+      schema: {type: string, format: uuid}
+    patch:
+      tags: [users]
+      operationId: updateUser
+      summary: Approve a user, suspend one, or let one back in (an admin's)
+      description: |
+        `active` approves a pending user or lets a suspended one back in. `suspended` refuses them from their next
+        call; their agents stay. An admin can't change their own state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UserUpdate'}
+      responses:
+        '200':
+          description: The user, as changed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [users]
+      operationId: rejectUser
+      summary: Reject a pending user (an admin's)
+      description: |
+        Forgets that they asked: they may ask again. Only a pending user; `409` (`conflict`) for any other, whom an
+        admin suspends instead.
+      responses:
+        '204': {description: Rejected.}
         default: {$ref: '#/components/responses/Problem'}
 
   /me:
@@ -431,7 +515,7 @@ components:
     Problem:
       description: |
         A problem. Codes by status: 400 `invalid`, `login_expired`, `login_refused`; 401 `unauthenticated`;
-        403 `forbidden`, `not_a_user`; 404 `not_found`; 409 `name_taken`, `conflict`; 426 `client_too_old`;
+        403 `forbidden`, `not_a_user`, `pending_approval`, `user_suspended`; 404 `not_found`; 409 `name_taken`, `conflict`; 426 `client_too_old`;
         501 `not_implemented` (an operation this server doesn't offer yet); 503 `unavailable`; 504 `timeout`.
       content:
         application/problem+json:
@@ -462,8 +546,8 @@ components:
         detail: {type: string}
         code:
           type: string
-          enum: [invalid, login_expired, login_refused, unauthenticated, forbidden, not_a_user, not_found, name_taken,
-            conflict, client_too_old, not_implemented, unavailable, timeout, internal]
+          enum: [invalid, login_expired, login_refused, unauthenticated, forbidden, not_a_user, pending_approval,
+            user_suspended, not_found, name_taken, conflict, client_too_old, not_implemented, unavailable, timeout, internal]
 
     EventStream:
       description: |
@@ -516,10 +600,43 @@ components:
         expiresAt: {type: string, format: date-time}
         user: {$ref: '#/components/schemas/Me'}
 
+    UserState:
+      description: |
+        `pending`: asked to join, waiting for an admin. `active`: may use Angband. `suspended`: refused, by an admin.
+      type: string
+      enum: [pending, active, suspended]
+
+    User:
+      description: A user, as an admin sees them.
+      type: object
+      required: [id, github, githubId, state, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        github: {type: string, description: "The GitHub handle, as of their signing up.", example: alice}
+        githubId: {type: integer, format: int64, description: "The GitHub account's number: a handle can change hands, this can't."}
+        state: {$ref: '#/components/schemas/UserState'}
+        createdAt: {type: string, format: date-time}
+
+    UserList:
+      type: object
+      required: [users]
+      properties:
+        users:
+          type: array
+          items: {$ref: '#/components/schemas/User'}
+
+    UserUpdate:
+      type: object
+      required: [state]
+      additionalProperties: false
+      properties:
+        state: {type: string, enum: [active, suspended]}
+
     Me:
       type: object
-      required: [id, github, preferences]
+      required: [id, github, state, preferences]
       properties:
+        state: {$ref: '#/components/schemas/UserState'}
         id: {type: string, format: uuid, description: "The user's id. It never changes."}
         github: {type: string, description: "The user's GitHub handle.", example: alice}
         preferences: {$ref: '#/components/schemas/Preferences'}

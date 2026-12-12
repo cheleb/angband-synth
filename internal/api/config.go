@@ -26,6 +26,15 @@ type Config struct {
 	MinClientVersions map[string]string `json:"minClientVersions,omitempty"`
 	// PersonalSecrets are the catalog's secrets of scope user (each user's own value), as the chart knows them.
 	PersonalSecrets []string `json:"personalSecrets,omitempty"`
+	// Signup: whether a GitHub account that isn't a user may ask to join (decision 21).
+	Signup Signup `json:"signup,omitempty"`
+}
+
+// Signup is asking to join.
+type Signup struct {
+	Enabled bool `json:"enabled,omitempty"`
+	// MaxPending bounds the users waiting for an admin. Default 50.
+	MaxPending int `json:"maxPending,omitempty"`
 }
 
 // GitHub is the OAuth app the API logs users in with. Its URLs change only for tests (a fake GitHub).
@@ -55,12 +64,22 @@ func ParseConfig(b []byte) (*Config, error) {
 	if _, err := c.tokenTTL(); err != nil {
 		return nil, err
 	}
+	if c.Signup.MaxPending < 0 {
+		return nil, fmt.Errorf("angband-api config: signup.maxPending: %d", c.Signup.MaxPending)
+	}
 	for name, v := range c.MinClientVersions {
 		if _, ok := parseVersion(v); !ok {
 			return nil, fmt.Errorf("angband-api config: minClientVersions.%s: %q is not a version (1.2.3)", name, v)
 		}
 	}
 	return &c, nil
+}
+
+func (c *Config) maxPending() int {
+	if c.Signup.MaxPending == 0 {
+		return 50
+	}
+	return c.Signup.MaxPending
 }
 
 func (c *Config) tokenTTL() (time.Duration, error) {

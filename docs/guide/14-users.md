@@ -25,7 +25,7 @@ users:
 | **`githubId`** | The GitHub account's number (`gh api users/<handle> --jq .id`): what angband-api matches a login on ([page 15](15-api.md)). Required |
 
 The chart refuses an id that isn't a UUID, an id or a handle twice (handles compared ignoring case), and a `kube` with
-both or an unknown field. **Each entry becomes a `User` object** (cluster-scoped, named by the id, `state: active`): what
+both or an unknown field. **Each entry becomes a `User` object** (cluster-scoped, named by the id, active by default): what
 follows from a user is rendered from that object, not from the list (phase 8, decision 20). `kubectl get users` lists
 them, with whether everything is in place (`Ready`). **What a user chooses for themselves isn't in this list** (below): their preferences, and their
 secrets' values.
@@ -114,7 +114,40 @@ else; `federated` (the default) is the shared namespace, as before. Their subscr
 `controller.allowPersonal: true`: **whether its terms allow it is for you to check.** Details:
 [page 13](13-triggers.md#whose-run-it-is).
 
+## Signing up
+
+With `api.signup.enabled`, anyone with a GitHub account who can reach the API may **ask** to join, and an **admin**
+decides (phase 8, decision 21). The admins are users, listed by id in `api.admins`.
+
+1. They run `angband signup --api https://<api.host>` and approve the code on GitHub. Their `User` is made, `pending`:
+   no namespace, no rights.
+2. An admin runs `angband users` (those waiting come first), checks the GitHub account, then `angband users approve
+   <handle>`, or `reject`.
+3. Once approved, angband-users makes their namespace and the same login works, within seconds.
+
+`angband users suspend <handle>` refuses someone from their next call; `approve` lets them back in. Their agents keep
+running meanwhile: stop them separately if they must stop too. Someone suspended can't sign up again.
+
+**Who may do what is Kubernetes' to enforce**, not the API's: the API acts as the admin, whose right comes from the
+ClusterRole `angband-api-admins`, and an admission policy (`angband-api-signup`) holds each side:
+
+| Who | May |
+|-----|-----|
+| angband-api itself | create a `pending` `User` with no `kube` subject; never make one active |
+| An admin, through the API | make a `User` `active` or `suspended`, or delete a `pending` one; change nothing else, nor their own state |
+| A cluster admin, ArgoCD | anything: the policy doesn't concern them |
+
+**Good to know:**
+- **The id comes from the GitHub account's number**, so the same account always gets the same one: asking twice makes one
+  `User`, and one who was deleted and comes back finds their namespace.
+- **A user in the values' list** can be suspended this way too: the chart leaves the state out, so ArgoCD doesn't put it
+  back. Adding someone who signed up to the list must keep their id; two active `User`s for one account are refused.
+- **At most `api.signup.maxPending`** (50) wait at once.
+
 ## Adding a user
+
+By hand, for a user of the list (one who signs up needs none of it but, for now, step 1).
+
 
 In this order: each step needs the one before it. It is how the first user was added on OrbStack (#108).
 
@@ -148,8 +181,8 @@ context. Then the environment's old value can go: `scripts/store.sh delete --env
 
 ## Not yet
 
-- **Onboarding:** the list is written by hand. Signing up (phase 8, step 6) will make the same `User` objects,
-  `pending` until approved.
+- **Personal secrets through the API** (phase 8, step 6b): for now, an admin hands over a store token (step 1 above).
+- **Approval by GitHub organization:** admins approve everyone.
 - **Quotas per user** (CPU, memory, number of agents): with phase 7e.
 - **Kubernetes groups** are a RoleBinding subject only: no group sync.
 - **A log store with tenants** (Loki), behind angband-api: the CLI and the RBAC wouldn't change.
@@ -175,6 +208,11 @@ context. Then the environment's old value can go: `scripts/store.sh delete --env
 | T123b | angband-api may act as the active users, and as no one else |
 | T123c | angband-users can't put anyone else in that list, nor write another ClusterRole |
 | T123d | Suspended: refused, and off the list |
+| T124a | `angband signup`: pending, with no namespace, and refused everything but who they are |
+| T124b | Another user neither sees nor approves them; an admin does |
+| T124c | The API can't make a user active by itself; an admin can't give a `kube` subject, change the account or themselves, or delete an active user |
+| T124d | Rejected, they may ask again; approved, their login works and they start an agent |
+| T124e | Suspended: refused, and signing up isn't a way back in |
 
 Stage 1, on kind, with three users (Alice and Bob with values, Carol without) and the fake upstream. The chart's
 own tests (`test/chart`) check the `User`s and the refusals, and **TestUsersParity** that angband-users renders, in

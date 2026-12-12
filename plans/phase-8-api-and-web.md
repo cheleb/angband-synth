@@ -122,9 +122,15 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
      - External Secrets has rights in one namespace per release, on purpose, so `angband-user-secrets` gets a second,
        small release, with a store role that reads `angband/<env>/users/` only. The environment's role no longer
        reads the users' values.
-6. **Signing up** (decisions 21, 22). `signup`, approval, the admission policy, preferences, write-only personal
+6. **Signing up** (decisions 21, 22), split in two (decided 2026-12-12): **6a**, signing up and its approval; **6b**,
+   personal secrets through the API. `signup`, approval, the admission policy, preferences, write-only personal
    secrets. **e2e:** an account signs up, is approved, stores its subscription, starts an agent; a pending user can do
    nothing else; the API can't make a user active by itself.
+   **Settled in 6a:** `POST /v1/signup` takes a device login, as `/login/device/token` does, since the API keeps no
+   GitHub token to sign up with later; a pending user gets a token that only answers `GET /v1/me`. Their id is
+   derived from the GitHub account's number (UUID v5). An admin acts through `/v1/users`, impersonated: the chart's
+   ClusterRole says who is one, the admission policy what they may change. The chart no longer renders `state`, so
+   ArgoCD doesn't undo a suspension.
 7. **Repositories** (decision 23). The `Repository` CRD, its declaration and the GitHub checks, the controller on
    `Repository` objects and their triggers. **e2e** (fake GitHub): a user without `admin` can't declare; a declared
    repository's label starts its own trigger.
@@ -185,6 +191,7 @@ Things only a person can do. 2a built the service, 2b the chart, which reads wha
   list (5b).
 - **Whether `angband up` requires a declared repository**, and whether other users may start agents on a repository
   someone else declared.
-- **Who approves:** admins only, organizations automatically, or both (decision 21 allows both).
+- ~~Who approves~~: **decided (step 6):** admins only, at first. Organizations would need a new permission on the
+  GitHub App, and the API making users active by itself.
 - **Whether users lose their direct Kubernetes rights** once every client goes through the API. Not needed for safety
   (decision 14), but it would make the API the only way in, and simplify onboarding (7g, decision 14).

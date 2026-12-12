@@ -799,3 +799,16 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **A new image must be pinned where the others are.** The digest PR updates only the images a values file already
   pins. 5a left angband-users on `master` on OrbStack, so after 5b the node reused its cached 5a image, which refused
   the new configuration and crash-looped. `TestOrbStackPinsOurImages` now checks that every image of ours is pinned.
+
+## 46. Phase 8, step 6a: signing up (2026-12-12)
+
+- **An id derived from the account makes signing up idempotent.** A random id needs a lock or a search to avoid two
+  `User`s for one account. A UUID v5 of the GitHub number needs neither: the second create says "already exists".
+- **A field GitOps renders can't be changed at runtime.** With `state: active` in the chart, ArgoCD would let a
+  suspended user back in at its next sync. The chart now leaves the state out and the CRD defaults it. The default is
+  applied before admission, so the policy still sees `active`, and refuses it, when the API omits the state.
+- **Let Kubernetes decide who is an admin.** The API has no admin check of its own: it acts as the caller, and the
+  ClusterRole bound to the listed admins answers. The one rule RBAC can't say, what an admin may change, is the
+  admission policy's.
+- **A device code works once.** GitHub answers with the token a single time, so "not a user" can't be followed by a
+  sign-up with the same code. Signing up is its own flow rather than a step after a failed login.

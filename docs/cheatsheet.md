@@ -131,7 +131,9 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | Build the agent image on OrbStack (images/agent, with claude; before the first `up`, and after each change to it) | `make agent-image` |
 | Which agent image `up` will use | `kubectl -n angband-agents get configmap angband-agents -o jsonpath='{.data.config\.yaml}' \| grep -E '^(image\|imagePullPolicy):'` |
 | Add a user, with a namespace of their own (cluster admin; [page 14](guide/14-users.md#adding-a-user)) | In the values' `users`: `{id: <uuidgen \| tr A-F a-f>, github: <handle>, githubId: <number>, kube: {user: <name>}}`; after the sync, angband-users makes their namespace (`kubectl get user <id>`: `Ready`); for kubectl, a kubeconfig whose context names `angband-u-<id>` |
-| Suspend a user (refused at once; their namespace and agents stay) | In GitOps, remove them from `users`. At once: `kubectl patch user <id> --type merge -p '{"spec":{"state":"suspended"}}'` (ArgoCD puts a listed user back at its next sync) |
+| Who asked to join, and everyone else (an admin, [page 14](guide/14-users.md#signing-up)) | `angband users` |
+| Let someone in, or not (an admin) | `angband users approve <handle>`, `angband users reject <handle>` |
+| Suspend a user: refused at once, their namespace and agents stay (an admin) | `angband users suspend <handle>`; back in: `approve`. With kubectl: `kubectl patch user <id> --type merge -p '{"spec":{"state":"suspended"}}'` |
 | Each user's personal Secrets, and whether they're synced | `kubectl -n angband-user-secrets get externalsecrets` |
 | The users, and whether each one's namespace and bindings are in place | `kubectl get users` (`kubectl get user <id> -o yaml`: the reason in `status.conditions`) |
 | A user's ServiceAccount and kubeconfig (cluster admin; run again to renew its token) | `scripts/user-context.sh <name> <id>`, then `export KUBECONFIG=~/.kube/angband-<name>` |
@@ -224,6 +226,7 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Extend, check, delete an agent | `curl -X POST …/v1/agents/<name>/extend -d '{"ttlSeconds":7200}'`, `curl …/v1/agents/<name>/check`, `curl -X DELETE …/v1/agents/<name>` |
 | A run's output, followed; stop it | `curl -N '…/v1/runs/<run>/output?follow=true'`, `curl -X DELETE …/v1/runs/<run>` |
 | Change my credential choices | `curl -X PUT …/v1/me/preferences -H 'Content-Type: application/json' -d '{"credentials":{"anthropic":"personal"}}'` |
+| Ask to join (not a user yet) | `angband signup --api https://<api.host> [--ca <angband-ca>]`, then wait for an admin |
 | Use the CLI through the API (no kubeconfig needed) | `angband login --api https://<api.host> [--ca <angband-ca>]`, then any user command (without a login, a user command is refused); `angband logout` to forget it |
 | The kubeconfig's way (an admin's, break-glass) | add `--kubeconfig <file>`, `--context <ctx>` or `-n <ns>`; `angband cache` always is |
 | e2e: the API tests only | `make e2e E2E_ARGS="-run TestAPI"` (T119 reads, T120 actions); `-run TestCLILogin` (T121) |

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
 	"github.com/cheleb/angband-synth/internal/api/gen"
@@ -25,7 +26,11 @@ type fakeAPI struct {
 	mu    sync.Mutex
 	polls int
 	seen  []string // method path, and the Angband-Client header
+	// changed is the last change to a user: method, path, state
+	changed string
 }
+
+const fakeDan = "da400000-0000-4000-8000-000000000004"
 
 func newFakeAPI(t *testing.T) *fakeAPI {
 	f := &fakeAPI{}
@@ -58,6 +63,28 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 		}
 		_ = json.NewEncoder(w).Encode(gen.Token{Token: "tok-alice", ExpiresAt: time.Now().Add(12 * time.Hour), User: gen.Me{Github: "alice"}})
 	})
+	mux.HandleFunc("POST /v1/signup", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(gen.Token{Token: "tok-alice", ExpiresAt: time.Now().Add(12 * time.Hour), User: gen.Me{Github: "alice", State: gen.UserStatePending}})
+	})
+	mux.HandleFunc("GET /v1/users", auth(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(gen.UserList{Users: []gen.User{
+			{Id: uuid.MustParse(fakeDan), Github: "dan", GithubId: 4, State: gen.UserStatePending},
+			{Id: uuid.MustParse("a11ce000-0000-4000-8000-000000000001"), Github: "alice", GithubId: 1, State: gen.UserStateActive}}})
+	}))
+	change := auth(func(w http.ResponseWriter, r *http.Request) {
+		var b gen.UserUpdate
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		f.mu.Lock()
+		f.changed = r.Method + " " + r.URL.Path + " " + string(b.State)
+		f.mu.Unlock()
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(gen.User{})
+	})
+	mux.HandleFunc("PATCH /v1/users/{id}", change)
+	mux.HandleFunc("DELETE /v1/users/{id}", change)
 	mux.HandleFunc("GET /v1/agents", auth(func(w http.ResponseWriter, r *http.Request) {
 		a := gen.Agent{Name: "orca", Repository: "cheleb/angband-orca", State: gen.AgentStateReady, Grant: gen.Grant{State: gen.GrantStateAccepted}}
 		a.Workspace.State = gen.AgentWorkspaceStateReady
@@ -206,5 +233,48 @@ func TestLoginThenTheAPI(t *testing.T) {
 	}
 	if code, _, errs := runCLI(t, "", "status"); code != 1 || !strings.Contains(errs, "not logged in") {
 		t.Errorf("after logout, want a refusal pointing at angband login: %d %q", code, errs)
+	}
+}
+
+// angband signup waits for an admin, and angband users is the admin's.
+func TestSignupAndUsers(t *testing.T) {
+	f := newFakeAPI(t)
+	login := filepath.Join(t.TempDir(), "login.json")
+	t.Setenv(apiclient.LoginEnv, login)
+	code, out, errs := runCLI(t, "", "signup", "--api", f.URL, "--ca", f.caFile(t))
+	if code != 0 || !strings.Contains(out, "you've asked to join "+f.URL+" as alice") || !strings.Contains(out, "approve") {
+		t.Fatalf("signup: %d %q %q", code, out, errs)
+	}
+	if _, err := os.Stat(login); err != nil {
+		t.Errorf("the login isn't saved: %v", err)
+	}
+	code, out, _ = runCLI(t, "", "users")
+	if l := strings.Split(out, "\n"); code != 0 || !strings.HasPrefix(l[0], "GITHUB") || !strings.HasPrefix(l[1], "dan ") || !strings.Contains(l[1], "pending") {
+		t.Errorf("users: %d %q", code, out)
+	}
+	for _, c := range []struct {
+		args        []string
+		stdin, want string
+		call        string
+		code        int
+	}{
+		{[]string{"users", "approve", "DAN"}, "", "dan (GitHub account 4): active", "PATCH /v1/users/" + fakeDan + " active", 0},
+		{[]string{"users", "approve", fakeDan}, "", "active", "PATCH /v1/users/" + fakeDan + " active", 0},
+		{[]string{"users", "reject", "dan"}, "", "rejected", "DELETE /v1/users/" + fakeDan + " ", 0},
+		{[]string{"users", "suspend", "dan"}, "n\n", "", "", 1},
+		{[]string{"users", "suspend", "dan"}, "y\n", "suspended", "PATCH /v1/users/" + fakeDan + " suspended", 0},
+		{[]string{"users", "suspend", "--yes", "dan"}, "", "suspended", "PATCH /v1/users/" + fakeDan + " suspended", 0},
+		{[]string{"users", "approve", "nobody"}, "", "", "", 1},
+		{[]string{"users", "approve"}, "", "", "", 2},
+		{[]string{"users", "promote", "dan"}, "", "", "", 2},
+		{[]string{"--context", "x", "users"}, "", "", "", 1},
+	} {
+		f.mu.Lock()
+		f.changed = ""
+		f.mu.Unlock()
+		code, out, errs := runCLI(t, c.stdin, c.args...)
+		if code != c.code || !strings.Contains(out, c.want) || f.changed != c.call {
+			t.Errorf("%v: exit %d %q %q, changed %q; want exit %d %q, %q", c.args, code, out, errs, f.changed, c.code, c.want, c.call)
+		}
 	}
 }

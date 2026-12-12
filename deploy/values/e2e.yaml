@@ -36,6 +36,8 @@ api:
   image: {repository: angband-api, tag: e2e, pullPolicy: Never}    # built and loaded into kind by setup.sh
   host: api.angband-e2e.test
   github: {clientId: Ov23e2etestoauth}
+  admins: [a11ce000-0000-4000-8000-000000000001]                   # Alice
+  signup: {enabled: true}
   minClientVersions: {angband-e2e: 1.0.0}
   ingress: {serviceType: ClusterIP}
 

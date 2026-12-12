@@ -25,13 +25,19 @@ var codeRE = regexp.MustCompile(`enter the code (\S+)`)
 // cliLogin runs angband login as who, approving the code it prints as that GitHub account (the fake's door).
 func cliLogin(t *testing.T, c *apiConn, who, loginFile string) cliResult {
 	t.Helper()
+	return cliDevice(t, c, "login", who, loginFile)
+}
+
+// cliDevice runs angband login or signup, the device flow's two commands.
+func cliDevice(t *testing.T, c *apiConn, command, who, loginFile string) cliResult {
+	t.Helper()
 	ca := filepath.Join(t.TempDir(), "ca.crt")
 	if err := os.WriteFile(ca, []byte(c.ca), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(bg(t), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, angbandBin(t), "login", "--api", "https://"+apiName, "--ca", ca, "--address", c.fwd.addr)
+	cmd := exec.CommandContext(ctx, angbandBin(t), command, "--api", "https://"+apiName, "--ca", ca, "--address", c.fwd.addr)
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+filepath.Join(t.TempDir(), "none"), apiclient.LoginEnv+"="+loginFile)
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out

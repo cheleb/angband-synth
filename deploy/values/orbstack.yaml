@@ -40,6 +40,8 @@ api:
   enabled: true
   host: angband-api.k8s.orb.local     # OrbStack sends every name under k8s.orb.local to its LoadBalancers
   github: {clientId: "Ov23liHylqM5cep4xwEN"}
+  admins: [04514825-751c-41dc-a831-3b199576fa1e]
+  signup: {enabled: true}             # angband signup; an admin approves (angband users approve <handle>)
   image: {digest: sha256:688b77e6c6fc3603205161c0b4fc4e374f2aeaa67949211270396ea45b62c420}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.

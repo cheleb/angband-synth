@@ -71,9 +71,10 @@ func TestUsersParity(t *testing.T) {
 
 	var now []map[string]any
 	for _, u := range us {
-		if u.Spec.State != v1alpha1.UserActive {
-			t.Errorf("%s: %s", u.Name, u.Spec.State)
+		if u.Spec.State != "" {
+			t.Errorf("%s: state %s, want none", u.Name, u.Spec.State)
 		}
+		u.Spec.State = v1alpha1.UserActive // the CRD's default
 		r, missing := users.Render(u, cfg, sh)
 		if len(missing) > 0 {
 			t.Fatalf("missing %v", missing)
