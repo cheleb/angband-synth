@@ -827,3 +827,5 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   the token are read at each use: the API starts without them, and works as soon as they come.
 - **External Secrets doesn't back off on a missing value** when `deletionPolicy` is `Delete`: no value is a normal
   state (`SecretDeleted`), looked at again at each `refreshInterval`. A user's first value comes within a minute.
+- **`make secrets` reads commits, not the working tree.** Run before committing, it says nothing about the change. Run
+  it after the commit and before the push. This time it was a false alarm, in the API description oapi-codegen embeds.
