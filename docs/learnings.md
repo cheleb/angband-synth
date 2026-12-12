@@ -762,3 +762,11 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   port-forward; when that broke (CI, a reset after a WebSocket), the agent stayed, and the next run's `up` found it
   already there and never wrote a fresh `allow`. Cleanups now delete with the tests' own rights. Read-only CLI
   commands are retried once on an EOF or a reset; a command that changes something never is.
+- **A label does nothing until something selects it.** 5a labelled the shared namespace `angband.io/trust-bundle`, and
+  its PR and docs said the Bundle selected it, but `pki.yaml` still selected `angband.io/agents`. On OrbStack,
+  trust-manager then failed to patch the users' copies, which angband-users controls, and ArgoCD showed `angband` as
+  Degraded. Kind didn't show it: trust-manager's `targetNamespaces` there left out the users' namespaces, so it skipped
+  them. `TestUsers` now checks the selector against both namespaces' labels.
+- **`Prune=false` keeps an object, but ArgoCD still tracks it.** A user's namespace from before 5a stayed, as meant,
+  and kept the application OutOfSync. Once its `User` is Ready, an admin hands it over by removing the tracking
+  annotation: `kubectl annotate namespace angband-u-<id> argocd.argoproj.io/tracking-id-`.
