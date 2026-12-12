@@ -11,6 +11,7 @@
 //	angband logs <agent> [--since 10m] [-f] [--json]
 //	angband down <agent> [--keep-workspace] [--yes]
 //	angband users | users approve|suspend|reject <handle|id> [--yes]
+//	angband secrets | secrets set|delete <name>
 //	angband cache stats | ls [<host>/<prefix>] [--limit 100] | rm <host>/<prefix> [--yes] | rm --all [--yes]
 //
 // Once logged in (angband login), a user command goes through angband-api, as the user GitHub says they are, in
@@ -68,6 +69,8 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   output <run>        the run's output                                       -f
   users               the users, those waiting for approval first (an admin's)
   users approve <who> let a user in: their GitHub handle or id; also reject (a pending one), suspend --yes
+  secrets             your personal secrets (such as your Claude subscription) and when you stored them
+  secrets set <name>  store yours, from a prompt or a pipe; also delete <name>
   cache stats         angband-cache: size, entries, hosts, hits and misses  --egress-namespace
   cache ls [prefix]   what angband-cache holds under <host>/<path>          --limit
   cache rm <prefix>   wipe it: the next request downloads again             --all --yes
@@ -201,13 +204,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2},
-		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 2}, "logout": {0, 0}}
+		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 2}, "secrets": {0, 2}, "logout": {0, 0}}
 	n, ok := want[cmd]
 	if !ok {
 		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)
 		return 2
 	}
-	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) || (cmd == "cache" && !cacheArgs(pos, all)) || (cmd == "users" && !usersArgs(pos)) {
+	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) || (cmd == "cache" && !cacheArgs(pos, all)) || (cmd == "users" && !usersArgs(pos)) ||
+		(cmd == "secrets" && !secretsArgs(pos)) {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
@@ -252,6 +256,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			func(line string) { fmt.Fprintln(stdout, line) }))
 	case "users":
 		return c.users(ctx, b, pos, yes)
+	case "secrets":
+		return c.secrets(ctx, b, pos)
 	case "exec":
 		return c.exec(ctx, b, pos[0], tail, noTTY)
 	case "extend":

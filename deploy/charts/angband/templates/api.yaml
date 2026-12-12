@@ -2,8 +2,8 @@
 {{- /*
 angband-api (plans/phase-8-api-and-web.md): the HTTP API, alone in its namespace. Its own rights are to impersonate
 the users (and only them: decision 9), to read angband-authz's logs (decision 10), and to make a pending User of who
-signs up (decision 24); everything else it does as the
-caller, so Kubernetes' RBAC stays the boundary.
+signs up (decision 24). In the secret store, it writes the users' personal values and can't read them (decision 22).
+Everything else it does as the caller, so Kubernetes' RBAC stays the boundary.
 */ -}}
 {{- $a := .Values.api -}}
 {{- $ns := .Values.namespaces.api -}}
@@ -205,6 +205,18 @@ spec:
         - {name: ANGBAND_API_KEY, value: /etc/angband-api/key/tls.key}
         # GitHub, through the egress gateway's pass-through listener (by SNI): {{ join ", " $gh }}.
         - {name: ANGBAND_EGRESS, value: "{{ .Values.gateway.internalService }}.{{ $egress }}.svc.cluster.local:8444"}
+        {{- if include "angband.apiSecrets" . }}
+        {{- $s := .Values.secretStore }}
+        # The users' personal secrets (decision 22): the store role angband-<env>-api (scripts/store.sh setup) writes
+        # and deletes them, and never reads one.
+        - {name: ANGBAND_STORE_ADDR, value: {{ $s.server | quote }}}
+        - {name: ANGBAND_STORE_MOUNT, value: {{ $s.mount | quote }}}
+        - {name: ANGBAND_STORE_PATH, value: "{{ $s.env }}/users"}
+        - {name: ANGBAND_STORE_ROLE, value: "angband-{{ $s.env }}-api"}
+        - {name: ANGBAND_STORE_AUDIENCE, value: {{ $s.audience | quote }}}
+        - {name: ANGBAND_STORE_CA, value: /var/run/angband/store/ca.crt}
+        - {name: ANGBAND_STORE_TOKEN, value: /var/run/angband/store/token}
+        {{- end }}
         {{- if .Values.testUpstreams.enabled }}
         - {name: ANGBAND_EXTRA_ROOTS, value: /var/run/angband/test-upstream-ca/ca.crt}   # TEST ONLY: the fake's CA
         {{- end }}
@@ -219,12 +231,23 @@ spec:
         volumeMounts:
         - {name: config, mountPath: /etc/angband-api/config, readOnly: true}
         - {name: key, mountPath: /etc/angband-api/key, readOnly: true}
+        {{- if include "angband.apiSecrets" . }}
+        - {name: store, mountPath: /var/run/angband/store, readOnly: true}
+        {{- end }}
         {{- if .Values.testUpstreams.enabled }}
         - {name: test-upstream-ca, mountPath: /var/run/angband/test-upstream-ca, readOnly: true}
         {{- end }}
       volumes:
       - {name: config, configMap: {name: {{ $a.name }}}}
       - {name: key, secret: {secretName: {{ $a.signingKey }}, items: [{key: tls.key, path: tls.key}]}}
+      {{- if include "angband.apiSecrets" . }}
+      - name: store                        # a token the store accepts and Kubernetes doesn't, and the store CA
+        projected:
+          sources:
+          - serviceAccountToken: {audience: {{ .Values.secretStore.audience }}, expirationSeconds: 600, path: token}
+          # optional: without it (trust-manager not set up for this namespace yet) the API runs, but for /me/secrets.
+          - configMap: {name: angband-store-ca, optional: true, items: [{key: ca.crt, path: ca.crt}]}
+      {{- end }}
       {{- if .Values.testUpstreams.enabled }}
       - name: test-upstream-ca             # TEST ONLY: the fake upstream's CA (testUpstreams)
         configMap: {name: {{ .Values.testUpstreams.caConfigMap }}, items: [{key: ca.crt, path: ca.crt}]}

@@ -101,6 +101,23 @@ func (c *Client) RejectUser(ctx context.Context, id string) error {
 	return c.call(ctx, http.MethodDelete, "/users/"+url.PathEscape(id), nil, nil, nil)
 }
 
+// Secrets are the personal secrets there are, and when the user stored theirs: never a value.
+func (c *Client) Secrets(ctx context.Context) ([]gen.PersonalSecret, error) {
+	var l gen.PersonalSecretList
+	err := c.call(ctx, http.MethodGet, "/me/secrets", nil, nil, &l)
+	return l.Secrets, err
+}
+
+// PutSecret stores the user's own value of a personal secret.
+func (c *Client) PutSecret(ctx context.Context, name, value string) error {
+	return c.call(ctx, http.MethodPut, "/me/secrets/"+url.PathEscape(name), nil, gen.PersonalSecretValue{Value: value}, nil)
+}
+
+// DeleteSecret removes it.
+func (c *Client) DeleteSecret(ctx context.Context, name string) error {
+	return c.call(ctx, http.MethodDelete, "/me/secrets/"+url.PathEscape(name), nil, nil, nil)
+}
+
 // Me is the token's user.
 func (c *Client) Me(ctx context.Context) (gen.Me, error) {
 	var out gen.Me

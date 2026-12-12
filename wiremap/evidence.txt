@@ -8,6 +8,8 @@ service angband-api {
   on go at go.mod | go 1.27.5
   call angband-egress-gateway at cmd/angband-api/main.go | gh := &api.GitHubLogin{HTTP: egress.Client(via, base, 15*time.Second)}
   call angband-egress-gateway at deploy/charts/angband/values.yaml | internalService: angband-egress-internal
+  write openbao at cmd/angband-api/main.go | s.Secrets = api.NewSecretStore(api.StoreConfig{Addr: addr, Mount: env("ANGBAND_STORE_MOUNT", "angband"),
+  write openbao at deploy/charts/angband/values.yaml | server: https://openbao.openbao.svc:8200
 }
 service angband-authz {
   at deploy/charts/angband/values.yaml | name: angband-authz
@@ -54,6 +56,8 @@ job angband-run {
   at internal/agent/runs.go | func Job(c *Config, r RunSpec) (*batchv1.Job, error) {
   call angband-egress-gateway at internal/agent/objects.go | HostAliases:                  []corev1.HostAlias{{IP: s.GatewayIP, Hostnames: slices.Clone(c.Hosts)}},
   call angband-egress-gateway at deploy/charts/angband/values.yaml | service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
+}
+store openbao {
 }
 external api.anthropic.com {
 }

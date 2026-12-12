@@ -61,7 +61,7 @@ func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 				return false, ReasonNoPersonalValue, fmt.Sprintf("%s is a personal secret, and namespace %s has no user: start the agent in your own namespace", n, g.Namespace)
 			}
 			if s.PerUser[g.User] == "" {
-				return false, ReasonNoPersonalValue, fmt.Sprintf("no %s for user %s: store it with scripts/store.sh put --env <env> --user %s %s -", n, g.User, g.User, n)
+				return false, ReasonNoPersonalValue, fmt.Sprintf("no %s for user %s: store it with angband secrets set %s (an admin: scripts/store.sh put --env <env> --user %s %s -)", n, g.User, n, g.User, n)
 			}
 		}
 	}

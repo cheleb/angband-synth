@@ -100,7 +100,7 @@ step "cert-manager and trust-manager (deploy/cert-manager/README.md)"
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version $CERT_MANAGER \
   --namespace cert-manager --create-namespace -f deploy/cert-manager/cert-manager.values.yaml --wait
 helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager --version $TRUST_MANAGER \
-  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$NS,$EGRESS,$PERSONAL_NS}" --wait
+  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$NS,$EGRESS,$PERSONAL_NS,$API_NS}" --wait
 kubectl get clusterissuer angband-ca >/dev/null 2>&1 || scripts/rotate-ca.sh init
 
 step "the fake upstream"

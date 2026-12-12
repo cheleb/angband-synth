@@ -199,7 +199,8 @@ secretStore:
     enabled: false
     mount: transit
     role: ""                            # default angband-<env>-authz (scripts/store.sh setup)
-    # The store's pods, for angband-authz's egress NetworkPolicy (the store's own policy must admit angband-authz).
+    # The store's pods, for the egress NetworkPolicies of angband-authz and (even without Transit) angband-api, which
+    # stores the personal secrets. The store's own policy must admit both.
     namespace: openbao
     podLabels: {app.kubernetes.io/name: openbao}
     port: 8200

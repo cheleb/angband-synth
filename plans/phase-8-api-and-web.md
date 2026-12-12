@@ -131,6 +131,11 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
    derived from the GitHub account's number (UUID v5). An admin acts through `/v1/users`, impersonated: the chart's
    ClusterRole says who is one, the admission policy what they may change. The chart no longer renders `state`, so
    ArgoCD doesn't undo a suspension.
+   **Settled in 6b:** `GET /v1/me/secrets`, `PUT` and `DELETE /v1/me/secrets/{name}`; `angband secrets`. The API logs
+   in to the store as its own ServiceAccount (role `angband-<env>-api`): it writes and deletes users' values and reads
+   when they were written, never what they are. One role for every user, so whose value it writes is the API's check.
+   7g's `setup-user` stays for an environment without the API. It starts without the store's setup, and says so on
+   these operations only.
 7. **Repositories** (decision 23). The `Repository` CRD, its declaration and the GitHub checks, the controller on
    `Repository` objects and their triggers. **e2e** (fake GitHub): a user without `admin` can't declare; a declared
    repository's label starts its own trigger.

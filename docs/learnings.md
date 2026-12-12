@@ -812,3 +812,20 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   admission policy's.
 - **A device code works once.** GitHub answers with the token a single time, so "not a user" can't be followed by a
   sign-up with the same code. Signing up is its own flow rather than a step after a failed login.
+
+## 47. Phase 8, step 6b: personal secrets through the API (2026-12-12)
+
+- **Write-only can be the store's rule, not a promise.** OpenBao's KV engine splits `data/` (the values) from
+  `metadata/` (names, dates, deletion). A policy with `create` and `update` on the first and `read` and `delete` on the
+  second shows when a value was stored and never what it is. `+` in a policy path is one segment, so it can't list users.
+- **One role for all users moves one check to the API.** The store can't tell whom the API acts for. The id comes from
+  the token only, and the worst a stolen API can do is replace values.
+- **Between a merge and its digest PR, the old image runs with the new chart.** The API refuses unknown configuration
+  fields, so a new field would have stopped its new pods in that window (it did for angband-users, after 5b). New
+  settings that the old image must ignore go in the environment.
+- **A prerequisite set up by hand must not stop the pod.** The store CA's ConfigMap is mounted `optional`, and it and
+  the token are read at each use: the API starts without them, and works as soon as they come.
+- **External Secrets doesn't back off on a missing value** when `deletionPolicy` is `Delete`: no value is a normal
+  state (`SecretDeleted`), looked at again at each `refreshInterval`. A user's first value comes within a minute.
+- **`make secrets` reads commits, not the working tree.** Run before committing, it says nothing about the change. Run
+  it after the commit and before the push. This time it was a false alarm, in the API description oapi-codegen embeds.

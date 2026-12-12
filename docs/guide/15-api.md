@@ -17,13 +17,14 @@ doesn't decide; it asks Kubernetes, as them.
 client ──HTTPS──▶ ingress gateway ──HTTP──▶ angband-api ──as the user──▶ Kubernetes API server
  (CLI, web)       (angband-ingress)          (angband-api)
                                                   │
+                                                  ├──8200──▶ OpenBao (users' personal secrets: written, never read)
                                                   └──8444, by SNI──▶ egress gateway ──▶ github.com, api.github.com
 ```
 
 | Piece | Where | What it does |
 |-------|-------|--------------|
 | **Ingress gateway** | `angband-ingress` | The one way in from outside. TLS for `api.host` (cert-manager, `angband-ca` by default), routes that name to angband-api and nothing else. Istio's own `Gateway` and `VirtualService` on an injected gateway Deployment, like the egress gateway: no Gateway API CRDs to install |
-| **angband-api** | `angband-api` | Alone in its namespace, Pod Security `restricted`, outside the mesh. Its own rights: impersonating the users, and reading angband-authz's logs |
+| **angband-api** | `angband-api` | Alone in its namespace, Pod Security `restricted`, outside the mesh. Its own rights: impersonating the users, reading angband-authz's logs, creating a `pending` `User`, and writing the users' personal secrets in the store, without reading them ([page 14](14-users.md#personal-secrets)) |
 | **Egress gateway** | `angband-egress` | Passes the API's GitHub traffic through on 8444, by SNI, as it does angband-authz's token traffic. The API has no internet of its own |
 
 ## Logging in: GitHub's device flow, run by the API
@@ -126,7 +127,7 @@ host:port` connects somewhere else than the URL's host (a port-forward, a name n
 the name. A login again reuses the saved URL and CA.
 
 Once logged in, **every user command goes through the API**: `up` (its steps as they happen), `exec` (the WebSocket,
-with your terminal), `extend`, `status`, `check`, `logs`, `down`, `runs`, `output`. They print what they printed
+with your terminal), `extend`, `status`, `check`, `logs`, `down`, `runs`, `output`. So do `users` and `secrets`, which exist only there. The others print what they printed
 through the kubeconfig: the client (`internal/apiclient`) turns the API's answers back into `internal/agent`'s types,
 and a test checks the round trip. Two differences: `up`, `extend` and `down` say `angband-api <url>, as <github>`
 instead of a context and namespace; and `logs --json` prints the API's decisions (`verdict`, `method`, `host`,
@@ -147,6 +148,7 @@ curl -s -X POST $API/login/device                                     # {"loginI
 # approve WDJB-MJHT on https://github.com/login/device, then:
 curl -s -X POST $API/login/device/token -d '{"loginId":"…"}' -H 'Content-Type: application/json'
 curl -s $API/agents -H "Authorization: Bearer $TOKEN"
+curl -s $API/me/secrets -H "Authorization: Bearer $TOKEN"                             # names and dates, never a value
 curl -sN "$API/agents/orca/decisions?follow=true" -H "Authorization: Bearer $TOKEN"   # live
 curl -sN -X PUT $API/agents/orca -H "Authorization: Bearer $TOKEN" -H 'Accept: text/event-stream' \
   -H 'Content-Type: application/json' -d '{"repository":"cheleb/angband-orca"}'          # each step, then done

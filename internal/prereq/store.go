@@ -7,6 +7,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -24,11 +25,14 @@ type StoreExpect struct {
 	// PersonalNamespace holds the users' personal secrets, with an ESO of its own (external-secrets-users). "": no
 	// personal secrets.
 	PersonalNamespace string
-	CertNamespace     string // cert-manager's namespace: the store CA's Certificate, trust-manager
-	RealSecrets       string // the Secret angband-authz reads, written by the ExternalSecret of the same name
-	Keys              []string
-	MaxStale          time.Duration // the ExternalSecret's last refresh must be younger (its controller is running)
-	Now               time.Time
+	// APINamespace is angband-api's, which stores the personal secrets: it needs the store CA, and the store to let it
+	// in. "": no API, or no personal secrets.
+	APINamespace  string
+	CertNamespace string // cert-manager's namespace: the store CA's Certificate, trust-manager
+	RealSecrets   string // the Secret angband-authz reads, written by the ExternalSecret of the same name
+	Keys          []string
+	MaxStale      time.Duration // the ExternalSecret's last refresh must be younger (its controller is running)
+	Now           time.Time
 }
 
 // ExternalSecretGVR is External Secrets' ExternalSecret.
@@ -78,6 +82,18 @@ func CheckStore(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interf
 		scopes[esoUsers] = e.PersonalNamespace
 		names, writes = append(names, esoUsers), append(writes, e.PersonalNamespace)
 	}
+	if e.APINamespace != "" {
+		writes = append(writes, e.APINamespace)
+		l, err := kc.NetworkingV1().NetworkPolicies(e.StoreNamespace).List(ctx, metav1.ListOptions{})
+		switch {
+		case err != nil:
+			r.fail("OpenBao's NetworkPolicy: %v", err)
+		case len(l.Items) > 0 && !admits(l.Items, e.APINamespace):
+			r.fail("OpenBao's NetworkPolicy doesn't let angband-api in from %s: `helm upgrade openbao` with deploy/secret-store/openbao.values.yaml", e.APINamespace)
+		default:
+			r.ok("OpenBao lets angband-api in")
+		}
+	}
 	for _, name := range names {
 		d, err := kc.AppsV1().Deployments(e.ESONamespace).Get(ctx, name, metav1.GetOptions{})
 		switch {
@@ -100,7 +116,7 @@ func CheckStore(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interf
 		targets, ok := argValue(d, "--target-namespaces=")
 		for _, ns := range writes {
 			if ok && !slices.Contains(strings.Split(targets, ","), ns) {
-				r.fail("trust-manager can't write in %s: the store CA won't reach ESO (README step 1)", ns)
+				r.fail("trust-manager can't write in %s: the store CA won't be there (deploy/secret-store/README.md)", ns)
 			} else {
 				r.ok("trust-manager may write the store CA in %s", ns)
 			}
@@ -110,6 +126,21 @@ func CheckStore(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interf
 		checkRealSecrets(ctx, &r, kc, dyn, e)
 	}
 	return r
+}
+
+// admits says whether one of the policies lets angband-api's pods in from ns.
+func admits(nps []networkingv1.NetworkPolicy, ns string) bool {
+	for _, np := range nps {
+		for _, in := range np.Spec.Ingress {
+			for _, p := range in.From {
+				if p.NamespaceSelector != nil && p.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] == ns &&
+					(p.PodSelector == nil || p.PodSelector.MatchLabels["app"] == "angband-api") {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // checkRealSecrets checks the ExternalSecret is syncing, and the Secret has every key (names only: values are

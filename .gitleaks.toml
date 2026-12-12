@@ -28,3 +28,10 @@ condition = "AND"
 paths = ['''^internal/api/http_test\.go$''']
 regexTarget = "line"
 regexes = ['''"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="''']
+
+[[allowlists]]
+description = "Not a secret: the API's description, compressed and embedded by oapi-codegen (from api/openapi.yaml, which is scanned; make verify checks it)"
+condition = "AND"
+paths = ['''^internal/api/gen/api\.gen\.go$''']
+regexTarget = "match"
+regexes = ['''^[A-Za-z0-9+/=]+",\n\t"[A-Za-z0-9+/=]+"?$''']

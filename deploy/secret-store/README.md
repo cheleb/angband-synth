@@ -8,12 +8,12 @@ Angband's real values (the GitHub token, the Anthropic API key, the GitHub App's
 
 | Object | Made by | Notes |
 |---|---|---|
-| OpenBao, namespace `openbao` | you, with `helm` | one server, data on a volume (Raft), **sealed** at each start. Reached only from the `external-secrets` namespace (NetworkPolicy), and by you through `kubectl port-forward` |
+| OpenBao, namespace `openbao` | you, with `helm` | one server, data on a volume (Raft), **sealed** at each start. Reached only by External Secrets, angband-authz and angband-api (NetworkPolicy), and by you through `kubectl port-forward` |
 | The store CA (`angband-store-ca`, in `cert-manager`) and the listener certificate (`openbao-tls`) | you: `store-tls.yaml` | cert-manager. The CA's key never leaves the `cert-manager` namespace |
 | ESO, namespace `external-secrets` | you, with `helm` | **scoped to the egress namespace**: it has no rights on Secrets anywhere else, and no cluster-wide stores |
 | The KV engine `angband/`, the Kubernetes auth method, the policies, ESO's role | you: `scripts/store.sh setup` | ESO's role `angband-<env>` reads `angband/<env>/<KEY>` only, and only for the ServiceAccount `angband-secrets` of the egress namespace; `angband-<env>-users` reads `angband/<env>/users/` only, for the one in `angband-user-secrets` |
 | The values, one per key at `angband/<env>/<KEY>` (field `value`) | you: `scripts/store.sh put` | never in git, never on a command line |
-| Each user's personal values, at `angband/<env>/users/<id>/<KEY>` | the user, with the token `scripts/store.sh setup-user` made for them, or you: `put --user` | the user's token writes their own path only (policy `angband-<env>-user-<id>`); a second ESO reads them, [below](#the-users-personal-secrets) |
+| Each user's personal values, at `angband/<env>/users/<id>/<KEY>` | the user, with `angband secrets set`, through angband-api (role `angband-<env>-api`: writes and deletes them, never reads one); without it, with the token `scripts/store.sh setup-user` made for them, or you: `put --user` | the user's token writes their own path only (policy `angband-<env>-user-<id>`); a second ESO reads them, [below](#the-users-personal-secrets) |
 | The `SecretStore`, the `ExternalSecret`, the ServiceAccount `angband-secrets`, the Bundle `angband-store-ca` | ArgoCD (the Angband chart) | |
 | The Secret `angband-real-secrets` | ESO | don't edit it by hand: ESO puts it back |
 | An `ExternalSecret` and Secret `angband-user-<id>-<key>` per user and personal key (`secretStore.personalKeys`) | angband-users, then the second ESO | in `angband-user-secrets`, which angband-authz watches; deleted with the value, or the user |
@@ -114,6 +114,22 @@ helm install external-secrets-users external-secrets/external-secrets --version 
   --namespace external-secrets -f deploy/secret-store/external-secrets-users.values.yaml
 ```
 Check: `scripts/check-prereqs.sh` shows `external-secrets-users` scoped to `angband-user-secrets`; after the sync, `kubectl -n angband-user-secrets get externalsecrets` says `SecretSynced` for each user who stored a value. Upgrade both releases together: the CRDs and the webhook are the first one's.
+
+**With angband-api (`api.enabled`),** users store their own values through it (phase 8, step 6b). It needs three things, each safe to run again, and nothing restarts:
+
+1. **The store lets it in:** the NetworkPolicy of `openbao.values.yaml` admits it from this version on.
+   ```sh
+   helm upgrade openbao openbao/openbao --version 0.30.8 -n openbao -f deploy/secret-store/openbao.values.yaml
+   ```
+2. **Its role,** `angband-<env>-api`: `scripts/store.sh setup --env orbstack --egress-namespace angband-egress`.
+3. **The store CA in its namespace:** `angband-api` added to trust-manager's, which must exist.
+   ```sh
+   helm upgrade trust-manager oci://quay.io/jetstack/charts/trust-manager --version v0.26.0 \
+     --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml \
+     --set 'app.targetNamespaces={angband-agents,angband-egress,angband-user-secrets,angband-api}'      # OrbStack
+   ```
+
+Check: `scripts/check-prereqs.sh` says `OpenBao lets angband-api in` and `trust-manager may write the store CA in angband-api`; once the chart is synced, `angband secrets` lists the names. Until all three are done, the API runs and only `/v1/me/secrets` answers 503.
 
 **Coming from before phase 8's step 5b,** the users' ExternalSecrets were in the egress namespace. From `setup` on, the first ESO may no longer read the users' values: those ExternalSecrets show an error and their Secrets keep the last value, until the new chart is synced. Then remove them: `kubectl -n angband-egress delete externalsecrets -l app.kubernetes.io/managed-by=angband-users`.
 
