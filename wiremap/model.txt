@@ -3,6 +3,7 @@ service angband-agent {
 }
 service angband-api on go {
   call angband-egress-gateway
+  write openbao
 }
 service angband-authz on go {
   call angband-egress-gateway
@@ -27,6 +28,7 @@ service angband-users on go
 job angband-run {
   call angband-egress-gateway
 }
+store openbao on openbao outside
 external api.anthropic.com outside
 external api.github.com outside
 external github.com outside

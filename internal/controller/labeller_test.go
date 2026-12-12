@@ -144,7 +144,7 @@ func TestLabellerRefused(t *testing.T) {
 // A run that can't start in a user's namespace (angband-authz's refusal names the user's id): the comment hides it.
 func TestLabellerStartFailsHidesID(t *testing.T) {
 	w := labellerWorld(t, false)
-	w.runs.fail = fmt.Errorf("grant not accepted: no CLAUDE_OAUTH for user %s: store it with scripts/store.sh put --env e2e --user %s CLAUDE_OAUTH -", aliceID, aliceID)
+	w.runs.fail = fmt.Errorf("grant not accepted: no CLAUDE_OAUTH for user %s: store it with angband secrets set CLAUDE_OAUTH (an admin: scripts/store.sh put --env <env> --user %s CLAUDE_OAUTH -)", aliceID, aliceID)
 	n := w.issue("Add a test", "")
 	w.label("ghp_alice", n, "angband:me")
 	_ = w.c.Poll(context.Background())

@@ -201,7 +201,7 @@ func TestPersonalSecrets(t *testing.T) {
 		t.Cleanup(func() { agentDown(t, carol.ns, "t117b") }) // the tests' rights: a broken port-forward can't leave it behind
 		r := carol.run(t, "", "up", E.repo, "--name", "t117b", "--anthropic", "personal", "--ttl", "5m")
 		if out := r.stdout + r.stderr; r.code == 0 || !strings.Contains(out, "NoPersonalValue") ||
-			!strings.Contains(out, "no CLAUDE_OAUTH for user "+carolID+": store it with scripts/store.sh put --env <env> --user "+carolID) {
+			!strings.Contains(out, "no CLAUDE_OAUTH for user "+carolID+": store it with angband secrets set CLAUDE_OAUTH") {
 			t.Fatalf("Carol, without a value: %s", r)
 		}
 		if _, err := E.kc.AppsV1().StatefulSets("angband-u-"+carolID).Get(bg(t), "agent-t117b", metav1.GetOptions{}); !apierrors.IsNotFound(err) {

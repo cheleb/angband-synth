@@ -83,6 +83,24 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 		}
 		_ = json.NewEncoder(w).Encode(gen.User{})
 	})
+	mux.HandleFunc("GET /v1/me/secrets", auth(func(w http.ResponseWriter, r *http.Request) {
+		at := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+		_ = json.NewEncoder(w).Encode(gen.PersonalSecretList{Secrets: []gen.PersonalSecret{{Name: "A_KEY"}, {Name: "CLAUDE_OAUTH", UpdatedAt: &at}}})
+	}))
+	secret := auth(func(w http.ResponseWriter, r *http.Request) {
+		var b gen.PersonalSecretValue
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		f.mu.Lock()
+		f.changed = r.Method + " " + r.URL.Path + " " + b.Value
+		f.mu.Unlock()
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(gen.PersonalSecret{Name: r.PathValue("secret")})
+	})
+	mux.HandleFunc("PUT /v1/me/secrets/{secret}", secret)
+	mux.HandleFunc("DELETE /v1/me/secrets/{secret}", secret)
 	mux.HandleFunc("PATCH /v1/users/{id}", change)
 	mux.HandleFunc("DELETE /v1/users/{id}", change)
 	mux.HandleFunc("GET /v1/agents", auth(func(w http.ResponseWriter, r *http.Request) {
@@ -274,6 +292,42 @@ func TestSignupAndUsers(t *testing.T) {
 		f.mu.Unlock()
 		code, out, errs := runCLI(t, c.stdin, c.args...)
 		if code != c.code || !strings.Contains(out, c.want) || f.changed != c.call {
+			t.Errorf("%v: exit %d %q %q, changed %q; want exit %d %q, %q", c.args, code, out, errs, f.changed, c.code, c.want, c.call)
+		}
+	}
+}
+
+// angband secrets: the names and dates, a value from a pipe (its last newline left out) and never from the command line.
+func TestSecrets(t *testing.T) {
+	f := newFakeAPI(t)
+	login := filepath.Join(t.TempDir(), "login.json")
+	t.Setenv(apiclient.LoginEnv, login)
+	if code, out, errs := runCLI(t, "", "login", "--api", f.URL, "--ca", f.caFile(t)); code != 0 {
+		t.Fatalf("login: %d %q %q", code, out, errs)
+	}
+	code, out, _ := runCLI(t, "", "secrets")
+	if l := strings.Split(out, "\n"); code != 0 || len(l) < 3 || !strings.HasPrefix(l[1], "A_KEY ") || !strings.HasSuffix(l[1], " -") || !strings.Contains(l[2], "2026-") {
+		t.Errorf("secrets: %d %q", code, out)
+	}
+	for _, c := range []struct {
+		args        []string
+		stdin, want string
+		call        string
+		code        int
+	}{
+		{[]string{"secrets", "set", "A_KEY"}, "the-value\n", "A_KEY: stored", "PUT /v1/me/secrets/A_KEY the-value", 0},
+		{[]string{"secrets", "set", "A_KEY"}, "two\nlines\r\n", "stored", "PUT /v1/me/secrets/A_KEY two\nlines", 0},
+		{[]string{"secrets", "set", "A_KEY"}, "\n", "", "", 1},
+		{[]string{"secrets", "delete", "A_KEY"}, "", "A_KEY: deleted", "DELETE /v1/me/secrets/A_KEY ", 0},
+		{[]string{"secrets", "set", "A_KEY", "the-value"}, "", "", "", 2},
+		{[]string{"secrets", "show", "A_KEY"}, "", "", "", 2},
+		{[]string{"--context", "x", "secrets"}, "", "", "", 1},
+	} {
+		f.mu.Lock()
+		f.changed = ""
+		f.mu.Unlock()
+		code, out, errs := runCLI(t, c.stdin, c.args...)
+		if code != c.code || !strings.Contains(out, c.want) || f.changed != c.call || strings.Contains(out+errs, "the-value") {
 			t.Errorf("%v: exit %d %q %q, changed %q; want exit %d %q, %q", c.args, code, out, errs, f.changed, c.code, c.want, c.call)
 		}
 	}

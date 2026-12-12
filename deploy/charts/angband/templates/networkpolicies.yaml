@@ -258,6 +258,15 @@ spec:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $egress }}}}
       podSelector: {matchLabels: {istio: {{ $gw }}}}
     ports: [{protocol: TCP, port: 8444}]
+  {{- if include "angband.apiSecrets" . }}
+  {{- with .Values.secretStore.transit }}
+  # The secret store, where it puts the users' personal secrets.
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .namespace }}}}
+      podSelector: {matchLabels: {{ toJson .podLabels }}}
+    ports: [{protocol: TCP, port: {{ .port }}}]
+  {{- end }}
+  {{- end }}
 ---
 # --- The ingress gateway's namespace: default deny; anyone in (8443: the outside world, through its Service), istiod
 # and angband-api out.

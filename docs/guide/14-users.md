@@ -97,8 +97,33 @@ A catalog secret marked **`scope: user`**, such as `CLAUDE_OAUTH`, has **a value
 in the store, synced into a Secret in **`angband-user-secrets`** (never the user's namespace). angband-authz watches that
 namespace, so a new or changed value takes effect within seconds of its sync, with no restart. An agent
 in `angband-u-<id>` gets that user's value; with no user (the shared namespace) or no value, its grant isn't accepted
-and `up` says what to store. The admin hands each user a store token that writes their own values only
-(`scripts/store.sh setup-user`). Details: [page 12](12-claude-subscription.md#each-users-own-phase-7g).
+and `up` says what to store. Details: [page 12](12-claude-subscription.md#each-users-own-phase-7g).
+
+**Users store their own** (phase 8, step 6b), with nothing handed to them by an admin:
+
+```sh
+claude setup-token                    # prints the token: copy it
+angband secrets set CLAUDE_OAUTH      # paste it: it isn't shown, nor in the shell's history
+angband secrets                       # which personal secrets there are, and when you stored yours
+angband secrets delete CLAUDE_OAUTH   # all its versions
+```
+
+Agents can use a new value within about a minute, the time External Secrets takes to look again.
+
+**A value goes in and never comes out.** angband-api keeps none, logs none and has no operation that shows one. The
+store holds it to that: its role `angband-<env>-api` may
+
+| May | May not |
+|-----|---------|
+| write and delete `users/<id>/<KEY>` | read any value, a user's or the environment's |
+| read **when** one was written | write the environment's values, list the users, sign with the GitHub App's key |
+
+**Whose value it is** is angband-api's to get right: the store lets it write any user's, and the API takes the id from
+the caller's token, never from the request. So an attacker who took over angband-api could replace users' values, not
+learn them.
+
+**Without the API,** an admin does it: `scripts/store.sh put --env <env> --user <id> <KEY> -`, or hands the user a
+store token that writes their own values only (`scripts/store.sh setup-user`).
 
 ## Decisions: each user sees their own
 
@@ -146,15 +171,14 @@ ClusterRole `angband-api-admins`, and an admission policy (`angband-api-signup`)
 
 ## Adding a user
 
-By hand, for a user of the list (one who signs up needs none of it but, for now, step 1).
-
+By hand, for a user of the list. One who signs up needs none of it: they store their own values once approved.
 
 In this order: each step needs the one before it. It is how the first user was added on OrbStack (#108).
 
-1. **Their values first, if any** (a personal key, such as their subscription): `scripts/store.sh setup-user --env
-   <env> --user <id>` makes a store token that writes their values only, a file to hand to them. They run `claude
-   setup-token`, then `scripts/store.sh put --env <env> --user <id> CLAUDE_OAUTH -` (paste it, then Ctrl-D). An admin
-   can `put --user` too. Stored before the sync, their ExternalSecret syncs at once.
+1. **Their values, if any** (a personal key, such as their subscription): with the API on, nothing here: they run
+   `angband secrets set CLAUDE_OAUTH` after their first login. Without it, `scripts/store.sh setup-user --env <env>
+   --user <id>` makes a store token that writes their values only, a file to hand to them, for `scripts/store.sh put
+   --env <env> --user <id> CLAUDE_OAUTH -`. An admin can `put --user` too.
 2. **The list:** an entry in the values' `users`, with a new id (`uuidgen | tr A-F a-f`); merge it.
 3. **Sync** (ArgoCD, or `helm upgrade`): their `User`, from which angband-users makes the namespace, its copies and
    bindings, and their Secret per personal key (`kubectl get user <id>` says `Ready`). Nothing restarts: angband-api,
@@ -181,7 +205,6 @@ context. Then the environment's old value can go: `scripts/store.sh delete --env
 
 ## Not yet
 
-- **Personal secrets through the API** (phase 8, step 6b): for now, an admin hands over a store token (step 1 above).
 - **Approval by GitHub organization:** admins approve everyone.
 - **Quotas per user** (CPU, memory, number of agents): with phase 7e.
 - **Kubernetes groups** are a RoleBinding subject only: no group sync.
@@ -213,6 +236,10 @@ context. Then the environment's old value can go: `scripts/store.sh delete --env
 | T124c | The API can't make a user active by itself; an admin can't give a `kube` subject, change the account or themselves, or delete an active user |
 | T124d | Rejected, they may ask again; approved, their login works and they start an agent |
 | T124e | Suspended: refused, and signing up isn't a way back in |
+| T125a | `angband secrets set`: a user stores their own value, and their agent works with it |
+| T125b | The API never gives it back, nor logs it |
+| T125c | The store refuses the API any value, the environment's secrets, the list of users and the App's key |
+| T125d | Deleted: the next agent is refused, with what to do |
 
 Stage 1, on kind, with three users (Alice and Bob with values, Carol without) and the fake upstream. The chart's
 own tests (`test/chart`) check the `User`s and the refusals, and **TestUsersParity** that angband-users renders, in

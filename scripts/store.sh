@@ -3,11 +3,12 @@
 #
 #   scripts/store.sh init                    once: initialise and unseal; the unseal key and root token go to files
 #   scripts/store.sh unseal                  after the store's pod restarted
-#   scripts/store.sh setup --env E --egress-namespace NS [--user-secrets-namespace NS]
+#   scripts/store.sh setup --env E --egress-namespace NS [--user-secrets-namespace NS] [--api-namespace NS]
 #                                            once per environment, idempotent: the KV engine, Kubernetes auth,
 #                                            ESO's read-only roles (the environment's values, in the egress
-#                                            namespace; the users', in angband-user-secrets by default), and a
-#                                            writer token for `put`
+#                                            namespace; the users', in angband-user-secrets by default),
+#                                            angband-api's write-only role for the users' values (from the
+#                                            namespace angband-api by default), and a writer token for `put`
 #   scripts/store.sh setup-user --env E --user ID
 #                                            once per user, idempotent: a policy writing only angband/E/users/ID/*
 #                                            and its token, a file to hand to the user (plans/phase-7g-users.md, 9)
@@ -36,6 +37,7 @@ SVC=${STORE_SERVICE:-openbao}
 MOUNT=angband
 ROLE_SA=angband-secrets           # the ServiceAccount the chart's SecretStore uses
 AUTHZ_SA=angband-authz            # angband-authz's ServiceAccount: signs with the App key (Transit)
+API_SA=angband-api                # angband-api's: writes the users' values, never reads them (phase 8, step 6b)
 TRANSIT=transit                   # the Transit engine's mount
 AUDIENCE=openbao                  # ESO asks for tokens with this audience only
 
@@ -101,13 +103,14 @@ api() {
 health() { curl -sS --cacert "$work/ca.crt" "$URL/v1/sys/health?sealedcode=200&uninitcode=200"; }
 
 env_args() {
-  ENV= EGRESS= USER_ID= USERS_NS=angband-user-secrets
+  ENV= EGRESS= USER_ID= USERS_NS=angband-user-secrets API_NS=angband-api
   while (($#)); do
     case $1 in
       --env) ENV=$2; shift 2 ;;
       --user) USER_ID=$2; shift 2 ;;
       --egress-namespace) EGRESS=$2; shift 2 ;;
       --user-secrets-namespace) USERS_NS=$2; shift 2 ;;
+      --api-namespace) API_NS=$2; shift 2 ;;
       *) REST+=("$1"); shift ;;
     esac
   done
@@ -170,6 +173,15 @@ setup)
     '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
       token_policies: [$pol], token_ttl: "10m", token_max_ttl: "10m"}' \
     | api POST "auth/kubernetes/role/angband-$ENV-users" "$ROOT" >/dev/null
+  # angband-api writes and deletes the users' values, and reads when they were written (the metadata), not what they
+  # are. +: one path segment each, the user's id and the key: not the environment's values, nor a list of the users.
+  jq -n --arg p "path \"$MOUNT/data/$ENV/users/+/+\" { capabilities = [\"create\", \"update\"] }
+path \"$MOUNT/metadata/$ENV/users/+/+\" { capabilities = [\"read\", \"delete\"] }" '{policy: $p}' \
+    | api PUT "sys/policies/acl/angband-$ENV-api" "$ROOT" >/dev/null
+  jq -n --arg sa "$API_SA" --arg ns "$API_NS" --arg pol "angband-$ENV-api" --arg aud "$AUDIENCE" \
+    '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
+      token_policies: [$pol], token_ttl: "10m", token_max_ttl: "10m"}' \
+    | api POST "auth/kubernetes/role/angband-$ENV-api" "$ROOT" >/dev/null
   jq -n --arg p "path \"$MOUNT/data/$ENV/*\" { capabilities = [\"create\", \"update\"] }
 path \"$MOUNT/metadata/$ENV/*\" { capabilities = [\"list\", \"delete\"] }
 path \"$MOUNT/metadata/$ENV\" { capabilities = [\"list\"] }
@@ -190,8 +202,9 @@ path \"$TRANSIT/keys/github-app-$ENV\" { capabilities = [\"read\"] }" '{policy: 
     '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
       token_policies: [$pol], token_ttl: "10m", token_max_ttl: "10m"}' \
     | api POST "auth/kubernetes/role/angband-$ENV" "$ROOT" >/dev/null
-  echo "policies angband-$ENV-read, -read-users, -write and -sign; role angband-$ENV: $EGRESS/$ROLE_SA, read-only;" \
+  echo "policies angband-$ENV-read, -read-users, -api, -write and -sign; role angband-$ENV: $EGRESS/$ROLE_SA, read-only;" \
     "role angband-$ENV-users: $USERS_NS/$ROLE_SA, reads $MOUNT/$ENV/users/ only;" \
+    "role angband-$ENV-api: $API_NS/$API_SA, writes $MOUNT/$ENV/users/ only, reads no value;" \
     "role angband-$ENV-authz: $EGRESS/$AUTHZ_SA, signs with $TRANSIT/keys/github-app-$ENV; audience $AUDIENCE"
   # A writer token for `put` (renewed by each use; 31 days without use and it expires: run setup again).
   w=$(writer "$ENV")

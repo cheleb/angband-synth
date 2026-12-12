@@ -8,6 +8,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -157,6 +158,38 @@ func TestCheckStorePersonal(t *testing.T) {
 		w.kube[3] = deploy("trust-manager", "x:v0.26.0", 1, "--target-namespaces="+c.targets)
 		if c.eso != nil {
 			w.kube = append(w.kube, c.eso)
+		}
+		r := CheckStore(context.Background(), fake.NewSimpleClientset(w.kube...), dynClient(w.dyn...), e)
+		if got := strings.Join(r.Problems, "\n"); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: problems %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// angband-api stores the personal secrets: the store must let it in, and the store CA reach it.
+func TestCheckStoreAPI(t *testing.T) {
+	e := storeExpect
+	e.APINamespace = "api"
+	np := func(ns, app string) *networkingv1.NetworkPolicy {
+		return &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "openbao", Namespace: e.StoreNamespace}, Spec: networkingv1.NetworkPolicySpec{
+			Ingress: []networkingv1.NetworkPolicyIngressRule{{From: []networkingv1.NetworkPolicyPeer{{
+				NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": ns}},
+				PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"app": app}}}}}}}}
+	}
+	for name, c := range map[string]struct {
+		np      *networkingv1.NetworkPolicy
+		targets string
+		want    string
+	}{
+		"healthy":                      {np("api", "angband-api"), "agents,egress,api", ""},
+		"no policy: everyone's in":     {nil, "agents,egress,api", ""},
+		"the store refuses it":         {np("egress", "angband-authz"), "agents,egress,api", "doesn't let angband-api in from api"},
+		"trust-manager can't reach it": {np("api", "angband-api"), "agents,egress", "can't write in api"},
+	} {
+		w := healthyStore()
+		w.kube[3] = deploy("trust-manager", "x:v0.26.0", 1, "--target-namespaces="+c.targets)
+		if c.np != nil {
+			w.kube = append(w.kube, c.np)
 		}
 		r := CheckStore(context.Background(), fake.NewSimpleClientset(w.kube...), dynClient(w.dyn...), e)
 		if got := strings.Join(r.Problems, "\n"); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {

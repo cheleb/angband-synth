@@ -28,6 +28,9 @@ metadata:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
     istio-injection: disabled           # outside the mesh: the ingress gateway reaches it over plain HTTP
+    {{- if include "angband.apiSecrets" . }}
+    angband.io/store-ca: "true"         # trust-manager writes the store CA here: the API stores the personal secrets
+    {{- end }}
   annotations:
     argocd.argoproj.io/sync-options: Delete=false,Prune=false
     argocd.argoproj.io/sync-wave: "-1"

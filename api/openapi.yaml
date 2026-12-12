@@ -37,7 +37,7 @@ security:
 tags:
 - {name: about, description: "The API itself."}
 - {name: login, description: "Logging in with GitHub, and the API's token."}
-- {name: me, description: "The user, and their preferences."}
+- {name: me, description: "The user, their preferences, and their personal secrets."}
 - {name: users, description: "Who the users are: an admin's."}
 - {name: catalog, description: "What a user may start agents with."}
 - {name: agents, description: "A user's agents: one per repository workspace, long-lived."}
@@ -217,6 +217,58 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Preferences'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /me/secrets:
+    get:
+      tags: [me]
+      operationId: listSecrets
+      summary: "The user's personal secrets, by name: never a value"
+      description: |
+        Every secret of which each user has their own value in this cluster (such as `CLAUDE_OAUTH`, their Claude
+        subscription), with when the user stored theirs, if they did.
+      responses:
+        '200':
+          description: The personal secrets.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PersonalSecretList'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /me/secrets/{secret}:
+    parameters:
+    - name: secret
+      in: path
+      required: true
+      description: The secret's name, one that `GET /me/secrets` lists.
+      schema: {type: string, pattern: '^[A-Z][A-Z0-9_]*$'}
+    put:
+      tags: [me]
+      operationId: putSecret
+      summary: Store the user's own value of a personal secret
+      description: |
+        Write-only: no operation gives a value back. It replaces the one stored before. Agents can use it within
+        about a minute.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PersonalSecretValue'}
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PersonalSecret'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [me]
+      operationId: deleteSecret
+      summary: Delete the user's own value of a personal secret
+      description: |
+        With every older version of it. Agents lose it within about a minute. One that isn't stored is no error.
+      responses:
+        '204': {description: Deleted.}
         default: {$ref: '#/components/responses/Problem'}
 
   /profiles:
@@ -631,6 +683,29 @@ components:
       additionalProperties: false
       properties:
         state: {type: string, enum: [active, suspended]}
+
+    PersonalSecret:
+      description: "A personal secret, by name: never its value."
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, example: CLAUDE_OAUTH}
+        updatedAt: {type: string, format: date-time, description: "When the user stored their value; absent if they haven't."}
+
+    PersonalSecretList:
+      type: object
+      required: [secrets]
+      properties:
+        secrets:
+          type: array
+          items: {$ref: '#/components/schemas/PersonalSecret'}
+
+    PersonalSecretValue:
+      type: object
+      required: [value]
+      additionalProperties: false
+      properties:
+        value: {type: string, minLength: 1, maxLength: 16384}
 
     Me:
       type: object

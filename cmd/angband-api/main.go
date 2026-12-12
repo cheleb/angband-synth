@@ -5,7 +5,9 @@
 // ANGBAND_API_KEY (the Ed25519 signing key, PEM PKCS #8, default /etc/angband-api/key/tls.key), ANGBAND_LISTEN
 // (default :8080), ANGBAND_EGRESS (host:port of the egress gateway's pass-through listener: GitHub is reached through
 // it; "" = directly, for development) and ANGBAND_EXTRA_ROOTS (TEST ONLY: CAs to trust besides the system's, the
-// fake GitHub's). In a cluster it uses its ServiceAccount; outside one (development), the kubeconfig.
+// fake GitHub's). ANGBAND_STORE_ADDR (the secret store, where the users' personal secrets go; "" = none), with
+// ANGBAND_STORE_ROLE, ANGBAND_STORE_PATH (where the users' values are, <env>/users), ANGBAND_STORE_MOUNT (its KV engine, default angband), ANGBAND_STORE_AUDIENCE (default openbao),
+// ANGBAND_STORE_CA and ANGBAND_STORE_TOKEN (files: its CA, our ServiceAccount token for it). In a cluster it uses its ServiceAccount; outside one (development), the kubeconfig.
 package main
 
 import (
@@ -89,6 +91,14 @@ func run(log *slog.Logger) error {
 	gh := &api.GitHubLogin{HTTP: egress.Client(via, base, 15*time.Second)}
 	s := &api.Server{Config: conf, Users: users, Tokens: api.NewTokens(key), GitHub: gh, Version: version, Log: log,
 		Kube: kcfg, Own: own, OwnDyn: dyn}
+	if addr := os.Getenv("ANGBAND_STORE_ADDR"); addr != "" {
+		if s.SecretsPath = os.Getenv("ANGBAND_STORE_PATH"); s.SecretsPath == "" {
+			return errors.New("ANGBAND_STORE_PATH is required with ANGBAND_STORE_ADDR")
+		}
+		s.Secrets = api.NewSecretStore(api.StoreConfig{Addr: addr, Mount: env("ANGBAND_STORE_MOUNT", "angband"),
+			Role: os.Getenv("ANGBAND_STORE_ROLE"), Audience: env("ANGBAND_STORE_AUDIENCE", "openbao"),
+			CAFile: env("ANGBAND_STORE_CA", "/var/run/angband/store/ca.crt"), TokenFile: env("ANGBAND_STORE_TOKEN", "/var/run/angband/store/token")})
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", s.Handler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })

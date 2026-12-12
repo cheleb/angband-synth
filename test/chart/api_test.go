@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sigs.k8s.io/yaml"
 	"slices"
 	"strings"
 	"testing"
@@ -228,5 +229,73 @@ func TestAPISignup(t *testing.T) {
 	if out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", e2eValues,
 		"--set", "cluster.apiServer.ip=10.0.0.1", "--set", "api.admins={alice}").CombinedOutput(); err == nil || !strings.Contains(string(out), "is not a user's id") {
 		t.Errorf("an admin by handle: %v %s", err, out)
+	}
+}
+
+// Personal secrets through the API (decision 22): its store address, role and files, the way to the store both ends
+// open, and the CA. Without personal secrets, none of it.
+func TestAPISecrets(t *testing.T) {
+	dep, np, ns := objKey{"Deployment", "angband-api", "angband-api"}, objKey{"NetworkPolicy", "angband-api", "angband-api"}, objKey{"Namespace", "", "angband-api"}
+	env := func(objs map[objKey]map[string]any) map[string]string {
+		m := map[string]string{}
+		for _, e := range list2(dig(objs[dep], "spec", "template", "spec", "containers", 0, "env")) {
+			m[str(dig(e, "name"))] = str(dig(e, "value"))
+		}
+		return m
+	}
+	toStore := func(objs map[objKey]map[string]any) bool {
+		for _, r := range list2(dig(objs[np], "spec", "egress")) {
+			if dig(r, "to", 0, "namespaceSelector", "matchLabels", "kubernetes.io/metadata.name") == "openbao" && dig(r, "ports", 0, "port") == float64(8200) {
+				return true
+			}
+		}
+		return false
+	}
+	on := apiObjects(t)
+	for k, want := range map[string]string{"ANGBAND_STORE_ADDR": "https://openbao.openbao.svc:8200", "ANGBAND_STORE_MOUNT": "angband", "ANGBAND_STORE_PATH": "e2e/users",
+		"ANGBAND_STORE_ROLE": "angband-e2e-api", "ANGBAND_STORE_AUDIENCE": "openbao", "ANGBAND_STORE_CA": "/var/run/angband/store/ca.crt", "ANGBAND_STORE_TOKEN": "/var/run/angband/store/token"} {
+		if got := env(on)[k]; got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	if !toStore(on) {
+		t.Error("no egress from angband-api to the store")
+	}
+	// The files: a token for the store's audience only, and the Bundle's CA, without which the pod starts all the same.
+	var src []any
+	for _, v := range list2(dig(on[dep], "spec", "template", "spec", "volumes")) {
+		if dig(v, "name") == "store" {
+			src = list2(dig(v, "projected", "sources"))
+		}
+	}
+	if len(src) != 2 || dig(src[0], "serviceAccountToken", "audience") != "openbao" || dig(src[0], "serviceAccountToken", "path") != "token" ||
+		dig(src[1], "configMap", "name") != "angband-store-ca" || dig(src[1], "configMap", "optional") != true {
+		t.Errorf("the store's files: %v", src)
+	}
+	for k, v := range dig(on[objKey{"Bundle", "", "angband-store-ca"}], "spec", "target", "namespaceSelector", "matchLabels").(map[string]any) {
+		if dig(on[ns], "metadata", "labels", k) != v {
+			t.Errorf("the store CA's Bundle doesn't select angband-api (%s: %v)", k, v)
+		}
+	}
+	// The store's own policy lets its pods in.
+	raw, err := os.ReadFile("../../deploy/secret-store/openbao.values.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bao map[string]any
+	if err := yaml.Unmarshal(raw, &bao); err != nil {
+		t.Fatal(err)
+	}
+	in := false
+	for _, r := range list2(dig(bao, "server", "networkPolicy", "ingress")) {
+		in = in || dig(r, "from", 0, "podSelector", "matchLabels", "app") == dig(on[dep], "spec", "template", "metadata", "labels", "app") &&
+			dig(r, "from", 0, "namespaceSelector", "matchLabels", "kubernetes.io/metadata.name") == "angband-api"
+	}
+	if !in {
+		t.Error("the store's NetworkPolicy doesn't admit angband-api")
+	}
+	off := apiObjects(t, "--set", "secretStore.personalKeys=null", "--set", "catalog.create=false")
+	if env(off)["ANGBAND_STORE_ADDR"] != "" || toStore(off) || dig(off[ns], "metadata", "labels", "angband.io/store-ca") != nil {
+		t.Error("no personal secrets: the API still has the store's access")
 	}
 }

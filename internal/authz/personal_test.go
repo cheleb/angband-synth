@@ -75,7 +75,7 @@ func TestPersonalSecretRefusedWithoutAValue(t *testing.T) {
 		want string
 	}{
 		{userGrant("angband-agents", "", "CLAUDE_OAUTH"), "namespace angband-agents has no user"},
-		{userGrant("angband-u-c", carol, "CLAUDE_OAUTH"), "no CLAUDE_OAUTH for user " + carol + ": store it with scripts/store.sh put --env <env> --user " + carol},
+		{userGrant("angband-u-c", carol, "CLAUDE_OAUTH"), "no CLAUDE_OAUTH for user " + carol + ": store it with angband secrets set CLAUDE_OAUTH (an admin: scripts/store.sh put --env <env> --user " + carol},
 	} {
 		ok, reason, msg := CheckGrant(p, c.g)
 		if ok || reason != ReasonNoPersonalValue || !strings.Contains(msg, c.want) {

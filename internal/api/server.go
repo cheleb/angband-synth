@@ -37,9 +37,16 @@ type Server struct {
 	Own kubernetes.Interface
 	// OwnDyn is the same, for the User objects.
 	OwnDyn dynamic.Interface
+	// Secrets is where the users' personal secrets go; nil in an environment without any.
+	Secrets SecretStore
+	// SecretsPath is where they are in the store: <env>/users, then the user's id and the secret's name.
+	SecretsPath string
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
+
+// maxBody bounds a request's body: the largest, a personal secret, escaped as JSON.
+const maxBody = 128 << 10
 
 // Handler is the API, under /v1.
 func (s *Server) Handler() http.Handler {
@@ -52,7 +59,7 @@ func (s *Server) Handler() http.Handler {
 		writeProblem(w, &Problem{Status: http.StatusNotFound, Code: gen.NotFound, Detail: "no such operation: " + r.Method + " " + r.URL.Path})
 	})
 	gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{BaseURL: "/v1", BaseRouter: mux, ErrorHandlerFunc: s.badRequest})
-	return s.clientVersion(s.accessLog(mux))
+	return s.clientVersion(s.accessLog(http.MaxBytesHandler(mux, maxBody)))
 }
 
 // open are the operations a caller may use without a token.
