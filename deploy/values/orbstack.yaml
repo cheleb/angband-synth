@@ -47,6 +47,8 @@ api:
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
   image: {pullPolicy: Always, digest: sha256:49e38dc81dc237e777eebd6b127508d63311013e912e898c2233d64ea2bbdc2b}
+reconciler:                              # angband-users
+  image: {digest: sha256:de54c34b2377e6e18fc0bc49de29708ea43ab658a67fed42859fe75ba309f755}
 cache:
   image: {digest: sha256:b65968e95cbdcb4105afc24e7be790e3323ae03ad23cd09c88a0703dc251ea07}
 

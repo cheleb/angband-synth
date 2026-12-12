@@ -796,3 +796,6 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   in Kubernetes and in the store.
 - **A configuration check can outlive its reason.** "runAs labeller, but there are no users" was right when users were
   a list in the values. They now come and go while everything runs, so the check was removed.
+- **A new image must be pinned where the others are.** The digest PR updates only the images a values file already
+  pins. 5a left angband-users on `master` on OrbStack, so after 5b the node reused its cached 5a image, which refused
+  the new configuration and crash-looped. `TestOrbStackPinsOurImages` now checks that every image of ours is pinned.
