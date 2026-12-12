@@ -14,6 +14,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/cheleb/angband-synth/internal/trigger"
 )
 
 // GitHub is the controller's GitHub client: the REST calls and the one GraphQL query plans/phase-7d-triggers.md
@@ -79,7 +81,7 @@ func repoPath(owner, repo string) string {
 }
 
 // LabelledIssues are the open issues carrying a label (pull requests left out: GitHub lists them as issues too).
-func (g *GitHub) LabelledIssues(ctx context.Context, owner, repo, label string) ([]Issue, error) {
+func (g *GitHub) LabelledIssues(ctx context.Context, owner, repo, label string) ([]trigger.Issue, error) {
 	var raw []struct {
 		Number      int
 		Title, Body string
@@ -90,10 +92,10 @@ func (g *GitHub) LabelledIssues(ctx context.Context, owner, repo, label string) 
 	if err := g.do(ctx, http.MethodGet, repoPath(owner, repo)+"/issues?"+q.Encode(), nil, &raw); err != nil {
 		return nil, err
 	}
-	var out []Issue
+	var out []trigger.Issue
 	for _, r := range raw {
 		if r.PullRequest == nil {
-			out = append(out, Issue{Owner: owner, Repo: repo, Number: r.Number, Title: r.Title, Body: r.Body, URL: r.HTMLURL})
+			out = append(out, trigger.Issue{Owner: owner, Repo: repo, Number: r.Number, Title: r.Title, Body: r.Body, URL: r.HTMLURL})
 		}
 	}
 	return out, nil

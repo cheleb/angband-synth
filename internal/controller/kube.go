@@ -18,7 +18,7 @@ import (
 // KubeRuns are runs in the cluster, through internal/agent: the same Jobs and grants as every run.
 type KubeRuns struct {
 	Agents      *agent.Client // in the shared agents' namespace
-	Users       *userdir.Dir  // the active Users, whose namespaces its runs may be in too (nil: the shared one only)
+	Users       *userdir.Dir  // the active Users, whose namespaces its runs may be in too
 	Log         *slog.Logger
 	Credentials map[string]string // the federated runs' credentials (Config.Credentials)
 }
@@ -33,8 +33,7 @@ func (k *KubeRuns) in(ns string) *agent.Client {
 	return &c
 }
 
-// namespaces are those its runs may be in: the shared one, then each active user's when a trigger may run as its
-// labeller.
+// namespaces are those its runs may be in: the shared one, then each active user's (a trigger may run as its labeller).
 func (k *KubeRuns) namespaces() []string {
 	out := []string{k.Agents.Namespace}
 	if k.Users != nil {

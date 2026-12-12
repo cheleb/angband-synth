@@ -67,7 +67,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
 | 20 | **Users become objects** | **A cluster-scoped `User`** (name: the user's `id`): `githubId`, `github`, an optional `kube` subject (decision 9), and a state, `pending`, `active` or `suspended`. **The chart renders a `User` for each entry of `users[]`**, so the admins' GitOps list still works and seeds the first users. **A reconciler** (in `angband-controller`, or a new `angband-users`: decided in step 5) renders from each active `User` what the chart renders today: the namespace and its labels, NetworkPolicies, the ConfigMaps, the Roles and their bindings, the per-user ExternalSecret. Deleting a `User` keeps the namespace, as today. **A user who signs up has no Kubernetes identity:** the API impersonates a name made for them, `angband:user:<id>`, and their RoleBindings name it. A `kube` subject is only for users who also use `kubectl`. |
 | 21 | **Signing up** | Log in with GitHub (decision 6). An account that isn't a `User` may `POST /v1/signup`, which creates its `User` as `pending`; a pending user can see only their own state. **Approval** by an admin through the API (`admins`: a list of user ids in the values), or **automatically** for members of GitHub organizations the values name (checked at sign-up, through the GitHub App). An admission policy (`ValidatingAdmissionPolicy`, stable) lets `angband-api`'s ServiceAccount create a `User` only as `pending`, and lets only an admin, impersonated by the API, make it `active` or `suspended`. Then onboarding: preferences (`PUT /v1/me/preferences`) and personal secrets (decision 22). |
 | 22 | **Personal secrets through the API** | **Write-only:** `PUT /v1/me/secrets/{name}` and `DELETE`, and a list of names and dates; never a value back. The API writes to OpenBao under `angband/<env>/users/<id>/<KEY>` with a policy that may create, update and delete there, **but not read**. It replaces 7g's per-user writer token handed over by an admin (decision 9 there). Only the catalog's `scope: user` secrets can be written. |
-| 23 | **Declaring a repository** | **A cluster-scoped `Repository`** (one per GitHub repository, name derived from `owner/repo`): the declaring user, its default profile, and its triggers (label, profile, command, `runAs`). **`POST /v1/repositories`** checks, through the triggers' GitHub App, that the App is installed on it and that the caller has `admin` on it (their `githubId`'s permission). **The controller watches `Repository` objects** instead of `controller.repositories`, and their own triggers instead of the global `triggers`; the chart renders `Repository` objects from those values, as for users. Whether `angband up` requires a declared repository is an open question. |
+| 23 | **Declaring a repository** | **A cluster-scoped `Repository`** (one per GitHub repository, name derived from `owner/repo`): the declaring user, its default profile, and its triggers (label, profile, command, `runAs`). **`POST /v1/repositories`** checks, through the triggers' GitHub App, that the App is installed on it and that the caller has `admin` on it (their `githubId`'s permission). **The controller watches `Repository` objects** instead of `controller.repositories`, and their own triggers instead of the global `triggers`; the chart renders `Repository` objects from those values, as for users. **`angband up` doesn't require a declared repository** (decided 2026-12-12): declaring is for triggers. **Other users may start agents on a repository someone else declared** (the same day): each agent runs in its user's own namespace, with their own credentials; only who declared it, or an admin, may change its triggers. |
 | 24 | **What the API decides by itself** | Creating cluster-scoped `User` and `Repository` objects is beyond any user's RBAC, so for those **the API acts with its own ServiceAccount**, after its own checks: who may sign up (decision 21), who may declare which repository (decision 23). **This is the only authorization the API does itself**; it is narrow, and admission policies hold the invariants (decision 21). Everything that acts in a user's namespace is still impersonated (decision 9). |
 
 ## Steps
@@ -138,7 +138,15 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
    these operations only.
 7. **Repositories** (decision 23). The `Repository` CRD, its declaration and the GitHub checks, the controller on
    `Repository` objects and their triggers. **e2e** (fake GitHub): a user without `admin` can't declare; a declared
-   repository's label starts its own trigger.
+   repository's label starts its own trigger. Split in two: **7a**, the `Repository` CRD and the controller on these
+   objects; **7b**, declaring one through the API, with the GitHub checks.
+   **Settled in 7a:** the controller's GitHub access and the list its policy reads now follow the `Repository` objects,
+   so something must write them while everything runs. angband-users does, not the controller: what it watches is
+   never its own choice. A second policy holds angband-users to that one grant, with that one secret. The profiles
+   that triggers may use stay an admin's choice (`controller.profiles`, plus the chart's own triggers'). The rights
+   in users' namespaces no longer depend on the values' triggers: a `Repository` made later may run as its labeller.
+   **For 7b:** one grant holds every watched repository, so GitHub refusing one (the App isn't installed on it) stops
+   them all. The API has to check the installation before it creates a `Repository`.
 8. **`angband-web`, read-only.** The repository; the backend-for-frontend (decision 13), GitHub login through the API,
    views of agents, runs, decisions and the cache, live by SSE. Deployed by this repo's chart on OrbStack.
 9. **`angband-web`, actions, the terminal, signing up and repositories.** Up, extend, down, stop a run; `exec` in
@@ -194,8 +202,9 @@ Things only a person can do. 2a built the service, 2b the chart, which reads wha
 - ~~The reconciler's rights~~: **decided (step 5):** its own service, `angband-users`, with `bind` on three
   ClusterRoles by name, and admission policies on its writes; `escalate` on one ClusterRole, the API's impersonation
   list (5b).
-- **Whether `angband up` requires a declared repository**, and whether other users may start agents on a repository
-  someone else declared.
+- ~~Whether `angband up` requires a declared repository~~: **decided (step 7):** no. ~~Whether other users may start
+  agents on a repository someone else declared~~: **decided (step 7):** yes; only who declared it, or an admin,
+  changes its triggers.
 - ~~Who approves~~: **decided (step 6):** admins only, at first. Organizations would need a new permission on the
   GitHub App, and the API making users active by itself.
 - **Whether users lose their direct Kubernetes rights** once every client goes through the API. Not needed for safety

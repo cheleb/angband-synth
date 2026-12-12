@@ -123,16 +123,6 @@ angband-cache
 {{- toJson $out -}}
 {{- end }}
 
-{{/* "true" when a trigger of angband-controller runs as its labeller (7g decision 10): then the controller acts in
-     users' namespaces, and angband-users binds it there. */}}
-{{- define "angband.labeller" -}}
-{{- if .Values.controller.enabled -}}
-{{- range .Values.controller.triggers -}}
-{{- if and . (ne (.runAs | default "federated") "federated") }}true{{ end -}}
-{{- end -}}
-{{- end -}}
-{{- end }}
-
 {{/* What a person running agents needs in an agents' namespace: the shared one's Role angband-agent-operator, and the
      ClusterRole angband-u-agents bound in each user's. */}}
 {{- define "angband.agentOperatorRules" }}

@@ -5,17 +5,15 @@
 package controller
 
 import (
-	"bytes"
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
-	"text/template"
 	"time"
 
 	"sigs.k8s.io/yaml"
 
 	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/trigger"
 )
 
 // The labels the controller puts on an issue as its run goes.
@@ -27,27 +25,16 @@ const (
 	MaxTask = 32 << 10
 	// MinPollInterval keeps a few watched repositories well within the installation's API limit.
 	MinPollInterval = 15 * time.Second
-	// SubscriptionSecret is a person's Claude subscription: never for unattended runs (decision 10), unless the run
-	// acts as its owner and the cluster allows it (plans/phase-7g-users.md, decision 10: allowPersonal).
-	SubscriptionSecret = "CLAUDE_OAUTH"
 )
 
-// A trigger's policy: whose identity its runs act with (plans/phase-7g-users.md, decision 10).
-const (
-	// RunAsFederated: the organization's, in the shared agents' namespace, with Config.Credentials (7d's runs).
-	RunAsFederated = "federated"
-	// RunAsLabeller: the label's author, who must be a user: in their namespace, with their own default credentials.
-	RunAsLabeller = "labeller"
-	// RunAsLabellerOrFederated: the label's author if they're a user, else federated.
-	RunAsLabellerOrFederated = "labeller-or-federated"
-)
+// SubscriptionSecret is a person's Claude subscription (internal/trigger).
+const SubscriptionSecret = trigger.SubscriptionSecret
 
-// Config is the controller's ConfigMap (deploy/charts/angband, controller.* in the values).
+// Config is the controller's ConfigMap (deploy/charts/angband, controller.* in the values). What it watches isn't in
+// it: that's the cluster's Repository objects (repositories.go).
 type Config struct {
-	PollInterval string    `json:"pollInterval"`
-	MaxRuns      int       `json:"maxRuns"`
-	Repositories []string  `json:"repositories"` // owner/repo
-	Triggers     []Trigger `json:"triggers"`
+	PollInterval string `json:"pollInterval"`
+	MaxRuns      int    `json:"maxRuns"`
 	// Deadline, if set, is the runs' deadline (default: the agents' ConfigMap's).
 	Deadline string `json:"deadline,omitempty"`
 	// Credentials are the runs' credentials, provider → choice (the agents' ConfigMap's format 4); a provider left out
@@ -56,26 +43,6 @@ type Config struct {
 	// AllowPersonal lets a labeller's run use its author's subscription (their preference): whether the subscription's
 	// terms allow it is the cluster admin's call. Without it, such a run is refused.
 	AllowPersonal bool `json:"allowPersonal,omitempty"`
-}
-
-// Trigger is a label that starts a run: with this profile, this command. Each argument of the command is a template
-// that fills in one whole argument ({{.Task}}, {{.Number}}, {{.Title}}, {{.URL}}): never shell text.
-type Trigger struct {
-	Label   string   `json:"label"`
-	Profile string   `json:"profile"`
-	Command []string `json:"command"`
-	// RunAs is whose identity its runs act with: RunAsFederated (the default), RunAsLabeller, RunAsLabellerOrFederated.
-	RunAs string `json:"runAs,omitempty"`
-	args  []*template.Template
-}
-
-// Issue is what a command's templates may use.
-type Issue struct {
-	Owner, Repo string
-	Number      int
-	Title, Body string
-	URL         string
-	Task        string // the title, a blank line, the body
 }
 
 // Interval is the polling interval.
@@ -101,60 +68,11 @@ func ParseConfig(data []byte) (*Config, error) {
 			return nil, fmt.Errorf("controller config: deadline %q: want a positive duration", c.Deadline)
 		}
 	}
-	if len(c.Repositories) == 0 {
-		return nil, fmt.Errorf("controller config: no repositories to watch")
-	}
-	for _, r := range c.Repositories {
-		if _, _, err := agent.ParseRepo(r); err != nil {
-			return nil, fmt.Errorf("controller config: repositories: %w", err)
-		}
-	}
-	if len(c.Triggers) == 0 {
-		return nil, fmt.Errorf("controller config: no triggers")
-	}
-	labels := map[string]bool{}
-	for i := range c.Triggers {
-		t := &c.Triggers[i]
-		switch {
-		case t.Label == "" || t.Profile == "" || len(t.Command) == 0:
-			return nil, fmt.Errorf("controller config: trigger %d: label, profile and command are required", i)
-		case labels[t.Label]:
-			return nil, fmt.Errorf("controller config: label %s triggers twice", t.Label)
-		case slices.Contains([]string{LabelRunning, LabelDone, LabelFailed}, t.Label):
-			return nil, fmt.Errorf("controller config: label %s is the controller's own", t.Label)
-		}
-		labels[t.Label] = true
-		switch t.RunAs {
-		case "":
-			t.RunAs = RunAsFederated
-		case RunAsFederated, RunAsLabeller, RunAsLabellerOrFederated:
-		default:
-			return nil, fmt.Errorf("controller config: trigger %s: runAs %q: want %s, %s or %s", t.Label, t.RunAs,
-				RunAsFederated, RunAsLabeller, RunAsLabellerOrFederated)
-		}
-		for _, a := range t.Command {
-			tpl, err := template.New("arg").Option("missingkey=error").Parse(a)
-			if err != nil {
-				return nil, fmt.Errorf("controller config: trigger %s: argument %q: %w", t.Label, a, err)
-			}
-			t.args = append(t.args, tpl)
-		}
-		if _, err := t.Render(Issue{Owner: "o", Repo: "r", Number: 1, Title: "t", Body: "b", URL: "u", Task: "t\n\nb"}); err != nil {
-			return nil, fmt.Errorf("controller config: trigger %s: %w", t.Label, err)
-		}
-	}
 	return &c, nil
 }
 
-// Labeller says whether a trigger may run as its label's author: the controller then works in the users'
-// namespaces too.
-func (c *Config) Labeller() bool {
-	return slices.ContainsFunc(c.Triggers, func(t Trigger) bool { return t.RunAs != RunAsFederated })
-}
-
-// Check holds the triggers against the cluster's profiles and credentials: each profile must exist, and neither a
-// profile nor the runs' credentials, as resolved (asked for, else the default), may be a person's subscription
-// (decision 10 of 7d: unattended runs use the organization's access).
+// Check holds the runs' credentials against the cluster's: as resolved (asked for, else the default), none may be a
+// person's subscription (decision 10 of 7d: unattended runs use the organization's access).
 func (c *Config) Check(agents *agent.Config) error {
 	for _, prov := range slices.Sorted(maps.Keys(agents.Credentials)) {
 		pr := agents.Credentials[prov]
@@ -175,27 +93,5 @@ func (c *Config) Check(agents *agent.Config) error {
 			return fmt.Errorf("credentials: no provider %s in the cluster's %s", prov, agent.ConfigMapName)
 		}
 	}
-	for _, t := range c.Triggers {
-		p, ok := agents.Profiles[t.Profile]
-		if !ok {
-			return fmt.Errorf("trigger %s: no profile %q (the cluster has %s)", t.Label, t.Profile, strings.Join(slices.Sorted(maps.Keys(agents.Profiles)), ", "))
-		}
-		if slices.Contains(p.Secrets, SubscriptionSecret) {
-			return fmt.Errorf("trigger %s: profile %s holds %s, a person's subscription: not for unattended runs", t.Label, t.Profile, SubscriptionSecret)
-		}
-	}
 	return nil
-}
-
-// Render is the trigger's command for an issue: one argument per template, whatever the issue's text holds.
-func (t *Trigger) Render(is Issue) ([]string, error) {
-	out := make([]string, len(t.args))
-	for i, tpl := range t.args {
-		var b bytes.Buffer
-		if err := tpl.Execute(&b, is); err != nil {
-			return nil, fmt.Errorf("argument %d: %w", i, err)
-		}
-		out[i] = b.String()
-	}
-	return out, nil
 }

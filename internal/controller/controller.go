@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/trigger"
 	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
@@ -64,16 +66,19 @@ type Runs interface {
 
 // Controller is one poll after another.
 type Controller struct {
-	Cfg      *Config
-	Users    *userdir.Dir // the active Users: who a label's author is (nil: no trigger runs as its labeller)
-	GitHub   *GitHub
-	Runs     Runs
-	Log      *slog.Logger
-	Deadline time.Duration // 0: the agents' ConfigMap's
+	Cfg *Config
+	// Repositories are what it watches, asked at each poll (KubeRepositories). With an error, those it could read.
+	Repositories func(ctx context.Context) ([]Repository, error)
+	Users        *userdir.Dir // the active Users: who a label's author is
+	GitHub       *GitHub
+	Runs         Runs
+	Log          *slog.Logger
+	Deadline     time.Duration // 0: the agents' ConfigMap's
 	// Credentials are the cluster's (the agents' ConfigMap's): a labeller's run resolves its author's choices with them.
 	Credentials agent.Credentials
 	Now         func() time.Time
 	waiting     map[string]bool // issues told they wait for a free run (once each, per process)
+	watched     []string        // the repositories last logged
 }
 
 // Poll reports the runs that ended, then starts runs for the labelled issues, within MaxRuns.
@@ -98,10 +103,17 @@ func (c *Controller) Poll(ctx context.Context) error {
 			errs = append(errs, c.report(ctx, r))
 		}
 	}
-	for _, full := range c.Cfg.Repositories {
-		owner, repo, _ := strings.Cut(full, "/")
-		for i := range c.Cfg.Triggers {
-			t := &c.Cfg.Triggers[i]
+	repos, err := c.Repositories(ctx)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if err == nil || len(repos) > 0 {
+		c.logWatched(repos)
+	}
+	for _, rp := range repos {
+		owner, repo, full := rp.Owner, rp.Repo, rp.Owner+"/"+rp.Repo
+		for i := range rp.Triggers {
+			t := &rp.Triggers[i]
 			issues, err := c.GitHub.LabelledIssues(ctx, owner, repo, t.Label)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s, label %s: %w", full, t.Label, err))
@@ -156,7 +168,7 @@ func (c *Controller) tellWaiting(ctx context.Context, owner, repo string, n int)
 }
 
 // consider checks a labelled issue, claims it and starts its run; it says whether a run started.
-func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, error) {
+func (c *Controller) consider(ctx context.Context, t *trigger.Trigger, is trigger.Issue) (bool, error) {
 	o, r, n := is.Owner, is.Repo, is.Number
 	refuse := func(why string) (bool, error) {
 		c.Log.Info("refused", "repo", o+"/"+r, "issue", n, "label", t.Label, "why", why)
@@ -256,13 +268,13 @@ type target struct {
 
 // runAs is a trigger's policy applied to the label's author: the run's target, or why it is refused (a comment on the
 // issue). An error is the cluster's (tried again at the next poll).
-func (c *Controller) runAs(ctx context.Context, t *Trigger, actor string) (target, string, error) {
-	if t.RunAs == RunAsFederated {
+func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor string) (target, string, error) {
+	if t.RunAs == v1alpha1.RunAsFederated {
 		return target{}, "", nil
 	}
 	u, ok := c.Users.ByHandle(actor)
 	if !ok {
-		if t.RunAs == RunAsLabellerOrFederated {
+		if t.RunAs == v1alpha1.RunAsLabellerOrFederated {
 			return target{}, "", nil
 		}
 		return target{}, fmt.Sprintf("the label `%s` runs as the person who put it on, and @%s is not one of this cluster's users", t.Label, actor), nil

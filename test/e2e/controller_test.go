@@ -20,11 +20,13 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 
+	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
 )
 
@@ -66,7 +68,7 @@ func (e *env) newIssue(t *testing.T, title string) int {
 		e.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", e.repo, out.Number), map[string]string{"state": "closed"})
 	})
 	bornMu.Lock()
-	bornOf[out.Number] = born
+	bornOf[fmt.Sprintf("%s#%d", e.repo, out.Number)] = born
 	bornMu.Unlock()
 	return out.Number
 }
@@ -74,8 +76,8 @@ func (e *env) newIssue(t *testing.T, title string) int {
 // When each issue was made: a fake restarted since an earlier run numbers its issues from 1 again, so a Job counts
 // for an issue only if it's newer than the issue.
 var (
-	bornOf = map[int]time.Time{}
-	bornMu sync.Mutex // T108–T110 run in parallel
+	bornOf = map[string]time.Time{} // owner/repo#number
+	bornMu sync.Mutex               // T108–T110 run in parallel
 )
 
 func (e *env) labelIssue(t *testing.T, who string, n int, label string) {
@@ -136,9 +138,9 @@ func (e *env) issueJobs(t *testing.T, n int) []batchv1.Job {
 	var out []batchv1.Job
 	for _, j := range l.Items {
 		bornMu.Lock()
-		born := bornOf[n]
+		born := bornOf[fmt.Sprintf("%s#%d", e.repo, n)]
 		bornMu.Unlock()
-		if j.CreationTimestamp.After(born) {
+		if j.CreationTimestamp.After(born) && j.Annotations[agent.AnnotationRepo] == e.repo {
 			out = append(out, j)
 		}
 	}
@@ -265,9 +267,17 @@ func TestController(t *testing.T) {
 		refused("a repository not watched", create(dyn, grant("t113-run-ab12c", true, []any{"GITHUB_APP_RW"},
 			map[string]any{"GITHUB_APP_RW": map[string]any{"repositories": []any{"angband-spike-other"}}}, exp)), "one watched repository")
 		refused("not its label", create(dyn, grant("t113-run-ab12c", false, []any{"ANTHROPIC_FEDERATED"}, nil, exp)), "only grants it created")
-		// Its own grant (the chart's) and anyone else's: not its to change or delete.
+		// Its own grant (angband-users') and anyone else's: not its to change or delete.
 		err := dyn.Resource(agent.GrantGVR).Namespace(E.ns).Delete(bg(t), "angband-controller", metav1.DeleteOptions{DryRun: []string{metav1.DryRunAll}})
 		refused("deleting its own grant", err, "only grants it created")
+		// Nor what it watches (phase 8, step 7a): the list its policy reads, and the Repositories.
+		if _, err := kc.CoreV1().ConfigMaps(E.ns).Patch(bg(t), "angband-controller-repositories", types.MergePatchType,
+			[]byte(`{"data":{"repos":"angband-spike,angband-spike-other"}}`), metav1.PatchOptions{DryRun: []string{metav1.DryRunAll}}); !apierrors.IsForbidden(err) {
+			t.Errorf("widening the watched list: %v, want forbidden", err)
+		}
+		if err := dyn.Resource(v1alpha1.RepositoryResource).Delete(bg(t), v1alpha1.RepositoryName(E.repo), metav1.DeleteOptions{DryRun: []string{metav1.DryRunAll}}); !apierrors.IsForbidden(err) {
+			t.Errorf("deleting a Repository: %v, want forbidden", err)
+		}
 		// A Job: each change below to a run's Job is refused; the control, a run's Job as it is, is accepted.
 		job := func(change func(*corev1.PodSpec)) *batchv1.Job {
 			pod := corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: ptr.To(false),

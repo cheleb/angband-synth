@@ -27,13 +27,12 @@ func labellerWorld(t *testing.T, allowPersonal bool) *world {
 	w := newWorldWith(t, fmt.Sprintf(`
 pollInterval: 60s
 maxRuns: 5
-repositories: [%s/%s]
 allowPersonal: %v
-triggers:
+`, allowPersonal), `
 - {label: "angband:fed", profile: orca, command: [orca, "{{.Task}}"]}
 - {label: "angband:me", profile: orca, command: [orca, "{{.Task}}"], runAs: labeller}
 - {label: "angband:me-or-fed", profile: orca, command: [orca, "{{.Task}}"], runAs: labeller-or-federated}
-`, owner, repo, allowPersonal), map[string]fakeupstream.User{
+`, map[string]fakeupstream.User{
 		"ghp_alice": {Login: "E2E-Alice", Permission: "write"},
 		"ghp_dan":   {Login: "dan", Permission: "write"},
 	})
@@ -151,33 +150,5 @@ func TestLabellerStartFailsHidesID(t *testing.T) {
 	cm := w.comments(n)
 	if len(cm) != 1 || strings.Contains(cm[0], aliceID) || !strings.Contains(cm[0], "--user <id>") {
 		t.Errorf("comments %q", cm)
-	}
-}
-
-func TestLabellerConfig(t *testing.T) {
-	base := `
-pollInterval: 60s
-maxRuns: 2
-repositories: [o/r]
-triggers: [{label: "angband:me", profile: orca, command: [orca], runAs: labeller}]
-`
-	cfg, err := ParseConfig([]byte(base))
-	if err != nil {
-		t.Fatalf("the control: %v", err)
-	}
-	if !cfg.Labeller() {
-		t.Error("a labeller trigger, but no need of the users")
-	}
-	fed, _ := ParseConfig([]byte(strings.Replace(base, "runAs: labeller", "runAs: federated", 1)))
-	if fed == nil || fed.Labeller() {
-		t.Error("federated only: the users aren't the controller's to read")
-	}
-	for name, c := range map[string][2]string{
-		"an unknown policy": {"runAs: labeller", "runAs: anyone"},
-		"users: the cluster's User objects, not the configuration's": {"maxRuns: 2", "maxRuns: 2\nusers: []"},
-	} {
-		if _, err := ParseConfig([]byte(strings.Replace(base, c[0], c[1], 1))); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
 	}
 }

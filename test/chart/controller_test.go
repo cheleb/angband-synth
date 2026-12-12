@@ -9,6 +9,8 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/cheleb/angband-synth/api/v1alpha1"
+	"github.com/cheleb/angband-synth/internal/controller"
+	"github.com/cheleb/angband-synth/internal/trigger"
 )
 
 const e2eValues = "../../deploy/values/e2e.yaml"
@@ -30,17 +32,18 @@ func TestControllerOffByDefault(t *testing.T) {
 func TestControllerOn(t *testing.T) {
 	kinds := map[string]map[string]any{}
 	for _, o := range renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1") {
-		if n, _ := dig(o, "metadata", "name").(string); strings.HasPrefix(n, "angband-controller") {
+		if n, _ := dig(o, "metadata", "name").(string); strings.HasPrefix(n, "angband-controller") || o["kind"] == "Repository" {
 			kinds[o["kind"].(string)+"/"+n+"/"+str(dig(o, "metadata", "namespace"))] = o
 		}
 	}
 	for _, k := range []string{
 		"ServiceAccount/angband-controller/angband-agents", "ConfigMap/angband-controller/angband-agents",
 		"ConfigMap/angband-controller-policy/angband-agents", "Role/angband-controller/angband-agents", "Role/angband-controller/angband-egress",
-		"AgentGrant/angband-controller/angband-agents", "Deployment/angband-controller/angband-agents",
+		"Repository/angband-e2e.angband-spike/", "Deployment/angband-controller/angband-agents",
 		"NetworkPolicy/angband-controller-api-server/angband-agents",
 		"ValidatingAdmissionPolicy/angband-controller-grants/", "ValidatingAdmissionPolicyBinding/angband-controller-grants/",
 		"ValidatingAdmissionPolicy/angband-controller-jobs/", "ValidatingAdmissionPolicyBinding/angband-controller-jobs/",
+		"ValidatingAdmissionPolicy/angband-controller-repositories/", "ValidatingAdmissionPolicyBinding/angband-controller-repositories/",
 	} {
 		if kinds[k] == nil {
 			t.Errorf("missing %s", k)
@@ -62,20 +65,30 @@ func TestControllerOn(t *testing.T) {
 	if env["GITHUB_TOKEN"] != "ANGBAND_PH_GITHUB_APP_TRIGGERS" {
 		t.Errorf("GITHUB_TOKEN = %q, want the placeholder", env["GITHUB_TOKEN"])
 	}
-	g := kinds["AgentGrant/angband-controller/angband-agents"]
+	// Its grant is angband-users', from the Repositories (step 7a): the chart's would be put back at each sync.
+	if kinds["AgentGrant/angband-controller/angband-agents"] != nil {
+		t.Error("the chart renders the controller's grant")
+	}
 	// kubeconform has no schema for our CRD (make chart skips it): its Go type, strictly, instead.
-	raw, _ := json.Marshal(g)
-	var typed v1alpha1.AgentGrant
-	if err := yaml.UnmarshalStrict(raw, &typed); err != nil {
-		t.Errorf("the controller's grant doesn't decode strictly as an AgentGrant: %v", err)
+	raw, _ := json.Marshal(kinds["Repository/angband-e2e.angband-spike/"])
+	var rp v1alpha1.Repository
+	if err := yaml.UnmarshalStrict(raw, &rp); err != nil {
+		t.Errorf("the Repository doesn't decode strictly: %v", err)
 	}
-	if s := dig(g, "spec", "secrets"); str(dig(s, 0)) != "GITHUB_APP_TRIGGERS" || len(s.([]any)) != 1 ||
-		str(dig(g, "spec", "scopes", "GITHUB_APP_TRIGGERS", "repositories", 0)) != "angband-spike" || dig(g, "spec", "expiresAt") != nil {
-		t.Errorf("grant %v", dig(g, "spec"))
+	if rp.Name != v1alpha1.RepositoryName(rp.Spec.Repository) || rp.Spec.DeclaredBy != "" || len(rp.Spec.Triggers) != 4 ||
+		rp.Spec.Triggers[1].RunAs != v1alpha1.RunAsFederated || rp.Spec.Triggers[3].RunAs != v1alpha1.RunAsLabeller {
+		t.Errorf("Repository %s: %+v", rp.Name, rp.Spec)
 	}
-	// The policies' parameters: the trigger profiles' secrets and images, the watched repositories, the deadline.
+	if ts, err := trigger.Of(&rp.Spec); err != nil || len(ts) != 4 {
+		t.Errorf("its triggers: %v", err)
+	}
+	// The configuration is one the controller reads.
+	if _, err := controller.ParseConfig([]byte(str(dig(kinds["ConfigMap/angband-controller/angband-agents"], "data", "config.yaml")))); err != nil {
+		t.Error(err)
+	}
+	// The policies' parameters: the trigger profiles, their secrets and images, the deadline.
 	p := kinds["ConfigMap/angband-controller-policy/angband-agents"]
-	for k, want := range map[string]string{"secrets": "ANTHROPIC_FEDERATED,GITHUB_APP_RW", "repos": "angband-spike",
+	for k, want := range map[string]string{"secrets": "ANTHROPIC_FEDERATED,GITHUB_APP_RW", "profiles": "repo-rw",
 		"images": "angband-e2e-agent:e2e", "deadline": "10m"} {
 		if got := str(dig(p, "data", k)); got != want {
 			t.Errorf("policy %s = %q, want %q", k, got, want)
@@ -93,17 +106,53 @@ func TestControllerOn(t *testing.T) {
 	}
 }
 
+// What angband-users may do for the controller (step 7a): write its one grant, held to its one secret by a policy, and
+// it's told which in the environment, which an older image ignores. Without the controller, none of it.
+func TestControllerAccess(t *testing.T) {
+	find := func(extra ...string) (role, policy string, env map[string]string) {
+		env = map[string]string{}
+		for _, o := range renderRaw(t, e2eValues, append([]string{"--set", "cluster.apiServer.ip=10.0.0.1"}, extra...)...) {
+			b, _ := json.Marshal(o)
+			switch str(o["kind"]) + "/" + str(dig(o, "metadata", "name")) {
+			case "Role/angband-users-repositories":
+				role = string(b)
+			case "ValidatingAdmissionPolicy/angband-users-repositories":
+				policy = string(b)
+			case "Deployment/angband-users":
+				for _, e := range dig(o, "spec", "template", "spec", "containers", 0, "env").([]any) {
+					env[str(dig(e, "name"))] = str(dig(e, "value"))
+				}
+			}
+		}
+		return role, policy, env
+	}
+	role, policy, env := find()
+	if !strings.Contains(role, `"resourceNames":["angband-controller"]`) || !strings.Contains(role, `"namespace":"angband-agents"`) {
+		t.Errorf("Role %s: want one grant, by name", role)
+	}
+	if !strings.Contains(policy, "object.spec.secrets == ['GITHUB_APP_TRIGGERS']") {
+		t.Errorf("policy %s", policy)
+	}
+	if env["ANGBAND_CONTROLLER"] != "angband-controller" || env["ANGBAND_CONTROLLER_SECRET"] != "GITHUB_APP_TRIGGERS" {
+		t.Errorf("angband-users' environment: %v", env)
+	}
+	if role, policy, env := find("--set", "controller.enabled=false"); role != "" || policy != "" || env["ANGBAND_CONTROLLER"] != "" {
+		t.Errorf("no controller: %s %s %v", role, policy, env)
+	}
+}
+
 func TestControllerRefusedValues(t *testing.T) {
 	for name, set := range map[string][]string{
 		"polls too often":            {"controller.pollInterval=5s"},
 		"no run at all":              {"controller.maxRuns=0"},
 		"not a duration":             {"controller.pollInterval=soon"},
-		"no repositories":            {"controller.repositories=null"},
+		"triggers, no repositories":  {"controller.repositories=null"},
+		"repositories, no triggers":  {"controller.triggers=null"},
 		"an unknown profile":         {"controller.triggers[0].profile=admin"},
+		"an unknown allowed profile": {"controller.profiles={admin}"},
 		"a subscription, unattended": {"controller.credentials.anthropic=personal"},
 		"a subscription as default":  {"agents.credentials.anthropic.default=personal,controller.credentials=null"},
 		"an unknown runAs":           {"controller.triggers[0].runAs=anyone"},
-		"labeller with no users":     {"controller.triggers[0].runAs=labeller,users=null,controller.triggers[3]=null"},
 	} {
 		args := append([]string{"template", "angband", "../../deploy/charts/angband", "-f", e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1"}, "--set", set[0])
 		if out, err := exec.Command("helm", args...).CombinedOutput(); err == nil {
@@ -116,10 +165,9 @@ func TestControllerRefusedValues(t *testing.T) {
 
 func str(v any) string { s, _ := v.(string); return s }
 
-// Runs as the labeller (plans/phase-7g-users.md, step 4): with a labeller trigger (e2e's), the controller's rules for
-// a user's namespace (a ClusterRole, which angband-users binds there: phase 8, step 5a) read their preferences; its
-// config has the users; the policies bind by the agents' label and hold the user label to the namespace's. Without
-// one (the control), neither the ClusterRole nor angband-users' binding.
+// Runs as the labeller (plans/phase-7g-users.md, step 4): the controller's rules for a user's namespace (a ClusterRole,
+// which angband-users binds there: phase 8, step 5a) read their preferences; the policies bind by the agents' label and
+// hold the user label to the namespace's.
 func TestControllerLabeller(t *testing.T) {
 	roles := func(objs []map[string]any) map[string]map[string]any {
 		out := map[string]map[string]any{}
@@ -153,33 +201,26 @@ func TestControllerLabeller(t *testing.T) {
 			continue
 		}
 		switch {
-		case o["kind"] == "ConfigMap" && dig(o, "metadata", "name") == "angband-controller":
-			var cfg struct {
-				Users    []struct{ ID, GitHub string }
-				Triggers []struct{ Label, RunAs string }
-			}
-			if err := yaml.Unmarshal([]byte(str(dig(o, "data", "config.yaml"))), &cfg); err != nil {
-				t.Fatal(err)
-			}
-			if len(cfg.Users) != 0 {
-				t.Errorf("config users %+v: they're User objects", cfg.Users)
-			}
 		case o["kind"] == "ValidatingAdmissionPolicyBinding":
 			if l := dig(o, "spec", "matchResources", "namespaceSelector", "matchLabels", "angband.io/agents"); l != "true" {
 				t.Errorf("%s: bound to %v, want the agents' label", dig(o, "metadata", "name"), dig(o, "spec", "matchResources"))
 			}
-		case o["kind"] == "ValidatingAdmissionPolicy":
+		case o["kind"] == "ValidatingAdmissionPolicy" && dig(o, "metadata", "name") != "angband-controller-repositories": // that one is about scopes only
 			b, _ := json.Marshal(dig(o, "spec", "validations"))
 			if !strings.Contains(string(b), "namespaceObject.metadata.?labels[?'angband.io/user']") {
 				t.Errorf("%s: no check of the user label against the namespace's", dig(o, "metadata", "name"))
 			}
 		}
 	}
-	// The control: the labeller trigger made federated, only the shared namespace's Role; personal allowed, the
-	// subscription joins the policy's secrets.
-	if rules, bound := userRole(renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.triggers[3].runAs=federated")); rules != nil || bound {
-		t.Errorf("federated only: the users' ClusterRole %s, bound by angband-users %v", rules, bound)
+	// Whatever the chart's own triggers (step 7a): a Repository made later may have one that runs as its labeller. The
+	// control: no controller, no rights in the users' namespaces.
+	if rules, bound := userRole(renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.triggers=null,controller.repositories=null,controller.profiles={repo-rw}")); rules == nil || !bound {
+		t.Errorf("no trigger yet: the users' ClusterRole %s, bound by angband-users %v", rules, bound)
 	}
+	if rules, bound := userRole(renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.enabled=false")); rules != nil || bound {
+		t.Errorf("no controller: the users' ClusterRole %s, bound by angband-users %v", rules, bound)
+	}
+	// Personal allowed, the subscription joins the policy's secrets.
 	for _, o := range renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.allowPersonal=true") {
 		if dig(o, "metadata", "name") == "angband-controller-policy" {
 			if s := str(dig(o, "data", "secrets")); s != "ANTHROPIC_FEDERATED,CLAUDE_OAUTH,GITHUB_APP_RW" {

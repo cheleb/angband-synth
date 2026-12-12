@@ -42,7 +42,7 @@ namespace:
   its CA bundle `angband-ca`; a change there is copied at once;
 - RoleBindings, **to that user only** (as `angband:user:<id>`, and their `kube` subject if any), of the ClusterRoles `angband-u-agents` (agents and runs) and
   `angband-u-preferences` (their preferences), and in the egress namespace of the Role `angband-agent-logs` (the
-  gateway's address); with a trigger that runs as its labeller, `angband-u-controller` bound to angband-controller;
+  gateway's address); when angband-controller is on, `angband-u-controller` bound to it, for runs as the labeller;
 - their personal ExternalSecrets, in `angband-user-secrets`;
 - their name in the ClusterRole `angband-api-users`: whom angband-api may act as.
 
