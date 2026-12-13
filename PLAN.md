@@ -165,7 +165,7 @@ The topics:
 - **`angband-api`**, in Go, in the cluster, does what the CLI does today. It's described by one OpenAPI file and uses Angband's vocabulary only, with no Kubernetes concepts. It impersonates the caller, so Kubernetes RBAC stays the boundary. Login goes through GitHub.
 - **The Go CLI becomes a thin client** of the API. A Zig CLI may follow (open).
 - **Then, once the API matches the current CLI:** users become objects, people sign up (approval, write-only personal secrets), and repositories are declared through the API, with their own triggers. The API is the front door: what comes later is added to it first.
-- **`angband-web`**, a module of this repository (`web/`): a ZIO backend and a Laminar frontend, whose Tapir client of the API is checked against the same OpenAPI file. Signing in and signing up come first. The browser talks only to the web backend, never to the API.
+- **`angband-web`**, a module of this repository (`web/`): a ZIO backend and a Laminar frontend, whose Tapir client of the API is checked against the same OpenAPI file. Signing in and registering come first: a registration is in its own database, and the user is created when an admin approves it. The browser talks only to the web backend, never to the API.
 
 ## The CLI's language
 

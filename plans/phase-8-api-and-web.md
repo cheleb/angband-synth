@@ -62,10 +62,10 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
 | 15 | **A Zig CLI** | **Open, decided after step 4.** With a thin HTTP API, the objection of PLAN.md's comparison (no `client-go`) is gone. What's left: no mature OpenAPI generator (the client is written by hand), no WebSocket in Zig's standard library (for `exec`), a raw terminal to handle, and a pre-1.0 language. Worth it only if the small binary or fast start-up matters to someone. |
 | 16 | **Admin operations** | **Not in the API at first:** `angband cache stats`, `ls` and `rm` stay kubeconfig operations. The cache's admin Role is bound to nobody, so they are admin tools today, not user ones (checked while writing the contract, step 1). An `admins` list and admin endpoints can come later. |
 | 17 | **Versioning** | Paths under `/v1`. Additive changes stay in v1; a breaking change makes v2, served alongside until the clients move. The CLI and the web backend send their version; the API refuses one too old with a clear message, as the CLI does with the ConfigMap's format today. |
-| 18 | **The API is the front door** | **Every new feature starts as API resources** in `api/openapi.yaml`, in Angband's vocabulary, then reaches the CLI and the web UI. **Only after parity with the current CLI** (step 4); signing up and repositories are then the first ones beyond the CLI's commands (decisions 21 and 23). |
+| 18 | **The API is the front door** | **Every new feature starts as API resources** in `api/openapi.yaml`, in Angband's vocabulary, then reaches the CLI and the web UI. **Only after parity with the current CLI** (step 4); signing up and repositories are then the first ones beyond the CLI's commands (decisions 21 and 23). *One exception (2026-12-13):* registering belongs to the web UI (decision 29); everything from the approval on is the API's. |
 | 19 | **Where the API's own state lives** | **In Kubernetes, as Angband's own resources** (CRDs in `angband.io`), not in a database: no new store to back up and secure, ArgoCD can write the same objects as the API, and controllers can watch them. **The API never builds what follows from them** (namespaces, RBAC, Secrets); a reconciler does, in Go, which keeps the API's own rights small. |
 | 20 | **Users become objects** | **A cluster-scoped `User`** (name: the user's `id`): `githubId`, `github`, an optional `kube` subject (decision 9), and a state, `pending`, `active` or `suspended`. **The chart renders a `User` for each entry of `users[]`**, so the admins' GitOps list still works and seeds the first users. **A reconciler** (in `angband-controller`, or a new `angband-users`: decided in step 5) renders from each active `User` what the chart renders today: the namespace and its labels, NetworkPolicies, the ConfigMaps, the Roles and their bindings, the per-user ExternalSecret. Deleting a `User` keeps the namespace, as today. **A user who signs up has no Kubernetes identity:** the API impersonates a name made for them, `angband:user:<id>`, and their RoleBindings name it. A `kube` subject is only for users who also use `kubectl`. |
-| 21 | **Signing up** | Log in with GitHub (decision 6). An account that isn't a `User` may `POST /v1/signup`, which creates its `User` as `pending`; a pending user can see only their own state. **Approval** by an admin through the API (`admins`: a list of user ids in the values), or **automatically** for members of GitHub organizations the values name (checked at sign-up, through the GitHub App). An admission policy (`ValidatingAdmissionPolicy`, stable) lets `angband-api`'s ServiceAccount create a `User` only as `pending`, and lets only an admin, impersonated by the API, make it `active` or `suspended`. Then onboarding: preferences (`PUT /v1/me/preferences`) and personal secrets (decision 22). |
+| 21 | **Signing up** | Log in with GitHub (decision 6). An account that isn't a `User` may `POST /v1/signup`, which creates its `User` as `pending`; a pending user can see only their own state. **Approval** by an admin through the API (`admins`: a list of user ids in the values), or **automatically** for members of GitHub organizations the values name (checked at sign-up, through the GitHub App). An admission policy (`ValidatingAdmissionPolicy`, stable) lets `angband-api`'s ServiceAccount create a `User` only as `pending`, and lets only an admin, impersonated by the API, make it `active` or `suspended`. Then onboarding: preferences (`PUT /v1/me/preferences`) and personal secrets (decision 22). *Replaced for the web UI (2026-12-13) by decision 29:* a `User` is created at the approval, not at the request. |
 | 22 | **Personal secrets through the API** | **Write-only:** `PUT /v1/me/secrets/{name}` and `DELETE`, and a list of names and dates; never a value back. The API writes to OpenBao under `angband/<env>/users/<id>/<KEY>` with a policy that may create, update and delete there, **but not read**. It replaces 7g's per-user writer token handed over by an admin (decision 9 there). Only the catalog's `scope: user` secrets can be written. |
 | 23 | **Declaring a repository** | **A cluster-scoped `Repository`** (one per GitHub repository, name derived from `owner/repo`): the declaring user, its default profile, and its triggers (label, profile, command, `runAs`). **`POST /v1/repositories`** checks, through the triggers' GitHub App, that the App is installed on it and that the caller has `admin` on it (their `githubId`'s permission). **The controller watches `Repository` objects** instead of `controller.repositories`, and their own triggers instead of the global `triggers`; the chart renders `Repository` objects from those values, as for users. **`angband up` doesn't require a declared repository** (decided 2026-12-12): declaring is for triggers. **Other users may start agents on a repository someone else declared** (the same day): each agent runs in its user's own namespace, with their own credentials; only who declared it, or an admin, may change its triggers. **`federated` triggers are for admins only** (decided 2026-12-13), and so is `labeller-or-federated`: otherwise any user could let everyone with `write` on their repository spend the organization's credit. Other users' triggers run as the labeller. |
 | 24 | **What the API decides by itself** | Creating cluster-scoped `User` and `Repository` objects is beyond any user's RBAC, so for those **the API acts with its own ServiceAccount**, after its own checks: who may sign up (decision 21), who may declare which repository (decision 23). **This is the only authorization the API does itself**; it is narrow, and admission policies hold the invariants (decision 21). Everything that acts in a user's namespace is still impersonated (decision 9). |
@@ -73,6 +73,8 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
 | 26 | **CI for `web/`** (2026-12-13) | **A `web` job:** format check, compile, tests (decision 25's too), the frontend's production build. It runs when `web/` or `api/openapi.yaml` changes. **A change to `web/` alone** skips the Go jobs, and runs only the web UI's e2e tests. A change to the API or the chart runs them all. **The image** (`ghcr.io/cheleb/angband-web`, amd64 and arm64) is built when its inputs change, and its digest joins the digest PR. **Vulnerabilities:** `make vuln` reads Go only, so the web image is scanned for its Java and npm packages; the tool is chosen in 8a. Renovate follows the sbt and npm versions. |
 | 27 | **The web UI's login** (2026-12-13) | GitHub's authorization code flow, with `state` and PKCE. **GitHub's callback is on the web UI's host**; the web backend passes the code to angband-api, which holds the OAuth app's client secret, exchanges the code, keeps only whose account it is, and answers with Angband's token. **One OAuth app per environment, for the CLI and the web UI:** the device flow never uses the callback URL, so it can be the web UI's. Two apps would separate their secrets and their names on GitHub, which matters little for an app that asks for no permission and drops the token. The session cookie is `SameSite=Strict`; the one of a login in progress is `Lax` and short-lived, since a `Strict` one isn't sent when GitHub redirects back. |
 | 28 | **Web sessions** (2026-12-13) | **Batteries included: in memory, with one replica.** A restart logs everyone out; logging in again is a redirect through GitHub. Behind a small `SessionStore` interface (put, get, delete, expiry), with a set of tests any implementation must pass. **Later, for more than one replica: adapters for Redis and Apache Geode** (geode.apache.org). Two rules for them: sessions hold users' Angband tokens, so they are encrypted before they reach the store; and logins in progress go there too, since GitHub's redirect can land on another replica. |
+| 29 | **Registering: the database first, the `User` at the approval** (2026-12-13) | **Register (database) → an admin approves → the `User` is created, `active`.** Someone who asks to join isn't a user, so Angband doesn't know them. Better than 6a's `pending` `User`: no stranger writes to the cluster, angband-api loses its own right to create a `User`, someone waiting holds no Angband token (only a session on the web UI), and a registration can hold what a `User` has no room for (a message, who refused and why). **Four rules:** (1) **approving goes through angband-api, as the admin**, impersonated: the web backend can't create a user by itself, so neither can who breaks into it or its database. (2) **Kubernetes wins:** each login asks the API first; the database only says whether someone who isn't a user is waiting or refused. An approval is two writes, so it can be done again safely: the id comes from the GitHub account's number, as in 6a. Suspending stays on the `User`. (3) **The API asks GitHub, at the approval, whether the account's number and handle go together**: what the database says isn't trusted. (4) An admin can also add someone without the web UI: `angband users add <handle>`. **`angband signup` is switched off** (`api.signup.enabled: false`, which takes the API's right away too) once the web UI registers people, and kept in the code: whether the CLI gets a signup back, on the web UI's registrations, is open. |
+| 30 | **The web UI's database** (2026-12-13) | **PostgreSQL, through Magnum, the web backend's own.** It holds registrations first; later what belongs to the web UI (display preferences, an activity history). **It never decides who may do what, nor what runs:** losing it may cost registrations and display data, never an access or an agent. What every client needs (the catalog of agent images, say) goes through angband-api, as Angband's own objects (decision 19), for the CLI and the triggers to see it. Only the web backend reaches it; its password comes from OpenBao. It can also become the sessions' store, for several replicas (decision 28). **Proposed, to confirm:** the chart runs one small instance on OrbStack and kind, and takes an external database elsewhere. |
 
 ## Steps
 
@@ -157,34 +159,39 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
    App's reach is read from the installation's list, not from the repository, which answers when it's public. It writes
    the objects as itself, and an admin as themselves; a policy holds both. GitHub is asked again at each change by who
    declared it, not at a removal. Off by default (`api.repositories.enabled`).
-8. **`angband-web`: signing in and signing up.** *Changed 2026-12-13: signing up comes first, before any view.* The
-   first version shows an active user who they are, and lets them sign out. An unknown account can ask to join, then
-   sees that an admin has to approve it, as a pending user does. A suspended one is refused, and told so. Admins
-   approve with the CLI (`angband users approve`). In four parts:
+8. **`angband-web`: signing in and registering.** *Changed 2026-12-13: registering comes first, before any view.* The
+   first version shows an active user who they are, and lets them sign out. An unknown account can register, then sees
+   that an admin has to approve it (decision 29). A refused or suspended one is told so. **Proposed, to confirm:** a
+   small page for admins, the list of who is waiting, with approve and refuse, since the CLI can't see that list. In
+   four parts:
    - **8a, the module.** The project, started elsewhere, is imported in `web/`, and CI builds it (decision 26). **A
      spike first:** the project was generated with login (JWT, password hashes) and a database (Magnum, PostgreSQL).
-     angband-api does the login and there is no database, so find what to remove and what to adapt: the secured
-     endpoints and the client's session handling may be worth keeping, on a cookie (decision 13). The check of
-     decision 25 is written here, on `GET /v1/info`. `api/openapi.yaml`'s header says the Tapir endpoints are
-     generated: correct it.
-   - **8b, the API's side** (decision 27): logging in and signing up with an authorization code; the client secret,
-     from OpenBao; the fake GitHub's authorization page. Asking to join goes through GitHub a second time, normally
-     without a prompt: a code works once, and the API keeps no GitHub token.
-   - **8c, the web side:** the backend-for-frontend, its sessions (decision 28), the pages.
-   - **8d, deployed:** the chart (its namespace, NetworkPolicies, host on the ingress gateway), the e2e tests on kind,
-     then OrbStack. **Wiremap:** `angband-web` and its calls.
+     **Magnum stays** (decision 30). angband-api does the login, so find what of the project's own to remove and what
+     to adapt: the secured endpoints and the client's session handling may be worth keeping, on a cookie (decision
+     13). The check of decision 25 is written here, on `GET /v1/info`. `api/openapi.yaml`'s header says the Tapir
+     endpoints are generated: correct it.
+   - **8b, the API's side:** logging in with an authorization code (decision 27), where the answer for an account that
+     isn't a user says which account it is, for the registration; an admin creating a user, checked with GitHub
+     (decision 29), and `angband users add`; the client secret, from OpenBao; the fake GitHub's authorization page.
+   - **8c, the web side:** the backend-for-frontend, its sessions (decision 28), the registrations in the database, the
+     pages.
+   - **8d, deployed:** the chart (its namespace, NetworkPolicies, the database, its host on the ingress gateway), the
+     e2e tests on kind, then OrbStack, where `api.signup` is switched off. **Wiremap:** `angband-web`, its database and
+     its calls.
 
-   **e2e** (fake GitHub): an account asks to join, waits, is approved, signs in, signs out; a suspended one is
-   refused; the browser never receives an Angband token; a login whose `state` isn't the browser's is refused.
+   **e2e** (fake GitHub): an account registers, and no `User` exists; an admin approves it, it signs in and signs out;
+   a refused and a suspended one are told so; the web backend without an admin's login can't create a user; a
+   registration whose handle and number don't go together is refused at the approval; the browser never receives an
+   Angband token; a login whose `state` isn't the browser's is refused.
 9. **`angband-web`, the views.** Agents, one agent with its decisions live (SSE), runs, one run with its output. The
    API has no stream of the lists' changes: they are read again every few seconds, and a stream is added only if that
    isn't enough. No cache view: the API has no cache operations (decision 16).
 10. **`angband-web`, actions, the terminal, onboarding, repositories, and the admin module.** Up, extend, down, stop a
     run; `exec` in the browser with xterm.js; preferences and personal secrets; declaring a repository and its
-    triggers. **The admin module:** approve, reject, suspend (`/v1/users`), for admins only.
+    triggers. **The admin module:** the users, suspending one, the catalog of agent images (decision 30), for admins only.
 11. **Maybe: a Zig CLI** (decision 15).
 
-**Later: several replicas of the web backend**, with the Redis and Apache Geode adapters (decision 28).
+**Later: several replicas of the web backend**, with the sessions in PostgreSQL, Redis or Apache Geode (decision 28).
 
 **Parity with the current CLI first.** Steps 1 to 4 make the API do exactly what the CLI does today, and the CLI go
 through it; **steps 5 to 7 (users as objects, signing up, repositories) start only once step 4 is done.** They add to
@@ -231,7 +238,9 @@ Things only a person can do. 2a built the service, 2b the chart, which reads wha
 - **A Zig CLI** (decision 15).
 - ~~Tapir's OpenAPI code generator~~: **decided (step 8):** not used; written by hand, and checked (decision 25).
 - ~~The web UI's GitHub login, one OAuth app or two~~: **decided (step 8):** one per environment (decision 27).
-- **What of the imported project stays** (its login and its database): the spike of 8a.
+- **What of the imported project's login stays:** the spike of 8a. Its database does (decision 30).
+- **Whether the CLI gets a signup back**, once the web UI registers people (decision 29).
+- **Who runs PostgreSQL** on OrbStack and kind (decision 30), and **the admins' approval page in step 8**: proposed.
 - **The tool that scans the web image** for vulnerable packages: 8a.
 - ~~trust-manager and dynamic namespaces~~: **decided (step 5):** the reconciler copies the bundle into the
   namespaces it renders; trust-manager stays limited to a fixed list.
