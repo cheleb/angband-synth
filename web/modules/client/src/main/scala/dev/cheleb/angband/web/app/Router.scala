@@ -1,0 +1,36 @@
+package dev.cheleb.angband.web.app
+
+import com.raquo.laminar.api.L.*
+import dev.cheleb.angband.web.Pages
+import frontroute.*
+
+/**
+ * Client side routes. Internal links (`a(href := "/...")`) are intercepted by
+ * `LinkHandler` (see Main) and do not reload the page.
+ */
+object Router:
+
+  def apply(): HtmlElement =
+    mainTag(
+      routes(
+        div(
+          firstMatch(
+            (pathEnd | path("index.html")) {
+              HomePage()
+            },
+            path(Pages.login) {
+              auth.LoginPage()
+            },
+            path(Pages.register) {
+              auth.RegisterPage()
+            },
+            path(Pages.profile) {
+              auth.ProfilePage()
+            }
+          ),
+          noneMatched {
+            div(cls := "panel", h1("404"), p("Page not found"))
+          }
+        )
+      )
+    )

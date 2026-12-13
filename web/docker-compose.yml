@@ -1,0 +1,10 @@
+services:
+  db:
+    image: postgres:18-alpine
+    restart: always
+    environment:
+      - "POSTGRES_USER=docker"
+      - "POSTGRES_PASSWORD=docker"
+      - "POSTGRES_DB=angband_web"
+    ports:
+      - "127.0.0.1:5432:5432"

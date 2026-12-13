@@ -169,6 +169,15 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
      to adapt: the secured endpoints and the client's session handling may be worth keeping, on a cookie (decision
      13). The check of decision 25 is written here, on `GET /v1/info`. `api/openapi.yaml`'s header says the Tapir
      endpoints are generated: correct it.
+     **Settled in 8a:** removed, the generated login (passwords, JWT, users table) and the demos (forms, 3D). Kept,
+     Magnum, Flyway, the shared endpoints, the pages. Shared endpoints carry no security input: the session is a
+     cookie the page can't read, so only the server declares it. The check reports an OpenAPI construct it doesn't
+     know instead of ignoring it (`allOf` of several, in `RepositoryTrigger.runAs`, when an endpoint needs it). The
+     server answers the pages' own paths with the index, and nothing else. The packages' vulnerabilities are read by
+     osv-scanner, from a lock file the build writes, since sbt has none. CI builds the image and doesn't publish it:
+     that comes with the chart, in 8d, and with it the image's own scan.
+     **For 8c:** log unexpected errors on the server, as the browser only gets "Internal error"; check `Origin` on
+     calls that change something; the gate's sound may be blocked after GitHub's redirect.
    - **8b, the API's side:** logging in with an authorization code (decision 27), where the answer for an account that
      isn't a user says which account it is, for the registration; an admin creating a user, checked with GitHub
      (decision 29), and `angband users add`; the client secret, from OpenBao; the fake GitHub's authorization page.
