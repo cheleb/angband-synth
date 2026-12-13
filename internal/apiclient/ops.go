@@ -101,6 +101,34 @@ func (c *Client) RejectUser(ctx context.Context, id string) error {
 	return c.call(ctx, http.MethodDelete, "/users/"+url.PathEscape(id), nil, nil, nil)
 }
 
+// Repositories are the declared repositories, with their triggers.
+func (c *Client) Repositories(ctx context.Context) ([]gen.DeclaredRepository, error) {
+	var l gen.DeclaredRepositoryList
+	err := c.call(ctx, http.MethodGet, "/repositories", nil, nil, &l)
+	return l.Repositories, err
+}
+
+// DeclareRepository declares a repository the user is an admin of, on GitHub.
+func (c *Client) DeclareRepository(ctx context.Context, d gen.RepositoryDeclaration) (gen.DeclaredRepository, error) {
+	var out gen.DeclaredRepository
+	return out, c.call(ctx, http.MethodPost, "/repositories", nil, d, &out)
+}
+
+func repositoryPath(owner, repo string) string {
+	return "/repositories/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+}
+
+// UpdateRepository replaces a declared repository's profile and triggers.
+func (c *Client) UpdateRepository(ctx context.Context, owner, repo string, t gen.RepositoryTriggers) (gen.DeclaredRepository, error) {
+	var out gen.DeclaredRepository
+	return out, c.call(ctx, http.MethodPut, repositoryPath(owner, repo), nil, t, &out)
+}
+
+// RemoveRepository removes a declared repository.
+func (c *Client) RemoveRepository(ctx context.Context, owner, repo string) error {
+	return c.call(ctx, http.MethodDelete, repositoryPath(owner, repo), nil, nil, nil)
+}
+
 // Secrets are the personal secrets there are, and when the user stored theirs: never a value.
 func (c *Client) Secrets(ctx context.Context) ([]gen.PersonalSecret, error) {
 	var l gen.PersonalSecretList

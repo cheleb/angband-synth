@@ -54,6 +54,25 @@ func (f *Fake) githubAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"login": who.login(f), "id": f.githubID(who.login(f)), "type": "User"})
+	case r.Method == http.MethodGet && len(seg) == 2 && seg[0] == "user": // by the account's number
+		id, _ := strconv.ParseInt(seg[1], 10, 64)
+		if login := f.githubLogin(id); login != "" {
+			writeJSON(w, http.StatusOK, map[string]any{"login": login, "id": id, "type": "User"})
+			return
+		}
+		writeJSON(w, http.StatusNotFound, ghError("Not Found"))
+	case r.Method == http.MethodGet && p == "installation/repositories":
+		if !who.app {
+			writeJSON(w, http.StatusForbidden, ghError("You must authenticate with an installation access token in order to list repositories for an installation."))
+			return
+		}
+		list := []map[string]any{}
+		if page := r.URL.Query().Get("page"); page == "" || page == "1" {
+			for _, rp := range who.repos {
+				list = append(list, map[string]any{"name": rp, "full_name": f.cfg.Owner + "/" + rp})
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(who.repos), "repositories": list})
 	case r.Method == http.MethodPost && p == "graphql":
 		f.graphql(w, r, who)
 	case len(seg) >= 3 && seg[0] == "repos":

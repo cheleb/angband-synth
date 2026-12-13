@@ -299,3 +299,104 @@ func TestAPISecrets(t *testing.T) {
 		t.Error("no personal secrets: the API still has the store's access")
 	}
 }
+
+// Declaring repositories (step 7b): angband-api is a caller angband-authz knows, with one grant, of the catalog's
+// metadata-only secret; off, it is none, and has no right on the Repositories.
+func TestAPIRepositories(t *testing.T) {
+	ns, dep, np := objKey{"Namespace", "", "angband-api"}, objKey{"Deployment", "angband-api", "angband-api"}, objKey{"NetworkPolicy", "angband-api", "angband-api"}
+	grant, vap := objKey{"AgentGrant", "angband-api", "angband-api"}, objKey{"ValidatingAdmissionPolicy", "", "angband-api-repositories"}
+	verbs := func(o map[string]any) []string {
+		var out []string
+		for _, r := range list2(dig(o, "rules")) {
+			if slices.Contains(strs(dig(r, "resources")), "repositories") {
+				out = append(out, strs(dig(r, "verbs"))...)
+			}
+		}
+		return out
+	}
+	toAgentsListener := func(o map[string]any) bool {
+		for _, r := range list2(dig(o, "spec", "egress")) {
+			for _, p := range list2(dig(r, "ports")) {
+				if dig(p, "port") == float64(8443) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	on, off := apiObjects(t, "--set", "controller.profiles={mirror}"), apiObjects(t, "--set", "api.repositories.enabled=false")
+	if l := dig(on[ns], "metadata", "labels"); dig(l, "angband.io/agents") != "true" || dig(l, "angband.io/trust-bundle") != "true" {
+		t.Errorf("the namespace's labels: %v", l)
+	}
+	if dig(on[dep], "spec", "template", "metadata", "labels", "angband.io/agent") != "angband-api" {
+		t.Error("its pod isn't the grant's")
+	}
+	if s := strs(dig(on[grant], "spec", "secrets")); !slices.Equal(s, []string{"GITHUB_APP_CHECK"}) || !slices.Equal(strs(dig(on[grant], "spec", "hosts")), []string{"api.github.com"}) {
+		t.Errorf("its grant: %v", dig(on[grant], "spec"))
+	}
+	if !toAgentsListener(on[np]) || toAgentsListener(off[np]) {
+		t.Error("the agents' listener: open when repositories are declared, and only then")
+	}
+	if v := verbs(on[objKey{"ClusterRole", "", "angband-api-admins"}]); !slices.Equal(v, []string{"get", "update", "delete"}) {
+		t.Errorf("the admins' rights: %v", v)
+	}
+	// The profiles it checks are those angband-users does.
+	var profiles any
+	for _, e := range list2(dig(on[dep], "spec", "template", "spec", "containers", 0, "env")) {
+		if dig(e, "name") == "ANGBAND_TRIGGER_PROFILES" {
+			profiles = dig(e, "value")
+		}
+	}
+	policy := renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.profiles={mirror}")
+	found := false
+	for _, o := range policy {
+		if dig(o, "kind") == "ConfigMap" && dig(o, "metadata", "name") == "angband-controller-policy" {
+			found = true
+			if p := dig(o, "data", "profiles"); p != profiles || !strings.Contains(str(p), "mirror") {
+				t.Errorf("the profiles: the API's %v, angband-users' %v", profiles, p)
+			}
+		}
+	}
+	if !found {
+		t.Error("no angband-controller-policy")
+	}
+	if off[grant] != nil || off[vap] != nil || on[vap] == nil || len(verbs(off[objKey{"ClusterRole", "", "angband-api"}])) != 0 ||
+		dig(off[ns], "metadata", "labels", "angband.io/agents") != nil || dig(off[dep], "spec", "template", "metadata", "labels", "angband.io/agent") != nil {
+		t.Error("off: something is left")
+	}
+	if out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", e2eValues,
+		"--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.enabled=false").CombinedOutput(); err == nil || !strings.Contains(string(out), "nothing watches") {
+		t.Errorf("without the controller: %v", err)
+	}
+}
+
+// What can be declared is what the controller may watch: one repository outside its secret's ceiling stops them all.
+func TestCheckCeilingIsTheTriggers(t *testing.T) {
+	ceiling := func(secrets any, name string) []string {
+		return strs(dig(secrets, name, "source", "repositories"))
+	}
+	same := func(what string, secrets any) {
+		t.Helper()
+		if a, b := ceiling(secrets, "GITHUB_APP_CHECK"), ceiling(secrets, "GITHUB_APP_TRIGGERS"); len(a) == 0 || !slices.Equal(a, b) {
+			t.Errorf("%s: GITHUB_APP_CHECK has %v, GITHUB_APP_TRIGGERS %v", what, a, b)
+		}
+	}
+	read := func(p string) map[string]any {
+		t.Helper()
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := yaml.Unmarshal(b, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	same(e2eValues, dig(read(e2eValues), "catalog", "secrets"))
+	var m map[string]any
+	if err := yaml.Unmarshal([]byte(str(dig(read("../../deploy/catalog/grants.yaml"), "data", "grants.yaml"))), &m); err != nil {
+		t.Fatal(err)
+	}
+	same("deploy/catalog/grants.yaml", m["secrets"])
+}

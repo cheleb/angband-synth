@@ -17,14 +17,11 @@ narrowed by ValidatingAdmissionPolicies: RBAC can't look inside a grant or a Job
 {{- $pi := toString $c.pollInterval -}}
 {{- if not (regexMatch "^[0-9]+(s|m|h)$" $pi) }}{{ fail (printf "controller.pollInterval %q: a duration such as 60s or 2m" $pi) }}{{ end }}
 {{- if and (hasSuffix "s" $pi) (lt (int (trimSuffix "s" $pi)) 15) }}{{ fail (printf "controller.pollInterval %s: at least 15s" $pi) }}{{ end }}
-{{- /* The profiles triggers may use: those of the triggers below, and controller.profiles for the other Repositories. */ -}}
-{{- $profiles := $c.profiles | default list -}}
 {{- range $c.triggers }}
 {{- /* Whose identity its runs act with (plans/phase-7g-users.md, decision 10). */ -}}
 {{- if not (has (.runAs | default "federated") (list "federated" "labeller" "labeller-or-federated")) }}{{ fail (printf "controller.triggers: label %s: runAs %s: want federated, labeller or labeller-or-federated" .label .runAs) }}{{ end }}
-{{- $profiles = append $profiles .profile }}
 {{- end }}
-{{- $profiles = $profiles | uniq | sortAlpha -}}
+{{- $profiles := include "angband.triggerProfiles" . | fromJsonArray -}}
 {{- $secrets := list -}}
 {{- $images := list -}}
 {{- range $profiles }}

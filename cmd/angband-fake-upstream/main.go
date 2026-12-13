@@ -5,7 +5,8 @@
 // tls.key): one for the served names, and an already expired one for FAKE_EXPIRED_HOST (the upstream-verification
 // test). Credentials are test values from FAKE_SECRETS_DIR (pat, api-key, claude-oauth-<who>, triage-token,
 // writer-token-<login>, app-public-key.pem). FAKE_OAUTH_CLIENT_ID is angband-api's OAuth app (its device flow), and
-// FAKE_GITHUB_IDS gives people's account numbers, login=id,… (what angband-api matches a login on).
+// FAKE_GITHUB_IDS gives people's account numbers, login=id,… (what angband-api matches a login on); FAKE_GITHUB_ADMINS,
+// login=repository,…, who is admin of which (who may declare it: phase 8, step 7b).
 package main
 
 import (
@@ -100,6 +101,12 @@ func run(log *slog.Logger) error {
 			ids[login] = id
 		}
 	}
+	admins := map[string][]string{}
+	for _, kv := range strings.Split(os.Getenv("FAKE_GITHUB_ADMINS"), ",") {
+		if login, repo, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
+			admins[login] = append(admins[login], repo)
+		}
+	}
 	// angband-controller's tests: a person who may label issues (triage) but not start runs (phase 7d), and writers
 	// who may, from writer-token-<login> (7g, step 4: a user's label, and someone who isn't a user).
 	cfg.Users = map[string]fakeupstream.User{}
@@ -110,7 +117,7 @@ func run(log *slog.Logger) error {
 	for _, f := range writers {
 		if tok := read(filepath.Base(f)); tok != "" {
 			login := strings.TrimPrefix(filepath.Base(f), "writer-token-")
-			cfg.Users[tok] = fakeupstream.User{Login: login, Permission: "write", ID: ids[login]}
+			cfg.Users[tok] = fakeupstream.User{Login: login, Permission: "write", ID: ids[login], AdminOf: admins[login]}
 		}
 	}
 	if jwks := clusterJWKS(); jwks != nil {

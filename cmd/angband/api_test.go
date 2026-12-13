@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -99,6 +100,30 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 		}
 		_ = json.NewEncoder(w).Encode(gen.PersonalSecret{Name: r.PathValue("secret")})
 	})
+	mux.HandleFunc("GET /v1/repositories", auth(func(w http.ResponseWriter, r *http.Request) {
+		why := "the App left"
+		_ = json.NewEncoder(w).Encode(gen.DeclaredRepositoryList{Repositories: []gen.DeclaredRepository{
+			{Repository: "o/Mine", DeclaredBy: new("alice"), Profile: new("repo-rw"), State: gen.DeclaredRepositoryStateWatched,
+				Triggers: []gen.RepositoryTrigger{{Label: "a", Command: []string{"one"}, RunAs: new(gen.Labeller)}}},
+			{Repository: "o/values", State: gen.DeclaredRepositoryStateRefused, Detail: &why}}})
+	}))
+	repository := auth(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.changed = r.Method + " " + r.URL.Path + " " + strings.TrimSpace(string(b))
+		f.mu.Unlock()
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusCreated)
+		}
+		_ = json.NewEncoder(w).Encode(gen.DeclaredRepository{Repository: "o/Mine"})
+	})
+	mux.HandleFunc("POST /v1/repositories", repository)
+	mux.HandleFunc("PUT /v1/repositories/{owner}/{repo}", repository)
+	mux.HandleFunc("DELETE /v1/repositories/{owner}/{repo}", repository)
 	mux.HandleFunc("PUT /v1/me/secrets/{secret}", secret)
 	mux.HandleFunc("DELETE /v1/me/secrets/{secret}", secret)
 	mux.HandleFunc("PATCH /v1/users/{id}", change)
@@ -329,6 +354,50 @@ func TestSecrets(t *testing.T) {
 		code, out, errs := runCLI(t, c.stdin, c.args...)
 		if code != c.code || !strings.Contains(out, c.want) || f.changed != c.call || strings.Contains(out+errs, "the-value") {
 			t.Errorf("%v: exit %d %q %q, changed %q; want exit %d %q, %q", c.args, code, out, errs, f.changed, c.code, c.want, c.call)
+		}
+	}
+}
+
+// angband repositories: the list, with why one isn't watched; a trigger set or removed leaves the others alone, and its
+// command is what follows --.
+func TestRepositories(t *testing.T) {
+	f := newFakeAPI(t)
+	t.Setenv(apiclient.LoginEnv, filepath.Join(t.TempDir(), "login.json"))
+	if code, out, errs := runCLI(t, "", "login", "--api", f.URL, "--ca", f.caFile(t)); code != 0 {
+		t.Fatalf("login: %d %q %q", code, out, errs)
+	}
+	code, out, errs := runCLI(t, "", "repositories")
+	if l := strings.Split(out, "\n"); code != 0 || len(l) < 3 || strings.Join(strings.Fields(l[1]), " ") != "o/Mine alice watched a repo-rw labeller" ||
+		strings.Join(strings.Fields(l[2]), " ") != "o/values - refused - - -" || !strings.Contains(errs, "o/values: the App left") {
+		t.Errorf("repositories: %d %q %q", code, out, errs)
+	}
+	const one = `{"command":["one"],"label":"a","runAs":"labeller"}`
+	for _, c := range []struct {
+		args  string
+		stdin string
+		call  string
+		code  int
+	}{
+		{"repositories declare o/mine", "", `POST /v1/repositories {"repository":"o/mine","triggers":[]}`, 0},
+		{"repositories trigger o/mine b --profile p --run-as federated -- sh -c {{.Task}}", "",
+			`PUT /v1/repositories/o/mine {"profile":"repo-rw","triggers":[` + one + `,{"command":["sh","-c","{{.Task}}"],"label":"b","profile":"p","runAs":"federated"}]}`, 0},
+		{"repositories trigger o/mine a -- two", "", `PUT /v1/repositories/o/mine {"profile":"repo-rw","triggers":[{"command":["two"],"label":"a"}]}`, 0},
+		{"repositories untrigger o/mine a", "", `PUT /v1/repositories/o/mine {"profile":"repo-rw","triggers":[]}`, 0},
+		{"repositories untrigger o/mine z", "", "", 1},
+		{"repositories trigger o/other a -- two", "", "", 1},
+		{"repositories remove o/mine", "n\n", "", 1},
+		{"repositories remove o/mine --yes", "", "DELETE /v1/repositories/o/mine ", 0},
+		{"repositories declare mine", "", "", 1},
+		{"repositories trigger o/mine a", "", "", 2},
+		{"repositories declare o/mine -- x", "", "", 2},
+		{"repositories forget o/mine", "", "", 2},
+		{"--context x repositories", "", "", 1},
+	} {
+		f.mu.Lock()
+		f.changed = ""
+		f.mu.Unlock()
+		if code, out, errs := runCLI(t, c.stdin, strings.Fields(c.args)...); code != c.code || f.changed != c.call {
+			t.Errorf("%s: exit %d %q %q, changed %q; want exit %d, %q", c.args, code, out, errs, f.changed, c.code, c.call)
 		}
 	}
 }

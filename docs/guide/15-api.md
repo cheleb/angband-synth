@@ -18,14 +18,15 @@ client ──HTTPS──▶ ingress gateway ──HTTP──▶ angband-api ─�
  (CLI, web)       (angband-ingress)          (angband-api)
                                                   │
                                                   ├──8200──▶ OpenBao (users' personal secrets: written, never read)
-                                                  └──8444, by SNI──▶ egress gateway ──▶ github.com, api.github.com
+                                                  ├──8444, by SNI──▶ egress gateway ──▶ github.com, api.github.com (login)
+                                                  └──443, as an agent──▶ egress gateway, angband-authz ──▶ api.github.com (repositories)
 ```
 
 | Piece | Where | What it does |
 |-------|-------|--------------|
 | **Ingress gateway** | `angband-ingress` | The one way in from outside. TLS for `api.host` (cert-manager, `angband-ca` by default), routes that name to angband-api and nothing else. Istio's own `Gateway` and `VirtualService` on an injected gateway Deployment, like the egress gateway: no Gateway API CRDs to install |
-| **angband-api** | `angband-api` | Alone in its namespace, Pod Security `restricted`, outside the mesh. Its own rights: impersonating the users, reading angband-authz's logs, creating a `pending` `User`, and writing the users' personal secrets in the store, without reading them ([page 14](14-users.md#personal-secrets)) |
-| **Egress gateway** | `angband-egress` | Passes the API's GitHub traffic through on 8444, by SNI, as it does angband-authz's token traffic. The API has no internet of its own |
+| **angband-api** | `angband-api` | Alone in its namespace, Pod Security `restricted`, outside the mesh. Its own rights: impersonating the users, reading angband-authz's logs, creating a `pending` `User`, and writing the users' personal secrets in the store, without reading them ([page 14](14-users.md#personal-secrets)); and writing the `Repository` objects users declare ([page 13](13-triggers.md#declaring-a-repository)) |
+| **Egress gateway** | `angband-egress` | Passes the API's GitHub traffic through on 8444, by SNI, as it does angband-authz's token traffic. The API has no internet of its own. To ask who is admin of a repository, the API is also a caller like an agent: a placeholder, an AgentGrant, angband-authz putting the token in |
 
 ## Logging in: GitHub's device flow, run by the API
 
@@ -61,8 +62,8 @@ only. angband-users writes it as users come, go or are suspended ([page 14](14-u
 refuses anything else in it: another name, a group, a ServiceAccount, or a rule without names (which would mean
 anyone). With no active user it has no rule at all.
 
-It does three things as itself: it reads the `User` objects (who is logging in), it creates a `pending` one for who
-signs up, and it reads angband-authz's logs, an agent's decisions, for which it first looks the agent up **as
+It does four things as itself: it reads the `User` objects (who is logging in), it creates a `pending` one for who
+signs up, it writes the repositories users declare, after asking GitHub ([page 13](13-triggers.md#declaring-a-repository)), and it reads angband-authz's logs, an agent's decisions, for which it first looks the agent up **as
 the user**, and answers only for the user's namespace.
 
 ## Setting it up
@@ -82,6 +83,7 @@ the user**, and answers only for the user's namespace.
      github: {clientId: Ov23li…}
      admins: [a11ce000-0000-4000-8000-000000000001]   # who approve and suspend users (ids)
      signup: {enabled: true}                          # optional: anyone with a GitHub account may ask to join
+     repositories: {enabled: true}                    # optional: users declare repositories; needs the controller, and GITHUB_APP_CHECK in the catalog
    ```
 
    `github.com` and `api.github.com` must be in `providers` (they are by default): the egress gateway passes them
@@ -127,7 +129,7 @@ host:port` connects somewhere else than the URL's host (a port-forward, a name n
 the name. A login again reuses the saved URL and CA.
 
 Once logged in, **every user command goes through the API**: `up` (its steps as they happen), `exec` (the WebSocket,
-with your terminal), `extend`, `status`, `check`, `logs`, `down`, `runs`, `output`. So do `users` and `secrets`, which exist only there. The others print what they printed
+with your terminal), `extend`, `status`, `check`, `logs`, `down`, `runs`, `output`. So do `users`, `secrets` and `repositories`, which exist only there. The others print what they printed
 through the kubeconfig: the client (`internal/apiclient`) turns the API's answers back into `internal/agent`'s types,
 and a test checks the round trip. Two differences: `up`, `extend` and `down` say `angband-api <url>, as <github>`
 instead of a context and namespace; and `logs --json` prints the API's decisions (`verdict`, `method`, `host`,
@@ -149,6 +151,7 @@ curl -s -X POST $API/login/device                                     # {"loginI
 curl -s -X POST $API/login/device/token -d '{"loginId":"…"}' -H 'Content-Type: application/json'
 curl -s $API/agents -H "Authorization: Bearer $TOKEN"
 curl -s $API/me/secrets -H "Authorization: Bearer $TOKEN"                             # names and dates, never a value
+curl -s $API/repositories -H "Authorization: Bearer $TOKEN"                           # the declared ones, their triggers
 curl -sN "$API/agents/orca/decisions?follow=true" -H "Authorization: Bearer $TOKEN"   # live
 curl -sN -X PUT $API/agents/orca -H "Authorization: Bearer $TOKEN" -H 'Accept: text/event-stream' \
   -H 'Content-Type: application/json' -d '{"repository":"cheleb/angband-orca"}'          # each step, then done
@@ -166,7 +169,7 @@ curl doesn't speak `angband.exec.v1`; the CLI does (`angband exec`, once logged 
 one or a client too old is refused; Alice sees her agent, run and decisions; Bob, through the API, sees none of
 them (404 on each); a GitHub account that isn't a user gets no token; a user suspended is refused at the next
 call, and let back in when active again. **T123** ([page 14](14-users.md#tests)): the same for a user with no
-Kubernetes account.
+Kubernetes account. **T127** ([page 13](13-triggers.md#tests)): declaring a repository.
 
 **T120** (e2e, the same way in): Alice starts an agent, each step an event, then `done`; asking again resumes, and
 the same name for another repository is `name_taken`; she extends and checks it; `exec` passes input, output, error

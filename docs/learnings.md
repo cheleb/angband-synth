@@ -846,3 +846,21 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   condition now says which one; checking before declaring is 7b's job.
 - **An answer belongs to a generation.** angband-authz's "accepted" for the previous scope says nothing about the new
   one. Until it answers, a new repository waits, and those already watched stay watched.
+
+## 49. Phase 8, step 7b: declaring a repository (2026-12-13)
+
+- **A service that needs a token can be a caller like the others.** angband-api keeps no GitHub token. It calls through
+  the gateway with a placeholder and an AgentGrant of its own, so angband-authz mints, caches and logs, and the API
+  holds nothing to steal. It took a namespace label, a pod label, one grant and one port.
+- **"Is the App installed here?" is a question for the installation, not the repository.** A public repository answers
+  whether the App is there or not. `GET /installation/repositories` lists what the token really reaches, and gives the
+  exact spelling, which matters: the ceiling compares short names with their case.
+- **Match people by number on both sides.** `GET /user/<id>` gives today's handle, and the permission's answer carries
+  the account's number again: a handle renamed or taken in between can't pass for someone else.
+- **Two ceilings that must agree need a test.** What can be declared (`GITHUB_APP_CHECK`) and what can be watched
+  (`GITHUB_APP_TRIGGERS`) are two lists in one file. If they differ, one user's declaration could stop everyone's
+  triggers.
+- **Whoever writes a command isn't whoever pays for it.** With `labeller`, a repository's admin writes the command and
+  the labeller's credentials run it. With `federated`, the organization pays, so that choice is an admin's.
+- **Ask Kubernetes who is an admin, don't copy the list.** The API asks with a SelfSubjectAccessReview as the caller, so
+  the chart's ClusterRole stays the one answer. The policy does need the ids, and the chart renders both.

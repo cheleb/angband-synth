@@ -62,3 +62,17 @@ data:
           privateKey: GITHUB_APP_PRIVATE_KEY
           repositories: [angband-spike, angband-spike-other, angband-scala]   # ceiling: the controller's grant scopes it
           permissions: {issues: write, pull_requests: read}
+      # angband-api's own (phase 8, step 7b, docs/guide/13-triggers.md): whether the App reaches a repository someone
+      # declares, and whether they're its admin. The same repositories as GITHUB_APP_TRIGGERS: one the controller's
+      # secret doesn't have would stop it watching them all.
+      GITHUB_APP_CHECK:
+        placeholder: ANGBAND_PH_GITHUB_APP_CHECK
+        hosts: [api.github.com]
+        surfaces: [authorization]
+        source:
+          type: github-app
+          clientId: __GH_APP_CLIENT_ID__
+          installationId: "__GH_APP_INSTALLATION_ID__"
+          privateKey: GITHUB_APP_PRIVATE_KEY
+          repositories: [angband-spike, angband-spike-other, angband-scala]   # ceiling: those that can be declared
+          permissions: {metadata: read}
