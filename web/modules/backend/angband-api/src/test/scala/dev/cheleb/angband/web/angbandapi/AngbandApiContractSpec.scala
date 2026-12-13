@@ -5,7 +5,7 @@ import io.circe.syntax.*
 import io.circe.yaml.parser
 import sttp.apispec.openapi.circe.*
 import sttp.tapir.AnyEndpoint
-import sttp.tapir.docs.openapi.OpenAPIDocsInterpreter
+import sttp.tapir.docs.openapi.{OpenAPIDocsInterpreter, OpenAPIDocsOptions}
 import zio.*
 import zio.test.*
 
@@ -22,8 +22,14 @@ object AngbandApiContractSpec extends ZIOSpecDefault:
       .attempt(Source.fromResource("angband-openapi.yaml").mkString)
       .flatMap(yaml => ZIO.fromEither(parser.parse(yaml)))
 
+  /**
+   * Without the 400 that Tapir adds for a body it can't read: that's what a
+   * Tapir server answers, and here we are the client.
+   */
+  private val options = OpenAPIDocsOptions.default.copy(defaultDecodeFailureOutput = _ => None)
+
   def document(endpoints: List[AnyEndpoint]): Json =
-    OpenAPIDocsInterpreter().toOpenAPI(endpoints, "ours", "0").asJson.deepDropNullValues
+    OpenAPIDocsInterpreter(options).toOpenAPI(endpoints, "ours", "0").asJson.deepDropNullValues
 
   def spec = suite("angband-api's contract")(
     test("our endpoints agree with it") {

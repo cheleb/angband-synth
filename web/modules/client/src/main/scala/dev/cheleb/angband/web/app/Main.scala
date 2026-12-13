@@ -1,6 +1,7 @@
 package dev.cheleb.angband.web.app
 
 import com.raquo.laminar.api.L.*
+import dev.cheleb.ziotapir.laminar.*
 import frontroute.LinkHandler
 import org.scalajs.dom
 
@@ -11,4 +12,5 @@ import org.scalajs.dom
       Router()
     ).amend(LinkHandler.bind)
 
+  Session.refresh.run
   render(dom.document.getElementById("app"), app)

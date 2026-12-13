@@ -33,11 +33,38 @@ class RegistrationMagnumAdapter private (using DataSource, SqlLogger) extends Re
 
   private val repo = Repo[RegistrationEntity, RegistrationEntity, Long]
 
-  override def add(registration: Registration): Task[Unit] =
-    repo.zInsert(registration.transformInto[RegistrationEntity]).unit
+  override def ask(registration: Registration): Task[Unit] =
+    import registration.*
+    sql"""INSERT INTO registrations (github_id, github, message, state, requested_at)
+          VALUES ($githubId, $github, $message, ${RegistrationState.Waiting: RegistrationState}, $requestedAt)
+          ON CONFLICT (github_id) DO UPDATE
+          SET github = excluded.github, message = coalesce(excluded.message, registrations.message)
+          WHERE registrations.state = 'waiting'""".run.unit
 
   override def find(githubId: Long): Task[Option[Registration]] =
     repo.zFindById(githubId).map(_.map(_.transformInto[Registration]))
+
+  override def waiting: Task[List[Registration]] =
+    sql"""SELECT github_id, github, message, state, requested_at, decided_at, decided_by, reason
+          FROM registrations WHERE state = 'waiting' ORDER BY requested_at, github_id"""
+      .zQuery[RegistrationEntity]
+      .map(_.toList.map(_.transformInto[Registration]))
+
+  override def decide(githubId: Long, decision: Decision): Task[Boolean] =
+    import decision.*
+    sql"""UPDATE registrations SET state = $state, decided_at = $at, decided_by = $by, reason = $reason
+          WHERE github_id = $githubId AND state = 'waiting'""".run.map(_ == 1)
+
+  override def notAUser(githubId: Long, github: String): Task[Unit] =
+    sql"DELETE FROM registrations WHERE github_id = $githubId AND state = 'approved'".run *>
+      sql"UPDATE registrations SET github = $github WHERE github_id = $githubId AND github <> $github".run.unit
+
+  /**
+   * zio-magnum 4.2.1's `zUpdate` runs the statement outside `attempt`: what
+   * PostgreSQL refuses would be a defect, and the wait would hold one of ZIO's
+   * own threads.
+   */
+  extension (statement: Frag) private def run: Task[Int] = ZIO.blocking(statement.zUpdate).absorb
 
 object RegistrationMagnumAdapter:
   val layer: URLayer[DataSource & SqlLogger, RegistrationPort] =

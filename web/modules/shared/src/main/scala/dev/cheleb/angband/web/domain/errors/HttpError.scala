@@ -14,8 +14,11 @@ object HttpError:
 
   def encode(error: Throwable): (StatusCode, String) =
     error match
-      case UnauthorizedException(msg)  => (StatusCode.Unauthorized, msg)
-      case NotFoundException(msg)      => (StatusCode.NotFound, msg)
-      case e: IllegalArgumentException => (StatusCode.BadRequest, e.getMessage())
+      case UnauthorizedException(msg) => (StatusCode.Unauthorized, msg)
+      case ForbiddenException(msg)    => (StatusCode.Forbidden, msg)
+      case NotFoundException(msg)     => (StatusCode.NotFound, msg)
+      case ConflictException(msg)     => (StatusCode.Conflict, msg)
+      case InvalidException(msg)      => (StatusCode.BadRequest, msg)
+      case UnavailableException(msg)  => (StatusCode.ServiceUnavailable, msg)
       // Its message isn't for the browser: it can name a host, a table, a query.
       case _ => (StatusCode.InternalServerError, "Internal error")

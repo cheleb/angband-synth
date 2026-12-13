@@ -190,6 +190,18 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
      has rights in one namespace per release. **On GitHub** (8d): the app's callback URL and a client secret.
    - **8c, the web side:** the backend-for-frontend, its sessions (decision 28), the registrations in the database, the
      pages.
+     **Settled in 8c:** GitHub's callback is `<origin>/login/callback`, outside `/api`. A session is a user's, with
+     their token, or a stranger's, with only their GitHub account. The page's message travels with the login in
+     progress, so asking to join takes one trip to GitHub. Whether someone is an admin is asked of the API at each call,
+     through `GET /v1/users`, which refuses anyone else: no new operation. Refusing asks it too, and is itself refused
+     for someone who is a user already (an approval that stopped half way). An approval in the database of an account
+     the API no longer knows is forgotten at their next login, so they may ask again; a refusal stays, and `angband users
+     add` is the way round it. `Origin` is checked on everything that isn't a read. The gate opens on the login page for
+     whoever is a user; its sound plays if the browser allows it. The phone's cut-off layout was the screenshot tool's
+     (headless Chrome is never narrower than 500 pixels). A stand-in for the API and GitHub serves both the tests and
+     the development of the pages. Tried by hand on kind, against the real API and the fake GitHub.
+     **For 8d:** `SERVER_ORIGIN` and `ANGBAND_API_URL` in the chart; one replica, and `Recreate`; the new variables have
+     no default, so the server doesn't start without them.
    - **8d, deployed:** the chart (its namespace, NetworkPolicies, the database, its host on the ingress gateway), the
      e2e tests on kind, then OrbStack, where `api.signup` is switched off. **Wiremap:** `angband-web`, its database and
      its calls.

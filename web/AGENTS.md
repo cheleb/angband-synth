@@ -40,24 +40,28 @@ All versions and dependencies live in `project/Dependencies.scala`.
 - JSON with zio-json (`derives JsonCodec`), Tapir schemas with `derives Schema`.
 - Entity <-> domain mapping with Chimney (`transformInto[...]`).
 - Only comment non-obvious code.
+- Run raw SQL updates through the adapter's `run`, not `zUpdate` (zio-magnum 4.2.1 turns a refused write into a defect).
+- No inline script or style: the pages' `Content-Security-Policy` blocks them.
 
 ## Recipes
 
 ### Add an endpoint
 
 1. Declare it in `shared` (`object FooEndpoint extends BaseEndpoint`), starting from `baseEndpoint`. No security input in `shared`: the session is a cookie the page's scripts can't read.
-2. Implement it in the server: `class FooController private (...) extends BaseController[ZioStreams]`, with `serverLogic` / `zServerLogic`. An endpoint that needs a session declares the cookie here, on the server.
-3. Register the controller in `http/HttpApi.scala` (`makeControllers`), and provide the layers it needs in `resolvedEndpoints`.
+2. Implement it in the server: `class FooController private (...) extends BaseController[ZioStreams]`, with `serverLogicRecoverErrors` and `.logged("what")`: the browser only gets "Internal error", so the log has the rest. An endpoint that needs a session starts with `.withSession(sessions)` (`http/Logic.scala`), which declares the cookie here, on the server.
+3. Register the controller in `http/HttpApi.scala` (`makeControllers`), and provide the layers it needs in `Server.start`, not before: a layer provided earlier is closed (the database's pool) before the server runs.
 4. Call it from the client: `FooEndpoint.bar(payload).emit(eventBus)` (imports `dev.cheleb.ziotapir.*` and `dev.cheleb.ziotapir.laminar.*`).
-5. Map new exceptions to HTTP status codes in `shared/.../domain/errors/HttpError.scala`.
+5. Map new exceptions to HTTP status codes in `shared/.../domain/errors/HttpError.scala`. An `ApplicationException`'s message is shown to people.
 
 ### Call another operation of angband-api
 
 `../api/openapi.yaml` is the source of truth. Nothing is generated from it here.
 
 1. Write the Tapir endpoint and its types in `AngbandApi.scala`, and **add it to `AngbandApi.all`**: only what is there is checked.
-2. Run `sbt angbandApi/test`. `AngbandApiContractSpec` compares our endpoints with the file: paths, parameters, statuses, and each field we send or read.
-3. Keep a type that may grow (a status, a code, a login method) as text, so that a new value stays readable.
+2. Call it from `AngbandClient`, with the session's own token. This server has no rights of its own in angband-api: never decide here who may do what.
+3. Answer it in `FakeAngbandApi` (the server's tests, and `scripts/fake-api.sh`).
+4. Run `sbt angbandApi/test`. `AngbandApiContractSpec` compares our endpoints with the file: paths, parameters, statuses, and each field we send or read.
+5. Keep a type that may grow (a status, a code, a login method) as text, so that a new value stays readable.
 4. A construct the check doesn't know is reported, never ignored: teach it to `Contract.scala`, with a case in `ContractSpec`.
 
 ### Add a table

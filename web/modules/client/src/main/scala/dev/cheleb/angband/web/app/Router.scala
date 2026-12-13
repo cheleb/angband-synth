@@ -26,6 +26,9 @@ object Router:
             },
             path(Pages.profile) {
               auth.ProfilePage()
+            },
+            path(Pages.requests) {
+              admin.RequestsPage()
             }
           ),
           noneMatched {

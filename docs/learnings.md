@@ -913,3 +913,31 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   `<env>/api/` is out of its reach without a word changed, and the API's role reads that path only.
 - **Don't let a check you skipped look like one that passed.** `go test` alone skips the tests that need a real API
   server, in half a second: `make test` runs them.
+
+## 53. Sessions, and asking to join (2026-12-14)
+
+- **Let the API say who is an admin, every time.** The web backend keeps no list of admins and no right of its own: it
+  asks for the users' list with the person's token, and a refusal is the answer. An admin who loses their role loses
+  the page at their next click.
+- **Two writes that can't be one: the one that counts first.** Approving creates the user, then notes it in the
+  database. If it stops in between, the person still waits in the list, approving again finishes, and refusing is
+  refused, since the API knows them already.
+- **`SameSite=Strict` isn't sent after GitHub's redirect, and that's fine.** The page it lands on needs no session; what
+  the page then asks, from our own site, sends the cookie. Only the login's own cookie has to be `Lax`.
+- **`SameSite` is about the site, `Origin` about the host.** Another host of the same domain is the same site. Checking
+  `Origin` on everything that changes something closes that.
+- **One stand-in for the tests and for development.** It serves the client's own Tapir endpoints, so it can't answer
+  what the contract doesn't allow, and the tests go through the real client. The same journey on kind, against the real
+  API, then worked the first time.
+- **Two implementations, one list of tests.** The in-memory registrations of the tests pass what PostgreSQL's pass:
+  otherwise the other tests would prove something about a fake only.
+- **A refused write that escapes `either`.** zio-magnum 4.2.1's `zUpdate` runs the statement outside `attempt`: what
+  PostgreSQL refuses is a defect, and the wait holds one of ZIO's own threads. The adapter wraps it; to fix upstream.
+- **zio-http gives a server's port only once routes are installed.** Asking first waits forever: twenty tests hung, each
+  until its timeout.
+- **Tapir's documents describe a server.** They add the 400 it would answer to an unreadable body: for a client's
+  contract check, that answer has to be left out.
+- **A strict content policy finds what you didn't write.** A library sets one inline style: it's allowed by its hash,
+  not with `unsafe-inline`.
+- **Headless Chrome is never narrower than 500 pixels.** A "phone" screenshot made by the window's size is cut off on
+  the right, whatever the page does. Emulate the device instead.
