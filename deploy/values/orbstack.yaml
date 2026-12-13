@@ -43,13 +43,13 @@ api:
   admins: [04514825-751c-41dc-a831-3b199576fa1e]
   signup: {enabled: true}             # angband signup; an admin approves (angband users approve <handle>)
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
-  image: {digest: sha256:e0da7dd8a085af40043b057ff98277def679802d67985d5bead5812d4081982e}   # pinned like the others
+  image: {digest: sha256:4df6e0aa02bf1315d4a541b5b913151d1c0b43adedecf544b9d3103f213b1519}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:697dd25a048f546106d57153558317272d981e4e31d353092ad9d210660e1b11}
+  image: {pullPolicy: Always, digest: sha256:34f1c6484049c80cc768f45ab48bbce8d23c62c18d9a24ce32c6596ec9e7509e}
 reconciler:                              # angband-users
   image: {digest: sha256:77d3fcc1259a46a060e175930f528e0a8d8a0ffbe71e68c2bbee63e37af595d1}
 cache:
