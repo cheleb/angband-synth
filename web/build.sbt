@@ -134,6 +134,7 @@ lazy val server = project
     // The development server's settings: docker-compose.yml's database, and the API's documentation at /docs.
     reStart / envVars ++= Map("DATABASE_USER" -> "docker", "DATABASE_PASSWORD" -> "docker", "SERVER_DOCS" -> "true"),
     serverDependencies,
+    serverOverrides,
     testingDependencies,
     publish / skip := true
   )

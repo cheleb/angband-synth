@@ -25,6 +25,7 @@ object Dependencies {
     val laminar                   = "17.2.1"
     val frontroute                = "0.19.0"
     val webawesomeLaminar         = "3.14.1"
+    val bouncyCastle              = "1.87"
   }
 
   val testingDependencies =
@@ -84,6 +85,12 @@ object Dependencies {
       "com.softwaremill.sttp.tapir"     %% "tapir-opentelemetry-metrics"     % Versions.tapir,
       "io.opentelemetry.instrumentation" % "opentelemetry-runtime-telemetry" % Versions.otelRuntimeTelemetry
     )
+
+  // Not ours, brought in by the server's libraries: 1.84 has known vulnerabilities (GHSA-9pwp-9qqc-pr26,
+  // GHSA-qp49-qgx5-5m26). Remove it once they bring 1.85 or later.
+  val serverOverrides =
+    dependencyOverrides ++= Seq("bcprov-jdk18on", "bcpkix-jdk18on", "bcutil-jdk18on")
+      .map("org.bouncycastle" % _ % Versions.bouncyCastle)
 
   val clientDependencies =
     libraryDependencies ++= Seq(
