@@ -898,3 +898,18 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   and gave a 404 in the image. `staticResourceGetServerEndpoint` also answers below its path (`/login/anything`), so
   the pages use exact paths.
 - **sbt has no lock file**, so a vulnerability scanner has nothing to read. The build writes one, in Gradle's format.
+
+## 52. Logging in with a browser, without giving the browser anything (2026-12-13)
+
+- **The state and the PKCE verifier stop two different thefts.** The state ties GitHub's answer to the browser that
+  asked: without it, someone's own code can be slipped into another's browser, who then works in their account. The
+  verifier ties the code to who asked for it: a code read in a log or a history is worth nothing.
+- **Who makes them is who checks them.** The web backend keeps both with the browser's login in progress, so the API
+  stays without state. The API has the client secret, so the web backend never does.
+- **What a login learns has to travel with its refusal.** To register someone, the web UI needs their account as GitHub
+  gave it, not as the browser says. A typed field of the problem carries it, not its text. An account two users share
+  gets no such field: that is an admin's mistake, and mustn't lead to a registration.
+- **One path segment can be the whole policy.** External Secrets may read `<env>/+`, one segment: a value under
+  `<env>/api/` is out of its reach without a word changed, and the API's role reads that path only.
+- **Don't let a check you skipped look like one that passed.** `go test` alone skips the tests that need a real API
+  server, in half a second: `make test` runs them.

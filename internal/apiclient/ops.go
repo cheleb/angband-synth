@@ -91,6 +91,12 @@ func (c *Client) Users(ctx context.Context) ([]gen.User, error) {
 	return l.Users, err
 }
 
+// AddUser makes a GitHub account a user, active (an admin's).
+func (c *Client) AddUser(ctx context.Context, handle string) (gen.User, error) {
+	var out gen.User
+	return out, c.call(ctx, http.MethodPost, "/users", nil, gen.UserAddition{Github: handle}, &out)
+}
+
 // SetUserState approves (active), suspends or lets back in a user (an admin's).
 func (c *Client) SetUserState(ctx context.Context, id string, st gen.UserUpdateState) error {
 	return c.call(ctx, http.MethodPatch, "/users/"+url.PathEscape(id), nil, gen.UserUpdate{State: st}, nil)

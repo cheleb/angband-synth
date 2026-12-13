@@ -1,8 +1,13 @@
 package fakeupstream
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -13,7 +18,21 @@ import (
 // there with that person's token (a writer-token-<login>) and the user code approves the login as them, or denies
 // it with action=deny.
 
-const deviceTTL = 15 * time.Minute
+//
+// The browser's login (authorization code, PKCE) is login/oauth/authorize: GitHub's page, where a signed-in person
+// says yes. The tests' door is the same address, POSTed with that person's token: it sends them back to the app's
+// callback with a code, or with an error for action=deny. The code then buys a token at login/oauth/access_token, once.
+
+const (
+	deviceTTL = 15 * time.Minute
+	codeTTL   = 10 * time.Minute
+)
+
+// code is a browser's login that a person approved.
+type code struct {
+	login, challenge, redirect string
+	expires                    time.Time
+}
 
 type device struct {
 	userCode string
@@ -22,8 +41,12 @@ type device struct {
 	denied   bool
 }
 
-// deviceFlow serves github.com's three device-flow paths; false for any other path.
+// deviceFlow serves github.com's login paths; false for any other path.
 func (f *Fake) deviceFlow(w http.ResponseWriter, r *http.Request) bool {
+	if p := strings.Trim(r.URL.Path, "/"); p == "login/oauth/authorize" && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
+		f.authorize(w, r)
+		return true
+	}
 	if r.Method != http.MethodPost {
 		return false
 	}
@@ -56,6 +79,10 @@ func (f *Fake) deviceCode(w http.ResponseWriter, r *http.Request) {
 
 // accessToken answers as GitHub does: 200 with an error field while the login isn't approved.
 func (f *Fake) accessToken(w http.ResponseWriter, r *http.Request) {
+	if r.PostFormValue("code") != "" {
+		f.codeToken(w, r)
+		return
+	}
 	if r.PostFormValue("client_id") != f.cfg.OAuthClientID || r.PostFormValue("grant_type") != "urn:ietf:params:oauth:grant-type:device_code" {
 		writeJSON(w, http.StatusOK, map[string]string{"error": "incorrect_client_credentials"})
 		return
@@ -83,6 +110,96 @@ func (f *Fake) accessToken(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := f.mint("gho_", issued{kind: "oauth", login: login, expires: f.cfg.Now().Add(8 * time.Hour)})
 	writeJSON(w, http.StatusOK, map[string]string{"access_token": tok, "token_type": "bearer", "scope": ""})
+}
+
+var challengeRE = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+
+// authorize is GitHub's page for a browser's login, and the person's answer. Like GitHub, it sends the browser nowhere
+// but to the app's own callback.
+func (f *Fake) authorize(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	back, err := url.Parse(q.Get("redirect_uri"))
+	if f.cfg.OAuthClientID == "" || q.Get("client_id") != f.cfg.OAuthClientID {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil || f.cfg.OAuthCallback == "" || q.Get("redirect_uri") != f.cfg.OAuthCallback {
+		http.Error(w, "The redirect_uri is not associated with this application.", http.StatusBadRequest)
+		return
+	}
+	// GitHub takes a login without PKCE or a state; ours never goes without: the fake insists.
+	if q.Get("state") == "" || q.Get("code_challenge_method") != "S256" || !challengeRE.MatchString(q.Get("code_challenge")) {
+		http.Error(w, "fake GitHub: a state, and a PKCE challenge (S256), are required", http.StatusBadRequest)
+		return
+	}
+	if r.Method == http.MethodGet {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<!doctype html><title>Fake GitHub</title><p>Authorize this app? A test answers with a POST here, as a person.\n")
+		return
+	}
+	who, ok := f.githubCaller(r)
+	if !ok || who.app || who.oauth {
+		writeJSON(w, http.StatusUnauthorized, ghError("Requires authentication"))
+		return
+	}
+	out := url.Values{"state": {q.Get("state")}}
+	if r.PostFormValue("action") == "deny" {
+		out.Set("error", "access_denied")
+	} else {
+		c := f.mintID("")
+		f.mu.Lock()
+		f.codes[c] = &code{login: who.login(f), challenge: q.Get("code_challenge"), redirect: q.Get("redirect_uri"), expires: f.cfg.Now().Add(codeTTL)}
+		f.mu.Unlock()
+		out.Set("code", c)
+	}
+	back.RawQuery = out.Encode()
+	w.Header().Set("Location", back.String())
+	w.WriteHeader(http.StatusFound)
+}
+
+// codeToken is a code's token: for the app's secret, the same callback and the challenge's verifier, once.
+func (f *Fake) codeToken(w http.ResponseWriter, r *http.Request) {
+	refuse := func(e string) { writeJSON(w, http.StatusOK, map[string]string{"error": e}) }
+	if f.cfg.OAuthSecret == "" || r.PostFormValue("client_id") != f.cfg.OAuthClientID || r.PostFormValue("client_secret") != f.cfg.OAuthSecret {
+		refuse("incorrect_client_credentials")
+		return
+	}
+	k := r.PostFormValue("code")
+	f.mu.Lock()
+	c, ok := f.codes[k]
+	delete(f.codes, k) // once, whatever comes of it
+	f.mu.Unlock()
+	sum := sha256.Sum256([]byte(r.PostFormValue("code_verifier")))
+	switch {
+	case !ok, !f.cfg.Now().Before(c.expires), base64.RawURLEncoding.EncodeToString(sum[:]) != c.challenge:
+		refuse("bad_verification_code")
+		return
+	case r.PostFormValue("redirect_uri") != c.redirect:
+		refuse("redirect_uri_mismatch")
+		return
+	}
+	tok := f.mint("gho_", issued{kind: "oauth", login: c.login, expires: f.cfg.Now().Add(8 * time.Hour)})
+	writeJSON(w, http.StatusOK, map[string]string{"access_token": tok, "token_type": "bearer", "scope": ""})
+}
+
+// person is GET /users/<handle>: anyone may ask, and the OAuth app with its secret. The installation's owner is an
+// organization here.
+func (f *Fake) person(w http.ResponseWriter, r *http.Request, handle string) {
+	if id, secret, ok := r.BasicAuth(); ok && (f.cfg.OAuthSecret == "" || id != f.cfg.OAuthClientID || secret != f.cfg.OAuthSecret) {
+		writeJSON(w, http.StatusUnauthorized, ghError("Bad credentials"))
+		return
+	}
+	if strings.EqualFold(handle, f.cfg.Owner) {
+		writeJSON(w, http.StatusOK, map[string]any{"login": f.cfg.Owner, "id": 1, "type": "Organization"})
+		return
+	}
+	for _, u := range f.cfg.Users {
+		if strings.EqualFold(u.Login, handle) && u.ID != 0 {
+			writeJSON(w, http.StatusOK, map[string]any{"login": u.Login, "id": u.ID, "type": "User"})
+			return
+		}
+	}
+	writeJSON(w, http.StatusNotFound, ghError("Not Found"))
 }
 
 // approve is the person typing the code while signed in to GitHub (the tests' door).

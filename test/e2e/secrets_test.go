@@ -90,7 +90,7 @@ func TestSecretsThroughTheAPI(t *testing.T) {
 		}
 	})
 
-	t.Run("T125c the store holds the API to that: it writes users' values, reads none, and touches nothing else", func(t *testing.T) {
+	t.Run("T125c the store holds the API to that: it writes users' values, reads none but its own, and touches nothing else", func(t *testing.T) {
 		jwt, err := E.kc.CoreV1().ServiceAccounts(apiNS).CreateToken(bg(t), "angband-api",
 			&authnv1.TokenRequest{Spec: authnv1.TokenRequestSpec{Audiences: []string{"openbao"}}}, metav1.CreateOptions{})
 		if err != nil {
@@ -105,7 +105,12 @@ func TestSecretsThroughTheAPI(t *testing.T) {
 		if r := bao("kv put -mount=angband " + own + " value=probe"); r.exit != 0 {
 			t.Fatalf("the control, a user's value: %d %s", r.exit, trunc(r.stdout, 300))
 		}
+		// Its own, the web login's, it reads: only the length is printed.
+		if r := bao("kv get -mount=angband -field=value e2e/api/GITHUB_OAUTH_CLIENT_SECRET | wc -c"); r.exit != 0 || strings.TrimSpace(r.stdout) != "40" {
+			t.Errorf("its own value: exit %d, %s bytes", r.exit, trunc(r.stdout, 100))
+		}
 		for what, cmd := range map[string]string{
+			"writing its own":            "kv put -mount=angband e2e/api/GITHUB_OAUTH_CLIENT_SECRET value=x",
 			"reading it back":            "read angband/data/" + own,
 			"reading another user's":     "read angband/data/e2e/users/" + aliceID + "/" + key,
 			"reading the environment's":  "read angband/data/e2e/GITHUB_TOKEN",

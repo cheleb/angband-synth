@@ -17,7 +17,7 @@ doesn't decide; it asks Kubernetes, as them.
 client ──HTTPS──▶ ingress gateway ──HTTP──▶ angband-api ──as the user──▶ Kubernetes API server
  (CLI, web)       (angband-ingress)          (angband-api)
                                                   │
-                                                  ├──8200──▶ OpenBao (users' personal secrets: written, never read)
+                                                  ├──8200──▶ OpenBao (users' personal secrets: written, never read; its OAuth app's: read)
                                                   ├──8444, by SNI──▶ egress gateway ──▶ github.com, api.github.com (login)
                                                   └──443, as an agent──▶ egress gateway, angband-authz ──▶ api.github.com (repositories)
 ```
@@ -47,6 +47,22 @@ The API keeps no state between the calls: the login's handle is GitHub's device 
 Ed25519 key (`ang1.<payload>.<signature>`); the key is a cert-manager certificate's, kept across renewals, so only a
 new key logs everyone out.
 
+### With a browser (the web UI)
+
+The same login, with GitHub's **authorization code flow** (`api.webLogin.callbackUrl`; off by default). The web UI's
+server is the client here, never the browser:
+
+1. It makes a random `state` and a PKCE verifier, keeps both with the browser's login in progress, and asks
+   `POST /v1/login/web` where to send the browser. The address has the verifier's SHA-256, not the verifier.
+2. The person says yes on github.com, which sends the browser back to the callback with a **code** and the `state`. The
+   server checks that the `state` is the one it made: otherwise someone else's login could be slipped into this browser.
+3. `POST /v1/login/web/token` with the code and the verifier gives the Angband token. GitHub takes a code once, with the
+   app's **client secret**, which only the API has, and with its verifier: a code stolen on the way is worth nothing.
+
+The API still keeps no state. It reads the client secret from OpenBao at each login, so a new one needs no restart.
+An account that isn't a user gets `not_a_user`, and the problem's `account` says which one GitHub says it is: the web
+UI registers that one, not one a browser claims to be.
+
 **Every call checks the user again.** One suspended or deleted is refused at their next call (401), whatever their
 token says: the API watches the `User` objects. No revocation list is needed.
 
@@ -69,8 +85,11 @@ the user**, and answers only for the user's namespace.
 ## Setting it up
 
 1. **A GitHub OAuth app** (GitHub: Settings, Developer settings, OAuth Apps, New OAuth App). Homepage: anything.
-   Callback URL: `https://<api.host>/v1/login/` (GitHub requires one; the device flow doesn't use it, the web UI's
-   login will). Tick **Enable Device Flow**. No client secret is needed. Its **client ID** is not a secret.
+   Callback URL: the web UI's, the same as `api.webLogin.callbackUrl` (GitHub requires one; the CLI's login doesn't use
+   it: without the web UI, anything). Tick **Enable Device Flow**. Its **client ID** is not a secret. The CLI's login
+   needs no client secret; a browser's does: generate one there, then
+   `scripts/store.sh put --env <env> --api GITHUB_OAUTH_CLIENT_SECRET -` (it asks for it, without showing it).
+   Run `scripts/store.sh setup` again first, if it ran before phase 8's step 8b: it lets the API read it.
 2. **Each user's `githubId`:** `gh api users/<handle> --jq .id`. The chart refuses the API without one for every user.
 3. The values:
 
@@ -81,6 +100,7 @@ the user**, and answers only for the user's namespace.
      enabled: true
      host: angband.example.com        # what clients reach; the ingress certificate's name
      github: {clientId: Ov23li…}
+     webLogin: {callbackUrl: "https://web.example.com/login/callback"}   # optional: logging in with a browser
      admins: [a11ce000-0000-4000-8000-000000000001]   # who approve and suspend users (ids)
      signup: {enabled: true}                          # optional: anyone with a GitHub account may ask to join
      repositories: {enabled: true}                    # optional: users declare repositories; needs the controller, and GITHUB_APP_CHECK in the catalog
@@ -170,6 +190,10 @@ one or a client too old is refused; Alice sees her agent, run and decisions; Bob
 them (404 on each); a GitHub account that isn't a user gets no token; a user suspended is refused at the next
 call, and let back in when active again. **T123** ([page 14](14-users.md#tests)): the same for a user with no
 Kubernetes account. **T127** ([page 13](13-triggers.md#tests)): declaring a repository.
+
+**T128** (e2e, the test playing the web UI's server and the browser): a browser's login gives the user's token; the same
+code again, or without its verifier, is refused; an account that isn't a user is told which one it is, an admin adds
+it, only with its own number, and it logs in; neither the client secret, a code nor a verifier is in the API's log.
 
 **T120** (e2e, the same way in): Alice starts an agent, each step an event, then `done`; asking again resumes, and
 the same name for another repository is `name_taken`; she extends and checks it; `exec` passes input, output, error

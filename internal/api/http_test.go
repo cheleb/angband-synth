@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"k8s.io/client-go/rest"
@@ -19,6 +20,7 @@ import (
 // fakeGitHub answers the device flow by device code, and /user by token: enough to drive every path of a login.
 type fakeGitHub struct {
 	*httptest.Server
+	asked, askedAsApp atomic.Int32 // GET /users/<handle>
 }
 
 // The device codes the fake knows, and what each one does.
@@ -45,6 +47,18 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	})
 	mux.HandleFunc("POST /login/oauth/access_token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
+		if c := r.Form.Get("code"); c != "" { // a browser's login (weblogin_test.go)
+			res := map[string]any{"error": "bad_verification_code"}
+			switch {
+			case r.Form.Get("client_secret") != webSecret:
+				res["error"] = "incorrect_client_credentials"
+			case r.Form.Get("redirect_uri") != webCallback || r.Form.Get("code_verifier") != webVerifier:
+			case c == "c-alice", c == "c-stranger":
+				res = map[string]any{"access_token": "gho_" + c[2:]}
+			}
+			_ = json.NewEncoder(w).Encode(res)
+			return
+		}
 		if r.Form.Get("grant_type") != "urn:ietf:params:oauth:grant-type:device_code" {
 			http.Error(w, "bad grant", http.StatusBadRequest)
 			return
@@ -76,6 +90,31 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 4242, "login": "mallory"})
 		default:
 			http.Error(w, "bad token", http.StatusUnauthorized)
+		}
+	})
+	mux.HandleFunc("GET /users/{handle}", func(w http.ResponseWriter, r *http.Request) {
+		id, secret, basic := r.BasicAuth()
+		if basic && (id != "Iv1.test" || secret != webSecret) {
+			http.Error(w, "bad credentials", http.StatusUnauthorized)
+			return
+		}
+		f.asked.Add(1)
+		if basic {
+			f.askedAsApp.Add(1)
+		}
+		switch strings.ToLower(r.PathValue("handle")) {
+		case "mallory":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 4242, "login": "Mallory", "type": "User"})
+		case "alice":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1001, "login": "alice", "type": "User"})
+		case "acme":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 77, "login": "acme", "type": "Organization"})
+		case "moved":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 78, "login": "someone-else", "type": "User"})
+		case "down":
+			http.Error(w, "oops", http.StatusBadGateway)
+		default:
+			http.NotFound(w, r)
 		}
 	})
 	f.Server = httptest.NewServer(mux)

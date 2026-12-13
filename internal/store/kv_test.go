@@ -12,7 +12,8 @@ import (
 	"time"
 )
 
-// KV writes a value where External Secrets reads it, tells when, and deletes every version; it never asks for the data.
+// KV writes a value where External Secrets reads it, tells when, and deletes every version, without asking for the data;
+// GetKV alone reads a value.
 func TestKV(t *testing.T) {
 	const path = "test/users/u1/CLAUDE_OAUTH"
 	var value, meta string
@@ -25,6 +26,13 @@ func TestKV(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			value = in.Data.Value
 			fmt.Fprint(w, `{"data":{"created_time":"2026-12-12T10:00:00.5Z","version":3}}`)
+		case "GET /v1/angband/data/test/api/OWN":
+			fmt.Fprint(w, `{"data":{"data":{"value":"ours"},"metadata":{"version":2}}}`)
+		case "GET /v1/angband/data/test/api/ODD":
+			fmt.Fprint(w, `{"data":{"data":{"other":"x"}}}`)
+		case "GET /v1/angband/data/test/api/NONE":
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"errors":[]}`)
 		case "GET /v1/angband/metadata/" + path:
 			if meta == "" {
 				w.WriteHeader(http.StatusNotFound)
@@ -58,6 +66,14 @@ func TestKV(t *testing.T) {
 		at, err := c.KVUpdated(ctx, path)
 		if stored && (err != nil || !at.Equal(want)) || !stored && !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s: %v %v, want stored: %v", strings.Join(strings.Fields(m), ""), at, err, stored)
+		}
+	}
+	if v, err := c.GetKV(ctx, "test/api/OWN"); v != "ours" || err != nil {
+		t.Errorf("get: %q %v", v, err)
+	}
+	for _, k := range []string{"NONE", "ODD"} {
+		if v, err := c.GetKV(ctx, "test/api/"+k); v != "" || !errors.Is(err, ErrNotFound) {
+			t.Errorf("get %s: %q %v", k, v, err)
 		}
 	}
 	if err := c.DeleteKV(ctx, path); err != nil || value != "" {

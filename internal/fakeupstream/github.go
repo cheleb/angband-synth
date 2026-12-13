@@ -34,6 +34,10 @@ func (f *Fake) githubAPI(w http.ResponseWriter, r *http.Request) {
 		f.installationToken(w, r, seg[2])
 		return
 	}
+	if r.Method == http.MethodGet && len(seg) == 2 && seg[0] == "users" {
+		f.person(w, r, seg[1])
+		return
+	}
 	who, ok := f.githubCaller(r)
 	if !ok {
 		if credential(r) == "" && len(seg) >= 3 && seg[0] == "repos" {

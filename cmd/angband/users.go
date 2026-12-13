@@ -17,17 +17,26 @@ func usersArgs(pos []string) bool {
 	case 0:
 		return true
 	case 2:
-		return pos[0] == "approve" || pos[0] == "suspend" || pos[0] == "reject"
+		return pos[0] == "add" || pos[0] == "approve" || pos[0] == "suspend" || pos[0] == "reject"
 	}
 	return false
 }
 
-// users lists the users, or approves, suspends or rejects one: an admin's, through angband-api, which refuses anyone
+// users lists the users, adds one by their GitHub handle, or approves, suspends or rejects one: an admin's, through angband-api, which refuses anyone
 // else. With a kubeconfig, they're `kubectl get users`.
 func (c *cli) users(ctx context.Context, b backend, pos []string, yes bool) int {
 	a, ok := b.(api)
 	if !ok {
 		return c.fail(errors.New("angband users goes through angband-api (angband login); with a kubeconfig: kubectl get users"))
+	}
+	if len(pos) == 2 && pos[0] == "add" {
+		c.target(b)
+		u, err := a.AddUser(ctx, pos[1])
+		if err != nil {
+			return c.fail(err)
+		}
+		fmt.Fprintf(c.stdout, "%s (GitHub account %d): %s\n", u.Github, u.GithubId, u.State)
+		return 0
 	}
 	l, err := a.Users(ctx)
 	if err != nil {

@@ -181,6 +181,13 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
    - **8b, the API's side:** logging in with an authorization code (decision 27), where the answer for an account that
      isn't a user says which account it is, for the registration; an admin creating a user, checked with GitHub
      (decision 29), and `angband users add`; the client secret, from OpenBao; the fake GitHub's authorization page.
+     **Settled in 8b:** two operations, `POST /v1/login/web` (the state and the PKCE challenge in, GitHub's address out,
+     so only the API knows the OAuth app) and `POST /v1/login/web/token`. The API keeps nothing between them: the state
+     and the verifier are the web backend's. The account that isn't a user is in the problem itself (`account`).
+     `POST /v1/users` adds one, as the admin: idempotent for an active user, a conflict for a pending or suspended one.
+     The admission policy lets an admin create an `active` `User` only, without a `kube` subject. The client secret is
+     at `angband/<env>/api/`, which the API's store role alone reads, at each login: no ExternalSecret, whose operator
+     has rights in one namespace per release. **On GitHub** (8d): the app's callback URL and a client secret.
    - **8c, the web side:** the backend-for-frontend, its sessions (decision 28), the registrations in the database, the
      pages.
    - **8d, deployed:** the chart (its namespace, NetworkPolicies, the database, its host on the ingress gateway), the

@@ -33,7 +33,7 @@ metadata:
     angband.io/trust-bundle: "true"     # trust-manager writes Angband's CA here, for the same calls
     {{- end }}
     {{- if include "angband.apiSecrets" . }}
-    angband.io/store-ca: "true"         # trust-manager writes the store CA here: the API stores the personal secrets
+    angband.io/store-ca: "true"         # trust-manager writes the store CA here: the API stores the personal secrets, reads its own
     {{- end }}
   annotations:
     argocd.argoproj.io/sync-options: Delete=false,Prune=false

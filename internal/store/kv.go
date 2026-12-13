@@ -21,6 +21,25 @@ func (c *Client) PutKV(ctx context.Context, path, value string) (time.Time, erro
 	return out.Data.CreatedTime, err
 }
 
+// GetKV is the value of the KV entry at path, its latest version's. ErrNotFound if there is none.
+func (c *Client) GetKV(ctx context.Context, path string) (string, error) {
+	var out struct {
+		Data struct {
+			Data map[string]string `json:"data"`
+		} `json:"data"`
+	}
+	if err := c.withLogin(ctx, func(tok string) error {
+		return c.call(ctx, http.MethodGet, c.Mount+"/data/"+path, tok, nil, &out)
+	}); err != nil {
+		return "", err
+	}
+	v, ok := out.Data.Data["value"]
+	if !ok {
+		return "", ErrNotFound
+	}
+	return v, nil
+}
+
 // KVUpdated is when the entry at path was last written, from its metadata: never its value. ErrNotFound if there is
 // none, or its latest version was deleted.
 func (c *Client) KVUpdated(ctx context.Context, path string) (time.Time, error) {

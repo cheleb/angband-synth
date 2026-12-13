@@ -260,7 +260,7 @@ spec:
     ports: [{protocol: TCP, port: 8444}{{ if $api.repositories.enabled }}, {protocol: TCP, port: 8443}{{ end }}]
   {{- if include "angband.apiSecrets" . }}
   {{- with .Values.secretStore.transit }}
-  # The secret store, where it puts the users' personal secrets.
+  # The secret store: where it puts the users' personal secrets, and reads its OAuth app's.
   - to:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .namespace }}}}
       podSelector: {matchLabels: {{ toJson .podLabels }}}

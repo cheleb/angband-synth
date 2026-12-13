@@ -13,6 +13,12 @@ Everything else it does as the caller, so Kubernetes' RBAC stays the boundary.
 {{- if not $a.github.clientId }}{{ fail "api.github.clientId: the GitHub OAuth app's client ID is required with api.enabled (docs/guide/15-api.md)" }}{{ end }}
 {{- $repos := $a.repositories.enabled -}}
 {{- if and $repos (not .Values.controller.enabled) }}{{ fail "api.repositories: nothing watches a declared repository without controller.enabled" }}{{ end }}
+{{- $web := $a.webLogin.callbackUrl -}}
+{{- if $web }}
+{{- if not .Values.secretStore.enabled }}{{ fail "api.webLogin: the OAuth app's client secret comes from the store: secretStore.enabled" }}{{ end }}
+{{- if not (regexMatch "^https://[^/?#]+/[^?#]+$" $web) }}{{ fail (printf "api.webLogin.callbackUrl: %q: want https://<host>/<path>" $web) }}{{ end }}
+{{- if not (regexMatch "^[A-Z][A-Z0-9_]*$" $a.webLogin.secret) }}{{ fail (printf "api.webLogin.secret: %q is not a key (upper case, digits and _)" $a.webLogin.secret) }}{{ end }}
+{{- end }}
 {{- $sa := printf "system:serviceaccount:%s:%s" $ns $a.name -}}
 {{- $gh := include "angband.apiGitHubHosts" . | fromJsonArray }}
 apiVersion: v1
@@ -47,7 +53,7 @@ subjects:
 - {kind: ServiceAccount, name: {{ $a.name }}, namespace: {{ $ns }}}
 {{- if $a.admins }}
 ---
-# The admins (decision 21), as the API acts for them: they see every User, approve, suspend and reject. What each of
+# The admins (decision 21), as the API acts for them: they see every User, add one, approve, suspend and reject. What each of
 # those may change is the policy's, below.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -55,7 +61,7 @@ metadata:
   name: {{ $a.name }}-admins
   labels: {{- $labels | nindent 4 }}
 rules:
-- {apiGroups: [angband.io], resources: [users], verbs: [get, list, patch, delete]}
+- {apiGroups: [angband.io], resources: [users], verbs: [get, list, create, patch, delete]}
 {{- if $repos }}
 - {apiGroups: [angband.io], resources: [repositories], verbs: [get, update, delete]}
 {{- end }}
@@ -74,8 +80,8 @@ subjects:
 {{- end }}
 ---
 # What angband-api, and a user it acts as, may do to User objects (decisions 21 and 24). The API itself: make a pending
-# one, with no Kubernetes subject; it can't make anyone active. An admin: change a state to active or suspended and
-# nothing else, not their own, and delete a pending one. Cluster admins and ArgoCD aren't concerned.
+# one, with no Kubernetes subject; it can't make anyone active. An admin: make an active one, with no Kubernetes
+# subject, change a state to active or suspended and nothing else, not their own, and delete a pending one. Cluster admins and ArgoCD aren't concerned.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -95,11 +101,12 @@ spec:
     message: "{{ $a.name }} may only create a pending user, with no kube subject"
   - expression: >-
       variables.itself ||
+      request.operation == 'CREATE' && object.spec.state == 'active' && !has(object.spec.kube) ||
       request.operation == 'UPDATE' && object.spec.state in ['active', 'suspended'] &&
       object.spec.githubId == oldObject.spec.githubId && object.spec.github == oldObject.spec.github &&
       has(object.spec.kube) == has(oldObject.spec.kube) && (!has(object.spec.kube) || object.spec.kube == oldObject.spec.kube) ||
       request.operation == 'DELETE' && oldObject.spec.state == 'pending'
-    message: "an admin may only make a user active or suspended, or delete a pending one"
+    message: "an admin may only make a user active or suspended, with no kube subject of theirs, or delete a pending one"
   - expression: "variables.itself || request.userInfo.username != 'angband:user:' + request.name"
     message: "an admin can't change their own state"
 ---
@@ -281,7 +288,7 @@ spec:
         {{- if include "angband.apiSecrets" . }}
         {{- $s := .Values.secretStore }}
         # The users' personal secrets (decision 22): the store role angband-<env>-api (scripts/store.sh setup) writes
-        # and deletes them, and never reads one.
+        # and deletes them, and never reads one. It reads the API's own, under <env>/api/ (the web login's).
         - {name: ANGBAND_STORE_ADDR, value: {{ $s.server | quote }}}
         - {name: ANGBAND_STORE_MOUNT, value: {{ $s.mount | quote }}}
         - {name: ANGBAND_STORE_PATH, value: "{{ $s.env }}/users"}
@@ -289,6 +296,11 @@ spec:
         - {name: ANGBAND_STORE_AUDIENCE, value: {{ $s.audience | quote }}}
         - {name: ANGBAND_STORE_CA, value: /var/run/angband/store/ca.crt}
         - {name: ANGBAND_STORE_TOKEN, value: /var/run/angband/store/token}
+        {{- end }}
+        {{- if $web }}
+        # Logging in with a browser (decision 27). Not in its configuration: an older image would refuse the fields.
+        - {name: ANGBAND_WEB_CALLBACK, value: {{ $web | quote }}}
+        - {name: ANGBAND_WEB_SECRET_PATH, value: "{{ .Values.secretStore.env }}/api/{{ $a.webLogin.secret }}"}
         {{- end }}
         {{- if .Values.testUpstreams.enabled }}
         - {name: ANGBAND_EXTRA_ROOTS, value: /var/run/angband/test-upstream-ca/ca.crt}   # TEST ONLY: the fake's CA

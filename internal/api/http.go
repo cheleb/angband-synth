@@ -22,6 +22,8 @@ type Problem struct {
 	Status int
 	Code   gen.ProblemCode
 	Detail string
+	// Account is the GitHub account that logged in and isn't a user (not_a_user), for it to ask to join.
+	Account *GitHubUser
 }
 
 func (p *Problem) Error() string { return string(p.Code) + ": " + p.Detail }
@@ -30,6 +32,9 @@ func (p *Problem) body() gen.Problem {
 	b := gen.Problem{Status: p.Status, Code: p.Code, Title: http.StatusText(p.Status)}
 	if p.Detail != "" {
 		b.Detail = &p.Detail
+	}
+	if p.Account != nil {
+		b.Account = &gen.GitHubAccount{Github: p.Account.Login, GithubId: p.Account.ID}
 	}
 	return b
 }

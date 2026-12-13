@@ -10,7 +10,7 @@
 //	angband check <agent>
 //	angband logs <agent> [--since 10m] [-f] [--json]
 //	angband down <agent> [--keep-workspace] [--yes]
-//	angband users | users approve|suspend|reject <handle|id> [--yes]
+//	angband users | users add <handle> | users approve|suspend|reject <handle|id> [--yes]
 //	angband secrets | secrets set|delete <name>
 //	angband repositories | repositories declare|remove <owner/repo> [--yes]
 //	angband repositories trigger <owner/repo> <label> [--profile P] [--run-as labeller] -- <command…> | untrigger <owner/repo> <label>
@@ -70,6 +70,7 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   runs [<run>]        the runs in the namespace (started by angband-controller), or one
   output <run>        the run's output                                       -f
   users               the users, those waiting for approval first (an admin's)
+  users add <handle>  make a GitHub account a user, who hasn't asked to join
   users approve <who> let a user in: their GitHub handle or id; also reject (a pending one), suspend --yes
   secrets             your personal secrets (such as your Claude subscription) and when you stored them
   secrets set <name>  store yours, from a prompt or a pipe; also delete <name>

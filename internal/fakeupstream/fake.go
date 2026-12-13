@@ -27,7 +27,9 @@ type Config struct {
 	Owner          string   // the installation's account
 	Repos          []string // the installation's repositories (names, without owner)
 	GitRoot        string   // bare repositories: <GitRoot>/<owner>/<repo>.git ("" = no git)
-	OAuthClientID  string   // the OAuth app angband-api logs people in with (device flow: oauth.go)
+	OAuthClientID  string   // the OAuth app angband-api logs people in with (oauth.go)
+	OAuthSecret    string   // its client secret (the browser's login)
+	OAuthCallback  string   // its callback URL
 	// Anthropic
 	APIKey           string            // the static key (ANTHROPIC_API_KEY)
 	Subscriptions    map[string]string // Claude subscriptions' tokens (CLAUDE_OAUTH), as Bearer → whose (count_tokens says)
@@ -48,6 +50,7 @@ type Fake struct {
 	mu      sync.Mutex
 	tokens  map[string]issued  // installation, federated and OAuth tokens it minted
 	devices map[string]*device // device-flow logins, by device code (oauth.go)
+	codes   map[string]*code   // browsers' logins approved and not finished, by code (oauth.go)
 	issues  map[string][]issue // by owner/repo (issues.go)
 	pulls   map[string][]pull
 	git     http.Handler
@@ -69,7 +72,7 @@ func New(cfg Config) *Fake {
 	if cfg.Audience == "" {
 		cfg.Audience = "https://api.anthropic.com"
 	}
-	f := &Fake{cfg: cfg, tokens: map[string]issued{}, devices: map[string]*device{}, issues: map[string][]issue{}, pulls: map[string][]pull{}}
+	f := &Fake{cfg: cfg, tokens: map[string]issued{}, devices: map[string]*device{}, codes: map[string]*code{}, issues: map[string][]issue{}, pulls: map[string][]pull{}}
 	if cfg.GitRoot != "" {
 		f.git = gitHandler(cfg.GitRoot)
 	}

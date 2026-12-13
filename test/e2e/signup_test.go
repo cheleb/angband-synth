@@ -104,6 +104,15 @@ func TestSignUp(t *testing.T) {
 			t.Fatalf("the control, a pending one: %v", err)
 		}
 		admin := as("angband:user:" + aliceID)
+		add := func(r dynamic.ResourceInterface, spec map[string]any) error {
+			spec["githubId"], spec["github"] = int64(90078), "e2e-eve"
+			_, err := r.Create(bg(t), &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "User",
+				"metadata": map[string]any{"name": "e7e00000-0000-4000-8000-00000000000f"}, "spec": spec}}, metav1.CreateOptions{DryRun: dry})
+			return err
+		}
+		if err := add(admin, map[string]any{"state": "active"}); err != nil {
+			t.Fatalf("the control, Alice adds a user: %v", err)
+		}
 		patch := func(r dynamic.ResourceInterface, id, p string) error {
 			_, err := r.Patch(bg(t), id, types.MergePatchType, []byte(p), metav1.PatchOptions{DryRun: dry})
 			return err
@@ -119,16 +128,19 @@ func TestSignUp(t *testing.T) {
 			err  error
 			want string
 		}{
-			"the API: an active user":            {create(map[string]any{"state": "active"}), "only create a pending user"},
-			"the API: no state, which is active": {create(nil), "only create a pending user"},
-			"the API: a kube subject":            {create(map[string]any{"state": "pending", "kube": map[string]any{"user": "system:admin"}}), "only create a pending user"},
-			"the API: approving":                 {patch(itself, id, `{"spec":{"state":"active"}}`), "cannot patch"},
-			"an admin: a kube subject":           {patch(admin, id, `{"spec":{"state":"active","kube":{"user":"system:admin"}}}`), "only make a user active or suspended"},
-			"an admin: another GitHub account":   {patch(admin, bobID, `{"spec":{"githubId":90001}}`), "only make a user active or suspended"},
-			"an admin: back to pending":          {patch(admin, bobID, `{"spec":{"state":"pending"}}`), "only make a user active or suspended"},
-			"an admin: themselves":               {patch(admin, aliceID, `{"spec":{"state":"suspended"}}`), "their own state"},
-			"an admin: deleting an active user":  {del(bobID), "or delete a pending one"},
-			"Bob: approving":                     {patch(as("angband:user:"+bobID), id, `{"spec":{"state":"active"}}`), "cannot patch"},
+			"the API: an active user":                   {create(map[string]any{"state": "active"}), "only create a pending user"},
+			"the API: no state, which is active":        {create(nil), "only create a pending user"},
+			"the API: a kube subject":                   {create(map[string]any{"state": "pending", "kube": map[string]any{"user": "system:admin"}}), "only create a pending user"},
+			"the API: approving":                        {patch(itself, id, `{"spec":{"state":"active"}}`), "cannot patch"},
+			"an admin: adding one, with a kube subject": {add(admin, map[string]any{"state": "active", "kube": map[string]any{"user": "system:admin"}}), "only make a user active or suspended"},
+			"an admin: adding a pending one":            {add(admin, map[string]any{"state": "pending"}), "only make a user active or suspended"},
+			"Bob: adding one":                           {add(as("angband:user:"+bobID), map[string]any{"state": "active"}), "cannot create"},
+			"an admin: a kube subject":                  {patch(admin, id, `{"spec":{"state":"active","kube":{"user":"system:admin"}}}`), "only make a user active or suspended"},
+			"an admin: another GitHub account":          {patch(admin, bobID, `{"spec":{"githubId":90001}}`), "only make a user active or suspended"},
+			"an admin: back to pending":                 {patch(admin, bobID, `{"spec":{"state":"pending"}}`), "only make a user active or suspended"},
+			"an admin: themselves":                      {patch(admin, aliceID, `{"spec":{"state":"suspended"}}`), "their own state"},
+			"an admin: deleting an active user":         {del(bobID), "or delete a pending one"},
+			"Bob: approving":                            {patch(as("angband:user:"+bobID), id, `{"spec":{"state":"active"}}`), "cannot patch"},
 		} {
 			if x.err == nil {
 				t.Errorf("%s: allowed", what)

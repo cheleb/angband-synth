@@ -150,6 +150,10 @@ decides (phase 8, decision 21). The admins are users, listed by id in `api.admin
    <handle>`, or `reject`.
 3. Once approved, angband-users makes their namespace and the same login works, within seconds.
 
+**Someone who hasn't asked:** `angband users add <handle>` makes them a user at once. The API asks GitHub whose the
+handle is, and the `User` gets that account's number. An organization is refused, and so is a handle that GitHub doesn't
+know. Adding a user twice changes nothing.
+
 `angband users suspend <handle>` refuses someone from their next call; `approve` lets them back in. Their agents keep
 running meanwhile: stop them separately if they must stop too. Someone suspended can't sign up again.
 
@@ -159,7 +163,7 @@ ClusterRole `angband-api-admins`, and an admission policy (`angband-api-signup`)
 | Who | May |
 |-----|-----|
 | angband-api itself | create a `pending` `User` with no `kube` subject; never make one active |
-| An admin, through the API | make a `User` `active` or `suspended`, or delete a `pending` one; change nothing else, nor their own state |
+| An admin, through the API | create an `active` `User` with no `kube` subject; make one `active` or `suspended`, or delete a `pending` one; change nothing else, nor their own state |
 | A cluster admin, ArgoCD | anything: the policy doesn't concern them |
 
 **Good to know:**
@@ -233,7 +237,7 @@ context. Then the environment's old value can go: `scripts/store.sh delete --env
 | T123d | Suspended: refused, and off the list |
 | T124a | `angband signup`: pending, with no namespace, and refused everything but who they are |
 | T124b | Another user neither sees nor approves them; an admin does |
-| T124c | The API can't make a user active by itself; an admin can't give a `kube` subject, change the account or themselves, or delete an active user |
+| T124c | The API can't make a user active by itself; an admin can add an active one, and can't give a `kube` subject, change the account or themselves, or delete an active user |
 | T124d | Rejected, they may ask again; approved, their login works and they start an agent |
 | T124e | Suspended: refused, and signing up isn't a way back in |
 | T125a | `angband secrets set`: a user stores their own value, and their agent works with it |
