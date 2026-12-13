@@ -1,5 +1,6 @@
 // Package users is angband-users (plans/phase-8-api-and-web.md, step 5): from each active User, its namespace and
-// what goes in it, its personal ExternalSecrets, and its name in the list of whom angband-api may impersonate.
+// what goes in it, its personal ExternalSecrets, and its name in the list of whom angband-api may impersonate. From the
+// Repositories (step 7), angband-controller's access to them (repositories.go).
 //
 // It creates no Role: the rules are ClusterRoles the chart defines, bound per namespace (bind on those names only).
 // What the shared agents' namespace holds and a user's must hold too (the agents' defaults, the CA bundle, the

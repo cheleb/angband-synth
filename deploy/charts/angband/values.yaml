@@ -298,8 +298,11 @@ controller:
   pollInterval: 60s                     # at least 15s: one GitHub call per repository and trigger each time
   maxRuns: 2                            # runs at once, cluster-wide (at least 1); past it, issues wait
   deadline: ""                          # the runs' deadline; "" = agents.runs.deadline
-  repositories: []                      # owner/repo it watches
+  # What it watches is the cluster's Repository objects (phase 8, step 7). The chart makes one per owner/repo here, each
+  # with all the triggers here; others can be made apart, with their own.
+  repositories: []
   triggers: []                          # [{label, profile, command: [argument templates: {{.Task}}, {{.Number}}, …], runAs}]
+  profiles: []                          # more of agents.profiles that Repositories' triggers may use (those of triggers above always)
   # A trigger's runAs (plans/phase-7g-users.md, decision 10): federated (the default: the organization's
   # credentials below, in the shared namespace), labeller (the label's author, who must be one of users: in their
   # namespace, with their own default credentials), or labeller-or-federated (the author if a user, else federated).

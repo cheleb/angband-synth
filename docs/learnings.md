@@ -829,3 +829,20 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   state (`SecretDeleted`), looked at again at each `refreshInterval`. A user's first value comes within a minute.
 - **`make secrets` reads commits, not the working tree.** Run before committing, it says nothing about the change. Run
   it after the commit and before the push. This time it was a false alarm, in the API description oapi-codegen embeds.
+
+## 48. Phase 8, step 7a: repositories as objects (2026-12-13)
+
+- **What the chart computes from a list must move when the list becomes objects.** The controller's GitHub access and
+  its admission policy's parameters came from `controller.repositories`, at render time. With `Repository` objects they
+  must change while everything runs, so a service writes them. It isn't the controller: a component that writes its own
+  access has no limit.
+- **Server-side apply doesn't take back what someone else added to a set.** `repositories` in an AgentGrant is a set:
+  an apply, even a forced one, leaves the items another manager owns. To put a widened grant back, use an update.
+- **But only an apply can create under a Role that names the object.** A plain create doesn't carry the name, so
+  `resourceNames` refuses it. Hence an apply to create, and an update to change.
+- **One parameter object per policy.** A ValidatingAdmissionPolicy with several parameter objects requires all of them
+  to pass, so "one of the `Repository` objects" can't be said that way. A single list, written by a controller, can.
+- **One grant for many is all or nothing.** One repository outside the ceiling stops every trigger. The `Ready`
+  condition now says which one; checking before declaring is 7b's job.
+- **An answer belongs to a generation.** angband-authz's "accepted" for the previous scope says nothing about the new
+  one. Until it answers, a new repository waits, and those already watched stay watched.

@@ -1,9 +1,11 @@
 // angband-users (plans/phase-8-api-and-web.md, step 5a) renders each active User into its namespace and what follows
-// from it (internal/users). It runs in the egress namespace, never in an agents' one; its rights are a ClusterRole
-// with bind on the users' ClusterRoles by name, held to the users' namespaces by an admission policy.
+// from it, and gives angband-controller access to the Repositories (step 7a; internal/users). It runs in the egress
+// namespace, never in an agents' one; its rights are a ClusterRole with bind on the users' ClusterRoles by name, held
+// to the users' namespaces by an admission policy.
 package main
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 
@@ -76,6 +78,18 @@ func main() {
 		es.SetGroupVersionKind(users.GVKExternalSecret)
 		byObject[es] = cache.ByObject{Namespaces: map[string]cache.Config{cfg.Personal.Namespace: {}}}
 	}
+	// The Repositories, when angband-controller is on. In the environment, not in the configuration: an older image,
+	// which would refuse a field it doesn't know, runs with a newer chart until its digest is pinned.
+	var repos *users.RepositoryReconciler
+	if name := os.Getenv("ANGBAND_CONTROLLER"); name != "" {
+		repos = &users.RepositoryReconciler{Namespace: cfg.SharedNamespace, Controller: name, Secret: os.Getenv("ANGBAND_CONTROLLER_SECRET")}
+		if repos.Secret == "" {
+			fatal("config", errors.New("ANGBAND_CONTROLLER needs ANGBAND_CONTROLLER_SECRET"))
+		}
+		// One AgentGrant, by name: all its Role lets it read.
+		byObject[&v1alpha1.AgentGrant{}] = cache.ByObject{Namespaces: map[string]cache.Config{
+			cfg.SharedNamespace: {FieldSelector: fields.OneTermEqualSelector("metadata.name", name)}}}
+	}
 	mgr, err := ctrl.NewManager(rc, ctrl.Options{
 		Scheme:                  scheme,
 		Metrics:                 metricsserver.Options{BindAddress: "0"},
@@ -90,7 +104,13 @@ func main() {
 	if err := (&users.Reconciler{Client: mgr.GetClient(), Config: cfg}).SetupWithManager(mgr); err != nil {
 		fatal("reconciler", err)
 	}
-	log.Info("angband-users", "shared", cfg.SharedNamespace, "egress", cfg.EgressNamespace, "personal", cfg.Personal != nil, "api", cfg.API != nil, "controller", cfg.Controller != nil)
+	if repos != nil {
+		repos.Client = mgr.GetClient()
+		if err := repos.SetupWithManager(mgr); err != nil {
+			fatal("repositories", err)
+		}
+	}
+	log.Info("angband-users", "shared", cfg.SharedNamespace, "egress", cfg.EgressNamespace, "personal", cfg.Personal != nil, "api", cfg.API != nil, "controller", cfg.Controller != nil, "repositories", repos != nil)
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		fatal("manager", err)
 	}

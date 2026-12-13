@@ -117,7 +117,11 @@ func (r *Reconciler) apply(ctx context.Context, o *unstructured.Unstructured) er
 			}
 		}
 	}
-	if err := r.Client.Apply(ctx, client.ApplyConfigurationFromUnstructured(o), client.FieldOwner(Manager), client.ForceOwnership); err != nil {
+	return apply(ctx, r.Client, o)
+}
+
+func apply(ctx context.Context, c client.Client, o *unstructured.Unstructured) error {
+	if err := c.Apply(ctx, client.ApplyConfigurationFromUnstructured(o), client.FieldOwner(Manager), client.ForceOwnership); err != nil {
 		return fmt.Errorf("%s %s: %w", o.GetKind(), key(o), err)
 	}
 	return nil

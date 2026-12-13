@@ -1,0 +1,215 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: repositories.angband.io
+spec:
+  group: angband.io
+  names:
+    kind: Repository
+    listKind: RepositoryList
+    plural: repositories
+    singular: repository
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.repository
+      name: Repository
+      type: string
+    - jsonPath: .spec.triggers[*].label
+      name: Triggers
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Repository is a GitHub repository whose labelled issues start runs (plans/phase-8-api-and-web.md, decision 23). Its
+          name follows from owner/repo (RepositoryName), so a repository has at most one. angband-users gives
+          angband-controller access to it, and says in status.conditions[Ready] whether it's watched; an agent can work on a
+          repository that has none.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: RepositorySpec is the repository on GitHub, who declared
+              it, and its triggers.
+            properties:
+              declaredBy:
+                description: The id of the user who declared it; none for one the
+                  chart renders (an admin's).
+                pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                type: string
+              profile:
+                description: The profile of its triggers that name none.
+                maxLength: 63
+                minLength: 1
+                type: string
+              repository:
+                description: owner/repo on GitHub.
+                maxLength: 140
+                pattern: ^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*$
+                type: string
+              triggers:
+                description: The labels that start a run, each once.
+                items:
+                  description: 'RepositoryTrigger is a label that starts a run: with
+                    this profile, this command.'
+                  properties:
+                    command:
+                      description: |-
+                        The command's arguments, each a template that fills in one whole argument ({{.Task}}, {{.Number}}, {{.Title}},
+                        {{.URL}}, {{.Owner}}, {{.Repo}}): never shell text.
+                      items:
+                        maxLength: 4096
+                        type: string
+                      maxItems: 64
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    label:
+                      description: |-
+                        The GitHub label, but the three the controller puts on an issue itself. No comma: GitHub's search by label
+                        separates them with one.
+                      maxLength: 50
+                      minLength: 1
+                      pattern: ^[^,]+$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: the controller's own label
+                        rule: '!(self in [''angband:running'', ''angband:done'', ''angband:failed''])'
+                    profile:
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    runAs:
+                      default: federated
+                      description: 'RunAs is a trigger''s policy: whose identity its
+                        runs act with (plans/phase-7g-users.md, decision 10).'
+                      enum:
+                      - federated
+                      - labeller
+                      - labeller-or-federated
+                      type: string
+                  required:
+                  - command
+                  - label
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - label
+                x-kubernetes-list-type: map
+            required:
+            - repository
+            type: object
+            x-kubernetes-validations:
+            - message: a trigger without a profile needs the repository's
+              rule: has(self.profile) || !has(self.triggers) || self.triggers.all(t,
+                has(t.profile))
+          status:
+            description: RepositoryStatus is what angband-users made of the Repository.
+            properties:
+              conditions:
+                description: 'Ready: its triggers are valid here and angband-controller
+                  has access to it (False with the reason otherwise).'
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: The generation last reconciled.
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: 'the name follows from spec.repository: lower case, / as a dot,
+            _ as two dashes'
+          rule: self.metadata.name == self.spec.repository.lowerAscii().replace('/',
+            '.').replace('_', '--')
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -34,7 +34,7 @@ func TestLabeller(t *testing.T) {
 			t.Fatal(err)
 		}
 		bornMu.Lock()
-		born := bornOf[n]
+		born := bornOf[fmt.Sprintf("%s#%d", E.repo, n)]
 		bornMu.Unlock()
 		var out []string
 		for _, j := range l.Items {

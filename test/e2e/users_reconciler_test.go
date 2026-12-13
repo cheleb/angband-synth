@@ -66,14 +66,18 @@ func setUserState(t *testing.T, id, state string) {
 // asReconciler is Kubernetes as angband-users' ServiceAccount: its rights, and its admission policies.
 func asReconciler(t *testing.T) *kubernetes.Clientset {
 	t.Helper()
-	cfg := rest.CopyConfig(E.cfg)
-	cfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:" + E.egress + ":angband-users",
-		Groups: []string{"system:serviceaccounts", "system:serviceaccounts:" + E.egress, "system:authenticated"}}
-	kc, err := kubernetes.NewForConfig(cfg)
+	kc, err := kubernetes.NewForConfig(reconcilerConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return kc
+}
+
+func reconcilerConfig() *rest.Config {
+	cfg := rest.CopyConfig(E.cfg)
+	cfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:" + E.egress + ":angband-users",
+		Groups: []string{"system:serviceaccounts", "system:serviceaccounts:" + E.egress, "system:authenticated"}}
+	return cfg
 }
 
 // Phase 8, step 5a: angband-users renders a User into its namespace and bindings (T122).

@@ -178,6 +178,8 @@ kubectl -n $EGRESS rollout status deploy/angband-cache --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-users --timeout=180s
 # Each user's namespace and bindings, then the personal values stored above (Carol has none: not Ready, by design).
 kubectl wait users --all --for=condition=Ready --timeout=120s
+# The repository the controller watches: its access to it (angband-users, then angband-authz's answer).
+kubectl wait repositories.angband.io --all --for=condition=Ready --timeout=120s
 # From before step 5b, in the egress namespace: no one reads them any more.
 kubectl -n $EGRESS delete externalsecrets -l app.kubernetes.io/managed-by=angband-users --ignore-not-found
 kubectl -n $PERSONAL_NS wait externalsecret angband-user-${USER_IDS[0]}-claude-oauth angband-user-${USER_IDS[1]}-claude-oauth --for=condition=Ready --timeout=120s
