@@ -855,6 +855,12 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **"Is the App installed here?" is a question for the installation, not the repository.** A public repository answers
   whether the App is there or not. `GET /installation/repositories` lists what the token really reaches, and gives the
   exact spelling, which matters: the ceiling compares short names with their case.
+- **The first real declaration was refused, rightly.** On a personal account's repository, GitHub makes only the owner
+  an admin; collaborators get `write` at most. The fake had an admin who wasn't the owner, which only an organization
+  allows. The test repositories moved to an organization, `AngbandSpikeOrg`.
+- **An App's installation doesn't follow a transferred repository.** The token was still minted, but no longer reached
+  it. The repositories, the App and the installation ID in the catalog had to move together, while GitHub's redirects
+  made the old names look fine.
 - **Match people by number on both sides.** `GET /user/<id>` gives today's handle, and the permission's answer carries
   the account's number again: a handle renamed or taken in between can't pass for someone else.
 - **Two ceilings that must agree need a test.** What can be declared (`GITHUB_APP_CHECK`) and what can be watched

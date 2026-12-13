@@ -2,12 +2,12 @@
 
 A manual end-to-end check of the CLI against a running cluster, one command at a time. The examples use the OrbStack
 setup: context `orbstack`, agents' namespace `angband-agents` (the CLI's default, so the commands need no `-n`), and an agent for the repository
-`AngbandSpike/angband-spike` (its name is `angband-spike`).
+`AngbandSpikeOrg/angband-spike` (its name is `angband-spike`).
 
 ## 0. Start the agent
 
 ```sh
-angband up AngbandSpike/angband-spike
+angband up AngbandSpikeOrg/angband-spike
 angband status
 ```
 
@@ -29,7 +29,7 @@ angband --ttl 2h status                  # unknown command "--ttl": a command's 
 ## 2. Rerunning `up` is safe
 
 ```sh
-angband up AngbandSpike/angband-spike
+angband up AngbandSpikeOrg/angband-spike
 ```
 
 Expect: it resumes the same agent and changes nothing.

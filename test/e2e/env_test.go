@@ -41,7 +41,7 @@ var (
 	wantCtx     = flag.String("context", "", "the kube context the tests must run against (default: kind-angband-e2e, or orbstack with -real)")
 	credsDir    = flag.String("creds", "", "the local files with the values loaded in the cluster (default: .scratch/e2e/creds, or ~/.config/angband-spike with -real)")
 	ignoreProbe = flag.Bool("ignore-probe", false, "run the tests even if the NetworkPolicy probe failed (mutation runs only: decision 9)")
-	repoFlag    = flag.String("repo", "", "owner/name of the test repository (default: angband-e2e/angband-spike, or AngbandSpike/angband-spike with -real)")
+	repoFlag    = flag.String("repo", "", "owner/name of the test repository (default: angband-e2e/angband-spike, or AngbandSpikeOrg/angband-spike with -real)")
 )
 
 // E is the test environment, set up once by TestMain.
@@ -77,7 +77,7 @@ func setup() (*env, error) {
 	ctxName, creds, repo, image := "kind-angband-e2e", "../../.scratch/e2e/creds", "angband-e2e/angband-spike", "angband-e2e-agent:e2e"
 	if e.real {
 		home, _ := os.UserHomeDir()
-		ctxName, creds, repo, image = "orbstack", filepath.Join(home, ".config/angband-spike"), "AngbandSpike/angband-spike", "angband/agent:dev"
+		ctxName, creds, repo, image = "orbstack", filepath.Join(home, ".config/angband-spike"), "AngbandSpikeOrg/angband-spike", "angband/agent:dev"
 	}
 	e.creds = firstNonEmpty(*credsDir, creds)
 	e.repo = firstNonEmpty(*repoFlag, repo)

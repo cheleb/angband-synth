@@ -39,9 +39,9 @@ repository, each with its own triggers:
 apiVersion: angband.io/v1alpha1
 kind: Repository
 metadata:
-  name: angbandspike.angband-scala        # from owner/repo: lower case, / as a dot, _ as two dashes
+  name: angbandspikeorg.angband-scala     # from owner/repo: lower case, / as a dot, _ as two dashes
 spec:
-  repository: AngbandSpike/angband-scala
+  repository: AngbandSpikeOrg/angband-scala
   profile: orca                           # for the triggers that name none
   triggers:
   - label: "angband:implement"
@@ -64,7 +64,8 @@ spec:
 
 - **A repository the App can't reach stops the others too.** GitHub refuses the whole token when one of its
   repositories was deleted, renamed, or taken off the App's installation. `Ready` can't say so: the controller's log
-  does (`poll`, for every repository). Remove that `Repository`.
+  does (`poll`, for every repository). Remove that `Repository`. For one moved to another account, see
+  [Moving repositories to another account](../onboard-new-repo.md#moving-repositories-to-another-account).
 - **An agent doesn't need one:** `angband up` works on any repository the App covers. A `Repository` is for triggers
   only.
 - **Which profiles a trigger may use is an admin's choice:** those of `controller.triggers`, plus
@@ -93,6 +94,8 @@ angband repositories remove owner/repo
 | **An Angband admin** (`api.admins`) | Change or remove any declared one, and use `--run-as federated` or `labeller-or-federated` |
 | **Any other user** | See the list; put a label on (with `write`), which starts a run as them |
 
+- **On a personal account's repository, only its owner is an admin on GitHub:** collaborators get `write` at most, so
+  they can't declare it. In an organization, its owners are admins of every repository, and others can be made admins.
 - **A user's triggers run as the labeller.** This is the API's default, and the only choice for a user: with
   `federated`, they would let everyone who has `write` on their repository spend the organization's access.
 - **The command is the declarer's, the credentials are the labeller's.** Putting a label on runs, with your access,
@@ -188,7 +191,7 @@ control (the same request as an admin) in T113. CEL has no clock: the policy bou
    controller:
      enabled: true
      image: {pullPolicy: Always}
-     repositories: [AngbandSpike/angband-scala]
+     repositories: [AngbandSpikeOrg/angband-scala]
      triggers:
      - label: "angband:implement"
        profile: orca
