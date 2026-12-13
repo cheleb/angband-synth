@@ -40,7 +40,6 @@ All versions and dependencies live in `project/Dependencies.scala`.
 - JSON with zio-json (`derives JsonCodec`), Tapir schemas with `derives Schema`.
 - Entity <-> domain mapping with Chimney (`transformInto[...]`).
 - Only comment non-obvious code.
-- Run raw SQL updates through the adapter's `run`, not `zUpdate` (zio-magnum 4.2.1 turns a refused write into a defect).
 - No inline script or style: the pages' `Content-Security-Policy` blocks them.
 
 ## Recipes

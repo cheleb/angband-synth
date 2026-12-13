@@ -17,7 +17,7 @@ object Dependencies {
     val munit                     = "1.3.6"
     val scalajsDom                = "2.8.1"
     val zioLaminarTapir           = "8.2.1"
-    val zioMagnum                 = "4.2.1"
+    val zioMagnum                 = "4.2.2"
     val chimney                   = "2.1.2"
     val flyway                    = "13.13.0"
     val postgresql                = "42.7.15"

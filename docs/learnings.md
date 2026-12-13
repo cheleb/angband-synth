@@ -931,8 +931,9 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   API, then worked the first time.
 - **Two implementations, one list of tests.** The in-memory registrations of the tests pass what PostgreSQL's pass:
   otherwise the other tests would prove something about a fake only.
-- **A refused write that escapes `either`.** zio-magnum 4.2.1's `zUpdate` runs the statement outside `attempt`: what
-  PostgreSQL refuses is a defect, and the wait holds one of ZIO's own threads. The adapter wraps it; to fix upstream.
+- **A refused write that escapes `either`.** zio-magnum 4.2.1's `zUpdate` ran the statement outside `attempt`: what
+  PostgreSQL refused was a defect, and the wait held one of ZIO's own threads. The test of a refused write found it;
+  fixed upstream in 4.2.2.
 - **zio-http gives a server's port only once routes are installed.** Asking first waits forever: twenty tests hung, each
   until its timeout.
 - **Tapir's documents describe a server.** They add the 400 it would answer to an unreadable body: for a client's

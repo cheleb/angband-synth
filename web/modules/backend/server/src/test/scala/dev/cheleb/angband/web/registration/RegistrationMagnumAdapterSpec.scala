@@ -30,7 +30,7 @@ object RegistrationMagnumAdapterSpec extends ZIOSpecDefault:
           refused <- ZIO.serviceWithZIO[DataSource] { database =>
                        given DataSource = database
                        given SqlLogger  = SqlLogger.Default
-                       sql"UPDATE registrations SET state = 'refused' WHERE github_id = $id".zUpdate.absorb.either
+                       sql"UPDATE registrations SET state = 'refused' WHERE github_id = $id".zUpdate.either
                      }
         yield assertTrue(refused.isLeft)
       }*

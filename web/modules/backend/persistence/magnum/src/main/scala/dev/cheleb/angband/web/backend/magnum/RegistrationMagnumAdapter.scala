@@ -39,7 +39,7 @@ class RegistrationMagnumAdapter private (using DataSource, SqlLogger) extends Re
           VALUES ($githubId, $github, $message, ${RegistrationState.Waiting: RegistrationState}, $requestedAt)
           ON CONFLICT (github_id) DO UPDATE
           SET github = excluded.github, message = coalesce(excluded.message, registrations.message)
-          WHERE registrations.state = 'waiting'""".run.unit
+          WHERE registrations.state = 'waiting'""".zUpdate.unit
 
   override def find(githubId: Long): Task[Option[Registration]] =
     repo.zFindById(githubId).map(_.map(_.transformInto[Registration]))
@@ -53,18 +53,11 @@ class RegistrationMagnumAdapter private (using DataSource, SqlLogger) extends Re
   override def decide(githubId: Long, decision: Decision): Task[Boolean] =
     import decision.*
     sql"""UPDATE registrations SET state = $state, decided_at = $at, decided_by = $by, reason = $reason
-          WHERE github_id = $githubId AND state = 'waiting'""".run.map(_ == 1)
+          WHERE github_id = $githubId AND state = 'waiting'""".zUpdate.map(_ == 1)
 
   override def notAUser(githubId: Long, github: String): Task[Unit] =
-    sql"DELETE FROM registrations WHERE github_id = $githubId AND state = 'approved'".run *>
-      sql"UPDATE registrations SET github = $github WHERE github_id = $githubId AND github <> $github".run.unit
-
-  /**
-   * zio-magnum 4.2.1's `zUpdate` runs the statement outside `attempt`: what
-   * PostgreSQL refuses would be a defect, and the wait would hold one of ZIO's
-   * own threads.
-   */
-  extension (statement: Frag) private def run: Task[Int] = ZIO.blocking(statement.zUpdate).absorb
+    sql"DELETE FROM registrations WHERE github_id = $githubId AND state = 'approved'".zUpdate *>
+      sql"UPDATE registrations SET github = $github WHERE github_id = $githubId AND github <> $github".zUpdate.unit
 
 object RegistrationMagnumAdapter:
   val layer: URLayer[DataSource & SqlLogger, RegistrationPort] =
