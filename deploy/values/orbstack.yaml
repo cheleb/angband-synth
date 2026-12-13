@@ -42,15 +42,15 @@ api:
   github: {clientId: "Ov23liHylqM5cep4xwEN"}
   admins: [04514825-751c-41dc-a831-3b199576fa1e]
   signup: {enabled: true}             # angband signup; an admin approves (angband users approve <handle>)
-  image: {digest: sha256:552822e1e92d78e0065081afe03e6d24478bae4961e25e7ac8271f07de497797}   # pinned like the others
+  image: {digest: sha256:72f476432c8a20bb8ea109c59fd2e2e496da6ddbfc0b2a354a2f8beb8eb2373a}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:3246edc03377045e5e601b501cc29dce167061303627cdfae770dbb0c488e527}
+  image: {pullPolicy: Always, digest: sha256:a3822fe0d6848f2b5c3577a065930573f71e27553915c9af9e16ced0d7f4f4eb}
 reconciler:                              # angband-users
-  image: {digest: sha256:c36e6d62da60315067d7c6a8d0c5ac862ccde777cea0ed223c10c58c1a2036cf}
+  image: {digest: sha256:0866c296d7e85fa5300f3bf7a4a8df5baea8a07fc12f657b1b9cf04d848b733b}
 cache:
   image: {digest: sha256:b65968e95cbdcb4105afc24e7be790e3323ae03ad23cd09c88a0703dc251ea07}
 
@@ -58,7 +58,7 @@ cache:
 # runs Orca's implement_tested flow on it (its PR opens only if the tests pass), on the organization's access.
 controller:
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:258da11daebf3208d7a6c5edcc7c5f3bc5eab5f8262795d4bc5e38b2cbb44491}
+  image: {pullPolicy: Always, digest: sha256:a92ae9c74c88bb5790a78fc92084413ebd981076e7fbbd5fc428622ca634eadc}
   repositories: [AngbandSpike/angband-scala]
   triggers:
   - label: "angband:implement"
