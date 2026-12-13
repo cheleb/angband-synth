@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 
 	"github.com/google/uuid"
@@ -170,6 +172,71 @@ func (s *Server) ListUsers(ctx context.Context, _ gen.ListUsersRequestObject) (g
 		return cmp.Or(cmp.Compare(rank(a), rank(b)), a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.Github, b.Github))
 	})
 	return out, nil
+}
+
+// handleRE is a GitHub handle, as a User has it (the CRD's pattern).
+var handleRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
+
+// AddUser makes a GitHub account a user, active, as the admin asking (decision 29): the web UI's approval of a
+// registration, or an admin who knows a handle. GitHub says whose the handle is: what the caller says isn't trusted.
+// Done twice, it's done once: the id comes from the account's number, as a sign-up's.
+func (s *Server) AddUser(ctx context.Context, req gen.AddUserRequestObject) (gen.AddUserResponseObject, error) {
+	ss := sessionOf(ctx)
+	if req.Body == nil || !handleRE.MatchString(req.Body.Github) {
+		return nil, invalid("github: a GitHub handle")
+	}
+	users := ss.agents.Dyn.Resource(v1alpha1.UserResource)
+	// Only an admin may make the API ask GitHub: Kubernetes says who is one.
+	if _, err := users.List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
+		return nil, err
+	}
+	gu, err := s.GitHub.Person(ctx, s.Config.Get().GitHub, s.clientSecret(ctx), req.Body.Github)
+	switch {
+	case errors.Is(err, errNoSuchPerson):
+		return nil, &Problem{Status: http.StatusNotFound, Code: gen.NotFound, Detail: "GitHub has no person " + req.Body.Github}
+	case err != nil:
+		s.Log.Error("users: who is it", "github", req.Body.Github, "err", err)
+		return nil, &Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable, Detail: "GitHub didn't say who " + req.Body.Github + " is: try again"}
+	case req.Body.GithubId != nil && *req.Body.GithubId != gu.ID:
+		return nil, &Problem{Status: http.StatusConflict, Code: gen.Conflict, Detail: fmt.Sprintf("on GitHub, %s is now account %d, not %d", gu.Login, gu.ID, *req.Body.GithubId)}
+	}
+	// Whoever the account is already, under another id too (a user listed in the values).
+	id := SignupID(gu.ID)
+	if us := s.Users.Accounts(gu.ID); len(us) > 0 {
+		id = us[0].ID
+	}
+	o, err := users.Get(ctx, id, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		o, err = users.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": v1alpha1.GroupVersion.String(), "kind": "User", "metadata": map[string]any{"name": id},
+			"spec": map[string]any{"githubId": gu.ID, "github": gu.Login, "state": string(v1alpha1.UserActive)},
+		}}, metav1.CreateOptions{})
+		if apierrors.IsAlreadyExists(err) { // two admins at once
+			o, err = users.Get(ctx, id, metav1.GetOptions{})
+		} else if err == nil {
+			s.Log.Info("user added", "user", id, "github", gu.Login, "githubId", gu.ID, "by", ss.user.ID)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	x, err := userObject(o)
+	if err != nil {
+		return nil, err
+	}
+	if st := stateOf(x.Spec.State); st != gen.UserStateActive {
+		todo := "approve them"
+		if st == gen.UserStateSuspended {
+			todo = "to let them back in, make them active"
+		}
+		return nil, &Problem{Status: http.StatusConflict, Code: gen.Conflict, Detail: gu.Login + " is a user already, " + string(st) + ": " + todo}
+	}
+	s.Users.Add(userdir.Of(x)) // their login may come before the watch
+	u, err := userOf(x)
+	if err != nil {
+		return nil, err
+	}
+	return gen.AddUser200JSONResponse(u), nil
 }
 
 // UpdateUser approves, suspends or lets back in a user, as the admin asking.

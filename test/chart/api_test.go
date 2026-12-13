@@ -206,7 +206,7 @@ func TestAPISignup(t *testing.T) {
 	if v := verbs(on[own]); !slices.Equal(v, []string{"get", "list", "watch", "create"}) {
 		t.Errorf("sign-ups on, the API's rights on Users: %v", v)
 	}
-	if v := verbs(on[objKey{"ClusterRole", "", "angband-api-admins"}]); !slices.Equal(v, []string{"get", "list", "patch", "delete"}) {
+	if v := verbs(on[objKey{"ClusterRole", "", "angband-api-admins"}]); !slices.Equal(v, []string{"get", "list", "create", "patch", "delete"}) {
 		t.Errorf("the admins' rights: %v", v)
 	}
 	b := on[admins]
@@ -294,8 +294,24 @@ func TestAPISecrets(t *testing.T) {
 	if !in {
 		t.Error("the store's NetworkPolicy doesn't admit angband-api")
 	}
-	off := apiObjects(t, "--set", "secretStore.personalKeys=null", "--set", "catalog.create=false")
-	if env(off)["ANGBAND_STORE_ADDR"] != "" || toStore(off) || dig(off[ns], "metadata", "labels", "angband.io/store-ca") != nil {
+	// Logging in with a browser (decision 27): the callback, and where the app's client secret is. It needs the store too,
+	// personal secrets or not.
+	noKeys := []string{"--set", "secretStore.personalKeys=null", "--set", "catalog.create=false"}
+	for what, o := range map[string]map[objKey]map[string]any{"with personal secrets": on, "without": apiObjects(t, noKeys...)} {
+		if e := env(o); e["ANGBAND_WEB_CALLBACK"] != "https://web.angband-e2e.test/login/callback" || e["ANGBAND_WEB_SECRET_PATH"] != "e2e/api/GITHUB_OAUTH_CLIENT_SECRET" ||
+			e["ANGBAND_STORE_ADDR"] == "" || !toStore(o) {
+			t.Errorf("the web login, %s: %v", what, e)
+		}
+	}
+	for what, x := range map[string][2]string{"plain HTTP": {"api.webLogin.callbackUrl=http://web.test/cb", "want https://"}, "no path": {"api.webLogin.callbackUrl=https://web.test", "want https://"},
+		"a path for a secret": {"api.webLogin.secret=../GITHUB_TOKEN", "is not a key"}, "no store": {"secretStore.enabled=false", "api.webLogin"}} {
+		if out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", e2eValues,
+			"--set", "cluster.apiServer.ip=10.0.0.1", "--set", x[0]).CombinedOutput(); err == nil || !strings.Contains(string(out), x[1]) {
+			t.Errorf("%s: %v %s", what, err, out)
+		}
+	}
+	off := apiObjects(t, append(noKeys, "--set", "api.webLogin.callbackUrl=")...)
+	if env(off)["ANGBAND_WEB_CALLBACK"] != "" || env(off)["ANGBAND_STORE_ADDR"] != "" || toStore(off) || dig(off[ns], "metadata", "labels", "angband.io/store-ca") != nil {
 		t.Error("no personal secrets: the API still has the store's access")
 	}
 }

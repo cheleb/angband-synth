@@ -102,12 +102,19 @@ api:
     pullPolicy: IfNotPresent
   host: ""                              # required: the name clients reach the API at (its certificate's)
   # The GitHub OAuth app (GitHub: Settings, Developer settings, OAuth Apps), with Enable Device Flow ticked, and its
-  # callback URL https://<host>/v1/login/. Its client ID is not a secret; no client secret is needed (device flow).
+  # callback URL the web UI's (webLogin below; unused without it). Its client ID is not a secret; the CLI's login
+  # (device flow) needs no client secret.
   # The two URLs change only for tests; their hosts must be providers.
   github:
     clientId: ""                        # required
     url: https://github.com
     apiUrl: https://api.github.com
+  # Logging in with a browser (the web UI's): where GitHub sends it back, https://<the web UI's host>/<path>, the
+  # OAuth app's callback URL too. "" = off. It needs the app's client secret, in the store at angband/<env>/api/<secret>
+  # (scripts/store.sh put --env <env> --api <secret> -); the API reads it at each login.
+  webLogin:
+    callbackUrl: ""
+    secret: GITHUB_OAUTH_CLIENT_SECRET
   # The users (ids, as in users[] or `kubectl get users`) who approve, suspend and reject users through the API.
   admins: []
   # Signing up (angband signup): any GitHub account may ask to join, and is pending until an admin approves it.

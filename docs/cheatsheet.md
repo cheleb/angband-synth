@@ -134,6 +134,7 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | Add a user, with a namespace of their own (cluster admin; [page 14](guide/14-users.md#adding-a-user)) | In the values' `users`: `{id: <uuidgen \| tr A-F a-f>, github: <handle>, githubId: <number>, kube: {user: <name>}}`; after the sync, angband-users makes their namespace (`kubectl get user <id>`: `Ready`); for kubectl, a kubeconfig whose context names `angband-u-<id>` |
 | Who asked to join, and everyone else (an admin, [page 14](guide/14-users.md#signing-up)) | `angband users` |
 | Let someone in, or not (an admin) | `angband users approve <handle>`, `angband users reject <handle>` |
+| Make someone a user who hasn't asked (an admin) | `angband users add <handle>` |
 | Suspend a user: refused at once, their namespace and agents stay (an admin) | `angband users suspend <handle>`; back in: `approve`. With kubectl: `kubectl patch user <id> --type merge -p '{"spec":{"state":"suspended"}}'` |
 | Each user's personal Secrets, and whether they're synced | `kubectl -n angband-user-secrets get externalsecrets` |
 | The users, and whether each one's namespace and bindings are in place | `kubectl get users` (`kubectl get user <id> -o yaml`: the reason in `status.conditions`) |

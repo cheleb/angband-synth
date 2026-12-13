@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -116,6 +117,74 @@ func (g *GitHubLogin) Poll(ctx context.Context, gh GitHub, deviceCode string) (P
 type DeviceFlowError string
 
 func (e DeviceFlowError) Error() string { return "github: device flow: " + string(e) }
+
+// AuthorizeURL is where a browser starts logging in (the authorization code flow, with PKCE). No scope, as above.
+func (g *GitHubLogin) AuthorizeURL(gh GitHub, callback, state, challenge string) string {
+	return gh.URL + "/login/oauth/authorize?" + url.Values{"client_id": {gh.ClientID}, "redirect_uri": {callback}, "state": {state},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"}}.Encode()
+}
+
+// CodeError is GitHub refusing a browser login's code: bad_verification_code (used, expired, or not ours),
+// incorrect_client_credentials, redirect_uri_mismatch…
+type CodeError string
+
+func (e CodeError) Error() string { return "github: code: " + string(e) }
+
+// Exchange turns a browser login's code into GitHub's token.
+func (g *GitHubLogin) Exchange(ctx context.Context, gh GitHub, secret, callback, code, verifier string) (string, error) {
+	var r struct {
+		AccessToken string `json:"access_token"`
+		Error       string `json:"error"`
+	}
+	if err := g.post(ctx, gh.URL+"/login/oauth/access_token", url.Values{"client_id": {gh.ClientID}, "client_secret": {secret},
+		"code": {code}, "redirect_uri": {callback}, "code_verifier": {verifier}}, &r); err != nil {
+		return "", err
+	}
+	if r.AccessToken == "" {
+		return "", CodeError(r.Error)
+	}
+	return r.AccessToken, nil
+}
+
+var errNoSuchPerson = errors.New("github: no such person")
+
+// Person asks GitHub whose a handle is: anyone may ask. With the OAuth app's secret, the app asks: 5000 an hour
+// instead of 60 for everyone behind our address. An organization isn't a person.
+func (g *GitHubLogin) Person(ctx context.Context, gh GitHub, secret, handle string) (GitHubUser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, gh.APIURL+"/users/"+url.PathEscape(handle), nil)
+	if err != nil {
+		return GitHubUser{}, err
+	}
+	if secret != "" {
+		req.SetBasicAuth(gh.ClientID, secret)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := g.client().Do(req)
+	if err != nil {
+		return GitHubUser{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return GitHubUser{}, errNoSuchPerson
+	}
+	if resp.StatusCode != http.StatusOK {
+		return GitHubUser{}, fmt.Errorf("github: who is %s: %s", handle, resp.Status)
+	}
+	var u struct {
+		GitHubUser
+		Type string `json:"type"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&u); err != nil {
+		return GitHubUser{}, err
+	}
+	if u.Type != "User" {
+		return GitHubUser{}, errNoSuchPerson
+	}
+	if u.ID <= 0 || !strings.EqualFold(u.Login, handle) {
+		return GitHubUser{}, fmt.Errorf("github: who is %s: an answer about %q, account %d", handle, u.Login, u.ID)
+	}
+	return u.GitHubUser, nil
+}
 
 // User asks GitHub who a token belongs to.
 func (g *GitHubLogin) User(ctx context.Context, gh GitHub, token string) (GitHubUser, error) {

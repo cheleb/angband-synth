@@ -29,6 +29,8 @@ type SecretStore interface {
 	PutKV(ctx context.Context, path, value string) (time.Time, error)
 	KVUpdated(ctx context.Context, path string) (time.Time, error)
 	DeleteKV(ctx context.Context, path string) error
+	// GetKV reads one value: the API's own, the OAuth app's client secret. The store refuses it a user's.
+	GetKV(ctx context.Context, path string) (string, error)
 }
 
 // StoreConfig is the secret store as the chart describes it. The files are read when they're needed, not at start:

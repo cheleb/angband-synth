@@ -7,8 +7,9 @@
 #                                            once per environment, idempotent: the KV engine, Kubernetes auth,
 #                                            ESO's read-only roles (the environment's values, in the egress
 #                                            namespace; the users', in angband-user-secrets by default),
-#                                            angband-api's write-only role for the users' values (from the
-#                                            namespace angband-api by default), and a writer token for `put`
+#                                            angband-api's role (from the namespace angband-api by default), which
+#                                            writes the users' values and reads only its own, under E/api/, and a
+#                                            writer token for `put`
 #   scripts/store.sh setup-user --env E --user ID
 #                                            once per user, idempotent: a policy writing only angband/E/users/ID/*
 #                                            and its token, a file to hand to the user (plans/phase-7g-users.md, 9)
@@ -17,12 +18,15 @@
 #   scripts/store.sh put --env E --user ID KEY FILE
 #                                            a user's personal value (the catalog's scope: user, e.g. CLAUDE_OAUTH),
 #                                            with the user's token if it is here, else the environment's writer
-#   scripts/store.sh delete --env E [--user ID] KEY
+#   scripts/store.sh put --env E --api KEY FILE
+#                                            angband-api's own value, which nothing else in the cluster reads (the
+#                                            OAuth app's client secret: GITHUB_OAUTH_CLIENT_SECRET)
+#   scripts/store.sh delete --env E [--user ID | --api] KEY
 #                                            remove KEY and all its versions (a value no longer used)
 #   scripts/store.sh import-app-key --env E FILE
 #                                            the GitHub App's private key (PEM) into Transit as github-app-E: a new
 #                                            key, or a new version of it (a rotation). Not exportable; only signs.
-#   scripts/store.sh status [--env E [--user ID]]
+#   scripts/store.sh status [--env E [--user ID | --api]]
 #                                            sealed or not, and the key names stored (never the values)
 #
 # The store is reached through `kubectl port-forward`, over TLS verified against the store CA (read from its
@@ -37,7 +41,7 @@ SVC=${STORE_SERVICE:-openbao}
 MOUNT=angband
 ROLE_SA=angband-secrets           # the ServiceAccount the chart's SecretStore uses
 AUTHZ_SA=angband-authz            # angband-authz's ServiceAccount: signs with the App key (Transit)
-API_SA=angband-api                # angband-api's: writes the users' values, never reads them (phase 8, step 6b)
+API_SA=angband-api                # angband-api's: writes the users' values, never reads them (phase 8, step 6b); reads its own
 TRANSIT=transit                   # the Transit engine's mount
 AUDIENCE=openbao                  # ESO asks for tokens with this audience only
 
@@ -60,6 +64,7 @@ user_writer() { echo "$DIR/writer-$1-user-$2.header"; }
 # token if it is here: the file an admin handed to them; else the environment's writer, an admin's).
 target() {
   PREFIX=$ENV W=$(writer "$ENV")
+  [[ -z $OWN ]] || PREFIX=$ENV/api
   if [[ -n $USER_ID ]]; then
     PREFIX=$ENV/users/$USER_ID
     [[ -s $(user_writer "$ENV" "$USER_ID") ]] && W=$(user_writer "$ENV" "$USER_ID")
@@ -103,11 +108,12 @@ api() {
 health() { curl -sS --cacert "$work/ca.crt" "$URL/v1/sys/health?sealedcode=200&uninitcode=200"; }
 
 env_args() {
-  ENV= EGRESS= USER_ID= USERS_NS=angband-user-secrets API_NS=angband-api
+  ENV= EGRESS= USER_ID= OWN= USERS_NS=angband-user-secrets API_NS=angband-api
   while (($#)); do
     case $1 in
       --env) ENV=$2; shift 2 ;;
       --user) USER_ID=$2; shift 2 ;;
+      --api) OWN=1; shift ;;
       --egress-namespace) EGRESS=$2; shift 2 ;;
       --user-secrets-namespace) USERS_NS=$2; shift 2 ;;
       --api-namespace) API_NS=$2; shift 2 ;;
@@ -123,6 +129,7 @@ set -- "${REST[@]+"${REST[@]}"}"
 # A user's id (a lowercase UUID, as in the chart's users list): it is a path segment in the store.
 [[ -z $USER_ID || $USER_ID =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
   || die "--user: a lowercase UUID (the id in the chart's users list)"
+[[ -z $USER_ID || -z $OWN ]] || die "--user or --api, not both"
 
 case $cmd in
 init)
@@ -175,8 +182,10 @@ setup)
     | api POST "auth/kubernetes/role/angband-$ENV-users" "$ROOT" >/dev/null
   # angband-api writes and deletes the users' values, and reads when they were written (the metadata), not what they
   # are. +: one path segment each, the user's id and the key: not the environment's values, nor a list of the users.
+  # It reads its own values, under E/api/, which no other role reads.
   jq -n --arg p "path \"$MOUNT/data/$ENV/users/+/+\" { capabilities = [\"create\", \"update\"] }
-path \"$MOUNT/metadata/$ENV/users/+/+\" { capabilities = [\"read\", \"delete\"] }" '{policy: $p}' \
+path \"$MOUNT/metadata/$ENV/users/+/+\" { capabilities = [\"read\", \"delete\"] }
+path \"$MOUNT/data/$ENV/api/+\" { capabilities = [\"read\"] }" '{policy: $p}' \
     | api PUT "sys/policies/acl/angband-$ENV-api" "$ROOT" >/dev/null
   jq -n --arg sa "$API_SA" --arg ns "$API_NS" --arg pol "angband-$ENV-api" --arg aud "$AUDIENCE" \
     '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
@@ -204,7 +213,7 @@ path \"$TRANSIT/keys/github-app-$ENV\" { capabilities = [\"read\"] }" '{policy: 
     | api POST "auth/kubernetes/role/angband-$ENV" "$ROOT" >/dev/null
   echo "policies angband-$ENV-read, -read-users, -api, -write and -sign; role angband-$ENV: $EGRESS/$ROLE_SA, read-only;" \
     "role angband-$ENV-users: $USERS_NS/$ROLE_SA, reads $MOUNT/$ENV/users/ only;" \
-    "role angband-$ENV-api: $API_NS/$API_SA, writes $MOUNT/$ENV/users/ only, reads no value;" \
+    "role angband-$ENV-api: $API_NS/$API_SA, writes $MOUNT/$ENV/users/, reads $MOUNT/$ENV/api/ only;" \
     "role angband-$ENV-authz: $EGRESS/$AUTHZ_SA, signs with $TRANSIT/keys/github-app-$ENV; audience $AUDIENCE"
   # A writer token for `put` (renewed by each use; 31 days without use and it expires: run setup again).
   w=$(writer "$ENV")
@@ -235,7 +244,7 @@ path \"$MOUNT/metadata/$ENV/users/$USER_ID\" { capabilities = [\"list\"] }" '{po
   fi
   ;;
 put)
-  [[ -n $ENV && $# == 2 ]] || die "usage: put --env E [--user ID] KEY FILE"
+  [[ -n $ENV && $# == 2 ]] || die "usage: put --env E [--user ID | --api] KEY FILE"
   key=$1 file=$2
   [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die "KEY: upper case, digits and _ only"
   if [[ $file == - ]]; then
@@ -256,7 +265,7 @@ put)
   echo "$PREFIX/$key: version $v"
   ;;
 delete)
-  [[ -n $ENV && $# == 1 ]] || die "usage: delete --env E [--user ID] KEY"
+  [[ -n $ENV && $# == 1 ]] || die "usage: delete --env E [--user ID | --api] KEY"
   key=$1
   [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die "KEY: upper case, digits and _ only"
   target
@@ -304,5 +313,5 @@ status)
     echo "keys in $MOUNT/$PREFIX/: $(api LIST "$MOUNT/metadata/$PREFIX" "$W" 2>/dev/null | jq -r '.data.keys | join(" ")' || echo none)"
   fi
   ;;
-*) sed -n '2,23p' "$0" >&2; exit 2 ;;
+*) sed -n '2,30p' "$0" >&2; exit 2 ;;
 esac

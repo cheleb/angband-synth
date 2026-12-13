@@ -49,6 +49,17 @@ func (m *memStore) DeleteKV(_ context.Context, p string) error {
 	return m.fail
 }
 
+func (m *memStore) GetKV(_ context.Context, p string) (string, error) {
+	if m.fail != nil {
+		return "", m.fail
+	}
+	v, ok := m.m[p]
+	if !ok {
+		return "", store.ErrNotFound
+	}
+	return v, nil
+}
+
 // Personal secrets go in, under the caller's own id, and don't come out: not in an answer, not in the log.
 func TestPersonalSecrets(t *testing.T) {
 	s, hs := testServer(t, nil, nil)

@@ -31,7 +31,7 @@ type Server struct {
 	Log     *slog.Logger
 	// Kube is the API's own identity. Every call a user makes goes to Kubernetes as that user (impersonation, built
 	// from Kube); the API's own rights serve only to read angband-authz's logs for the user's namespace, to read the
-	// Users, to create a pending one who signs up, and to write the Repositories users declare (decision 24).
+	// Users, to create a pending one who signs up, to read the OAuth app's client secret in the store, and to write the Repositories users declare (decision 24).
 	Kube *rest.Config
 	// Own is a client with the API's own identity (from Kube).
 	Own kubernetes.Interface
@@ -43,6 +43,8 @@ type Server struct {
 	SecretsPath string
 	// Repositories is how repositories are declared; nil where they can't be, through the API.
 	Repositories *Repositories
+	// Web is how people log in with a browser; nil where they can't.
+	Web *WebLogin
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
@@ -65,7 +67,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 // open are the operations a caller may use without a token.
-var open = map[string]bool{"GetInfo": true, "StartDeviceLogin": true, "FinishDeviceLogin": true, "SignUp": true}
+var open = map[string]bool{"GetInfo": true, "StartDeviceLogin": true, "FinishDeviceLogin": true, "StartWebLogin": true, "FinishWebLogin": true, "SignUp": true}
 
 type sessionKey struct{}
 
@@ -151,7 +153,11 @@ func (s *Server) GetInfo(context.Context, gen.GetInfoRequestObject) (gen.GetInfo
 	if mins == nil {
 		mins = map[string]string{}
 	}
-	return gen.GetInfo200JSONResponse{Version: s.Version, MinClientVersions: mins, Login: []gen.InfoLogin{gen.GithubDevice}}, nil
+	login := []gen.InfoLogin{gen.GithubDevice}
+	if s.Web != nil {
+		login = append(login, gen.GithubWeb)
+	}
+	return gen.GetInfo200JSONResponse{Version: s.Version, MinClientVersions: mins, Login: login}, nil
 }
 
 // StartDeviceLogin asks GitHub for a device code; its device code is the login's handle.
@@ -177,6 +183,15 @@ func (s *Server) FinishDeviceLogin(ctx context.Context, req gen.FinishDeviceLogi
 	if gu == nil {
 		return gen.FinishDeviceLogin202JSONResponse{RetryAfter: retry}, nil
 	}
+	tok, err := s.logIn(ctx, gu)
+	if err != nil {
+		return nil, err
+	}
+	return gen.FinishDeviceLogin200JSONResponse(*tok), nil
+}
+
+// logIn is the token of the user a GitHub account is; for one that isn't a user, the problem says which account.
+func (s *Server) logIn(ctx context.Context, gu *GitHubUser) (*gen.Token, error) {
 	u, err := s.account(gu)
 	if err != nil {
 		return nil, err
@@ -187,13 +202,10 @@ func (s *Server) FinishDeviceLogin(ctx context.Context, req gen.FinishDeviceLogi
 		if s.Config.Get().Signup.Enabled {
 			todo = "ask to join with angband signup"
 		}
-		return nil, &Problem{Status: http.StatusForbidden, Code: gen.NotAUser, Detail: "GitHub account " + gu.Login + " is not an Angband user: " + todo}
+		return nil, &Problem{Status: http.StatusForbidden, Code: gen.NotAUser, Account: gu,
+			Detail: "GitHub account " + gu.Login + " is not an Angband user: " + todo}
 	}
-	tok, err := s.token(ctx, *u)
-	if err != nil {
-		return nil, err
-	}
-	return gen.FinishDeviceLogin200JSONResponse(*tok), nil
+	return s.token(ctx, *u)
 }
 
 // githubAccount is who a login is, once they approved it on GitHub: nil, and how long to wait, until then. GitHub's

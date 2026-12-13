@@ -108,6 +108,55 @@ paths:
               schema: {$ref: '#/components/schemas/LoginPending'}
         default: {$ref: '#/components/responses/Problem'}
 
+  /login/web:
+    post:
+      tags: [login]
+      operationId: startWebLogin
+      summary: Start logging in with GitHub in a browser
+      description: |
+        For a web application's server, with GitHub's authorization code flow. Make a random `state`, and a PKCE
+        verifier whose SHA-256 is `codeChallenge`; keep both with the browser's login in progress, and send the browser
+        to `authorizationUrl`. GitHub sends it back to this environment's callback address with a `code` and the
+        `state`: check that it is the one you made, then `POST /login/web/token`. `501` (`not_implemented`) where this
+        login isn't set up: `GET /info` lists the login methods.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WebLoginRequest'}
+      responses:
+        '200':
+          description: Where to send the browser.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WebLogin'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /login/web/token:
+    post:
+      tags: [login]
+      operationId: finishWebLogin
+      summary: Turn GitHub's code into a token
+      description: |
+        A code works once, for a few minutes, and with its own verifier only: otherwise `400` (`login_expired`), and
+        the login starts again. A GitHub account that isn't an Angband user gets `403` (`not_a_user`), and the
+        problem's `account` says which account it is; a suspended one `403` (`user_suspended`). The GitHub token is
+        never kept: only who the account is.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WebTokenRequest'}
+      responses:
+        '200':
+          description: Logged in.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Token'}
+        default: {$ref: '#/components/responses/Problem'}
+
   /signup:
     post:
       tags: [login]
@@ -148,6 +197,27 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/UserList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [users]
+      operationId: addUser
+      summary: Make a GitHub account a user, active at once (an admin's)
+      description: |
+        GitHub is asked whose the handle is. With `githubId`, it must be that account: `409` (`conflict`) if the handle
+        is someone else's now. `404` (`not_found`) when GitHub has no such person. Adding someone who is an active user
+        already changes nothing, and answers with them; `409` for one who is pending or suspended, whose state an admin
+        changes instead (`PATCH /users/{user}`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UserAddition'}
+      responses:
+        '200':
+          description: The user, added now or before.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
         default: {$ref: '#/components/responses/Problem'}
 
   /users/{user}:
@@ -628,7 +698,7 @@ components:
       type: http
       scheme: bearer
       description: |
-        A token from logging in (`POST /login/device/token`). Opaque to clients; it expires (`Token.expiresAt`).
+        A token from logging in (`POST /login/device/token`, `POST /login/web/token`). Opaque to clients; it expires (`Token.expiresAt`).
         A user removed from Angband is refused at their next call, whatever their token says.
 
   parameters:
@@ -680,6 +750,16 @@ components:
           type: string
           enum: [invalid, login_expired, login_refused, unauthenticated, forbidden, not_a_user, pending_approval,
             user_suspended, not_found, name_taken, conflict, client_too_old, not_implemented, unavailable, timeout, internal]
+        account:
+          description: With `not_a_user`, the GitHub account that logged in.
+          allOf: [{$ref: '#/components/schemas/GitHubAccount'}]
+
+    GitHubAccount:
+      type: object
+      required: [github, githubId]
+      properties:
+        github: {type: string, description: "The GitHub handle.", example: alice}
+        githubId: {type: integer, format: int64, description: "The GitHub account's number: a handle can change hands, this can't."}
 
     EventStream:
       description: |
@@ -700,7 +780,7 @@ components:
         login:
           type: array
           description: The login methods offered.
-          items: {type: string, enum: [github-device]}
+          items: {type: string, enum: [github-device, github-web]}
 
     DeviceLogin:
       type: object
@@ -717,6 +797,26 @@ components:
       required: [loginId]
       properties:
         loginId: {type: string}
+
+    WebLoginRequest:
+      type: object
+      required: [state, codeChallenge]
+      properties:
+        state: {type: string, pattern: '^[A-Za-z0-9_-]{22,128}$', description: "Random, at least 128 bits: what ties GitHub's answer to this browser."}
+        codeChallenge: {type: string, pattern: '^[A-Za-z0-9_-]{43}$', description: "The verifier's SHA-256, in base64url without padding (PKCE, S256)."}
+
+    WebLogin:
+      type: object
+      required: [authorizationUrl]
+      properties:
+        authorizationUrl: {type: string, format: uri, example: "https://github.com/login/oauth/authorize?client_id=…"}
+
+    WebTokenRequest:
+      type: object
+      required: [code, codeVerifier]
+      properties:
+        code: {type: string, maxLength: 256, description: "What GitHub gave the browser."}
+        codeVerifier: {type: string, pattern: '^[A-Za-z0-9._~-]{43,128}$', description: "The PKCE verifier made with this login's `codeChallenge`."}
 
     LoginPending:
       type: object
@@ -756,6 +856,14 @@ components:
         users:
           type: array
           items: {$ref: '#/components/schemas/User'}
+
+    UserAddition:
+      type: object
+      required: [github]
+      additionalProperties: false
+      properties:
+        github: {type: string, description: "The GitHub handle.", example: alice}
+        githubId: {type: integer, format: int64, description: "The account's number, when it's known: the handle must be its own."}
 
     UserUpdate:
       type: object

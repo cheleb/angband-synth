@@ -74,7 +74,7 @@ func TestSignUp(t *testing.T) {
 	dyn := must[*dynamic.DynamicClient](t)(dynamic.NewForConfig(admin))
 	seed(t, ctx, kc, dyn)
 	must[*rbacv1.ClusterRole](t)(kc.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "admins"},
-		Rules: []rbacv1.PolicyRule{{APIGroups: []string{"angband.io"}, Resources: []string{"users"}, Verbs: []string{"get", "list", "patch", "delete"}}}}, metav1.CreateOptions{}))
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{"angband.io"}, Resources: []string{"users"}, Verbs: []string{"get", "list", "create", "patch", "delete"}}}}, metav1.CreateOptions{}))
 	must[*rbacv1.ClusterRoleBinding](t)(kc.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "admins"},
 		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "admins"},
 		Subjects: []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "User", Name: v1alpha1.UserIdentity(aliceID)}}}, metav1.CreateOptions{}))
@@ -87,7 +87,8 @@ func TestSignUp(t *testing.T) {
 		t.Errorf("no state: %q, want active", st)
 	}
 
-	s, hs := testServer(t, newFakeGitHub(t), admin)
+	gh := newFakeGitHub(t)
+	s, hs := testServer(t, gh, admin)
 	s.Own, s.OwnDyn = kc, dyn
 	enableSignup(s, 0)
 	alice, _ := s.Tokens.Issue(aliceID, time.Hour)
@@ -168,5 +169,75 @@ func TestSignUp(t *testing.T) {
 	problem(t, "just approved", st, h, b, 503, gen.Unavailable)
 	if st, _, _ := do(t, hs, call{method: "GET", path: "/v1/me", token: tok.Token}); st != 200 {
 		t.Errorf("just approved, /me: %d", st)
+	}
+
+	// Adding someone who hasn't asked (or whom the web UI registered): GitHub says whose the handle is.
+	add := func(token, body string) (int, http.Header, []byte) {
+		return do(t, hs, call{method: "POST", path: "/v1/users", token: token, body: body})
+	}
+	before := len(list())
+	n := gh.asked.Load()
+	st, h, b = add(bob, `{"github":"mallory"}`)
+	problem(t, "Bob adds", st, h, b, 403, gen.Forbidden)
+	if gh.asked.Load() != n {
+		t.Error("someone who isn't an admin made the API ask GitHub")
+	}
+	for what, x := range map[string]struct {
+		body   string
+		status int
+		code   gen.ProblemCode
+	}{
+		"no handle":                      {`{}`, 400, gen.Invalid},
+		"a path":                         {`{"github":"../user"}`, 400, gen.Invalid},
+		"nobody":                         {`{"github":"nobody"}`, 404, gen.NotFound},
+		"an organization":                {`{"github":"acme"}`, 404, gen.NotFound},
+		"an answer about another handle": {`{"github":"moved"}`, 503, gen.Unavailable},
+		"GitHub down":                    {`{"github":"down"}`, 503, gen.Unavailable},
+		"another account's number":       {`{"github":"mallory","githubId":1002}`, 409, gen.Conflict},
+	} {
+		st, h, b := add(alice, x.body)
+		problem(t, "add, "+what, st, h, b, x.status, x.code)
+	}
+	added := func(body string) gen.User {
+		t.Helper()
+		st, _, b := add(alice, body)
+		var u gen.User
+		if err := json.Unmarshal(b, &u); st != 200 || err != nil {
+			t.Fatalf("add %s: %d %s", body, st, b)
+		}
+		return u
+	}
+	if u := added(`{"github":"mallory","githubId":4242}`); u.Id.String() != id || len(list()) != before {
+		t.Errorf("already a user: %+v", u)
+	}
+	if u := added(`{"github":"alice"}`); u.Id.String() != aliceID || len(list()) != before {
+		t.Errorf("a user of the values, whose id isn't a sign-up's: %+v", u)
+	}
+	for _, state := range []string{"suspended", "pending"} {
+		if err := users.Delete(ctx, id, metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		s.Users.Remove(id)
+		must[*unstructured.Unstructured](t)(users.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "angband.io/v1alpha1", "kind": "User", "metadata": map[string]any{"name": id},
+			"spec": map[string]any{"githubId": int64(4242), "github": "mallory", "state": state}}}, metav1.CreateOptions{}))
+		st, h, b = add(alice, `{"github":"mallory"}`)
+		problem(t, "add, "+state, st, h, b, 409, gen.Conflict)
+	}
+	if err := users.Delete(ctx, id, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	s.Users.Remove(id)
+	enableWeb(t, s, func() (string, error) { return webSecret, nil })
+	asApp := gh.askedAsApp.Load()
+	u := added(`{"github":"MALLORY"}`)
+	if u.Id.String() != id || u.State != gen.UserStateActive || u.Github != "Mallory" || u.GithubId != 4242 || len(list()) != before {
+		t.Errorf("added: %+v", u)
+	}
+	if gh.askedAsApp.Load() != asApp+1 {
+		t.Error("with a client secret, GitHub wasn't asked as the app")
+	}
+	if _, ok := s.Users.ByID(id); !ok {
+		t.Error("added, and not a user until the watch says so")
 	}
 }

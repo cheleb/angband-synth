@@ -79,6 +79,7 @@ for who in e2e-alice e2e-bob e2e-carol e2e-dan; do   # writers: users, and someo
   [[ -s $CREDS/writer-token-$who ]] || { umask 077; printf 'ghp_%s' "$(rnd 36)" > "$CREDS/writer-token-$who"; }
 done
 [[ -s $CREDS/mirror-read ]] || { umask 077; printf 'e2e-reader:%s' "$(rnd 32)" > "$CREDS/mirror-read"; }   # the fake manager's account
+[[ -s $CREDS/oauth-client-secret ]] || { umask 077; printf %s "$(rnd 40)" > "$CREDS/oauth-client-secret"; }   # the OAuth app's (T128)
 if [[ ! -s $CREDS/github-app.pem ]]; then
   (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CREDS/github-app.pem" 2>/dev/null)
 fi
@@ -108,7 +109,7 @@ kubectl -n $FAKE_NS create secret tls angband-fake-upstream-ca --cert="$CREDS/te
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n $FAKE_NS create secret generic angband-fake-upstream-creds --from-file=pat="$CREDS/github-token" \
   --from-file=api-key="$CREDS/anthropic-api-key" --from-file=claude-oauth-alice="$CREDS/claude-oauth-alice" --from-file=claude-oauth-bob="$CREDS/claude-oauth-bob" --from-file=app-public-key.pem="$CREDS/github-app.pub.pem" \
-  --from-file=mirror-read="$CREDS/mirror-read" --from-file=triage-token="$CREDS/triage-token" \
+  --from-file=oauth-client-secret="$CREDS/oauth-client-secret" --from-file=mirror-read="$CREDS/mirror-read" --from-file=triage-token="$CREDS/triage-token" \
   --from-file=writer-token-e2e-alice="$CREDS/writer-token-e2e-alice" --from-file=writer-token-e2e-bob="$CREDS/writer-token-e2e-bob" \
   --from-file=writer-token-e2e-carol="$CREDS/writer-token-e2e-carol" --from-file=writer-token-e2e-dan="$CREDS/writer-token-e2e-dan" \
   --dry-run=client -o yaml | kubectl apply -f -
@@ -152,6 +153,7 @@ scripts/store.sh put --env e2e --user b0b00000-0000-4000-8000-000000000002 CLAUD
 # Dan isn't a user (yet): the tests make him one while everything runs (T123), and his value is here already.
 scripts/store.sh put --env e2e --user "$DAN_ID" CLAUDE_OAUTH - < "$CREDS/claude-oauth-bob"
 scripts/store.sh put --env e2e E2E_MIRROR_READ "$CREDS/mirror-read"
+scripts/store.sh put --env e2e --api GITHUB_OAUTH_CLIENT_SECRET "$CREDS/oauth-client-secret"
 scripts/store.sh import-app-key --env e2e "$CREDS/github-app.pem"
 
 step "Angband (the chart, with helm: deploy/values/e2e.yaml)"

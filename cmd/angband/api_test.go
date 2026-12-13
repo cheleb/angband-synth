@@ -126,6 +126,13 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	mux.HandleFunc("DELETE /v1/repositories/{owner}/{repo}", repository)
 	mux.HandleFunc("PUT /v1/me/secrets/{secret}", secret)
 	mux.HandleFunc("DELETE /v1/me/secrets/{secret}", secret)
+	mux.HandleFunc("POST /v1/users", auth(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.changed = "POST /v1/users " + strings.TrimSpace(string(b))
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(gen.User{Github: "Eve", GithubId: 5, State: gen.UserStateActive})
+	}))
 	mux.HandleFunc("PATCH /v1/users/{id}", change)
 	mux.HandleFunc("DELETE /v1/users/{id}", change)
 	mux.HandleFunc("GET /v1/agents", auth(func(w http.ResponseWriter, r *http.Request) {
@@ -307,6 +314,8 @@ func TestSignupAndUsers(t *testing.T) {
 		{[]string{"users", "suspend", "dan"}, "n\n", "", "", 1},
 		{[]string{"users", "suspend", "dan"}, "y\n", "suspended", "PATCH /v1/users/" + fakeDan + " suspended", 0},
 		{[]string{"users", "suspend", "--yes", "dan"}, "", "suspended", "PATCH /v1/users/" + fakeDan + " suspended", 0},
+		{[]string{"users", "add", "eve"}, "", "Eve (GitHub account 5): active", `POST /v1/users {"github":"eve"}`, 0},
+		{[]string{"users", "add"}, "", "", "", 2},
 		{[]string{"users", "approve", "nobody"}, "", "", "", 1},
 		{[]string{"users", "approve"}, "", "", "", 2},
 		{[]string{"users", "promote", "dan"}, "", "", "", 2},

@@ -34,6 +34,7 @@ spec:
         - {name: FAKE_ISSUER, value: "__ISSUER__"}
         - {name: FAKE_SUBJECT, value: "system:serviceaccount:angband-egress:angband-authz"}
         - {name: FAKE_OAUTH_CLIENT_ID, value: Ov23e2etestoauth}     # = deploy/values/e2e.yaml api.github.clientId
+        - {name: FAKE_OAUTH_CALLBACK, value: "https://web.angband-e2e.test/login/callback"}   # = api.webLogin.callbackUrl there
         # GitHub accounts' numbers (= deploy/values/e2e.yaml users[].githubId); e2e-dan is no user.
         - {name: FAKE_GITHUB_IDS, value: "e2e-alice=90001,e2e-bob=90002,e2e-carol=90003,e2e-dan=90004"}
         - {name: FAKE_GITHUB_ADMINS, value: "e2e-bob=angband-spike-other"}   # who may declare it (T127)

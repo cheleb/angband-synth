@@ -4,7 +4,8 @@
 // It serves HTTPS on :8443 with leaf certificates it issues at start-up from the test CA (FAKE_CA_DIR/tls.crt,
 // tls.key): one for the served names, and an already expired one for FAKE_EXPIRED_HOST (the upstream-verification
 // test). Credentials are test values from FAKE_SECRETS_DIR (pat, api-key, claude-oauth-<who>, triage-token,
-// writer-token-<login>, app-public-key.pem). FAKE_OAUTH_CLIENT_ID is angband-api's OAuth app (its device flow), and
+// writer-token-<login>, app-public-key.pem). FAKE_OAUTH_CLIENT_ID is angband-api's OAuth app,
+// FAKE_OAUTH_CALLBACK its callback URL (its client secret is the file oauth-client-secret), and
 // FAKE_GITHUB_IDS gives people's account numbers, login=id,… (what angband-api matches a login on); FAKE_GITHUB_ADMINS,
 // login=repository,…, who is admin of which (who may declare it: phase 8, step 7b).
 package main
@@ -90,6 +91,7 @@ func run(log *slog.Logger) error {
 		APIKey: read("api-key"), Subscriptions: subscriptions(secrets), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
 		Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
 		MirrorCredential: read("mirror-read"), OAuthClientID: os.Getenv("FAKE_OAUTH_CLIENT_ID"),
+		OAuthSecret: read("oauth-client-secret"), OAuthCallback: os.Getenv("FAKE_OAUTH_CALLBACK"),
 	}
 	ids := map[string]int64{}
 	for _, kv := range strings.Split(os.Getenv("FAKE_GITHUB_IDS"), ",") {
