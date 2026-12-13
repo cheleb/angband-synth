@@ -3,7 +3,7 @@ TOOL := go tool -modfile=tools/go.mod
 IMAGE ?= ghcr.io/cheleb/angband-authz
 TAG ?= dev
 
-.PHONY: all generate test lint vuln secrets verify image cache-image agent-image chart rules e2e-cluster e2e e2e-real
+.PHONY: all generate test lint vuln secrets verify image cache-image agent-image web web-vuln web-db web-image chart rules e2e-cluster e2e e2e-real
 
 all: generate lint test
 
@@ -65,6 +65,33 @@ image:
 # angband-cache, the shared artifact cache (plans/phase-7f-artifact-cache.md).
 cache-image:
 	docker build -f images/angband-cache/Dockerfile -t ghcr.io/cheleb/angband-cache:$(TAG) .
+
+# The web UI (web/, plans/phase-8-api-and-web.md): format, compile, tests (its Tapir client against api/openapi.yaml
+# too), then what its image holds, in web/target/image. Needs a JDK, sbt and bun; the registrations' tests run when
+# TEST_DATABASE_URL names a PostgreSQL (`make web-db` starts one).
+WEB_IMAGE := web/target/image
+web:
+	cd web && sbt -batch "scalafmtCheckAll; compile; Test/compile; test; server/stage"
+	cd web/modules/client && bun install --frozen-lockfile && MOD=ESModule bun run build
+	rm -rf $(WEB_IMAGE) && mkdir -p $(WEB_IMAGE)/app $(WEB_IMAGE)/static
+	cp -R web/modules/backend/server/target/universal/stage/lib $(WEB_IMAGE)/lib
+	mv $(WEB_IMAGE)/lib/dev.cheleb.*-SNAPSHOT.jar $(WEB_IMAGE)/app/
+	cp -R web/modules/client/dist $(WEB_IMAGE)/static/public
+	find $(WEB_IMAGE)/static -name '*.map' -delete
+
+# Known vulnerabilities in the web UI's Java, Scala and npm packages (make vuln reads Go only). Needs osv-scanner; an
+# exception goes in web/osv-scanner.toml, with its reason and an end date. It sends package names and versions to osv.dev.
+web-vuln:
+	cd web && sbt -batch server/writeLockfile
+	osv-scanner scan source --lockfile web/modules/backend/server/target/gradle.lockfile \
+	  --lockfile web/modules/client/bun.lock
+
+web-db:
+	docker compose -f web/docker-compose.yml up -d --wait
+	@echo "export TEST_DATABASE_URL=jdbc:postgresql://localhost:5432/angband_web"
+
+web-image:
+	docker build -f images/angband-web/Dockerfile -t ghcr.io/cheleb/angband-web:$(TAG) $(WEB_IMAGE)
 
 # The agent image (images/agent, target claude) for this machine's architecture, as OrbStack's values name it.
 agent-image:

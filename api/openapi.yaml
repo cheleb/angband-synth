@@ -1,6 +1,7 @@
 openapi: 3.0.3
 # The contract of angband-api (plans/phase-8-api-and-web.md). Hand-written: this file is the source of truth. The Go
-# server is generated from it, and so are the Scala (Tapir) endpoints. Rules, checked by test/api:
+# server is generated from it. The web UI's Scala (Tapir) endpoints are written by hand too, and a test in web/ checks
+# them against this file. Rules, checked by test/api:
 #   - Angband's vocabulary only: no Kubernetes concept (namespace, pod, Job, StatefulSet, ConfigMap, AgentGrant…).
 #   - Version 1 started as the angband CLI of phase 7g; signing up and its approval came next, repositories come after.
 #   - Additive changes stay in v1. A breaking change makes /v2.

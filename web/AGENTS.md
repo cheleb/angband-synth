@@ -1,6 +1,6 @@
 # AGENTS.md - Angband Mairon Console
 
-Full-stack Scala 3 application: ZIO + Tapir server, Scala.js client, one sbt build. Base package: `com.example.maironconsole`.
+Full-stack Scala 3 application: ZIO + Tapir server, Scala.js client, one sbt build. Base package: `dev.cheleb.angband.web`.
 
 ## Build & test
 
@@ -9,14 +9,15 @@ Full-stack Scala 3 application: ZIO + Tapir server, Scala.js client, one sbt bui
 | `sbt compile` | Compile all modules |
 | `sbt test` | Run all tests |
 | `sbt server/test` | Server tests only |
-| `sbt "server/testOnly com.example.maironconsole.SomeSpec"` | A single suite |
+| `sbt "server/testOnly dev.cheleb.angband.web.SomeSpec"` | A single suite |
 | `sbt client/fastLinkJS` | Link the Scala.js client |
 | `sbt scalafmtAll` / `sbt scalafmtCheckAll` | Format / check formatting |
 | `sbt scalafix` | OrganizeImports, RemoveUnused |
 | `./init.sh` | Generate `scripts-managed/` (sbt-fullstack-js) and install node modules |
 
 Dev mode: `./scripts-managed/serverRun.sh`, `./scripts-managed/npmDev.sh`, `./scripts-managed/fastLink.sh` (Vite on :5173, server on :8080, Swagger on :8080/docs).
-PostgreSQL: `docker compose up -d`.
+PostgreSQL: `make web-db` at the repository's root. The adapters' tests need `TEST_DATABASE_URL` (it prints it); without it they are skipped, except in CI, where they fail.
+Before pushing: `make web` at the root, as CI does.
 
 ## Modules (sbt ids)
 
@@ -26,6 +27,7 @@ PostgreSQL: `docker compose up -d`.
 | `shared` (`sharedJVM`, `sharedJS`) | `modules/shared` | Tapir endpoint definitions, views (JSON), errors |
 | `domainBackend` | `modules/backend/domain` | Ports: traits implemented by adapters |
 | `persistenceMagnum` | `modules/backend/persistence/magnum` | ZIO-Magnum adapters |
+| `angbandApi` | `modules/backend/angband-api` | Our client's endpoints of angband-api, checked against `../api/openapi.yaml` |
 | `server` | `modules/backend/server` | Controllers, services, config, `Main.scala` |
 | `client` | `modules/client` | Scala.js app, bundled by Vite |
 
@@ -43,11 +45,20 @@ All versions and dependencies live in `project/Dependencies.scala`.
 
 ### Add an endpoint
 
-1. Declare it in `shared` (`object FooEndpoint extends BaseEndpoint`), starting from `baseEndpoint` (public) or `baseSecuredEndpoint` (JWT).
-2. Implement it in the server: `class FooController private (...) extends BaseController[ZioStreams]` (or `SecuredBaseController` for secured endpoints), with `serverLogic` / `zServerLogic` / `zServerAuthenticatedLogic`.
+1. Declare it in `shared` (`object FooEndpoint extends BaseEndpoint`), starting from `baseEndpoint`. No security input in `shared`: the session is a cookie the page's scripts can't read.
+2. Implement it in the server: `class FooController private (...) extends BaseController[ZioStreams]`, with `serverLogic` / `zServerLogic`. An endpoint that needs a session declares the cookie here, on the server.
 3. Register the controller in `http/HttpApi.scala` (`makeControllers`), and provide the layers it needs in `resolvedEndpoints`.
 4. Call it from the client: `FooEndpoint.bar(payload).emit(eventBus)` (imports `dev.cheleb.ziotapir.*` and `dev.cheleb.ziotapir.laminar.*`).
 5. Map new exceptions to HTTP status codes in `shared/.../domain/errors/HttpError.scala`.
+
+### Call another operation of angband-api
+
+`../api/openapi.yaml` is the source of truth. Nothing is generated from it here.
+
+1. Write the Tapir endpoint and its types in `AngbandApi.scala`, and **add it to `AngbandApi.all`**: only what is there is checked.
+2. Run `sbt angbandApi/test`. `AngbandApiContractSpec` compares our endpoints with the file: paths, parameters, statuses, and each field we send or read.
+3. Keep a type that may grow (a status, a code, a login method) as text, so that a new value stays readable.
+4. A construct the check doesn't know is reported, never ignored: teach it to `Contract.scala`, with a case in `ContractSpec`.
 
 ### Add a table
 
@@ -58,6 +69,6 @@ All versions and dependencies live in `project/Dependencies.scala`.
 
 ### Add a page
 
-1. Create a Laminar component (`object FooPage { def apply(): HtmlElement = ... }`) under `modules/client/src/main/scala/com/example/maironconsole/app`.
-2. Add a route in `app/Router.scala`; link to it with `a(href := "/foo", ...)`.
-3. For pages reserved to logged-in users, extend `SecuredContent[UserToken]` (see `auth/ProfilePage.scala`).
+1. Create a Laminar component (`object FooPage { def apply(): HtmlElement = ... }`) under `modules/client/src/main/scala/dev/cheleb/angband/web/app`.
+2. Add its path to `Pages` (`shared`): the server answers those paths, and only those, with `index.html`. Then add the route in `app/Router.scala`; link to it with `a(href := "/foo", ...)`.
+3. A page for someone logged in reads `Session.account` (see `auth/ProfilePage.scala`).

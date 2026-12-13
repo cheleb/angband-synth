@@ -62,7 +62,7 @@ lazy val shared = crossProject(JSPlatform, JVMPlatform)
   .enablePlugins(BuildInfoPlugin)
   .settings(
     buildInfoKeys    := Seq[BuildInfoKey](name, version, scalaVersion, sbtVersion),
-    buildInfoPackage := "com.example.maironconsole",
+    buildInfoPackage := "dev.cheleb.angband.web",
     sharedDependencies,
     testingDependencies,
     publish / skip := true
@@ -91,17 +91,48 @@ lazy val persistenceMagnum = project
   )
 
 //
+// angband-api as this backend calls it: Tapir endpoints written by hand, checked
+// by its tests against ../api/openapi.yaml, the only file read outside web/.
+//
+lazy val angbandApi = project
+  .in(file("modules/backend/angband-api"))
+  .settings(
+    angbandApiDependencies,
+    testingDependencies,
+    Test / resourceGenerators += Def.task {
+      val contract = (ThisBuild / baseDirectory).value.getParentFile / "api" / "openapi.yaml"
+      val copy     = (Test / resourceManaged).value / "angband-openapi.yaml"
+      IO.copyFile(contract, copy)
+      Seq(copy)
+    }.taskValue,
+    publish / skip := true
+  )
+
+//
 // HTTP server: controllers, services, configuration.
 //
+val writeLockfile =
+  taskKey[File]("The server's libraries and their versions, for the vulnerability scan (make web-vuln)")
+
 lazy val server = project
   .in(file("modules/backend/server"))
   .enablePlugins(FullstackPlugin, JavaAppPackaging, DockerPlugin, AshScriptPlugin)
-  .settings(dockerSettings)
   .dependsOn(shared.jvm)
   .dependsOn(domainBackend)
   .dependsOn(persistenceMagnum)
+  .dependsOn(angbandApi)
   .settings(
     fork := true,
+    // sbt has no lock file, and its jars don't all say what they are: the scanner reads this one, in Gradle's format.
+    writeLockfile := {
+      val file    = target.value / "gradle.lockfile"
+      val modules = (Runtime / externalDependencyClasspath).value.flatMap(_.get(moduleID.key))
+      val lines   = modules.map(m => s"${m.organization}:${m.name}:${m.revision}=runtimeClasspath").distinct.sorted
+      IO.writeLines(file, "# Written by server/writeLockfile" +: lines :+ "empty=")
+      file
+    },
+    // The development server's settings: docker-compose.yml's database, and the API's documentation at /docs.
+    reStart / envVars ++= Map("DATABASE_USER" -> "docker", "DATABASE_PASSWORD" -> "docker", "SERVER_DOCS" -> "true"),
     serverDependencies,
     testingDependencies,
     publish / skip := true
@@ -112,6 +143,7 @@ lazy val backend = project
   .aggregate(
     domainBackend,
     persistenceMagnum,
+    angbandApi,
     server
   )
   .disablePlugins(RevolverPlugin)
@@ -137,7 +169,7 @@ lazy val client = project
           config
             .withModuleKind(ModuleKind.ESModule)
             .withSourceMap(false)
-            .withModuleSplitStyle(ModuleSplitStyle.SmallModulesFor(List("com.example.maironconsole")))
+            .withModuleSplitStyle(ModuleSplitStyle.SmallModulesFor(List("dev.cheleb.angband.web")))
       }
     },
     clientDependencies,

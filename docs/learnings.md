@@ -883,3 +883,18 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   was the clue, and the Mac's sleep log (`pmset -g log`) matched.
 - **A fake clock hides this.** `clock.Add(d)` moves both clocks together, which a sleep doesn't, so every expiry test
   passed. Go offers no way to move only one: the new tests check that the stored time has no monotonic part.
+
+## 51. Importing a generated web project (2026-12-13)
+
+- **Clean the import before its first push.** A public history keeps everything: large images, sample secrets. The
+  commit was rewritten while it was still local.
+- **A hand-written client needs a check that can fail.** The contract's test has a case for each kind of drift, on
+  altered copies of the API's file. One of them found the check looping forever on a type that refers to itself.
+- **Tapir documents every list as optional**, though reading one fails when it's missing. Compared as is, the check
+  would have missed the API making a list optional. The module's own list schema says "required".
+- **YAML reads `on` and `off` as booleans.** An enum holding them isn't a list of strings, and the check read it as no
+  enum at all: it now compares any value.
+- **A single-page app needs its paths on the server.** `/login` worked in development, where Vite answers everything,
+  and gave a 404 in the image. `staticResourceGetServerEndpoint` also answers below its path (`/login/anything`), so
+  the pages use exact paths.
+- **sbt has no lock file**, so a vulnerability scanner has nothing to read. The build writes one, in Gradle's format.

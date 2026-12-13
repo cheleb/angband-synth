@@ -1,5 +1,5 @@
 {
-  "name": "mairon-console",
+  "name": "angband-web",
   "private": true,
   "version": "0.0.1",
   "type": "module",
@@ -9,8 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@awesome.me/webawesome": "3.14.0",
-    "three": "0.187.0"
+    "@awesome.me/webawesome": "3.14.0"
   },
   "devDependencies": {
     "@scala-js/vite-plugin-scalajs": "^1.1.0",
