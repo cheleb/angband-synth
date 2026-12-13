@@ -7,7 +7,10 @@
 // it; "" = directly, for development) and ANGBAND_EXTRA_ROOTS (TEST ONLY: CAs to trust besides the system's, the
 // fake GitHub's). ANGBAND_STORE_ADDR (the secret store, where the users' personal secrets go; "" = none), with
 // ANGBAND_STORE_ROLE, ANGBAND_STORE_PATH (where the users' values are, <env>/users), ANGBAND_STORE_MOUNT (its KV engine, default angband), ANGBAND_STORE_AUDIENCE (default openbao),
-// ANGBAND_STORE_CA and ANGBAND_STORE_TOKEN (files: its CA, our ServiceAccount token for it). In a cluster it uses its ServiceAccount; outside one (development), the kubeconfig.
+// ANGBAND_STORE_CA and ANGBAND_STORE_TOKEN (files: its CA, our ServiceAccount token for it). ANGBAND_GITHUB_TOKEN (the
+// placeholder of the App's read-only token; "" = no repository is declared through the API), with ANGBAND_GATEWAY
+// (host:port of the gateway's listener for agents), ANGBAND_CA (Angband's CA, a file) and ANGBAND_TRIGGER_PROFILES (the
+// profiles triggers may use, comma-separated). In a cluster it uses its ServiceAccount; outside one (development), the kubeconfig.
 package main
 
 import (
@@ -17,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -98,6 +102,11 @@ func run(log *slog.Logger) error {
 		s.Secrets = api.NewSecretStore(api.StoreConfig{Addr: addr, Mount: env("ANGBAND_STORE_MOUNT", "angband"),
 			Role: os.Getenv("ANGBAND_STORE_ROLE"), Audience: env("ANGBAND_STORE_AUDIENCE", "openbao"),
 			CAFile: env("ANGBAND_STORE_CA", "/var/run/angband/store/ca.crt"), TokenFile: env("ANGBAND_STORE_TOKEN", "/var/run/angband/store/token")})
+	}
+	// Declaring repositories (decision 23): GitHub is asked as an agent would, through the gateway's other listener.
+	if tok := os.Getenv("ANGBAND_GITHUB_TOKEN"); tok != "" {
+		s.Repositories = &api.Repositories{Profiles: strings.Split(os.Getenv("ANGBAND_TRIGGER_PROFILES"), ","),
+			GitHub: api.GatewayGitHub{URL: conf.Get().GitHub.APIURL, Token: tok, Gateway: os.Getenv("ANGBAND_GATEWAY"), CAFile: env("ANGBAND_CA", "/etc/angband/ca.crt")}}
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", s.Handler())

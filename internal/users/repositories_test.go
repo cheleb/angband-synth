@@ -49,7 +49,7 @@ func TestJudge(t *testing.T) {
 	for _, x := range v {
 		got = append(got, fmt.Sprint(x.scoped, x.reason))
 	}
-	if want := []string{"true", "true", "false" + ReasonNoTriggers, "false" + ReasonInvalid, "false" + ReasonInvalid}; !slices.Equal(got, want) {
+	if want := []string{"true", "true", "false" + v1alpha1.ReasonNoTriggers, "false" + v1alpha1.ReasonInvalid, "false" + v1alpha1.ReasonInvalid}; !slices.Equal(got, want) {
 		t.Errorf("%v, want %v", got, want)
 	}
 	// Past what one grant can name, the last ones are left out, and the others stay.
@@ -58,7 +58,7 @@ func TestJudge(t *testing.T) {
 		repos = append(repos, *repository(fmt.Sprintf("o/r%02d", i), on("go", "orca")))
 	}
 	v, scope = Judge(repos, agents, []string{"orca"})
-	if len(scope) != v1alpha1.MaxRepositories || v[v1alpha1.MaxRepositories].reason != ReasonTooMany || !v[0].scoped {
+	if len(scope) != v1alpha1.MaxRepositories || v[v1alpha1.MaxRepositories].reason != v1alpha1.ReasonTooMany || !v[0].scoped {
 		t.Errorf("%d in the scope, the last one %+v", len(scope), v[v1alpha1.MaxRepositories])
 	}
 }
@@ -157,9 +157,9 @@ profiles:
 
 	must(t, c.Create(ctx, repository("Org/One", on("go", "orca"))))
 	scoped("One")
-	reads("org.one", ReasonWaitingForGrant)
+	reads("org.one", v1alpha1.ReasonWaitingForGrant)
 	answer(metav1.ConditionTrue, "")
-	reads("org.one", ReasonWatched)
+	reads("org.one", v1alpha1.ReasonWatched)
 	if g := grant(); !slices.Equal(g.Spec.Secrets, []string{"GITHUB_APP_TRIGGERS"}) || !slices.Equal(g.Spec.Hosts, []string{"api.github.com"}) || g.Spec.ExpiresAt != nil {
 		t.Errorf("the grant %+v", g.Spec)
 	}
@@ -167,19 +167,19 @@ profiles:
 	// A second one waits for the answer; the first stays watched meanwhile.
 	must(t, c.Create(ctx, repository("org/a_b", on("go", "orca"))))
 	scoped("One", "a_b")
-	reads("org.a--b", ReasonWaitingForGrant)
-	reads("org.one", ReasonWatched)
+	reads("org.a--b", v1alpha1.ReasonWaitingForGrant)
+	reads("org.one", v1alpha1.ReasonWatched)
 	answer(metav1.ConditionFalse, "repository a_b is outside the ceiling")
-	reads("org.a--b", ReasonGrantNotAccepted)
-	reads("org.one", ReasonGrantNotAccepted) // one grant: its refusal is everyone's
+	reads("org.a--b", v1alpha1.ReasonGrantNotAccepted)
+	reads("org.one", v1alpha1.ReasonGrantNotAccepted) // one grant: its refusal is everyone's
 	must(t, c.Delete(ctx, repository("org/a_b")))
 	scoped("One")
 	answer(metav1.ConditionTrue, "")
-	reads("org.one", ReasonWatched)
+	reads("org.one", v1alpha1.ReasonWatched)
 
 	// One that isn't valid here gets no access, until it is.
 	must(t, c.Create(ctx, repository("org/two", on("go", "mirror"))))
-	reads("org.two", ReasonInvalid)
+	reads("org.two", v1alpha1.ReasonInvalid)
 	scoped("One")
 
 	// The grant widened or deleted by hand: put back.

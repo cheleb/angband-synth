@@ -12,6 +12,8 @@
 //	angband down <agent> [--keep-workspace] [--yes]
 //	angband users | users approve|suspend|reject <handle|id> [--yes]
 //	angband secrets | secrets set|delete <name>
+//	angband repositories | repositories declare|remove <owner/repo> [--yes]
+//	angband repositories trigger <owner/repo> <label> [--profile P] [--run-as labeller] -- <command…> | untrigger <owner/repo> <label>
 //	angband cache stats | ls [<host>/<prefix>] [--limit 100] | rm <host>/<prefix> [--yes] | rm --all [--yes]
 //
 // Once logged in (angband login), a user command goes through angband-api, as the user GitHub says they are, in
@@ -71,6 +73,10 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   users approve <who> let a user in: their GitHub handle or id; also reject (a pending one), suspend --yes
   secrets             your personal secrets (such as your Claude subscription) and when you stored them
   secrets set <name>  store yours, from a prompt or a pipe; also delete <name>
+  repositories        the declared repositories: their labelled issues start runs
+  repositories declare <owner/repo>  declare one you're an admin of, on GitHub; also remove <owner/repo> --yes
+  repositories trigger <owner/repo> <label> -- …  what a label starts ({{.Task}}: the issue)  --profile --run-as
+                      also untrigger <owner/repo> <label>
   cache stats         angband-cache: size, entries, hosts, hits and misses  --egress-namespace
   cache ls [prefix]   what angband-cache holds under <host>/<path>          --limit
   cache rm <prefix>   wipe it: the next request downloads again             --all --yes
@@ -155,7 +161,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("angband "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c.g.add(fs)
-	// The command line after "--" (exec) isn't angband's.
+	// The command line after "--" (exec, a trigger's) isn't angband's.
 	var tail []string
 	if i := slices.Index(args, "--"); i >= 0 {
 		args, tail = args[:i], args[i+1:]
@@ -170,6 +176,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		limit                 int
 		egressNS              string
 		caFile, address       string
+		runAs                 string
 	)
 	switch cmd {
 	case "login", "signup":
@@ -185,6 +192,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fs.BoolVar(&yes, "yes", false, "don't ask for confirmation")
 	case "users":
 		fs.BoolVar(&yes, "yes", false, "suspend: don't ask for confirmation")
+	case "repositories":
+		fs.BoolVar(&yes, "yes", false, "remove: don't ask for confirmation")
+		fs.StringVar(&profile, "profile", "", "trigger: what its runs' grants hold")
+		fs.StringVar(&runAs, "run-as", "", "trigger: labeller (the default), or an admin's federated or labeller-or-federated")
 	case "output":
 		fs.BoolVar(&follow, "f", false, "follow: until the run ends")
 	case "logs":
@@ -204,14 +215,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2},
-		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 2}, "secrets": {0, 2}, "logout": {0, 0}}
+		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 2}, "secrets": {0, 2}, "repositories": {0, 3}, "logout": {0, 0}}
 	n, ok := want[cmd]
 	if !ok {
 		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)
 		return 2
 	}
-	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) || (cmd == "cache" && !cacheArgs(pos, all)) || (cmd == "users" && !usersArgs(pos)) ||
-		(cmd == "secrets" && !secretsArgs(pos)) {
+	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) && cmd != "repositories" || (cmd == "cache" && !cacheArgs(pos, all)) || (cmd == "users" && !usersArgs(pos)) ||
+		(cmd == "secrets" && !secretsArgs(pos)) || (cmd == "repositories" && !repositoriesArgs(pos, tail)) {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
@@ -258,6 +269,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return c.users(ctx, b, pos, yes)
 	case "secrets":
 		return c.secrets(ctx, b, pos)
+	case "repositories":
+		return c.repositories(ctx, b, pos, tail, profile, runAs, yes)
 	case "exec":
 		return c.exec(ctx, b, pos[0], tail, noTTY)
 	case "extend":

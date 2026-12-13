@@ -104,6 +104,16 @@ type RepositoryTrigger struct {
 	RunAs RunAs `json:"runAs,omitempty"`
 }
 
+// The Ready condition's reasons, for a Repository (angband-users writes them, angband-api reads them).
+const (
+	ReasonWatched          = "Watched"
+	ReasonNoTriggers       = "NoTriggers"
+	ReasonInvalid          = "Invalid"
+	ReasonTooMany          = "TooMany"
+	ReasonWaitingForGrant  = "WaitingForGrant"
+	ReasonGrantNotAccepted = "GrantNotAccepted"
+)
+
 // RepositoryStatus is what angband-users made of the Repository.
 type RepositoryStatus struct {
 	// The generation last reconciled.

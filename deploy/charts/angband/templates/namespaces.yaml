@@ -28,6 +28,10 @@ metadata:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
     istio-injection: disabled           # outside the mesh: the ingress gateway reaches it over plain HTTP
+    {{- if .Values.api.repositories.enabled }}
+    angband.io/agents: "true"           # angband-authz knows its pod as a caller: it asks GitHub about repositories
+    angband.io/trust-bundle: "true"     # trust-manager writes Angband's CA here, for the same calls
+    {{- end }}
     {{- if include "angband.apiSecrets" . }}
     angband.io/store-ca: "true"         # trust-manager writes the store CA here: the API stores the personal secrets
     {{- end }}

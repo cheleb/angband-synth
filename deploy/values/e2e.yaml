@@ -38,6 +38,7 @@ api:
   github: {clientId: Ov23e2etestoauth}
   admins: [a11ce000-0000-4000-8000-000000000001]                   # Alice
   signup: {enabled: true}
+  repositories: {enabled: true}
   minClientVersions: {angband-e2e: 1.0.0}
   ingress: {serviceType: ClusterIP}
 
@@ -88,6 +89,18 @@ catalog:
         signer: {transit: {key: github-app-e2e}}
         repositories: [angband-spike, angband-spike-other]
         permissions: {issues: write, pull_requests: read}
+    # angband-api's (phase 8, step 7b): whether the App reaches a repository, and who its admins are.
+    GITHUB_APP_CHECK:
+      placeholder: ANGBAND_PH_GITHUB_APP_CHECK
+      hosts: [api.github.com]
+      surfaces: [authorization]
+      source:
+        type: github-app
+        clientId: Iv1.e2etest
+        installationId: "4242"
+        signer: {transit: {key: github-app-e2e}}
+        repositories: [angband-spike, angband-spike-other]
+        permissions: {metadata: read}
     # Injected: no placeholder; angband-authz sets it for agents granted it, on the mirror's requests only.
     E2E_MIRROR_READ: {hosts: [mirror.angband-e2e.test], inject: {header: Authorization, scheme: basic}}
 

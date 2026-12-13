@@ -114,6 +114,12 @@ api:
   signup:
     enabled: false
     maxPending: 50                      # how many may wait at once
+  # Declaring repositories (angband repositories): whoever is admin of one on GitHub may have its labelled issues start
+  # runs, as the labeller. Needs the controller, and the secret in the catalog: the GitHub App's, with metadata: read
+  # and the same repositories as the controller's (deploy/catalog/grants.yaml).
+  repositories:
+    enabled: false
+    secret: GITHUB_APP_CHECK
   tokenTTL: 12h                         # how long an API token lasts (at least 1m)
   minClientVersions: {}                 # client name → the oldest version accepted, e.g. {angband-cli: 1.0.0}
   # The tokens' Ed25519 signing key: a Secret with key tls.key (PKCS #8), from cert-manager (pki.enabled), or made by

@@ -192,3 +192,10 @@ is both personal and shared. A JSON list.
 {{- end -}}
 {{- toJson ($out | uniq) -}}
 {{- end }}
+
+{{- /* The profiles a trigger may use: those of the chart's own triggers, and controller.profiles for the other Repositories. */ -}}
+{{- define "angband.triggerProfiles" -}}
+{{- $p := .Values.controller.profiles | default list -}}
+{{- range .Values.controller.triggers }}{{ $p = append $p .profile }}{{ end }}
+{{- $p | uniq | sortAlpha | toJson }}
+{{- end }}

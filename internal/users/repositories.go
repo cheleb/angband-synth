@@ -40,16 +40,6 @@ type RepositoryReconciler struct {
 	Secret     string // its catalog secret (GITHUB_APP_TRIGGERS)
 }
 
-// The Ready condition's reasons, for a Repository.
-const (
-	ReasonWatched          = "Watched"
-	ReasonNoTriggers       = "NoTriggers"
-	ReasonInvalid          = "Invalid"
-	ReasonTooMany          = "TooMany"
-	ReasonWaitingForGrant  = "WaitingForGrant"
-	ReasonGrantNotAccepted = "GrantNotAccepted"
-)
-
 // PolicyConfigMap is the chart's part of the controller's admission policies' parameters; its key profiles are those
 // triggers may use.
 func (r *RepositoryReconciler) PolicyConfigMap() string { return r.Controller + "-policy" }
@@ -119,7 +109,7 @@ func Judge(repos []v1alpha1.Repository, agents *agent.Config, profiles []string)
 		}
 		_, repo, err := agent.ParseRepo(x.Spec.Repository)
 		if err != nil {
-			bad(ReasonInvalid, err)
+			bad(v1alpha1.ReasonInvalid, err)
 			continue
 		}
 		ts, err := trigger.Of(&x.Spec)
@@ -128,11 +118,11 @@ func Judge(repos []v1alpha1.Repository, agents *agent.Config, profiles []string)
 		}
 		switch {
 		case err != nil:
-			bad(ReasonInvalid, err)
+			bad(v1alpha1.ReasonInvalid, err)
 		case len(ts) == 0:
-			out[i] = verdict{status: metav1.ConditionTrue, reason: ReasonNoTriggers, text: "no trigger: not watched"}
+			out[i] = verdict{status: metav1.ConditionTrue, reason: v1alpha1.ReasonNoTriggers, text: "no trigger: not watched"}
 		case !slices.Contains(scope, repo) && len(scope) == v1alpha1.MaxRepositories:
-			bad(ReasonTooMany, fmt.Errorf("angband-controller watches at most %d repositories", v1alpha1.MaxRepositories))
+			bad(v1alpha1.ReasonTooMany, fmt.Errorf("angband-controller watches at most %d repositories", v1alpha1.MaxRepositories))
 		default:
 			out[i].scoped = true
 			if !slices.Contains(scope, repo) {
@@ -203,16 +193,16 @@ func (r *RepositoryReconciler) status(ctx context.Context, x *v1alpha1.Repositor
 	if v.scoped {
 		switch granted {
 		case metav1.ConditionTrue:
-			v.status, v.reason, v.text = metav1.ConditionTrue, ReasonWatched, "angband-controller watches it"
+			v.status, v.reason, v.text = metav1.ConditionTrue, v1alpha1.ReasonWatched, "angband-controller watches it"
 		case metav1.ConditionFalse:
 			// The message names the repository at fault, which may be another: one grant holds them all.
-			v.status, v.reason, v.text = metav1.ConditionFalse, ReasonGrantNotAccepted, "angband-controller's grant isn't accepted: "+why
+			v.status, v.reason, v.text = metav1.ConditionFalse, v1alpha1.ReasonGrantNotAccepted, "angband-controller's grant isn't accepted: "+why
 		default:
 			c := meta.FindStatusCondition(x.Status.Conditions, "Ready")
 			if c != nil && c.Status == metav1.ConditionTrue && c.ObservedGeneration == x.Generation {
 				return nil
 			}
-			v.status, v.reason, v.text = metav1.ConditionFalse, ReasonWaitingForGrant, "waiting for angband-authz to accept angband-controller's grant"
+			v.status, v.reason, v.text = metav1.ConditionFalse, v1alpha1.ReasonWaitingForGrant, "waiting for angband-authz to accept angband-controller's grant"
 		}
 	}
 	changed := meta.SetStatusCondition(&x.Status.Conditions, metav1.Condition{Type: "Ready", Status: v.status, Reason: v.reason,

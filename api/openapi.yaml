@@ -40,6 +40,7 @@ tags:
 - {name: me, description: "The user, their preferences, and their personal secrets."}
 - {name: users, description: "Who the users are: an admin's."}
 - {name: catalog, description: "What a user may start agents with."}
+- {name: repositories, description: "The declared repositories: those whose labelled issues start runs."}
 - {name: agents, description: "A user's agents: one per repository workspace, long-lived."}
 - {name: runs, description: "A user's runs: one command in a fresh agent, started by a trigger, ending on its own."}
 
@@ -269,6 +270,84 @@ paths:
         With every older version of it. Agents lose it within about a minute. One that isn't stored is no error.
       responses:
         '204': {description: Deleted.}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /repositories:
+    get:
+      tags: [repositories]
+      operationId: listRepositories
+      summary: The declared repositories, with their triggers
+      description: "Everyone's: whoever declared one, its labels may start the caller's runs."
+      responses:
+        '200':
+          description: The declared repositories, by name.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeclaredRepositoryList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [repositories]
+      operationId: declareRepository
+      summary: Declare a repository, so that its labelled issues start runs
+      description: |
+        For triggers only: an agent works on a repository that nobody declared. The caller must have the `admin`
+        permission on it, on GitHub, and Angband's GitHub App must have access to it: `403` (`forbidden`) and `409`
+        (`conflict`) otherwise. `409` too for a repository that is declared already. `state` then says when it is
+        watched.
+
+        Only an Angband admin may declare a trigger that runs with the organization's access (`runAs`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RepositoryDeclaration'}
+      responses:
+        '201':
+          description: Declared.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeclaredRepository'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /repositories/{owner}/{repo}:
+    parameters:
+    - name: owner
+      in: path
+      required: true
+      description: The repository's owner on GitHub.
+      schema: {type: string, pattern: '^[A-Za-z0-9-]+$'}
+    - name: repo
+      in: path
+      required: true
+      description: The repository's name.
+      schema: {type: string, pattern: '^[A-Za-z0-9._-]+$'}
+    put:
+      tags: [repositories]
+      operationId: updateRepository
+      summary: Replace a declared repository's profile and triggers
+      description: |
+        Whoever declared it, still `admin` on it on GitHub, or an Angband admin; `403` (`forbidden`) for anyone else.
+        One that comes from Angband's configuration is changed there: `409` (`conflict`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RepositoryTriggers'}
+      responses:
+        '200':
+          description: The repository, as changed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeclaredRepository'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [repositories]
+      operationId: removeRepository
+      summary: Remove a declared repository
+      description: |
+        Its labels start nothing any more; runs already started go on. Whoever declared it, or an Angband admin.
+      responses:
+        '204': {description: Removed.}
         default: {$ref: '#/components/responses/Problem'}
 
   /profiles:
@@ -683,6 +762,86 @@ components:
       additionalProperties: false
       properties:
         state: {type: string, enum: [active, suspended]}
+
+    TriggerRunAs:
+      description: |
+        Whose access a trigger's runs have. `labeller`: whoever put the label on, who must be a user, with their own
+        credentials. `federated`: the organization's. `labeller-or-federated`: the labeller's if they are a user, else
+        the organization's. The last two are an Angband admin's to declare.
+      type: string
+      enum: [labeller, federated, labeller-or-federated]
+
+    RepositoryTrigger:
+      description: A GitHub label that starts a run, on the issue it is put on.
+      type: object
+      required: [label, command]
+      additionalProperties: false
+      properties:
+        label: {type: string, minLength: 1, maxLength: 50, pattern: '^[^,]+$', example: "angband:implement"}
+        profile: {type: string, description: "The runs' profile. Default, the repository's."}
+        command:
+          description: |
+            The command and its arguments. Each is a template that fills in one whole argument, never shell text:
+            `{{.Task}}` (the issue's title and body), `{{.Number}}`, `{{.Title}}`, `{{.Body}}`, `{{.URL}}`, `{{.Owner}}`, `{{.Repo}}`.
+          type: array
+          minItems: 1
+          maxItems: 64
+          items: {type: string, maxLength: 4096}
+        runAs:
+          allOf: [{$ref: '#/components/schemas/TriggerRunAs'}]
+          description: "Default, `labeller`."
+
+    RepositoryTriggers:
+      type: object
+      required: [triggers]
+      additionalProperties: false
+      properties:
+        profile: {type: string, description: "The profile of the triggers that name none."}
+        triggers:
+          type: array
+          maxItems: 16
+          items: {$ref: '#/components/schemas/RepositoryTrigger'}
+
+    RepositoryDeclaration:
+      type: object
+      required: [repository, triggers]
+      additionalProperties: false
+      properties:
+        repository: {$ref: '#/components/schemas/Repository'}
+        profile: {type: string, description: "The profile of the triggers that name none."}
+        triggers:
+          description: None, and the repository is declared but nothing starts a run on it yet.
+          type: array
+          maxItems: 16
+          items: {$ref: '#/components/schemas/RepositoryTrigger'}
+
+    DeclaredRepository:
+      description: A repository whose labelled issues start runs.
+      type: object
+      required: [repository, triggers, state, createdAt]
+      properties:
+        repository: {$ref: '#/components/schemas/Repository'}
+        declaredBy: {type: string, description: "The GitHub handle of the user who declared it; absent for one from Angband's configuration.", example: alice}
+        profile: {type: string}
+        triggers:
+          type: array
+          items: {$ref: '#/components/schemas/RepositoryTrigger'}
+        state:
+          description: |
+            `preparing`: just declared or changed. `watched`: its labels start runs. `idle`: it has no trigger.
+            `refused`: not watched, `detail` says why.
+          type: string
+          enum: [preparing, watched, idle, refused]
+        detail: {type: string}
+        createdAt: {type: string, format: date-time}
+
+    DeclaredRepositoryList:
+      type: object
+      required: [repositories]
+      properties:
+        repositories:
+          type: array
+          items: {$ref: '#/components/schemas/DeclaredRepository'}
 
     PersonalSecret:
       description: "A personal secret, by name: never its value."

@@ -93,11 +93,12 @@ func (d *Dir) All() []User {
 
 // ByID finds an active user by id.
 func (d *Dir) ByID(id string) (User, bool) {
-	u, ok := d.find(id)
+	u, ok := d.Find(id)
 	return u, ok && u.active()
 }
 
-func (d *Dir) find(id string) (User, bool) {
+// Find finds a user by id, whatever their state.
+func (d *Dir) Find(id string) (User, bool) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	u, ok := d.byID[id]
@@ -106,7 +107,7 @@ func (d *Dir) find(id string) (User, bool) {
 
 // PendingByID finds a user who waits for an admin's approval.
 func (d *Dir) PendingByID(id string) (User, bool) {
-	u, ok := d.find(id)
+	u, ok := d.Find(id)
 	return u, ok && u.State == v1alpha1.UserPending
 }
 
@@ -197,7 +198,7 @@ func Watch(ctx context.Context, dyn dynamic.Interface, log *slog.Logger) (*Dir, 
 			d.Remove(u.Name)
 			return
 		}
-		was, had := d.find(u.Name)
+		was, had := d.Find(u.Name)
 		now := Of(&u)
 		d.Set(now)
 		if !had || was.State != now.State {

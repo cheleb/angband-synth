@@ -136,7 +136,7 @@ func TestControllerAccess(t *testing.T) {
 	if env["ANGBAND_CONTROLLER"] != "angband-controller" || env["ANGBAND_CONTROLLER_SECRET"] != "GITHUB_APP_TRIGGERS" {
 		t.Errorf("angband-users' environment: %v", env)
 	}
-	if role, policy, env := find("--set", "controller.enabled=false"); role != "" || policy != "" || env["ANGBAND_CONTROLLER"] != "" {
+	if role, policy, env := find("--set", "controller.enabled=false,api.repositories.enabled=false"); role != "" || policy != "" || env["ANGBAND_CONTROLLER"] != "" {
 		t.Errorf("no controller: %s %s %v", role, policy, env)
 	}
 }
@@ -217,7 +217,7 @@ func TestControllerLabeller(t *testing.T) {
 	if rules, bound := userRole(renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.triggers=null,controller.repositories=null,controller.profiles={repo-rw}")); rules == nil || !bound {
 		t.Errorf("no trigger yet: the users' ClusterRole %s, bound by angband-users %v", rules, bound)
 	}
-	if rules, bound := userRole(renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.enabled=false")); rules != nil || bound {
+	if rules, bound := userRole(renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.enabled=false,api.repositories.enabled=false")); rules != nil || bound {
 		t.Errorf("no controller: the users' ClusterRole %s, bound by angband-users %v", rules, bound)
 	}
 	// Personal allowed, the subscription joins the policy's secrets.

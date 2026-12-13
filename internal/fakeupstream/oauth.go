@@ -121,3 +121,16 @@ func (f *Fake) githubID(login string) int64 {
 	}
 	return 0
 }
+
+// githubLogin is the account with a number, "" if there is none.
+func (f *Fake) githubLogin(id int64) string {
+	if id == 1 {
+		return f.cfg.Owner
+	}
+	for _, u := range f.cfg.Users {
+		if id != 0 && u.ID == id {
+			return u.Login
+		}
+	}
+	return ""
+}

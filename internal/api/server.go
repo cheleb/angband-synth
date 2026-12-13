@@ -31,16 +31,18 @@ type Server struct {
 	Log     *slog.Logger
 	// Kube is the API's own identity. Every call a user makes goes to Kubernetes as that user (impersonation, built
 	// from Kube); the API's own rights serve only to read angband-authz's logs for the user's namespace, to read the
-	// Users, and to create a pending one who signs up (decision 24).
+	// Users, to create a pending one who signs up, and to write the Repositories users declare (decision 24).
 	Kube *rest.Config
 	// Own is a client with the API's own identity (from Kube).
 	Own kubernetes.Interface
-	// OwnDyn is the same, for the User objects.
+	// OwnDyn is the same, for the User and Repository objects.
 	OwnDyn dynamic.Interface
 	// Secrets is where the users' personal secrets go; nil in an environment without any.
 	Secrets SecretStore
 	// SecretsPath is where they are in the store: <env>/users, then the user's id and the secret's name.
 	SecretsPath string
+	// Repositories is how repositories are declared; nil where they can't be, through the API.
+	Repositories *Repositories
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)

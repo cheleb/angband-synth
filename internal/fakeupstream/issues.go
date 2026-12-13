@@ -18,8 +18,9 @@ import (
 // User is someone other than the owner (the PAT) who acts on the repositories, by token.
 type User struct {
 	Login      string
-	Permission string // admin, maintain, write, triage or read (the role); the API's permission field maps it
-	ID         int64  // the account's number (/user's id): what angband-api matches a login on
+	Permission string   // admin, maintain, write, triage or read (the role); the API's permission field maps it
+	ID         int64    // the account's number (/user's id): what angband-api matches a login on
+	AdminOf    []string // repositories (short names) where they're admin, whatever Permission says
 }
 
 type issue struct {
@@ -250,6 +251,9 @@ func (f *Fake) issuesAPI(w http.ResponseWriter, r *http.Request, who caller, own
 			for _, u := range f.cfg.Users {
 				if u.Login == rest[1] {
 					role = u.Permission
+					if slices.Contains(u.AdminOf, repo) {
+						role = "admin"
+					}
 				}
 			}
 		}
@@ -257,7 +261,7 @@ func (f *Fake) issuesAPI(w http.ResponseWriter, r *http.Request, who caller, own
 		if perm == "" {
 			perm = "none"
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"permission": perm, "role_name": role, "user": map[string]string{"login": rest[1]}})
+		writeJSON(w, http.StatusOK, map[string]any{"permission": perm, "role_name": role, "user": map[string]any{"login": rest[1], "id": f.githubID(rest[1])}})
 	case len(rest) == 1 && rest[0] == "pulls" && r.Method == http.MethodGet:
 		if !need("pull_requests", "read") {
 			return true
