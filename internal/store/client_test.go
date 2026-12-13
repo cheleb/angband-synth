@@ -96,6 +96,10 @@ func TestSignAndPublicKey(t *testing.T) {
 	if _, _, err := c.SignPKCS1v15SHA256(ctx, "github-app-test", input); err != nil || f.logins.Load() != 1 {
 		t.Fatalf("logins %d, err %v: want the store token reused", f.logins.Load(), err)
 	}
+	// By the wall clock: the monotonic one ("m=") stops while the machine sleeps.
+	if at := c.expires.String(); strings.Contains(at, "m=") {
+		t.Fatalf("expires has a monotonic reading: %s", at)
+	}
 	// A revoked token: one 403, a new login, success.
 	f.revoked.Store(true)
 	if _, _, err := c.SignPKCS1v15SHA256(ctx, "github-app-test", input); err != nil {

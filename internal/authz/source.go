@@ -119,7 +119,8 @@ func (c *tokenCache) Value(ctx context.Context) (string, error) {
 	if c.maxCache > 0 && life > c.maxCache {
 		life = c.maxCache
 	}
-	c.token, c.renewAt = tok, c.now().Add(life)
+	// Round(0): compare the wall clock. The monotonic one stops while the machine sleeps, so a token would outlive its expiry.
+	c.token, c.renewAt = tok, c.now().Add(life).Round(0)
 	c.log.Info(c.msg, append([]any{"secret", c.name, "expires_in_s", int(ttl.Seconds()), "renew_in_s", int(life.Seconds()),
 		"took_ms", took.Milliseconds()}, attrs...)...)
 	return tok, nil

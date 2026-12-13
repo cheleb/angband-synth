@@ -122,7 +122,8 @@ func (c *Client) login(ctx context.Context, force bool) (string, error) {
 		return "", errors.New("store login: no token in the response")
 	}
 	ttl := time.Duration(out.Auth.LeaseDuration) * time.Second
-	c.token, c.expires = out.Auth.ClientToken, c.now().Add(ttl*4/5) // renew before it expires
+	// Renew before it expires. Round(0): by the wall clock, since the monotonic one stops while the machine sleeps.
+	c.token, c.expires = out.Auth.ClientToken, c.now().Add(ttl*4/5).Round(0)
 	return c.token, nil
 }
 
