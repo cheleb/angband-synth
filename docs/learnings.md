@@ -864,3 +864,16 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   the labeller's credentials run it. With `federated`, the organization pays, so that choice is an admin's.
 - **Ask Kubernetes who is an admin, don't copy the list.** The API asks with a SelfSubjectAccessReview as the caller, so
   the chart's ClusterRole stays the one answer. The policy does need the ids, and the chart renders both.
+
+## 50. Tokens that outlived their expiry: the laptop slept (2026-12-13)
+
+- **Go's monotonic clock stops while the machine sleeps.** `time.Now()` carries two clocks, and `Before` compares the
+  monotonic one when both sides have it. On Linux it doesn't count suspended time. After a 22-minute sleep,
+  angband-authz still took a GitHub token for valid when it had expired: `401 Bad credentials` at each poll, until the
+  monotonic clock caught up.
+- **An expiry is a wall-clock time.** `.Round(0)` drops the monotonic reading, and the comparison then uses the wall
+  clock. Durations (`time.Since`, timeouts) should keep the monotonic clock: there it protects from clock changes.
+- **The 401 didn't look like an expiry.** The log said which token was minted and when: no renewal at 80% of its life
+  was the clue, and the Mac's sleep log (`pmset -g log`) matched.
+- **A fake clock hides this.** `clock.Add(d)` moves both clocks together, which a sleep doesn't, so every expiry test
+  passed. Go offers no way to move only one: the new tests check that the stored time has no monotonic part.
