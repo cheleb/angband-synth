@@ -60,7 +60,7 @@ cache:
 controller:
   enabled: true
   image: {pullPolicy: Always, digest: sha256:12ae52642e496c3442d73c1aab5795dee588fefd708973ed1f0fc4816bc0a442}
-  repositories: [AngbandSpike/angband-scala]
+  repositories: [AngbandSpikeOrg/angband-scala]
   triggers:
   - label: "angband:implement"
     profile: orca
