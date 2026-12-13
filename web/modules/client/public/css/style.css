@@ -1,0 +1,1028 @@
+:root {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #1f2933;
+  background: #f7f8fa;
+}
+
+body {
+  margin: 0;
+}
+
+header.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 1.5rem;
+  background: #dc322f;
+  color: white;
+}
+
+header.app-header a {
+  color: white;
+  text-decoration: none;
+  margin-left: 1rem;
+}
+
+header.app-header .brand {
+  font-weight: 700;
+  font-size: 1.2rem;
+  margin-left: 0;
+}
+
+main {
+  max-width: 960px;
+  margin: 2rem auto;
+  padding: 0 1rem;
+}
+
+.panel {
+  margin: 1rem 0;
+  padding: 1rem;
+  background: white;
+  border: 1px solid #e1e4e8;
+  border-radius: 0.75rem;
+}
+
+.error {
+  color: #b42318;
+}
+
+.success {
+  color: #067647;
+}
+
+/*
+ * Scene pages (home, sign-up, login, profile): a 2688x1512 image fills the area below the
+ * header. --scene-w is the rendered width of the image and --u the size of one
+ * image pixel, so that the content stays inside the painted frames at any size.
+ *
+ * Each page sets:
+ * --image: the image
+ * --focus-x: what to centre on narrow screens, as a fraction of the image width
+ * --frame-h: height that must stay visible, in image pixels
+ */
+body:has(.scene-page) {
+  --header-h: 3.25rem;
+  background: #0d0b0c;
+}
+
+body:has(.scene-page) header.app-header {
+  box-sizing: border-box;
+  height: var(--header-h);
+  background: #120d0c;
+  border-bottom: 1px solid #5a3316;
+  color: #f0c48a;
+}
+
+body:has(.scene-page) header.app-header a {
+  color: inherit;
+}
+
+/* Keep the header on one line: a long email is truncated. */
+body:has(.scene-page) header.app-header :is(nav, nav span) {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+body:has(.scene-page) header.app-header nav a {
+  flex: 0 0 auto;
+}
+
+body:has(.scene-page) header.app-header nav a[href="/profile"] {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+main:has(.scene-page) {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+.scene-page {
+  --page-h: calc(100dvh - var(--header-h));
+  --scene-w: max(100vw, calc(var(--page-h) * 16 / 9), 1400px);
+  --u: calc(var(--scene-w) / 2688);
+  position: relative;
+  overflow: hidden;
+  height: max(var(--page-h), calc(var(--frame-h) * var(--u)));
+}
+
+.scene {
+  position: absolute;
+  top: 50%;
+  /* Centre --focus-x on narrow screens, without uncovering an edge. */
+  left: clamp(100% - var(--scene-w), 50% - var(--focus-x) * var(--scene-w), 0px);
+  width: var(--scene-w);
+  aspect-ratio: 16 / 9;
+  transform: translateY(-50%);
+  background: var(--image) center / 100% 100%;
+}
+
+/* All images have a painted version and status on the floor: another part of the floor hides them. */
+.scene::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: calc(1400 * var(--u));
+  width: calc(410 * var(--u));
+  height: calc(100 * var(--u));
+  filter: brightness(0.6);
+  background: var(--image) calc(-1480 * var(--u)) calc(-1400 * var(--u)) / var(--scene-w) auto;
+  mask:
+    linear-gradient(transparent, #000 10%, #000 78%, transparent) intersect,
+    linear-gradient(90deg, #000 87%, transparent);
+}
+
+.server-status {
+  text-transform: uppercase;
+}
+
+.server-status::before {
+  content: "\25CF\00A0";
+}
+
+.server-status.checking {
+  color: #a9a7a2;
+}
+
+.server-status.online {
+  color: #6fd07a;
+}
+
+.server-status.unreachable {
+  color: #ff7a66;
+}
+
+.scene-status {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  left: calc(47 * var(--u));
+  top: calc(1430 * var(--u));
+  color: #a9a7a2;
+  font-size: calc(24 * var(--u));
+  text-transform: uppercase;
+}
+
+/* Elsewhere, the bottom left corner of the image is cropped. */
+@media (min-width: 781px) and (min-height: 790px) and (min-aspect-ratio: 1/1) and (max-aspect-ratio: 16/9) {
+  .scene-status {
+    display: block;
+  }
+}
+
+/* On tall screens the image may be shorter than the page. */
+@media (max-aspect-ratio: 3/5) {
+  :is(.home-page, .signup-page, .login-page) .scene {
+    mask: linear-gradient(transparent, #000 6%, #000 94%, transparent);
+  }
+}
+
+.scene-field {
+  display: flex;
+  align-items: center;
+  height: calc(79 * var(--u));
+  box-sizing: border-box;
+  background: #060606;
+  border: 1px solid #4b4946;
+  border-radius: calc(8 * var(--u));
+}
+
+.scene-field:focus-within {
+  border-color: #ff9a4a;
+  box-shadow: 0 0 calc(16 * var(--u)) #f2600f, inset 0 0 calc(10 * var(--u)) #f2600f80;
+}
+
+.scene-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 calc(24 * var(--u));
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  background: transparent;
+  color: inherit;
+  color-scheme: dark;
+  /* Below 16px, iOS zooms in on focus. */
+  font: max(16px, calc(29 * var(--u))) system-ui, sans-serif;
+}
+
+/* Browsers force their own background on autofilled inputs. */
+.scene-field input:autofill {
+  -webkit-text-fill-color: #e9e6e1;
+  box-shadow: 0 0 0 100px #060606 inset;
+}
+
+.scene-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: max(44px, calc(88 * var(--u)));
+  box-sizing: border-box;
+  border: 1px solid #d0503a;
+  border-radius: calc(8 * var(--u));
+  background: radial-gradient(ellipse at center, #a82a18, #6b150d);
+  box-shadow: 0 0 calc(24 * var(--u)) #000a;
+  color: #ffe9dc;
+  font: 600 max(13px, calc(29 * var(--u))) Cinzel, "Trajan Pro", Palatino, "Palatino Linotype", Georgia, serif;
+  text-decoration: none;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.scene-button:hover {
+  background: radial-gradient(ellipse at center, #c93a24, #86201a);
+}
+
+.scene-button:disabled {
+  opacity: 1;
+  background: #3a1812;
+  border-color: #6b3327;
+  color: #b09a90;
+  cursor: not-allowed;
+}
+
+.scene-button.secondary {
+  border-color: #6f6a66;
+  background: #14100fd9;
+}
+
+.scene-button.secondary:hover {
+  border-color: #d0503a;
+  background: #2a1512d9;
+}
+
+.scene-button:focus-visible {
+  outline: 2px solid #8fdcff;
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Home page */
+.home-page {
+  --image: url("/img/angband.webp");
+  --focus-x: 0.272;
+  --frame-h: 1300;
+  /* On phones, the image shrinks until the title (790 image pixels) fits the width. */
+  --scene-w: min(max(100vw, calc(var(--page-h) * 16 / 9), 1400px), calc(100vw * 2688 / 790));
+  background: #05080b;
+}
+
+/* Between the two spires of the tower. */
+.home-eye {
+  position: absolute;
+  left: calc(1642 * var(--u));
+  top: calc(111 * var(--u));
+  width: calc(680 * var(--u));
+  pointer-events: none;
+  animation: home-eye 5s ease-in-out infinite alternate;
+}
+
+@keyframes home-eye {
+  from {
+    opacity: 0.6;
+  }
+}
+
+/* Below the painted title. */
+.home-actions {
+  position: absolute;
+  left: calc(355 * var(--u));
+  top: calc(500 * var(--u));
+  width: calc(753 * var(--u));
+  display: flex;
+  justify-content: center;
+  gap: calc(28 * var(--u));
+}
+
+.home-actions a {
+  flex: 0 1 calc(362 * var(--u));
+}
+
+/* Where the corner of the image is cropped, the status goes below the buttons. */
+@media not ((min-width: 781px) and (min-height: 790px) and (min-aspect-ratio: 1/1) and (max-aspect-ratio: 16/9)) {
+  .home-page .scene-status {
+    display: block;
+    left: calc(731.5 * var(--u));
+    top: calc(500 * var(--u) + max(44px, 88 * var(--u)) + 16px);
+    padding: 0.4em 1em;
+    transform: translateX(-50%);
+    border-radius: 2em;
+    background: #0b0908cc;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+}
+
+.home-more {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+  background: none;
+  color: #e9e6e1;
+}
+
+.home-more .panel {
+  background: #14100f;
+  border-color: #4a2a20;
+}
+
+.home-more h2 {
+  margin-top: 0;
+  color: #f0a23a;
+}
+
+/* Lets the inputs shrink on phones. */
+.home-more table {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.home-more .srf-field {
+  width: 30%;
+}
+
+.home-more canvas {
+  max-width: 100%;
+  height: auto !important;
+}
+
+/* Sign-up page */
+.signup-page {
+  --image: url("/img/angband.webp");
+  --focus-x: 0.272;
+  --frame-h: 1440;
+  /* On phones, the image shrinks until the title and the panel (790 image pixels) fit the width. */
+  --scene-w: min(max(100vw, calc(var(--page-h) * 16 / 9), 1400px), calc(100vw * 2688 / 790));
+  background: #05080b;
+  color: #e9e6e1;
+}
+
+/* Below the painted title, with an ember in each corner. */
+.signup-panel {
+  --ember: linear-gradient(135deg, #ffc46a, #d9480f);
+  --edge: calc(12 * var(--u));
+  position: absolute;
+  z-index: 1;
+  left: calc(351 * var(--u));
+  top: calc(466 * var(--u));
+  width: calc(761 * var(--u));
+  height: calc(966 * var(--u));
+  box-sizing: border-box;
+  padding: calc(26 * var(--u)) calc(38 * var(--u));
+  border: calc(5 * var(--u)) solid #3b3634;
+  outline: 1px solid #8a3320;
+  outline-offset: calc(-14 * var(--u));
+  background:
+    var(--ember) left var(--edge) top var(--edge),
+    var(--ember) right var(--edge) top var(--edge),
+    var(--ember) left var(--edge) bottom var(--edge),
+    var(--ember) right var(--edge) bottom var(--edge),
+    linear-gradient(#0d0d0cf2 60%, #1c0d0af2);
+  background-repeat: no-repeat;
+  background-size:
+    calc(14 * var(--u)) calc(14 * var(--u)),
+    calc(14 * var(--u)) calc(14 * var(--u)),
+    calc(14 * var(--u)) calc(14 * var(--u)),
+    calc(14 * var(--u)) calc(14 * var(--u)),
+    auto;
+  box-shadow: 0 0 calc(40 * var(--u)) #000;
+  font-size: max(13px, calc(27 * var(--u)));
+}
+
+.signup-panel h1 {
+  margin: 0 0 calc(14 * var(--u));
+  color: #f0a23a;
+  font: 500 max(15px, calc(34 * var(--u))) / 1.3 system-ui, sans-serif;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.signup-panel label {
+  display: block;
+  margin-bottom: calc(14 * var(--u));
+  color: inherit;
+  font: inherit;
+  line-height: calc(44 * var(--u));
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.signup-names {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(24 * var(--u));
+}
+
+.signup-errors {
+  height: calc(84 * var(--u));
+  overflow-y: auto;
+  color: #ff8d75;
+  line-height: 1.4;
+}
+
+.signup-panel .scene-button {
+  width: 100%;
+}
+
+.signup-panel p {
+  margin: calc(18 * var(--u)) 0 0;
+  text-align: center;
+}
+
+.signup-panel p a {
+  color: #ffb06a;
+}
+
+.signup-welcome {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+}
+
+.signup-welcome h1 {
+  font-size: max(22px, calc(50 * var(--u)));
+  overflow-wrap: anywhere;
+}
+
+.signup-welcome p {
+  margin-bottom: calc(50 * var(--u));
+}
+
+/* Login page */
+.login-page {
+  --image: url("/img/angband-login-closed.webp");
+  --focus-x: 0.274;
+  --frame-h: 1300;
+  /* On phones, the image shrinks until the form (760 image pixels) fits the width. */
+  --scene-w: min(max(100vw, calc(var(--page-h) * 16 / 9), 1400px), calc(100vw * 2688 / 760));
+  background: #05080b;
+  color: #e9e6e1;
+}
+
+/* Covers the painted fields, between the divider and the painted button. */
+.login-fields {
+  position: absolute;
+  left: calc(355 * var(--u));
+  top: calc(567 * var(--u));
+  width: calc(765 * var(--u));
+  height: calc(409 * var(--u));
+  box-sizing: border-box;
+  padding: calc(12 * var(--u)) calc(21 * var(--u)) 0;
+  background: #0d0d0c;
+  box-shadow: 0 0 calc(6 * var(--u)) #0d0d0c;
+  font-size: max(13px, calc(29 * var(--u)));
+}
+
+.login-fields .scene-field {
+  margin-bottom: calc(26 * var(--u));
+}
+
+.login-fields label {
+  display: block;
+  height: calc(51 * var(--u));
+  color: inherit;
+  font: inherit;
+  line-height: calc(44 * var(--u));
+  text-transform: uppercase;
+}
+
+.login-page button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: calc(6 * var(--u));
+  background: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.login-page .login-eye {
+  flex: none;
+  width: calc(84 * var(--u));
+  height: 100%;
+}
+
+.login-eye svg {
+  display: block;
+  width: calc(46 * var(--u));
+  margin: auto;
+  fill: #8f8d89;
+}
+
+.login-eye:is(:hover, [aria-pressed="true"]) svg {
+  fill: #ff9a4a;
+}
+
+.login-error {
+  height: calc(88 * var(--u));
+  overflow-y: auto;
+  color: #ff8d75;
+}
+
+/* The buttons, the link and their labels are painted: these are only the clickable areas. */
+.login-page :is(.login-submit, .login-github, .login-signup) {
+  position: absolute;
+  overflow: hidden;
+  color: transparent;
+  font-size: calc(26 * var(--u));
+}
+
+.login-page .login-submit {
+  left: calc(360 * var(--u));
+  top: calc(984 * var(--u));
+  width: calc(752 * var(--u));
+  height: calc(128 * var(--u));
+}
+
+.login-page .login-submit:disabled {
+  opacity: 1;
+  background: #0d0d0c99;
+  clip-path: polygon(0 51%, 5% 11%, 48% 11%, 50% 0, 52% 11%, 95% 11%, 100% 51%, 95% 90%, 52% 90%, 50% 100%, 48% 90%, 5% 90%);
+  cursor: not-allowed;
+}
+
+.login-page .login-github {
+  left: calc(621 * var(--u));
+  top: calc(1193 * var(--u));
+  width: calc(229 * var(--u));
+  height: calc(76 * var(--u));
+}
+
+.login-page .login-signup {
+  left: calc(476 * var(--u));
+  top: calc(1290 * var(--u));
+  width: calc(520 * var(--u));
+  height: calc(56 * var(--u));
+}
+
+.login-page :is(.login-submit:enabled, .login-github):hover {
+  background: radial-gradient(ellipse at center, #ffb06a40, transparent 70%);
+}
+
+.login-signup:hover {
+  border-bottom: 1px solid #ffb06a;
+}
+
+.login-page :is(button, a):focus-visible {
+  outline: 2px solid #8fdcff;
+}
+
+/*
+ * Castle gate, at (1690, 770) in the image, 260x330. The grille and the doors
+ * are pieces of the closed image, over the same place in the open image. They
+ * are invisible until they move: the grille rises, then the doors swing.
+ * LoginPage waits 1.8s for them.
+ */
+.gate {
+  --open: url("/img/angband-login.webp");
+  position: absolute;
+  left: calc(1690 * var(--u));
+  top: calc(770 * var(--u));
+  width: calc(260 * var(--u));
+  height: calc(330 * var(--u));
+  pointer-events: none;
+}
+
+.gate div {
+  position: absolute;
+  inset: 0;
+}
+
+.gate :is(.gate-inside, .gate-grille, .gate-door) {
+  background: var(--image) calc(-1690 * var(--u)) calc(-770 * var(--u)) / var(--scene-w) auto;
+}
+
+/* The fire, hidden by the grille and the doors. */
+.gate .gate-inside {
+  background-image: var(--open);
+  clip-path: polygon(31.2% 83.9%, 31.2% 37.9%, 33.2% 34.5%, 37.5% 29.9%, 42.3% 26.5%, 46.8% 24.4%, 52.4% 26.1%, 58.7% 29.5%, 63.9% 34.5%, 67.3% 40.2%, 68.5% 45.5%, 68.5% 84.5%);
+  opacity: 0;
+}
+
+/* The light on the walls and the bridge, and the painted open door. */
+.gate .gate-light {
+  inset: calc(-30 * var(--u)) calc(-60 * var(--u)) calc(-90 * var(--u));
+  background: var(--open) calc(-1630 * var(--u)) calc(-740 * var(--u)) / var(--scene-w) auto;
+  mask: radial-gradient(closest-side, #000 65%, transparent);
+  opacity: 0;
+}
+
+.gate-arch {
+  clip-path: polygon(31.2% 48.2%, 31.2% 37.9%, 33.2% 34.5%, 37.5% 29.9%, 42.3% 26.5%, 46.8% 24.4%, 52.4% 26.1%, 58.7% 29.5%, 63.9% 34.5%, 67.3% 40.2%, 68.5% 45.5%, 68.5% 48.2%);
+}
+
+/* Without the doors below it, as it moves inside the arch. */
+.gate-grille {
+  clip-path: inset(0 0 51.8%);
+}
+
+.gate-door-left {
+  clip-path: polygon(31.2% 48.0%, 49.3% 48.0%, 49.3% 84.2%, 31.2% 83.8%);
+  transform-origin: 31.2% 83.8%;
+}
+
+.gate-door-right {
+  clip-path: polygon(49.2% 48.0%, 68.5% 48.0%, 68.5% 84.7%, 49.2% 84.2%);
+  transform-origin: 68.5% 84.7%;
+}
+
+.opening {
+  pointer-events: none;
+}
+
+.opening .gate-inside {
+  opacity: 1;
+}
+
+.opening .gate-light {
+  opacity: 1;
+  transition: opacity 0.9s 0.6s;
+}
+
+.opening .gate-grille {
+  transform: translateY(-28%);
+  transition: transform 0.8s ease-in;
+}
+
+/* Swings out, onto the painted open door. */
+.opening .gate-door-left {
+  animation: gate-door-left 1.3s 0.4s ease-in-out forwards;
+}
+
+/* Swings in, behind the wall. */
+.opening .gate-door-right {
+  transform: scaleX(0);
+  transition: transform 1s 0.4s ease-in-out;
+}
+
+@keyframes gate-door-left {
+  80% {
+    transform: scaleX(-0.75);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(-0.75);
+    opacity: 0;
+  }
+}
+
+/* Profile page */
+.profile-page {
+  --image: url("/img/angband-profile.webp");
+  --focus-x: 0.454;
+  --frame-h: 1300;
+  --text: #e9e6e1;
+  --muted: #a9a7a2;
+  --amber: #f0a23a;
+}
+
+.profile-page .scene {
+  color: var(--text);
+}
+
+.profile-nav {
+  position: absolute;
+  left: calc(1220 * var(--u));
+  top: calc(433 * var(--u));
+  width: calc(902 * var(--u));
+  height: calc(62 * var(--u));
+  display: flex;
+  background: #15191a;
+  font-size: calc(27 * var(--u));
+}
+
+.profile-nav a {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.profile-nav a + a {
+  border-left: 1px solid #454b4c;
+}
+
+.profile-nav a:hover {
+  color: var(--amber);
+}
+
+.profile-nav a[aria-current] {
+  background: radial-gradient(ellipse at center, #5a130d, #8a2016);
+  box-shadow: inset 0 0 0 1px #d0503a;
+}
+
+.profile-page a:focus-visible {
+  outline: 2px solid #8fdcff;
+  outline-offset: -2px;
+}
+
+.profile-page :is(h1, h2, p, dl, dd) {
+  margin: 0;
+}
+
+/* Below the portrait, between the two banners. */
+.profile-sheet {
+  position: absolute;
+  left: calc(436 * var(--u));
+  top: calc(824 * var(--u));
+  width: calc(600 * var(--u));
+  height: calc(522 * var(--u));
+  box-sizing: border-box;
+  padding: 0 calc(34 * var(--u));
+  background: #0e1010;
+  box-shadow: 0 0 calc(12 * var(--u)) #0e1010;
+  text-align: center;
+}
+
+.profile-sheet h1 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(130 * var(--u));
+  color: var(--text);
+  font: 600 calc(46 * var(--u)) / 1.1 Cinzel, "Trajan Pro", Palatino, "Palatino Linotype", Georgia, serif;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.profile-sheet p {
+  padding-top: calc(40 * var(--u));
+  font-size: calc(32 * var(--u));
+}
+
+.profile-sheet p a {
+  color: var(--amber);
+}
+
+.profile-sheet dl {
+  display: flex;
+  flex-direction: column;
+  gap: calc(34 * var(--u));
+  padding-top: calc(36 * var(--u));
+  border-top: 1px solid #5a2018;
+  font-size: calc(27 * var(--u));
+}
+
+/* Label ______ value */
+.profile-sheet dl > div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6em;
+}
+
+.profile-sheet dl > div::before {
+  content: "";
+  order: 1;
+  flex: 1;
+  border-bottom: 1px solid #4a4a48;
+}
+
+.profile-page dt {
+  color: var(--muted);
+  font-weight: 400;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.profile-sheet dd {
+  order: 2;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  text-align: right;
+}
+
+.profile-session,
+.profile-server {
+  position: absolute;
+  left: calc(1247 * var(--u));
+  width: calc(488 * var(--u));
+  box-sizing: border-box;
+  padding: calc(6 * var(--u)) calc(16 * var(--u));
+  background: #0e0f0f;
+  box-shadow: 0 0 calc(6 * var(--u)) #0e0f0f;
+  font-size: calc(27 * var(--u));
+  text-align: center;
+}
+
+.profile-session {
+  top: calc(560 * var(--u));
+  height: calc(364 * var(--u));
+}
+
+.profile-server {
+  top: calc(984 * var(--u));
+  height: calc(228 * var(--u));
+}
+
+.profile-page h2 {
+  color: var(--amber);
+  font: 500 calc(31 * var(--u)) / 1.2 system-ui, sans-serif;
+  text-transform: uppercase;
+}
+
+.profile-session :is(dl, p) {
+  padding-top: calc(38 * var(--u));
+}
+
+.profile-session dl {
+  display: flex;
+  flex-direction: column;
+  gap: calc(30 * var(--u));
+}
+
+.profile-session dt {
+  font-size: calc(24 * var(--u));
+}
+
+.profile-session dd {
+  margin-top: calc(6 * var(--u));
+  overflow-wrap: anywhere;
+}
+
+.profile-server p {
+  padding-top: calc(48 * var(--u));
+  font-size: calc(34 * var(--u));
+}
+
+/* The button and its label are painted: this is only the clickable area. */
+.profile-back {
+  position: absolute;
+  left: calc(1228 * var(--u));
+  top: calc(1278 * var(--u));
+  width: calc(522 * var(--u));
+  height: calc(98 * var(--u));
+  color: transparent;
+}
+
+.profile-back:hover {
+  background: #ff8a4026;
+}
+
+/*
+ * Small or portrait screens, where the painted frames do not fit: the scene is
+ * replaced by a crop of the title and portrait (866x694 image pixels) above
+ * the panels.
+ */
+@media (max-width: 1000px), (max-aspect-ratio: 5/4) {
+  .profile-page {
+    --hero-w: min(100vw, 34rem);
+    --u: calc(var(--hero-w) / 866);
+    height: auto;
+    min-height: var(--page-h);
+    background: linear-gradient(#0e1010, #120c0b 60%, #2a0f0a);
+  }
+
+  .profile-page .scene {
+    position: static;
+    width: var(--hero-w);
+    aspect-ratio: auto;
+    margin: 0 auto;
+    padding-bottom: 2rem;
+    transform: none;
+    background: none;
+  }
+
+  .profile-page .scene::before {
+    content: "";
+    display: block;
+    height: calc(694 * var(--u));
+    background: var(--image) calc(-303 * var(--u)) calc(-125 * var(--u)) / calc(2688 * var(--u))
+      auto;
+    mask:
+      linear-gradient(transparent, #000 8%, #000 85%, transparent) intersect,
+      linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  }
+
+  .profile-page .scene::after {
+    content: none;
+  }
+
+  /* The header has the same links. */
+  .profile-nav {
+    display: none;
+  }
+
+  .profile-sheet,
+  .profile-session,
+  .profile-server,
+  .profile-back {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0 1rem;
+    background: none;
+    box-shadow: none;
+    font-size: 1rem;
+  }
+
+  .profile-sheet {
+    padding: 0 0 1.5rem;
+  }
+
+  .profile-sheet h1 {
+    height: auto;
+    padding: 0.5rem 0 1rem;
+    font-size: clamp(1.5rem, 7vw, 2.25rem);
+  }
+
+  .profile-sheet p {
+    padding-top: 1rem;
+    font-size: 1.15rem;
+  }
+
+  .profile-sheet dl {
+    gap: 0.9rem;
+    padding-top: 1.1rem;
+    font-size: 1rem;
+  }
+
+  .profile-session,
+  .profile-server {
+    margin-bottom: 1rem;
+    padding: 1rem;
+    border: 1px solid #4a4644;
+    border-radius: 0.25rem;
+    background: #0e0f0fb3;
+  }
+
+  .profile-page h2 {
+    font-size: 1.1rem;
+  }
+
+  .profile-session :is(dl, p) {
+    gap: 0.75rem;
+    padding-top: 0.75rem;
+  }
+
+  .profile-session dt {
+    font-size: 0.8rem;
+  }
+
+  .profile-session dd {
+    margin-top: 0.2rem;
+  }
+
+  .profile-server p {
+    padding-top: 0.5rem;
+    font-size: 1.1rem;
+  }
+
+  .profile-back {
+    display: block;
+    padding: 0.9rem;
+    border: 1px solid #d0503a;
+    border-radius: 0.25rem;
+    background: radial-gradient(ellipse at center, #a82a18, #6b150d);
+    color: var(--text);
+    font: 600 1.15rem Cinzel, "Trajan Pro", Palatino, "Palatino Linotype", Georgia, serif;
+    text-align: center;
+    text-decoration: none;
+    text-transform: uppercase;
+  }
+
+  .profile-back:hover {
+    background: radial-gradient(ellipse at center, #c93a24, #86201a);
+  }
+}
+
+/* Landscape phones and small windows: portrait and panels side by side. */
+@media (max-width: 1000px) and (orientation: landscape) {
+  .profile-page {
+    --hero-w: 42vw;
+  }
+
+  .profile-page .scene {
+    display: grid;
+    grid-template-columns: var(--hero-w) 1fr;
+    grid-template-rows: repeat(4, auto) 1fr;
+    width: 100%;
+    padding-top: 1rem;
+  }
+
+  .profile-page .scene::before {
+    grid-row: 1 / -1;
+  }
+
+  .profile-page .scene > * {
+    grid-column: 2;
+  }
+}

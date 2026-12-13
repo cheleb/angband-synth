@@ -1,0 +1,10 @@
+addSbtPlugin("org.scala-js"       % "sbt-scalajs"              % "1.23.0")
+addSbtPlugin("org.portable-scala" % "sbt-scalajs-crossproject" % "1.4.0")
+addSbtPlugin("org.scalameta"      % "sbt-scalafmt"             % "2.6.2")
+addSbtPlugin("ch.epfl.scala"      % "sbt-scalafix"             % "0.14.10")
+addSbtPlugin("com.eed3si9n"       % "sbt-buildinfo"            % "0.14.0")
+addSbtPlugin("com.github.sbt"     % "sbt-native-packager"      % "1.13.0")
+// Dev scripts (scripts-managed/), Vite build integration
+addSbtPlugin("dev.cheleb"         % "sbt-fullstack-js"         % "0.0.9")
+// Restarts the server on code change (~server/reStart)
+addSbtPlugin("io.spray"           % "sbt-revolver"             % "0.10.0")
