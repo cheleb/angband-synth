@@ -3,15 +3,32 @@
 Angband's web UI, the `angband-web` module: ZIO and Tapir on the JVM, Scala.js in the browser, one sbt build.
 The plan: [`plans/phase-8-api-and-web.md`](../plans/phase-8-api-and-web.md), step 8.
 
-**Today** the pages are there, but logging in and registering don't work yet: their buttons are disabled until step 8c.
-Nothing deploys it yet either (step 8d).
+**Today**: logging in with GitHub, asking to join, and the admins' page that answers who asked. The agents' pages come
+with step 9. Nothing deploys it yet (step 8d).
 
 ## How it fits
 
-- The browser talks only to this server, never to angband-api.
+- The browser talks only to this server, never to angband-api. It holds a session cookie that scripts can't read; the
+  user's Angband token stays here, in the session.
 - angband-api decides who may do what. This module's database holds registrations, never an access right.
 - The browser's endpoints are declared once, in `shared`, and compiled into both sides.
 - The endpoints of angband-api are written by hand, and a test checks them against [`api/openapi.yaml`](../api/openapi.yaml).
+
+### Logging in, and joining
+
+1. `POST /api/login` gives GitHub's address, and the browser a short-lived cookie for this login.
+2. GitHub sends the browser back to `/login/callback`. The server checks the login's `state`, and angband-api turns the
+   code into a token.
+3. **A user** gets a session that lasts as long as the token, and the gate opens. **An account that isn't a user** gets a
+   session without a token: they can ask to join, and see where that stands.
+4. **An admin approves** at `/requests`. angband-api creates the user, as that admin; then the database notes it. The
+   person logs in once more.
+
+angband-api is asked who someone is, and whether they're an admin, at every call that depends on it. Sessions are in
+memory: a restart signs everyone out, and there can be one replica only.
+
+A request that changes something must come from our own pages (its `Origin`), and the pages load nothing from elsewhere
+(`Content-Security-Policy`): see `http/Guard.scala`.
 
 ## Stack
 
@@ -42,12 +59,15 @@ Needs a JDK (CI uses 25), sbt, [scala-cli](https://scala-cli.virtuslab.org/), [b
 ```bash
 ./init.sh                            # once: generates scripts-managed/, installs the node modules
 make -C .. web-db                    # PostgreSQL, on 127.0.0.1:5432
+./scripts/fake-api.sh                # a stand-in for angband-api and GitHub's page, on :8081
 ./scripts-managed/serverRun.sh       # the server, restarted on change (http://localhost:8080)
 ./scripts-managed/npmDev.sh          # Vite (http://localhost:5173)
 ./scripts-managed/fastLink.sh        # recompiles the client on change
 ```
 
-Open http://localhost:5173: Vite forwards `/api` to the server. The endpoints' documentation is at http://localhost:8080/docs.
+Open http://localhost:5173: Vite forwards `/api` and `/login/callback` to the server. On the stand-in's page, choose who
+you are: alice (admin), bob (user), carol (suspended), dan or erin (nobody yet). Use Chrome or Firefox: Safari refuses
+our `Secure` cookies on `http://localhost`. The endpoints' documentation is at http://localhost:8080/docs.
 
 From the repository's root, what CI runs:
 
@@ -67,7 +87,12 @@ The database's tests run when `TEST_DATABASE_URL` is set; `make web-db` prints t
 |---|---|
 | `SERVER_PORT` | `8080` |
 | `SERVER_DOCS` | `false`; `true` serves `/docs` |
+| `SERVER_ORIGIN` | none: the pages' address, `https://<host>` |
+| `ANGBAND_API_URL` | none: angband-api's address, without `/v1` |
 | `DATABASE_JDBC_URL` | `jdbc:postgresql://localhost:5432/angband_web` |
-| `DATABASE_USER`, `DATABASE_PASSWORD` | none: without them the server doesn't start |
+| `DATABASE_USER`, `DATABASE_PASSWORD` | none |
+
+Without those that have no default, the server doesn't start. angband-api's `api.webLogin.callbackUrl` must be
+`<SERVER_ORIGIN>/login/callback`, and the GitHub app's callback too.
 
 The development server gets its own values from `build.sbt`.

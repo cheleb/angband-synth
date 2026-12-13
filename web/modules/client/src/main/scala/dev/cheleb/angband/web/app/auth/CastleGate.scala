@@ -8,8 +8,6 @@ import zio.*
  * The castle gate of the login scene, which opens on the same scene with an
  * open gate (`/img/angband-login.webp`). See the "Castle gate" section of
  * `style.css`.
- *
- * Nothing opens it yet: step 8c does, once GitHub has sent the person back.
  */
 final class CastleGate:
 

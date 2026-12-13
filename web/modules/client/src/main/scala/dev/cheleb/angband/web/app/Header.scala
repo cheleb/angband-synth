@@ -1,6 +1,8 @@
 package dev.cheleb.angband.web.app
 
 import com.raquo.laminar.api.L.*
+import dev.cheleb.angband.web.Pages
+import dev.cheleb.angband.web.account.Standing
 
 object Header:
 
@@ -11,7 +13,12 @@ object Header:
       navTag(
         a(href := "/", "Home"),
         child <-- Session.account.map {
-          case Some(account) => span(a(href := "/profile", account.github))
+          case Some(account) if account.standing == Standing.User =>
+            span(
+              Option.when(account.admin)(a(href := s"/${Pages.requests}", "Requests")),
+              a(href := "/profile", account.github)
+            )
+          case Some(account) => span(a(href := "/register", account.github))
           case None          => span(a(href := "/login", "Log in"), a(href := "/register", "Register"))
         }
       )

@@ -1,8 +1,8 @@
 package dev.cheleb.angband.web.app.auth
 
 import com.raquo.laminar.api.L.*
-import dev.cheleb.angband.web.account.Account
-import dev.cheleb.angband.web.app.{ServerStatus, Session}
+import dev.cheleb.angband.web.account.{Account, Standing}
+import dev.cheleb.angband.web.app.{ActionButton, ServerStatus, Session}
 
 /**
  * The scene (`/img/angband-profile.webp`) is a mockup with sample data painted
@@ -39,6 +39,7 @@ object ProfilePage:
     )
 
   private def signedIn(account: Account): List[HtmlElement] =
+    val error = Var(Option.empty[String])
     List(
       navTag(
         cls := "profile-nav",
@@ -48,10 +49,21 @@ object ProfilePage:
       div(
         cls := "profile-sheet",
         h1(account.github),
-        dl(field("GitHub account", account.githubId.toString))
+        dl(field("GitHub account", account.github), field("Standing", standing(account)))
       ),
-      sessionPanel(p("Logged in"))
+      sessionPanel(
+        div(
+          p("Logged in"),
+          ActionButton(Session.logOut, error.writer)(cls := "link-button", "Sign out"),
+          ActionButton.errorText(error.signal)
+        )
+      )
     )
+
+  private def standing(account: Account): String =
+    account.standing match
+      case Standing.User => if account.admin then "Admin" else "User"
+      case other         => other.name.capitalize
 
   private def sessionPanel(content: HtmlElement): HtmlElement =
     sectionTag(cls := "profile-session", h2("Session"), content)

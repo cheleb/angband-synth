@@ -1,7 +1,15 @@
 package dev.cheleb.angband.web.http
 
 import dev.cheleb.angband.web.{BuildInfo, Pages}
-import dev.cheleb.angband.web.config.ServerConfig
+import com.augustnagro.magnum.ziomagnum.Slf4jMagnumLogger
+import dev.cheleb.angband.web.angbandapi.AngbandClientLive
+import dev.cheleb.angband.web.backend.magnum.RegistrationMagnumAdapter
+import dev.cheleb.angband.web.config.{AngbandConfig, DatabaseConfig, ServerConfig}
+import dev.cheleb.angband.web.domain.session.*
+import dev.cheleb.angband.web.registration.RegistrationServiceLive
+import dev.cheleb.angband.web.repository.dataSource
+import dev.cheleb.angband.web.session.SessionServiceLive
+import sttp.capabilities.zio.ZioStreams
 import sttp.tapir.server.ServerEndpoint
 import sttp.tapir.server.interceptor.metrics.MetricsRequestInterceptor
 import sttp.tapir.server.ziopentelemetry.ZIOpenTelemetryTracing
@@ -10,6 +18,7 @@ import sttp.tapir.files.*
 import sttp.tapir.server.ziohttp.*
 import sttp.tapir.swagger.bundle.SwaggerInterpreter
 import zio.*
+import zio.http.{Response, Routes}
 import zio.telemetry.opentelemetry.tracing.Tracing
 
 import scala.io.Source
@@ -38,17 +47,31 @@ object Server:
       .appendInterceptor(metricsInterceptor)
       .options
 
+  /**
+   * The API's endpoints and the pages, with what guards them.
+   */
+  private[http] def routes(
+    config: ServerConfig,
+    api: List[ServerEndpoint[ZioStreams, Task]],
+    options: ZioHttpServerOptions[Any] = ZioHttpServerOptions.default
+  ): Routes[Any, Response] =
+    val interpreter = ZioHttpInterpreter(options)
+    val docs        =
+      if config.docs then
+        SwaggerInterpreter().fromServerEndpoints[Task](api, "Angband Mairon Console", BuildInfo.version)
+      else Nil
+    (interpreter.toHttp(api) @@ Guard.neverStored @@ Guard.contentPolicy ++
+      interpreter.toHttp(docs) ++ // its page has scripts of its own
+      interpreter.toHttp(staticEndpoints) @@ Guard.contentPolicy) @@
+      Guard.sameOrigin(config.origin) @@ Guard.headers
+
   private def serve(options: ZioHttpServerOptions[Any]) =
     for
-      config       <- ZIO.service[ServerConfig]
-      apiEndpoints <- HttpApi.resolvedEndpoints
-      docEndpoints  =
-        if config.docs then
-          SwaggerInterpreter().fromServerEndpoints[Task](apiEndpoints, "Angband Mairon Console", BuildInfo.version)
-        else Nil
-      _ <- ZIO.logInfo(s"Starting server on http://localhost:${config.port}")
-      _ <- zio.http.Server
-             .serve(ZioHttpInterpreter(options).toHttp(apiEndpoints ::: docEndpoints ::: staticEndpoints))
+      config <- ZIO.service[ServerConfig]
+      api    <- HttpApi.endpoints
+      _      <- ZIO.logInfo(s"Starting server on http://localhost:${config.port}")
+      _      <- zio.http.Server
+             .serve(routes(config, api, options))
              .provideSomeLayer(zio.http.Server.defaultWith(_.binding("0.0.0.0", config.port)))
     yield ()
 
@@ -56,5 +79,15 @@ object Server:
     ZIO
       .serviceWithZIO[Tracing](tracing => serve(serverOptions(metricsInterceptor)(using tracing)))
       .provideSome[Tracing](
-        ServerConfig.layer
+        ServerConfig.layer,
+        AngbandConfig.clientLayer,
+        AngbandClientLive.layer,
+        DatabaseConfig.layer,
+        dataSource,
+        Slf4jMagnumLogger.live(),
+        RegistrationMagnumAdapter.layer,
+        InMemorySessionStore.layer[Session],
+        InMemorySessionStore.layer[LoginInProgress],
+        SessionServiceLive.layer,
+        RegistrationServiceLive.layer
       )

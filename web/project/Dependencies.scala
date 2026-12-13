@@ -11,12 +11,13 @@ object Dependencies {
     val zioConfig                 = "4.1.3"
     val zioLogging                = "2.5.5"
     val tapir                     = "1.14.2"
+    val sttp                      = "4.1.3"
     val sttpApispec               = "0.12.1"
     val circeYaml                 = "1.15.0"
     val munit                     = "1.3.6"
     val scalajsDom                = "2.8.1"
     val zioLaminarTapir           = "8.2.1"
-    val zioMagnum                 = "4.2.1"
+    val zioMagnum                 = "4.2.2"
     val chimney                   = "2.1.2"
     val flyway                    = "13.13.0"
     val postgresql                = "42.7.15"
@@ -60,6 +61,8 @@ object Dependencies {
     libraryDependencies ++= Seq(
       "com.softwaremill.sttp.tapir"   %% "tapir-core"         % Versions.tapir,
       "com.softwaremill.sttp.tapir"   %% "tapir-json-zio"     % Versions.tapir,
+      "com.softwaremill.sttp.tapir"   %% "tapir-sttp-client4" % Versions.tapir,
+      "com.softwaremill.sttp.client4" %% "zio"                % Versions.sttp,
       "dev.zio"                       %% "zio-json"           % Versions.zioJson,
       "com.softwaremill.sttp.tapir"   %% "tapir-openapi-docs" % Versions.tapir       % Test,
       "com.softwaremill.sttp.apispec" %% "openapi-circe"      % Versions.sttpApispec % Test,

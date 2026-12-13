@@ -26,16 +26,6 @@ object GateSound:
       buffer   <- context.decodeAudioData(data).toFuture
     yield buffer
 
-  /**
-   * Browsers only allow sounds after a user action: to be called from an event
-   * handler, before `play`.
-   */
-  def prepare(): Unit =
-    Try {
-      context.resume()
-      squeak
-    }
-
   def play(): Unit =
     Try {
       squeak.foreach { buffer =>

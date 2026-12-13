@@ -23,7 +23,8 @@ export default defineConfig({
     }),
   ],
   server: {
-    proxy: { "/api": "http://localhost:8080" },
+    // And where GitHub sends the browser back.
+    proxy: { "/api": "http://localhost:8080", "/login/callback": "http://localhost:8080" },
   },
   build: {
     sourcemap: true,

@@ -1,6 +1,7 @@
 package dev.cheleb.angband.web.registration
 
-import com.augustnagro.magnum.ziomagnum.Slf4jMagnumLogger
+import com.augustnagro.magnum.{SqlLogger, sql}
+import com.augustnagro.magnum.ziomagnum.*
 import dev.cheleb.angband.web.backend.magnum.RegistrationMagnumAdapter
 import dev.cheleb.angband.web.config.DatabaseConfig
 import dev.cheleb.angband.web.domain.registration.*
@@ -9,8 +10,7 @@ import dev.cheleb.angband.web.service.{FlywayService, FlywayServiceLive}
 import zio.*
 import zio.test.*
 
-import java.time.OffsetDateTime
-import java.time.ZoneOffset.UTC
+import javax.sql.DataSource
 
 /**
  * The migrations and the adapter, on a real PostgreSQL: TEST_DATABASE_URL, with
@@ -21,42 +21,19 @@ object RegistrationMagnumAdapterSpec extends ZIOSpecDefault:
   private val url    = sys.env.get("TEST_DATABASE_URL")
   private val config = ZLayer.succeed(DatabaseConfig(url.getOrElse(""), "docker", "docker", 2))
 
-  private def registration(githubId: Long) =
-    Registration(
-      githubId,
-      "ada",
-      Some("hello"),
-      RegistrationState.Waiting,
-      OffsetDateTime.of(2026, 12, 13, 10, 0, 0, 0, UTC)
-    )
-
   private val onDatabase = suite("on PostgreSQL")(
-    test("finds what it added, and nothing else") {
-      for
-        id    <- Random.nextLongBounded(Long.MaxValue)
-        _     <- ZIO.serviceWithZIO[RegistrationPort](_.add(registration(id)))
-        found <- ZIO.serviceWithZIO[RegistrationPort](_.find(id))
-        other <- ZIO.serviceWithZIO[RegistrationPort](_.find(-1))
-      yield assertTrue(
-        found.map(r => r.copy(requestedAt = r.requestedAt.withOffsetSameInstant(UTC))) == Some(registration(id)),
-        other.isEmpty
-      )
-    },
-    test("an account registers once") {
-      for
-        id     <- Random.nextLongBounded(Long.MaxValue)
-        _      <- ZIO.serviceWithZIO[RegistrationPort](_.add(registration(id)))
-        second <- ZIO.serviceWithZIO[RegistrationPort](_.add(registration(id))).either
-      yield assertTrue(second.isLeft)
-    },
-    test("a decision needs who took it, and when") {
-      for
-        id      <- Random.nextLongBounded(Long.MaxValue)
-        refused <- ZIO
-                     .serviceWithZIO[RegistrationPort](_.add(registration(id).copy(state = RegistrationState.Refused)))
-                     .either
-      yield assertTrue(refused.isLeft)
-    }
+    RegistrationPortContract.tests :+
+      test("a decision needs who took it, and when") {
+        for
+          id      <- Random.nextLongBetween(1, Long.MaxValue)
+          _       <- ZIO.serviceWithZIO[RegistrationPort](_.ask(RegistrationPortContract.registration(id)))
+          refused <- ZIO.serviceWithZIO[DataSource] { database =>
+                       given DataSource = database
+                       given SqlLogger  = SqlLogger.Default
+                       sql"UPDATE registrations SET state = 'refused' WHERE github_id = $id".zUpdate.either
+                     }
+        yield assertTrue(refused.isLeft)
+      }*
   ).provideShared(
     config >+> FlywayServiceLive.layer.tap(_.get[FlywayService].runMigrations()) >+> dataSource,
     Slf4jMagnumLogger.live(),

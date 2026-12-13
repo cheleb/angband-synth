@@ -1,21 +1,13 @@
 package dev.cheleb.angband.web.app.auth
 
 import com.raquo.laminar.api.L.*
+import dev.cheleb.angband.web.account.JoinRequest
+import dev.cheleb.angband.web.app.{ActionButton, Session}
 
 object GithubButton:
 
-  /**
-   * Disabled until the server knows how to sign in with GitHub (step 8c).
-   */
-  def apply(label: String): HtmlElement =
-    button(
-      typ      := "button",
-      cls      := "scene-button github-button",
-      disabled := true,
-      title    := "Not available yet",
-      mark,
-      label
-    )
+  def apply(label: String, error: Observer[Option[String]], joining: => Option[JoinRequest] = None): HtmlElement =
+    ActionButton(Session.logIn(joining), error)(cls := "scene-button github-button", mark, label)
 
   private def mark =
     svg.svg(

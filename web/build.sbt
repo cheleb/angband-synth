@@ -131,8 +131,15 @@ lazy val server = project
       IO.writeLines(file, "# Written by server/writeLockfile" +: lines :+ "empty=")
       file
     },
-    // The development server's settings: docker-compose.yml's database, and the API's documentation at /docs.
-    reStart / envVars ++= Map("DATABASE_USER" -> "docker", "DATABASE_PASSWORD" -> "docker", "SERVER_DOCS" -> "true"),
+    // The development server's settings: docker-compose.yml's database, Vite's pages, the stand-in for angband-api
+    // (scripts/fake-api.sh), and the API's documentation at /docs.
+    reStart / envVars ++= Map(
+      "DATABASE_USER"     -> "docker",
+      "DATABASE_PASSWORD" -> "docker",
+      "SERVER_DOCS"       -> "true",
+      "SERVER_ORIGIN"     -> "http://localhost:5173",
+      "ANGBAND_API_URL"   -> sys.env.getOrElse("ANGBAND_API_URL", "http://localhost:8081")
+    ),
     serverDependencies,
     serverOverrides,
     testingDependencies,

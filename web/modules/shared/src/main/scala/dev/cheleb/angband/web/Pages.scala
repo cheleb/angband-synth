@@ -8,5 +8,6 @@ object Pages:
   val login    = "login"
   val register = "register"
   val profile  = "profile"
+  val requests = "requests"
 
-  val all: List[String] = List(login, register, profile)
+  val all: List[String] = List(login, register, profile, requests)
