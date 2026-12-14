@@ -209,9 +209,10 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
      Kubernetes token in either. The password is at `angband/<env>/web/`, read by a third External Secrets release (each
      has rights in one namespace only). The chart refuses a login callback that isn't the web UI's. **The image** is compiled
      once and assembled for both architectures; its scan fails on what a newer version fixes, and counts the rest, as
-     Debian leaves some open. **CI:** a change to `web/` alone runs the cluster's setup and T129 only. **Two pull requests:**
-     OrbStack pins our images by digest, and this one's is first published when the first merges. The second turns it
-     on there, and adds it to the Wiremap model, which describes OrbStack. Guide:
+     Debian leaves some open. **CI:** a change to `web/` alone runs the cluster's setup and T129 only. **Three pull requests:**
+     OrbStack pins our images by digest, so the image has to be published first. #158 brought the publishing but changed
+     nothing in the image, so a small change to it followed. The third turns it on for OrbStack, and adds it to the Wiremap
+     model, which describes OrbStack. Guide:
      [page 16](../docs/guide/16-web.md).
 
    **e2e** (fake GitHub): an account registers, and no `User` exists; an admin approves it, it signs in and signs out;
