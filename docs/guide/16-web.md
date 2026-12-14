@@ -48,8 +48,8 @@ its own right to create a `User`.
 angband-api comes first ([page 15](15-api.md#setting-it-up)), and the secret store
 ([`deploy/secret-store`](../../deploy/secret-store/README.md)).
 
-1. **The GitHub OAuth app:** its callback URL becomes `https://<web.host>/login/callback`, and it needs a client secret.
-   The CLI's login doesn't change.
+1. **The GitHub OAuth app:** its callback URL becomes `https://<web.host>/login/callback`, and it needs a client secret:
+   [step by step](#the-github-oauth-app-step-by-step), below. The CLI's login doesn't change.
 2. **The store:** what the web UI needs is in
    [its README](../../deploy/secret-store/README.md#the-web-uis-database-password): the namespace, trust-manager, a third
    External Secrets, `setup` again. Then the two values:
@@ -75,6 +75,43 @@ angband-api comes first ([page 15](15-api.md#setting-it-up)), and the secret sto
 **A database elsewhere** (production): `web.database.external`, with its `url` (no password in it; `sslmode=verify-full`) and
 its `cidrs`, the one place outside the server may reach. The chart then runs no PostgreSQL. The user `web.database.user` must own
 the database: the server makes its tables when it starts.
+
+## The GitHub OAuth app, step by step
+
+It's **the one angband-api has already** ([page 15](15-api.md#setting-it-up)), not a new one: the CLI and the web UI log in
+through the same app. There is one per environment.
+
+**Two things on GitHub have close names.** The *OAuth app* says who is logging in, and gets no access to any repository.
+The *GitHub App* (its private key is in the store's Transit) gives the agents their repository tokens. Only the first
+changes here.
+
+1. **Find it.** On GitHub: your picture, *Settings*, *Developer settings*, *OAuth Apps*, then the app. Its page is
+   `https://github.com/settings/applications/<number>`. For an app an organization owns, start from the organization's
+   *Settings*.
+2. **Check that it's the right one.** The **Client ID** on that page must be the environment's `api.github.clientId`:
+
+   ```sh
+   grep clientId deploy/values/<env>.yaml
+   ```
+3. **Change the callback URL.** In *Authorization callback URL*, replace what is there with
+   `https://<web.host>/login/callback`, exactly: `https`, and no `/` at the end. It's where GitHub sends the browser back
+   after a login. Leave **Enable Device Flow** ticked (the CLI's login uses it), and press *Update application*.
+4. **Generate the client secret.** On the same page, under *Client secrets*, press *Generate a new client secret*. GitHub
+   shows it **once**: copy it, and leave the page open until the next step is done. With it, angband-api proves to GitHub
+   that it's the app, when it exchanges a login's code.
+5. **Store it**, from the repository's root, on the cluster's kubectl context, after `scripts/store.sh setup`:
+
+   ```sh
+   scripts/store.sh put --env <env> --api GITHUB_OAUTH_CLIENT_SECRET -    # paste it; nothing is shown
+   scripts/store.sh status --env <env> --api                              # lists the key's name, never its value
+   ```
+
+   It goes nowhere else: not in a values file, not in Git, not to the web UI, which never sees it.
+
+**Lost, or leaked?** Generate another on the same page, store it with the same command, log in once to check, then delete
+the old one on GitHub. angband-api reads it at each login, so nothing restarts.
+
+**For OrbStack:** `<env>` is `orbstack`, and the callback URL is `https://angband-web.k8s.orb.local/login/callback`.
 
 ## Running it
 

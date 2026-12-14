@@ -87,7 +87,7 @@ the user**, and answers only for the user's namespace.
 1. **A GitHub OAuth app** (GitHub: Settings, Developer settings, OAuth Apps, New OAuth App). Homepage: anything.
    Callback URL: the web UI's, the same as `api.webLogin.callbackUrl` (GitHub requires one; the CLI's login doesn't use
    it: without the web UI, anything). Tick **Enable Device Flow**. Its **client ID** is not a secret. The CLI's login
-   needs no client secret; a browser's does: generate one there, then
+   needs no client secret; a browser's does ([step by step](16-web.md#the-github-oauth-app-step-by-step)): generate one there, then
    `scripts/store.sh put --env <env> --api GITHUB_OAUTH_CLIENT_SECRET -` (it asks for it, without showing it).
    Run `scripts/store.sh setup` again first, if it ran before phase 8's step 8b: it lets the API read it.
 2. **Each user's `githubId`:** `gh api users/<handle> --jq .id`. The chart refuses the API without one for every user.

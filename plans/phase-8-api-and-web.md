@@ -264,6 +264,10 @@ Things only a person can do. 2a built the service, 2b the chart, which reads wha
 
 ## By hand, before the web login runs on OrbStack (8d)
 
+The first two, and storing the secret, are explained in
+[the guide](../docs/guide/16-web.md#the-github-oauth-app-step-by-step). The app is the one whose client ID is in
+`deploy/values/orbstack.yaml`.
+
 - [ ] **Change the OAuth app's callback URL** to `https://angband-web.k8s.orb.local/login/callback` (decision 27). The CLI's
   login isn't affected.
 - [ ] **Generate the app's client secret**, on the same page of GitHub, and keep it for the next step.
