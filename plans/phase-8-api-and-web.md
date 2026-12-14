@@ -264,6 +264,7 @@ Things only a person can do. 2a built the service, 2b the chart, which reads wha
 
 ## By hand, before the web login runs on OrbStack (8d)
 
+The steps, their checks and where they stand: [`docs/installation.md`](../docs/installation.md#g-the-web-ui-on-orbstack).
 The first two, and storing the secret, are explained in
 [the guide](../docs/guide/16-web.md#the-github-oauth-app-step-by-step). The app is the one whose client ID is in
 `deploy/values/orbstack.yaml`.

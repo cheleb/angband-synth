@@ -1,0 +1,153 @@
+# Installation record
+
+What was done by hand to install Angband, in order, with the check that says each step worked. It is the raw material of
+the full installation guide: a command is marked done only once it ran on a real cluster and its check passed. What ArgoCD
+deploys from git isn't here.
+
+**For each step:** what it's for, the command, the check, and what surprised us. Write it while doing it. Never a secret, a
+token or a private ID: this repository is public.
+
+## The whole order
+
+Parts A to F were installed on OrbStack before this record began. Their pages have the commands; the guide will have to run them
+again on an empty cluster, in this order.
+
+| Part | What | Where it's written | Recorded here |
+|------|------|--------------------|---------------|
+| A | Istio | [`deploy/istio`](../deploy/istio/README.md) | no |
+| B | cert-manager, trust-manager, the CA and its rotation | [`deploy/cert-manager`](../deploy/cert-manager/README.md) | no |
+| C | ArgoCD, the monitoring, then Angband's Applications | [page 9](guide/09-operations.md#setup-order), [`deploy/monitoring`](../deploy/monitoring/README.md) | no |
+| D | The secret store, External Secrets, the values, the GitHub App's key | [`deploy/secret-store`](../deploy/secret-store/README.md), [page 4](guide/04-credential-sources.md) | no |
+| E | The catalog, the users, the triggers | [page 9](guide/09-operations.md#setup-order), [page 14](guide/14-users.md), [page 13](guide/13-triggers.md#setting-it-up) | no |
+| F | The API and its GitHub OAuth app | [page 15](guide/15-api.md#setting-it-up) | no |
+| G | The web UI | [page 16](guide/16-web.md#setting-it-up) | **yes, below** |
+
+## G. The web UI, on OrbStack
+
+Started 2026-12-14. From the repository's root, on an up-to-date `master`, with `orbstack` as the kubectl context
+(`kubectl config current-context`). Steps 1 to 8 come **before** the merge that turns the web UI on: ArgoCD deploys on merge.
+
+| # | Step | State |
+|---|------|-------|
+| 1 | GitHub: the OAuth app's redirect URI | done 2026-12-14 |
+| 2 | GitHub: a client secret, generated and stored | done 2026-12-14 |
+| 3 | The namespace | to do |
+| 4 | trust-manager covers the namespace | to do |
+| 5 | The store's role for the web UI | to do |
+| 6 | The third External Secrets | to do |
+| 7 | The database's password | to do |
+| 8 | The prerequisites, checked together | to do |
+| 9 | Merge the pull request that turns it on (#160) | to do |
+| 10 | The deployment, checked | to do |
+| 11 | The first login | to do |
+
+### 1 and 2. The GitHub OAuth app
+
+[Step by step in page 16](guide/16-web.md#the-github-oauth-app-step-by-step). The redirect URI is
+`https://angband-web.k8s.orb.local/login/callback`; the secret goes into the store only.
+
+Check: `scripts/store.sh status --env orbstack --api` lists `GITHUB_OAUTH_CLIENT_SECRET`. A wrong redirect URI or secret shows only
+at the first login (step 11).
+
+### 3. The namespace
+
+By hand, because steps 4 and 6 need it before ArgoCD makes it. The chart adopts it, with its labels.
+
+```sh
+kubectl create namespace angband-web
+```
+
+Check: `kubectl get namespace angband-web` says `Active`.
+
+### 4. trust-manager covers the namespace
+
+The web UI's namespace needs the store's CA certificate, and trust-manager writes only in the namespaces it's given. The
+list **replaces** the old one: a namespace left out stops being updated.
+
+```sh
+helm upgrade trust-manager oci://quay.io/jetstack/charts/trust-manager --version v0.26.0 \
+  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml \
+  --set 'app.targetNamespaces={angband-agents,angband-egress,angband-user-secrets,angband-api,angband-web}'
+```
+
+Check: the rollout ends, and the five namespaces are listed.
+
+```sh
+kubectl -n cert-manager rollout status deploy/trust-manager
+helm -n cert-manager get values trust-manager
+```
+
+### 5. The store's role for the web UI
+
+Adds a role that reads `angband/orbstack/web/` and nothing else, for step 6's External Secrets. Safe to run again.
+
+```sh
+scripts/store.sh setup --env orbstack --egress-namespace angband-egress
+```
+
+Check: it ends without an error. Step 10 proves the role works.
+
+### 6. The third External Secrets
+
+One release has rights on Secrets in one namespace only, so the web UI gets its own.
+
+```sh
+helm install external-secrets-web external-secrets/external-secrets --version 2.15.0 \
+  --namespace external-secrets -f deploy/secret-store/external-secrets-web.values.yaml
+```
+
+Check: `kubectl -n external-secrets get pods` shows an `external-secrets-web` pod `Running` and ready.
+
+### 7. The database's password
+
+Random, and nobody needs to know it. Once only: PostgreSQL reads it when its volume is empty, so another `put` after step 9
+locks the web UI out ([page 16](guide/16-web.md#running-it)).
+
+```sh
+openssl rand -hex 24 | scripts/store.sh put --env orbstack --web DATABASE_PASSWORD -
+```
+
+Check: `scripts/store.sh status --env orbstack --web` lists `DATABASE_PASSWORD`.
+
+### 8. The prerequisites, checked together
+
+```sh
+scripts/check-prereqs.sh --egress-namespace angband-egress --agents-namespaces angband-agents
+```
+
+Check: no failure, and `external-secrets-web` is scoped to `angband-web`.
+
+### 9. Merge the pull request that turns it on
+
+`deploy/values/orbstack.yaml`: `web.enabled`, its host, its image's digest, `api.webLogin.callbackUrl`, and `api.signup` off.
+
+Check: `kubectl -n argocd get application angband` says `Synced` and `Healthy`, at the merge's commit.
+
+### 10. The deployment, checked
+
+```sh
+kubectl -n angband-web get externalsecret,pods
+kubectl -n angband-ingress get certificate angband-web-tls
+kubectl -n angband-agents get configmap angband-ca -o jsonpath='{.data.ca\.crt}' > angband-ca.crt
+curl --cacert angband-ca.crt https://angband-web.k8s.orb.local/api/health
+```
+
+Check: `SecretSynced`; both pods ready (the server may restart a few times while the database starts); the certificate `True`;
+`OK`.
+
+### 11. The first login
+
+In a browser, `https://angband-web.k8s.orb.local`. The certificate comes from Angband's own CA, so the browser warns: accept it
+**for this site only**. Adding that CA to the laptop's trusted roots also removes the warning, but nothing limits the
+CA to our names: whoever got its key from the cluster could then pass for any site on that laptop.
+
+Check: signed in with the GitHub account of a user. If not, [page 16](guide/16-web.md#when-it-doesnt-work) has the causes.
+
+## To settle for the full guide
+
+- **An empty cluster.** Run A to G on a new one, and time it. Everything above grew one step at a time.
+- **The chicken and egg of the namespaces.** Some steps need a namespace ArgoCD makes later; here it's made by hand first.
+- **trust-manager's list** is typed on a command line and is easy to cut short. It belongs in a values file per
+  environment.
+- **Three External Secrets releases**, upgraded together by hand.
+- **The browser and the private CA:** a public issuer (`api.ingress.issuer`) avoids the question where the name is public.
