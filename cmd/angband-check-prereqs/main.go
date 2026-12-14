@@ -34,6 +34,7 @@ func main() {
 	esoNS := flag.String("eso-namespace", "external-secrets", "External Secrets' namespace")
 	personalNS := flag.String("user-secrets-namespace", "angband-user-secrets", "the users' personal secrets' namespace (checked when it exists)")
 	apiNS := flag.String("api-namespace", "angband-api", "angband-api's namespace (its access to the store is checked when it and the personal secrets' exist)")
+	webNS := flag.String("web-namespace", "angband-web", "the web UI's namespace (checked when it exists)")
 	realSecrets := flag.String("real-secrets", "angband-real-secrets", "the Secret angband-authz reads, and its ExternalSecret")
 	maxStale := flag.Duration("max-refresh-age", 5*time.Minute, "the ExternalSecret's last refresh must be younger (it refreshes every minute)")
 	keys := flag.String("keys", "GITHUB_TOKEN,ANTHROPIC_API_KEY", "the keys it must have (add GITHUB_APP_PRIVATE_KEY while the App key is a file, not in Transit)")
@@ -66,8 +67,11 @@ func main() {
 	if _, err := kc.CoreV1().Namespaces().Get(ctx, *apiNS, metav1.GetOptions{}); apierrors.IsNotFound(err) || *personalNS == "" {
 		*apiNS = ""
 	}
+	if _, err := kc.CoreV1().Namespaces().Get(ctx, *webNS, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+		*webNS = "" // no web UI here
+	}
 	rs := prereq.CheckStore(ctx, kc, dyn, prereq.StoreExpect{
-		StoreNamespace: *storeNS, ESONamespace: *esoNS, EgressNamespace: *egressNS, PersonalNamespace: *personalNS, APINamespace: *apiNS, CertNamespace: *certNS,
+		StoreNamespace: *storeNS, ESONamespace: *esoNS, EgressNamespace: *egressNS, PersonalNamespace: *personalNS, APINamespace: *apiNS, WebNamespace: *webNS, CertNamespace: *certNS,
 		RealSecrets: *realSecrets, Keys: strings.Split(*keys, ","), MaxStale: *maxStale, Now: time.Now(),
 	})
 	rs.Print()

@@ -22,7 +22,8 @@ import (
 type object struct {
 	Kind     string `json:"kind"`
 	Metadata struct {
-		Name string `json:"name"`
+		Name      string `json:"name"`
+		Namespace string `json:"namespace"`
 	} `json:"metadata"`
 	Spec struct {
 		DNSNames []string `json:"dnsNames"`
@@ -159,7 +160,7 @@ func TestExternalSecretFeedsAuthz(t *testing.T) {
 							}
 						}
 					}
-				case o.Kind == "ExternalSecret" && !strings.HasPrefix(o.Metadata.Name, "angband-user-"):
+				case o.Kind == "ExternalSecret" && o.Metadata.Namespace == "angband-egress": // the web UI has its own
 					es = append(es, o)
 				}
 			}

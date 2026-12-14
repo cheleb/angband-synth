@@ -153,7 +153,7 @@ func TestAPIImpersonation(t *testing.T) {
 		t.Error("no admission policy on the impersonation list")
 	}
 	// Without the API: no list, no right to write one.
-	off := apiObjects(t, "--set", "api.enabled=false")
+	off := apiObjects(t, "--set", "api.enabled=false", "--set", "web.enabled=false")
 	if strings.Contains(fmt.Sprint(off[objKey{"ClusterRole", "", "angband-users"}]), "escalate") || off[objKey{"ValidatingAdmissionPolicy", "", "angband-users-impersonation"}] != nil {
 		t.Error("the API off, but angband-users may write its list")
 	}
@@ -306,11 +306,11 @@ func TestAPISecrets(t *testing.T) {
 	for what, x := range map[string][2]string{"plain HTTP": {"api.webLogin.callbackUrl=http://web.test/cb", "want https://"}, "no path": {"api.webLogin.callbackUrl=https://web.test", "want https://"},
 		"a path for a secret": {"api.webLogin.secret=../GITHUB_TOKEN", "is not a key"}, "no store": {"secretStore.enabled=false", "api.webLogin"}} {
 		if out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", e2eValues,
-			"--set", "cluster.apiServer.ip=10.0.0.1", "--set", x[0]).CombinedOutput(); err == nil || !strings.Contains(string(out), x[1]) {
+			"--set", "cluster.apiServer.ip=10.0.0.1", "--set", "web.enabled=false", "--set", x[0]).CombinedOutput(); err == nil || !strings.Contains(string(out), x[1]) {
 			t.Errorf("%s: %v %s", what, err, out)
 		}
 	}
-	off := apiObjects(t, append(noKeys, "--set", "api.webLogin.callbackUrl=")...)
+	off := apiObjects(t, append(noKeys, "--set", "web.enabled=false", "--set", "api.webLogin.callbackUrl=")...)
 	if env(off)["ANGBAND_WEB_CALLBACK"] != "" || env(off)["ANGBAND_STORE_ADDR"] != "" || toStore(off) || dig(off[ns], "metadata", "labels", "angband.io/store-ca") != nil {
 		t.Error("no personal secrets: the API still has the store's access")
 	}

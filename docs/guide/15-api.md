@@ -24,7 +24,7 @@ client ──HTTPS──▶ ingress gateway ──HTTP──▶ angband-api ─�
 
 | Piece | Where | What it does |
 |-------|-------|--------------|
-| **Ingress gateway** | `angband-ingress` | The one way in from outside. TLS for `api.host` (cert-manager, `angband-ca` by default), routes that name to angband-api and nothing else. Istio's own `Gateway` and `VirtualService` on an injected gateway Deployment, like the egress gateway: no Gateway API CRDs to install |
+| **Ingress gateway** | `angband-ingress` | The one way in from outside. TLS for `api.host` (cert-manager, `angband-ca` by default), routes that name to angband-api and nothing else. It also serves the web UI, under a name and a certificate of its own ([page 16](16-web.md)). Istio's own `Gateway` and `VirtualService` on an injected gateway Deployment, like the egress gateway: no Gateway API CRDs to install |
 | **angband-api** | `angband-api` | Alone in its namespace, Pod Security `restricted`, outside the mesh. Its own rights: impersonating the users, reading angband-authz's logs, creating a `pending` `User`, and writing the users' personal secrets in the store, without reading them ([page 14](14-users.md#personal-secrets)); and writing the `Repository` objects users declare ([page 13](13-triggers.md#declaring-a-repository)) |
 | **Egress gateway** | `angband-egress` | Passes the API's GitHub traffic through on 8444, by SNI, as it does angband-authz's token traffic. The API has no internet of its own. To ask who is admin of a repository, the API is also a caller like an agent: a placeholder, an AgentGrant, angband-authz putting the token in |
 
@@ -50,7 +50,7 @@ new key logs everyone out.
 ### With a browser (the web UI)
 
 The same login, with GitHub's **authorization code flow** (`api.webLogin.callbackUrl`; off by default). The web UI's
-server is the client here, never the browser:
+server ([page 16](16-web.md)) is the client here, never the browser:
 
 1. It makes a random `state` and a PKCE verifier, keeps both with the browser's login in progress, and asks
    `POST /v1/login/web` where to send the browser. The address has the verifier's SHA-256, not the verifier.

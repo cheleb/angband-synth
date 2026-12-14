@@ -16,7 +16,7 @@ CLUSTER=${E2E_CLUSTER:-angband-e2e}
 E2E_DIR=${E2E_DIR:-$ROOT/.scratch/e2e}
 export KUBECONFIG=$E2E_DIR/kubeconfig
 CREDS=$E2E_DIR/creds
-NS=angband-agents EGRESS=angband-egress FAKE_NS=angband-e2e-upstream API_NS=angband-api PERSONAL_NS=angband-user-secrets
+NS=angband-agents EGRESS=angband-egress FAKE_NS=angband-e2e-upstream API_NS=angband-api PERSONAL_NS=angband-user-secrets WEB_NS=angband-web
 # The users' ids and namespaces (phase 7g): angband-users makes the namespaces (phase 8, step 5a).
 USER_IDS=()
 while IFS= read -r id; do [ -n "$id" ] && USER_IDS+=("$id"); done < <(yq '.users[].id' deploy/values/e2e.yaml)
@@ -44,8 +44,11 @@ TAG=e2e
 BROKEN="angband-e2e-agent-broken-contract:$TAG angband-e2e-agent-broken-version:$TAG angband-e2e-agent-broken-trust:$TAG"
 if [[ ${E2E_PREBUILT:-} == 1 ]]; then
   # CI builds the images before this script, with a build cache kept between runs (.github/workflows/ci.yml).
-  docker image inspect angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN >/dev/null
+  docker image inspect angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-web:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN >/dev/null
 else
+  # The web UI is compiled here, not in its image: a JDK, sbt and bun (web/README.md).
+  make web-content
+  docker build -q -f images/angband-web/Dockerfile -t angband-web:$TAG web/target/image >/dev/null
   # In parallel (the CI time budget: decision 10); each build's failure still stops the script.
   docker build -q -f images/angband-authz/Dockerfile -t angband-authz:$TAG . >/dev/null & b1=$!
   docker build -q -f images/angband-fake-upstream/Dockerfile -t angband-fake-upstream:$TAG . >/dev/null & b2=$!
@@ -63,7 +66,7 @@ JDK=eclipse-temurin:21-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbc
 # Built FROM it, not tagged: a pulled multi-arch image keeps its index, and kind load then looks for every platform's
 # layers ("content digest … not found", CI's Docker); a build holds this machine's platform only.
 docker image inspect angband-e2e-jdk:$TAG >/dev/null 2>&1 || echo "FROM $JDK" | docker build -q -t angband-e2e-jdk:$TAG - >/dev/null
-kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN angband-e2e-jdk:$TAG
+kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-web:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN angband-e2e-jdk:$TAG
 
 step "made-up credentials ($CREDS)"
 mkdir -p "$CREDS"; chmod 700 "$CREDS"
@@ -80,6 +83,7 @@ for who in e2e-alice e2e-bob e2e-carol e2e-dan; do   # writers: users, and someo
 done
 [[ -s $CREDS/mirror-read ]] || { umask 077; printf 'e2e-reader:%s' "$(rnd 32)" > "$CREDS/mirror-read"; }   # the fake manager's account
 [[ -s $CREDS/oauth-client-secret ]] || { umask 077; printf %s "$(rnd 40)" > "$CREDS/oauth-client-secret"; }   # the OAuth app's (T128)
+[[ -s $CREDS/web-db-password ]] || { umask 077; printf %s "$(rnd 40)" > "$CREDS/web-db-password"; }   # the web UI's database's
 if [[ ! -s $CREDS/github-app.pem ]]; then
   (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CREDS/github-app.pem" 2>/dev/null)
 fi
@@ -92,7 +96,7 @@ if [[ ! -s $CREDS/test-ca.key ]] || ! openssl x509 -checkend 86400 -noout -in "$
 fi
 
 step "namespaces"
-for n in $NS $EGRESS $API_NS $PERSONAL_NS $FAKE_NS openbao; do kubectl get ns $n >/dev/null 2>&1 || kubectl create namespace $n; done
+for n in $NS $EGRESS $API_NS $PERSONAL_NS $WEB_NS $FAKE_NS openbao; do kubectl get ns $n >/dev/null 2>&1 || kubectl create namespace $n; done
 
 step "Istio (deploy/istio/README.md)"
 istioctl install -y -f deploy/istio/overlay.yaml
@@ -101,7 +105,7 @@ step "cert-manager and trust-manager (deploy/cert-manager/README.md)"
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version $CERT_MANAGER \
   --namespace cert-manager --create-namespace -f deploy/cert-manager/cert-manager.values.yaml --wait
 helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager --version $TRUST_MANAGER \
-  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$NS,$EGRESS,$PERSONAL_NS,$API_NS}" --wait
+  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$NS,$EGRESS,$PERSONAL_NS,$API_NS,$WEB_NS}" --wait
 kubectl get clusterissuer angband-ca >/dev/null 2>&1 || scripts/rotate-ca.sh init
 
 step "the fake upstream"
@@ -142,6 +146,8 @@ helm upgrade --install external-secrets external-secrets/external-secrets --vers
   --set scopedNamespace=$EGRESS --wait
 helm upgrade --install external-secrets-users external-secrets/external-secrets --version $ESO \
   --namespace external-secrets -f deploy/secret-store/external-secrets-users.values.yaml --wait
+helm upgrade --install external-secrets-web external-secrets/external-secrets --version $ESO \
+  --namespace external-secrets -f deploy/secret-store/external-secrets-web.values.yaml --wait
 scripts/store.sh put --env e2e GITHUB_TOKEN "$CREDS/github-token"
 scripts/store.sh put --env e2e ANTHROPIC_API_KEY "$CREDS/anthropic-api-key"
 scripts/store.sh delete --env e2e CLAUDE_OAUTH 2>/dev/null || true   # the environment's own, before 7g step 3
@@ -154,13 +160,14 @@ scripts/store.sh put --env e2e --user b0b00000-0000-4000-8000-000000000002 CLAUD
 scripts/store.sh put --env e2e --user "$DAN_ID" CLAUDE_OAUTH - < "$CREDS/claude-oauth-bob"
 scripts/store.sh put --env e2e E2E_MIRROR_READ "$CREDS/mirror-read"
 scripts/store.sh put --env e2e --api GITHUB_OAUTH_CLIENT_SECRET "$CREDS/oauth-client-secret"
+scripts/store.sh put --env e2e --web DATABASE_PASSWORD "$CREDS/web-db-password"
 scripts/store.sh import-app-key --env e2e "$CREDS/github-app.pem"
 
 step "Angband (the chart, with helm: deploy/values/e2e.yaml)"
 kubectl apply --server-side -f deploy/crds/
 # The chart owns its namespaces (labels included): the shared agents' one, the egress one, the API's. They exist
 # already (the store and trust-manager needed them), so mark them for helm to adopt, as ArgoCD does.
-for n in $NS $EGRESS $API_NS $PERSONAL_NS; do
+for n in $NS $EGRESS $API_NS $PERSONAL_NS $WEB_NS; do
   kubectl label ns $n app.kubernetes.io/managed-by=Helm --overwrite >/dev/null
   kubectl annotate ns $n meta.helm.sh/release-name=angband meta.helm.sh/release-namespace=default --overwrite >/dev/null
 done
@@ -173,6 +180,7 @@ done
 helm upgrade --install angband deploy/charts/angband --namespace default -f deploy/values/e2e.yaml --set cluster.apiServer.ip="$API_IP" --force-conflicts
 kubectl -n $EGRESS rollout restart deploy/angband-authz deploy/angband-cache deploy/angband-users >/dev/null
 kubectl -n $API_NS rollout restart deploy/angband-api >/dev/null
+kubectl -n $WEB_NS rollout restart deploy/angband-web >/dev/null
 kubectl -n $NS rollout restart deploy/angband-controller >/dev/null
 kubectl -n $EGRESS rollout status deploy/angband-authz --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-egress-gateway --timeout=180s
@@ -188,6 +196,8 @@ kubectl -n $PERSONAL_NS wait externalsecret angband-user-${USER_IDS[0]}-claude-o
 kubectl -n $NS rollout status deploy/angband-controller --timeout=180s
 kubectl -n $API_NS rollout status deploy/angband-api --timeout=180s
 kubectl -n angband-ingress rollout status deploy/angband-ingress --timeout=180s
+kubectl -n $WEB_NS rollout status deploy/angband-web-db --timeout=180s
+kubectl -n $WEB_NS rollout status deploy/angband-web --timeout=300s   # restarted until its database answers
 # The users' personal values reach angband-authz as their Secrets appear (a watch): wait until every replica has as many
 # as there are Secrets, or the first `up --anthropic personal` is refused.
 want=$(kubectl -n $PERSONAL_NS get secrets -o name | grep -c '^secret/angband-user-' || true)

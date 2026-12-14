@@ -3,7 +3,7 @@ TOOL := go tool -modfile=tools/go.mod
 IMAGE ?= ghcr.io/cheleb/angband-authz
 TAG ?= dev
 
-.PHONY: all generate test lint vuln secrets verify image cache-image agent-image web web-vuln web-db web-image chart rules e2e-cluster e2e e2e-real
+.PHONY: all generate test lint vuln secrets verify image cache-image agent-image web web-content web-vuln web-db web-image web-image-vuln chart rules e2e-cluster e2e e2e-real
 
 all: generate lint test
 
@@ -68,10 +68,13 @@ cache-image:
 
 # The web UI (web/, plans/phase-8-api-and-web.md): format, compile, tests (its Tapir client against api/openapi.yaml
 # too), then what its image holds, in web/target/image. Needs a JDK, sbt and bun; the registrations' tests run when
-# TEST_DATABASE_URL names a PostgreSQL (`make web-db` starts one).
+# TEST_DATABASE_URL names a PostgreSQL (`make web-db` starts one). web-content is the last part alone, untested: what
+# the e2e tests and the published image need.
 WEB_IMAGE := web/target/image
-web:
-	cd web && sbt -batch "scalafmtCheckAll; compile; Test/compile; test; server/stage"
+WEB_SBT = server/stage
+web: WEB_SBT = scalafmtCheckAll; compile; Test/compile; test; server/stage
+web web-content:
+	cd web && sbt -batch "$(WEB_SBT)"
 	cd web/modules/client && bun install --frozen-lockfile && MOD=ESModule bun run build
 	rm -rf $(WEB_IMAGE) && mkdir -p $(WEB_IMAGE)/app $(WEB_IMAGE)/static
 	cp -R web/modules/backend/server/target/universal/stage/lib $(WEB_IMAGE)/lib
@@ -92,6 +95,10 @@ web-db:
 
 web-image:
 	docker build -f images/angband-web/Dockerfile -t ghcr.io/cheleb/angband-web:$(TAG) $(WEB_IMAGE)
+
+# The same for the image itself, its base's packages too: fails on what a newer version fixes.
+web-image-vuln:
+	scripts/image-vulns.sh ghcr.io/cheleb/angband-web:$(TAG)
 
 # The agent image (images/agent, target claude) for this machine's architecture, as OrbStack's values name it.
 agent-image:

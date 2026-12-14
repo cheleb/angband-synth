@@ -39,7 +39,18 @@ func (c *apiConn) webLogin(t *testing.T, who, action string) (url.Values, string
 	if r.code != nethttp.StatusOK {
 		t.Fatalf("start a browser's login: %s", r)
 	}
-	page, err := url.Parse(decode[gen.WebLogin](t, r).AuthorizationUrl)
+	loc := onGitHub(t, decode[gen.WebLogin](t, r).AuthorizationUrl, who, action)
+	if loc.Query().Get("state") != state {
+		t.Fatalf("GitHub's answer has another state: %s", loc)
+	}
+	return loc.Query(), verifier
+}
+
+// onGitHub is a person on the fake GitHub's page, signed in with their own token, saying yes ("") or "deny": where it
+// then sends their browser.
+func onGitHub(t *testing.T, address, who, action string) *url.URL {
+	t.Helper()
+	page, err := url.Parse(address)
 	if err != nil || page.Host != "github.com" {
 		t.Fatalf("where to: %v %v", page, err)
 	}
@@ -68,10 +79,10 @@ func (c *apiConn) webLogin(t *testing.T, who, action string) (url.Values, string
 	}
 	_ = resp.Body.Close()
 	loc, err := url.Parse(resp.Header.Get("Location"))
-	if resp.StatusCode != nethttp.StatusFound || err != nil || !strings.HasPrefix(loc.String(), webCallback+"?") || loc.Query().Get("state") != state {
+	if resp.StatusCode != nethttp.StatusFound || err != nil || !strings.HasPrefix(loc.String(), webCallback+"?") {
 		t.Fatalf("GitHub's answer: %s, to %q", resp.Status, resp.Header.Get("Location"))
 	}
-	return loc.Query(), verifier
+	return loc
 }
 
 // Phase 8, step 8b: logging in with a browser, and an admin adding a user (T128).

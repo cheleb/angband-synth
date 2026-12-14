@@ -27,7 +27,10 @@ type StoreExpect struct {
 	PersonalNamespace string
 	// APINamespace is angband-api's, which stores the personal secrets: it needs the store CA, and the store to let it
 	// in. "": no API, or no personal secrets.
-	APINamespace  string
+	APINamespace string
+	// WebNamespace is the web UI's, whose database's password comes from the store, with an ESO of its own
+	// (external-secrets-web). "": no web UI.
+	WebNamespace  string
 	CertNamespace string // cert-manager's namespace: the store CA's Certificate, trust-manager
 	RealSecrets   string // the Secret angband-authz reads, written by the ExternalSecret of the same name
 	Keys          []string
@@ -45,6 +48,7 @@ const (
 	StoreName      = "openbao"
 	esoController  = "external-secrets"
 	esoUsers       = "external-secrets-users"
+	esoWeb         = "external-secrets-web"
 	esoWebhook     = "external-secrets-webhook"
 	esoCertControl = "external-secrets-cert-controller"
 )
@@ -81,6 +85,10 @@ func CheckStore(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interf
 	if e.PersonalNamespace != "" {
 		scopes[esoUsers] = e.PersonalNamespace
 		names, writes = append(names, esoUsers), append(writes, e.PersonalNamespace)
+	}
+	if e.WebNamespace != "" {
+		scopes[esoWeb] = e.WebNamespace
+		names, writes = append(names, esoWeb), append(writes, e.WebNamespace)
 	}
 	if e.APINamespace != "" {
 		writes = append(writes, e.APINamespace)

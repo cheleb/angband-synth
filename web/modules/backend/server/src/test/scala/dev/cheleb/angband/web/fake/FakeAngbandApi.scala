@@ -165,15 +165,16 @@ object FakeAngbandApi:
     codes: Map[String, (Account, String)] = Map.empty,
     down: Boolean = false
   ):
+    /**
+     * As angband-api: a token is worth nothing once its user is suspended or
+     * removed, and only a login says which.
+     */
     def who(token: String): Either[Problem, User] =
-      tokens.get(token) match
-        case None     => Left(problem(401, "unauthenticated", "log in"))
-        case Some(id) =>
-          users.find(_.id == id) match
-            case None                                            => Left(problem(403, "not_a_user", "you aren't a user any more"))
-            case Some(user) if user.state == UserState.suspended =>
-              Left(problem(403, "user_suspended", "an admin has suspended you"))
-            case Some(user) => Right(user)
+      tokens
+        .get(token)
+        .flatMap(id => users.find(_.id == id))
+        .filterNot(_.state == UserState.suspended)
+        .toRight(problem(401, "unauthenticated", "log in"))
 
     def admin(token: String): Either[Problem, User] =
       who(token).filterOrElse(_.github == alice.github, problem(403, "forbidden", "that's an admin's"))

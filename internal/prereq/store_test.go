@@ -137,12 +137,18 @@ func TestCheckStore(t *testing.T) {
 	}
 }
 
-// The users' personal secrets have an External Secrets of their own: each release reads and writes one namespace.
+// The users' personal secrets, and the web UI's password, have an External Secrets of their own: each release reads and
+// writes one namespace.
 func TestCheckStorePersonal(t *testing.T) {
-	e := storeExpect
-	e.PersonalNamespace = "personal"
+	personal, web := storeExpect, storeExpect
+	personal.PersonalNamespace, web.WebNamespace = "personal", "personal"
+	t.Run("the users'", func(t *testing.T) { checkOwnESO(t, personal, "external-secrets-users") })
+	t.Run("the web UI's", func(t *testing.T) { checkOwnESO(t, web, "external-secrets-web") })
+}
+
+func checkOwnESO(t *testing.T, e StoreExpect, release string) {
 	users := func(scope string) *appsv1.Deployment {
-		return inNS(deploy("external-secrets-users", "x:v2.15.0", 1, "--namespace="+scope), "external-secrets")
+		return inNS(deploy(release, "x:v2.15.0", 1, "--namespace="+scope), "external-secrets")
 	}
 	for name, c := range map[string]struct {
 		eso     *appsv1.Deployment
@@ -150,8 +156,8 @@ func TestCheckStorePersonal(t *testing.T) {
 		want    string
 	}{
 		"healthy":                      {users("personal"), "agents,egress,personal", ""},
-		"not installed":                {nil, "agents,egress,personal", "external-secrets-users: "},
-		"scoped elsewhere":             {users("egress"), "agents,egress,personal", "external-secrets-users is scoped to egress, want personal"},
+		"not installed":                {nil, "agents,egress,personal", release + ": "},
+		"scoped elsewhere":             {users("egress"), "agents,egress,personal", release + " is scoped to egress, want personal"},
 		"trust-manager can't reach it": {users("personal"), "agents,egress", "can't write in personal"},
 	} {
 		w := healthyStore()

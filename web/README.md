@@ -4,7 +4,7 @@ Angband's web UI, the `angband-web` module: ZIO and Tapir on the JVM, Scala.js i
 The plan: [`plans/phase-8-api-and-web.md`](../plans/phase-8-api-and-web.md), step 8.
 
 **Today**: logging in with GitHub, asking to join, and the admins' page that answers who asked. The agents' pages come
-with step 9. Nothing deploys it yet (step 8d).
+with step 9. Deploying it: [page 16 of the guide](../docs/guide/16-web.md).
 
 ## How it fits
 
@@ -75,6 +75,8 @@ From the repository's root, what CI runs:
 |---|---|
 | `make web` | Format check, compile, tests, the pages' production build, and the image's content |
 | `make web-image` | The image, from [`images/angband-web`](../images/angband-web/Dockerfile) |
+| `make web-content` | The image's content alone, without the checks (the e2e tests' setup) |
+| `make web-image-vuln` | Known vulnerabilities in the image, its base's packages included: fails on those a newer version fixes |
 | `make web-vuln` | Known vulnerabilities in the Scala, Java and npm packages (needs osv-scanner) |
 
 The database's tests run when `TEST_DATABASE_URL` is set; `make web-db` prints the line to copy.
