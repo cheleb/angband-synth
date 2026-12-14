@@ -31,12 +31,12 @@ Started 2026-12-14. From the repository's root, on an up-to-date `master`, with 
 |---|------|-------|
 | 1 | GitHub: the OAuth app's redirect URI | done 2026-12-14 |
 | 2 | GitHub: a client secret, generated and stored | done 2026-12-14 |
-| 3 | The namespace | to do |
-| 4 | trust-manager covers the namespace | to do |
-| 5 | The store's role for the web UI | to do |
-| 6 | The third External Secrets | to do |
-| 7 | The database's password | to do |
-| 8 | The prerequisites, checked together | to do |
+| 3 | The namespace | done 2026-12-14 |
+| 4 | trust-manager covers the namespace | done 2026-12-14 |
+| 5 | The store's role for the web UI | done 2026-12-14 |
+| 6 | The third External Secrets | done 2026-12-14 |
+| 7 | The database's password | done 2026-12-14 |
+| 8 | The prerequisites, checked together | done 2026-12-14 |
 | 9 | Merge the pull request that turns it on (#160) | to do |
 | 10 | The deployment, checked | to do |
 | 11 | The first login | to do |
