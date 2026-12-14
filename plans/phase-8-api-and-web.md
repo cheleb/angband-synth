@@ -187,7 +187,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
      `POST /v1/users` adds one, as the admin: idempotent for an active user, a conflict for a pending or suspended one.
      The admission policy lets an admin create an `active` `User` only, without a `kube` subject. The client secret is
      at `angband/<env>/api/`, which the API's store role alone reads, at each login: no ExternalSecret, whose operator
-     has rights in one namespace per release. **On GitHub** (8d): the app's callback URL and a client secret.
+     has rights in one namespace per release. **On GitHub** (8d): the app's redirect URI and a client secret.
    - **8c, the web side:** the backend-for-frontend, its sessions (decision 28), the registrations in the database, the
      pages.
      **Settled in 8c:** GitHub's callback is `<origin>/login/callback`, outside `/api`. A session is a user's, with
@@ -247,7 +247,7 @@ Things only a person can do. 2a built the service, 2b the chart, which reads wha
 - [ ] **Register a GitHub OAuth app.** On github.com: *Settings → Developer settings → OAuth Apps → New OAuth App*
   (or the organization's *Settings → Developer settings → OAuth Apps* for an app the organization owns).
   - *Application name*: Angband (anything); *Homepage URL*: the repository's URL (anything).
-  - *Authorization callback URL*: `https://<angband-api's host>/v1/login/`. The device flow never uses it, but GitHub
+  - *Redirect URI*: `https://<angband-api's host>/v1/login/`. The device flow never uses it, but GitHub
     requires one. Step 8 changes it to the web UI's (below). The host is `api.host` in `deploy/values/orbstack.yaml`
     (`angband-api.k8s.orb.local`: OrbStack sends every name under `k8s.orb.local` to its LoadBalancers); it can
     change later without touching tokens.
@@ -260,7 +260,7 @@ Things only a person can do. 2a built the service, 2b the chart, which reads wha
   `gh api users/<handle> --jq .id`. Done for OrbStack's first user in 2b (`github: cheleb, githubId: 378539`); the
   chart refuses the API without one for every user.
 - [ ] **Once it runs**, check the name reaches the ingress gateway (`curl --cacert <angband-ca> https://<host>/v1/info`),
-  and that the callback URL names it.
+  and that the redirect URI names it.
 
 ## By hand, before the web login runs on OrbStack (8d)
 
@@ -268,7 +268,7 @@ The first two, and storing the secret, are explained in
 [the guide](../docs/guide/16-web.md#the-github-oauth-app-step-by-step). The app is the one whose client ID is in
 `deploy/values/orbstack.yaml`.
 
-- [ ] **Change the OAuth app's callback URL** to `https://angband-web.k8s.orb.local/login/callback` (decision 27). The CLI's
+- [ ] **Change the OAuth app's redirect URI** to `https://angband-web.k8s.orb.local/login/callback` (decision 27). The CLI's
   login isn't affected.
 - [ ] **Generate the app's client secret**, on the same page of GitHub, and keep it for the next step.
 - [ ] **The store**, from the repository's root, on OrbStack's context: the commands of

@@ -48,7 +48,7 @@ its own right to create a `User`.
 angband-api comes first ([page 15](15-api.md#setting-it-up)), and the secret store
 ([`deploy/secret-store`](../../deploy/secret-store/README.md)).
 
-1. **The GitHub OAuth app:** its callback URL becomes `https://<web.host>/login/callback`, and it needs a client secret:
+1. **The GitHub OAuth app:** its redirect URI becomes `https://<web.host>/login/callback`, and it needs a client secret:
    [step by step](#the-github-oauth-app-step-by-step), below. The CLI's login doesn't change.
 2. **The store:** what the web UI needs is in
    [its README](../../deploy/secret-store/README.md#the-web-uis-database-password): the namespace, trust-manager, a third
@@ -93,7 +93,7 @@ changes here.
    ```sh
    grep clientId deploy/values/<env>.yaml
    ```
-3. **Change the callback URL.** In *Authorization callback URL*, replace what is there with
+3. **Change the redirect URI** (the chart calls it `callbackUrl`). In *Redirect URI*, replace what is there with
    `https://<web.host>/login/callback`, exactly: `https`, and no `/` at the end. It's where GitHub sends the browser back
    after a login. Leave **Enable Device Flow** ticked (the CLI's login uses it), and press *Update application*.
 4. **Generate the client secret.** On the same page, under *Client secrets*, press *Generate a new client secret*. GitHub
@@ -111,7 +111,7 @@ changes here.
 **Lost, or leaked?** Generate another on the same page, store it with the same command, log in once to check, then delete
 the old one on GitHub. angband-api reads it at each login, so nothing restarts.
 
-**For OrbStack:** `<env>` is `orbstack`, and the callback URL is `https://angband-web.k8s.orb.local/login/callback`.
+**For OrbStack:** `<env>` is `orbstack`, and the redirect URI is `https://angband-web.k8s.orb.local/login/callback`.
 
 ## Running it
 
@@ -140,7 +140,7 @@ the old one on GitHub. angband-api reads it at each login, so nothing restarts.
 | `angband-web` restarts, its log says `password authentication failed` | the store's password isn't the one PostgreSQL was made with (above) |
 | Back from GitHub on `/login?failed=expired` | more than ten minutes on GitHub's page, the server restarted meanwhile, or the login started in another browser |
 | `/login?failed=unavailable` | angband-api or GitHub didn't answer: `kubectl -n angband-web logs deploy/angband-web`, then angband-api's log. Often the client secret isn't in the store |
-| GitHub says the redirect URI doesn't match | the OAuth app's callback URL isn't `https://<web.host>/login/callback` |
+| GitHub says the redirect URI doesn't match | the OAuth app's redirect URI isn't `https://<web.host>/login/callback` |
 
 ## Tests
 
