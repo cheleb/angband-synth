@@ -33,17 +33,25 @@ users:
 - {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, githubId: 378539, kube: {user: "system:serviceaccount:angband-users:cheleb"}}
 
 # angband-api (phase 8; docs/guide/15-api.md). Off until its GitHub OAuth app exists, by hand: GitHub, Settings,
-# Developer settings, OAuth Apps, New OAuth App; callback URL https://<host>/v1/login/; tick Enable Device Flow; no
-# client secret. Then set clientId below and enabled: true (plans/phase-8-api-and-web.md, "By hand"). Clients trust
+# Developer settings, OAuth Apps, New OAuth App; callback URL webLogin's below; tick Enable Device Flow; a client
+# secret, in the store (docs/guide/16-web.md). Then set clientId below and enabled: true (plans/phase-8-api-and-web.md, "By hand"). Clients trust
 # the angband-ca CA (the ingress certificate's issuer).
 api:
   enabled: true
   host: angband-api.k8s.orb.local     # OrbStack sends every name under k8s.orb.local to its LoadBalancers
   github: {clientId: "Ov23liHylqM5cep4xwEN"}
   admins: [04514825-751c-41dc-a831-3b199576fa1e]
-  signup: {enabled: true}             # angband signup; an admin approves (angband users approve <handle>)
+  webLogin: {callbackUrl: "https://angband-web.k8s.orb.local/login/callback"}   # the OAuth app's callback URL too
+  signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
   image: {digest: sha256:6d30018015f2cd058ad12b5f2c24f9da0ca132797905ffde9a6504a9e2ba1f9e}   # pinned like the others
+
+# angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
+# store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
+web:
+  enabled: true
+  host: angband-web.k8s.orb.local
+  image: {digest: sha256:d4c7f51b11ad2b9b69d560f566ffb089d891caa5db0a3f9dcc9b0f2c38401f69}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)

@@ -52,10 +52,22 @@ service angband-users {
   at deploy/charts/angband/values.yaml | name: angband-users
   on go at go.mod | go 1.27.5
 }
+service angband-web {
+  at deploy/charts/angband/values.yaml | name: angband-web
+  on scala at web/build.sbt | val scala3 = "3.10.1"
+  call angband-api at web/modules/backend/server/src/main/scala/dev/cheleb/angband/web/http/Server.scala | AngbandClientLive.layer,
+  call angband-api at deploy/charts/angband/templates/web.yaml | "http://{{ .Values.api.name }}.{{ .Values.namespaces.api }}.svc.cluster.local:8080"
+  write angband_web at web/modules/backend/server/src/main/scala/dev/cheleb/angband/web/repository/Repository.scala | HikariDataSource(hikari)
+  write angband_web at deploy/charts/angband/templates/web.yaml | {{ $external | default (printf "jdbc:postgresql://%s.%s.svc.cluster.local:5432/angband_web" $db.name $ns) | quote }}
+}
 job angband-run {
   at internal/agent/runs.go | func Job(c *Config, r RunSpec) (*batchv1.Job, error) {
   call angband-egress-gateway at internal/agent/objects.go | HostAliases:                  []corev1.HostAlias{{IP: s.GatewayIP, Hostnames: slices.Clone(c.Hosts)}},
   call angband-egress-gateway at deploy/charts/angband/values.yaml | service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
+}
+store angband_web {
+  at deploy/charts/angband/templates/web.yaml | {{ $external | default (printf "jdbc:postgresql://%s.%s.svc.cluster.local:5432/angband_web" $db.name $ns) | quote }}
+  on postgres at deploy/charts/angband/values.yaml | tag: 18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
 }
 store openbao {
 }
@@ -74,10 +86,13 @@ external repo1.maven.org {
 actor user {
   call angband-api at deploy/charts/angband/templates/ingress.yaml | - destination: {host: {{ $a.name }}.{{ .Values.namespaces.api }}.svc.cluster.local, port: {number: 8080}}
   call angband-api at deploy/charts/angband/values.yaml | name: angband-api
+  call angband-web at deploy/charts/angband/templates/ingress.yaml | - destination: {host: {{ .Values.web.name }}.{{ .Values.namespaces.web }}.svc.cluster.local, port: {number: 8080}}
+  call angband-web at deploy/charts/angband/values.yaml | name: angband-web
 }
 
 group angband {
   at deploy/argocd/applications.yaml | releaseName: angband
+  member angband_web at deploy/charts/angband/templates/web.yaml | - {name: POSTGRES_DB, value: angband_web}
 }
 group angband-agents {
   at deploy/charts/angband/values.yaml | agents: angband-agents      # agent pods and their AgentGrants
@@ -90,4 +105,8 @@ group angband-egress {
 }
 group angband-u-04514825-751c-41dc-a831-3b199576fa1e {
   at deploy/values/orbstack.yaml | - {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, githubId: 378539, kube: {user: "system:serviceaccount:angband-users:cheleb"}}
+}
+group angband-web {
+  at deploy/charts/angband/values.yaml | web: angband-web            # the web UI and its database, alone (web.enabled)
+  member angband_web at deploy/charts/angband/templates/web.yaml | - {name: POSTGRES_DB, value: angband_web}
 }

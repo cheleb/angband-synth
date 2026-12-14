@@ -25,9 +25,14 @@ service angband-egress-gateway {
   call repo1.maven.org
 }
 service angband-users on go
+service angband-web on scala {
+  call angband-api
+  write angband_web
+}
 job angband-run {
   call angband-egress-gateway
 }
+store angband_web on postgres
 store openbao on openbao outside
 external api.anthropic.com outside
 external api.github.com outside
@@ -37,6 +42,7 @@ external repo.scala-sbt.org outside
 external repo1.maven.org outside
 actor user {
   call angband-api via angband-ingress
+  call angband-web via angband-ingress
 }
 
 group angband {
@@ -46,6 +52,8 @@ group angband {
   member angband-controller
   member angband-egress-gateway
   member angband-users
+  member angband-web
+  member angband_web
 }
 group angband-agents {
   member angband-agent
@@ -64,4 +72,8 @@ group angband-egress {
 group angband-u-04514825-751c-41dc-a831-3b199576fa1e {
   member angband-agent
   member angband-run
+}
+group angband-web {
+  member angband-web
+  member angband_web
 }
