@@ -15,4 +15,5 @@ COPY app/ /app/app/
 COPY static/ /app/static/
 USER 65532:65532
 EXPOSE 8080
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-cp", "/app/app/*:/app/lib/*:/app/static", "dev.cheleb.angband.web.HttpServer"]
+# Netty loads native code: a later Java refuses it without the flag (it warns today).
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "--enable-native-access=ALL-UNNAMED", "-cp", "/app/app/*:/app/lib/*:/app/static", "dev.cheleb.angband.web.HttpServer"]

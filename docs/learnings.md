@@ -961,3 +961,5 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   on what a newer version fixes, and counts the others. Try it on an old image first: it has to be able to fail.
 - **An image pinned by digest can't be turned on before it exists.** The chart and the first publication come in one pull
   request, the environment that pins it in the next.
+- **"Built when its inputs change" never builds what was there before the rule.** The web image's publishing job came in a
+  pull request that changed nothing in the image, so the merge published nothing. The next change to the image did.
