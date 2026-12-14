@@ -264,19 +264,21 @@ Things only a person can do. 2a built the service, 2b the chart, which reads wha
 
 ## By hand, before the web login runs on OrbStack (8d)
 
+All done on 2026-12-14: the web UI runs on OrbStack, and the first login went through.
+
 The steps, their checks and where they stand: [`docs/installation.md`](../docs/installation.md#g-the-web-ui-on-orbstack).
 The first two, and storing the secret, are explained in
 [the guide](../docs/guide/16-web.md#the-github-oauth-app-step-by-step). The app is the one whose client ID is in
 `deploy/values/orbstack.yaml`.
 
-- [ ] **Change the OAuth app's redirect URI** to `https://angband-web.k8s.orb.local/login/callback` (decision 27). The CLI's
+- [x] **Change the OAuth app's redirect URI** to `https://angband-web.k8s.orb.local/login/callback` (decision 27). The CLI's
   login isn't affected.
-- [ ] **Generate the app's client secret**, on the same page of GitHub, and keep it for the next step.
-- [ ] **The store**, from the repository's root, on OrbStack's context: the commands of
+- [x] **Generate the app's client secret**, on the same page of GitHub, and keep it for the next step.
+- [x] **The store**, from the repository's root, on OrbStack's context: the commands of
   [the store's README](../deploy/secret-store/README.md#the-web-uis-database-password) (the namespace, trust-manager, `setup`,
   the third External Secrets, the database's password), then
   `scripts/store.sh put --env orbstack --api GITHUB_OAUTH_CLIENT_SECRET -`, which asks for the secret.
-- [ ] **Merge the pull request** that turns it on (`web.enabled`, the callback, `api.signup` off). Then log in at
+- [x] **Merge the pull request** that turns it on (`web.enabled`, the callback, `api.signup` off). Then log in at
   `https://angband-web.k8s.orb.local`, with a browser that trusts `angband-ca`.
 
 ## Open questions

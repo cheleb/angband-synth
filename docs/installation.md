@@ -37,9 +37,9 @@ Started 2026-12-14. From the repository's root, on an up-to-date `master`, with 
 | 6 | The third External Secrets | done 2026-12-14 |
 | 7 | The database's password | done 2026-12-14 |
 | 8 | The prerequisites, checked together | done 2026-12-14 |
-| 9 | Merge the pull request that turns it on (#160) | to do |
-| 10 | The deployment, checked | to do |
-| 11 | The first login | to do |
+| 9 | Merge the pull request that turns it on (#160) | done 2026-12-14 |
+| 10 | The deployment, checked | done 2026-12-14 |
+| 11 | The first login | done 2026-12-14 |
 
 ### 1 and 2. The GitHub OAuth app
 
@@ -135,6 +135,10 @@ curl --cacert angband-ca.crt https://angband-web.k8s.orb.local/api/health
 Check: `SecretSynced`; both pods ready (the server may restart a few times while the database starts); the certificate `True`;
 `OK`.
 
+**What we saw:** nine minutes from the merge to a server that answers, nearly all of it spent downloading the two images (about
+330 and 310 MB). The database's first download was cancelled (`ErrImagePull`); Kubernetes tried again by itself. The server
+restarted three times, then stayed up. Nothing to do but wait.
+
 ### 11. The first login
 
 In a browser, `https://angband-web.k8s.orb.local`. The certificate comes from Angband's own CA, so the browser warns: accept it
@@ -143,6 +147,10 @@ CA to our names: whoever got its key from the cluster could then pass for any si
 
 Check: signed in with the GitHub account of a user. If not, [page 16](guide/16-web.md#when-it-doesnt-work) has the causes.
 
+**What we saw:** it worked the first time, against the real GitHub, which the tests never call. angband-api's log has a `login` line
+with the GitHub account. Not tried here yet: a second person asking to join, and an admin approving them (the e2e tests
+do it, with a fake GitHub).
+
 ## To settle for the full guide
 
 - **An empty cluster.** Run A to G on a new one, and time it. Everything above grew one step at a time.
@@ -150,4 +158,5 @@ Check: signed in with the GitHub account of a user. If not, [page 16](guide/16-w
 - **trust-manager's list** is typed on a command line and is easy to cut short. It belongs in a values file per
   environment.
 - **Three External Secrets releases**, upgraded together by hand.
+- **The images' size:** minutes of waiting on a first install. Say so, or download them before.
 - **The browser and the private CA:** a public issuer (`api.ingress.issuer`) avoids the question where the name is public.
