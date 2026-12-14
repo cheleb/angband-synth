@@ -176,6 +176,14 @@ is both personal and shared. A JSON list.
 {{- end }}
 {{- end }}
 
+{{- define "angband.webImage" -}}
+{{- if .Values.web.image.digest -}}
+{{ .Values.web.image.repository }}@{{ .Values.web.image.digest }}
+{{- else -}}
+{{ .Values.web.image.repository }}:{{ .Values.web.image.tag }}
+{{- end }}
+{{- end }}
+
 {{/* The hosts angband-api reaches for GitHub's login (api.github.url and apiUrl): a JSON list, empty when the API is
      off. Each must be a provider: the egress gateway passes them through on 8444, as token endpoints. */}}
 {{- define "angband.apiGitHubHosts" -}}

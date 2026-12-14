@@ -141,7 +141,10 @@ else; `federated` (the default) is the shared namespace, as before. Their subscr
 
 ## Signing up
 
-With `api.signup.enabled`, anyone with a GitHub account who can reach the API may **ask** to join, and an **admin**
+**With the web UI, people ask to join there** ([page 16](16-web.md#joining)), and the rest of this section isn't needed: only
+`angband users`, to suspend someone or add them directly.
+
+Without it, with `api.signup.enabled`, anyone with a GitHub account who can reach the API may **ask** to join, and an **admin**
 decides (phase 8, decision 21). The admins are users, listed by id in `api.admins`.
 
 1. They run `angband signup --api https://<api.host>` and approve the code on GitHub. Their `User` is made, `pending`:

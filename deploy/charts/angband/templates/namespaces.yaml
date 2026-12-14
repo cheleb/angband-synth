@@ -51,6 +51,23 @@ metadata:
     argocd.argoproj.io/sync-options: Delete=false,Prune=false
     argocd.argoproj.io/sync-wave: "-1"
 {{- end }}
+{{- if .Values.web.enabled }}
+---
+# The web UI and its database (step 8): nothing of Kubernetes' is theirs, and only they run here.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.web }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    istio-injection: disabled           # outside the mesh: the ingress gateway reaches it over plain HTTP
+    angband.io/store-ca: "true"         # trust-manager writes the store CA here, for its SecretStore
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+    argocd.argoproj.io/sync-wave: "-1"
+{{- end }}
 ---
 apiVersion: v1
 kind: Namespace

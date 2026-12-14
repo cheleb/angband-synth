@@ -942,3 +942,22 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   not with `unsafe-inline`.
 - **Headless Chrome is never narrower than 500 pixels.** A "phone" screenshot made by the window's size is cut off on
   the right, whatever the page does. Emulate the device instead.
+
+## 54. Deploying a web application that isn't trusted (2026-12-14)
+
+- **The safest right is the one that isn't there.** The web UI has no Kubernetes token, no store role and no way to the
+  internet. "It can't create a user by itself" is then a short test, not an argument.
+- **A stand-in agrees with whoever wrote it.** Ours told a suspended user so at every call; the real API ends their
+  session, and only the next login says why. The module's tests passed, and the first run against the real API didn't.
+- **Test what the database says as if someone else wrote it.** A line inserted by hand, with a number that isn't the
+  account's, is refused at the approval, because angband-api asks GitHub.
+- **One External Secrets release per namespace adds up.** Three now. It is the price of none of them being able to read
+  every Secret, and each new one is a values file and a command.
+- **PostgreSQL's image reads its password once,** when its volume is empty. The store's copy can change without it.
+- **Since PostgreSQL 18, its image keeps data in a directory per major version.** The volume goes one level higher than in
+  older examples, and a new major version starts empty beside the old data.
+- **PostgreSQL's first start listens on its socket before its port.** A readiness probe over the socket says yes too early.
+- **A scan that always fails is one nobody reads.** Debian leaves some vulnerabilities open, so the image's scan fails only
+  on what a newer version fixes, and counts the others. Try it on an old image first: it has to be able to fail.
+- **An image pinned by digest can't be turned on before it exists.** The chart and the first publication come in one pull
+  request, the environment that pins it in the next.

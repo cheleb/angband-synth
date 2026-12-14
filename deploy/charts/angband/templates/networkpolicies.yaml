@@ -220,7 +220,7 @@ spec:
 {{- if .Values.api.enabled }}
 {{- $api := .Values.api }}
 ---
-# --- angband-api's namespace: default deny; the ingress gateway in; DNS, the API server and the egress gateway out: its
+# --- angband-api's namespace: default deny; the ingress gateway, and the web UI's server, in; DNS, the API server and the egress gateway out: its
 # pass-through listener (GitHub's login) and, to declare repositories, the agents' one.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -245,6 +245,10 @@ spec:
   - from:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.ingress }}}}
       podSelector: {matchLabels: {istio: {{ $api.ingress.selector }}}}
+    {{- if .Values.web.enabled }}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.web }}}}
+      podSelector: {matchLabels: {app: {{ .Values.web.name }}}}
+    {{- end }}
     ports: [{protocol: TCP, port: 8080}]
   egress:
   - to:
@@ -268,8 +272,8 @@ spec:
   {{- end }}
   {{- end }}
 ---
-# --- The ingress gateway's namespace: default deny; anyone in (8443: the outside world, through its Service), istiod
-# and angband-api out.
+# --- The ingress gateway's namespace: default deny; anyone in (8443: the outside world, through its Service), istiod,
+# angband-api and the web UI out.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -303,6 +307,77 @@ spec:
   - to:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.api }}}}
       podSelector: {matchLabels: {app: {{ $api.name }}}}
+    {{- if .Values.web.enabled }}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.web }}}}
+      podSelector: {matchLabels: {app: {{ .Values.web.name }}}}
+    {{- end }}
     ports: [{protocol: TCP, port: 8080}]
+{{- end }}
+{{- if .Values.web.enabled }}
+{{- $web := .Values.web }}
+{{- $db := $web.database }}
+---
+# --- The web UI's namespace: default deny; the ingress gateway in; DNS, angband-api and its database out. No internet,
+# no API server, no store: GitHub is angband-api's to reach.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{ .Values.namespaces.web }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $web.name }}
+  namespace: {{ .Values.namespaces.web }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app: {{ $web.name }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.ingress }}}}
+      podSelector: {matchLabels: {istio: {{ .Values.api.ingress.selector }}}}
+    ports: [{protocol: TCP, port: 8080}]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
+      podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.api }}}}
+      podSelector: {matchLabels: {app: {{ .Values.api.name }}}}
+    ports: [{protocol: TCP, port: 8080}]
+  {{- if $db.external.url }}
+  # Its database, outside (web.database.external).
+  - to:
+    {{- range $db.external.cidrs }}
+    - ipBlock: {cidr: {{ . }}}
+    {{- end }}
+    ports: [{protocol: TCP, port: {{ $db.external.port }}}]
+  {{- else }}
+  - to:
+    - podSelector: {matchLabels: {app: {{ $db.name }}}}
+    ports: [{protocol: TCP, port: 5432}]
+---
+# The database: the web UI's server in, nothing out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $db.name }}
+  namespace: {{ .Values.namespaces.web }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app: {{ $db.name }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app: {{ $web.name }}}}
+    ports: [{protocol: TCP, port: 5432}]
+  {{- end }}
 {{- end }}
 {{- end }}

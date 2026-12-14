@@ -225,9 +225,15 @@ func (e *env) withoutNetpols(t *testing.T) (restore func()) {
 // livePod returns a running, not terminating pod of the egress namespace with this label.
 func (e *env) livePod(t *testing.T, selector string) *corev1.Pod {
 	t.Helper()
+	return e.livePodIn(t, e.egress, selector)
+}
+
+// livePodIn is livePod, in another namespace.
+func (e *env) livePodIn(t *testing.T, ns, selector string) *corev1.Pod {
+	t.Helper()
 	var found *corev1.Pod
 	eventually(time.Minute, time.Second, func() bool {
-		pods, err := e.kc.CoreV1().Pods(e.egress).List(bg(t), metav1.ListOptions{LabelSelector: selector})
+		pods, err := e.kc.CoreV1().Pods(ns).List(bg(t), metav1.ListOptions{LabelSelector: selector})
 		if err != nil {
 			return false
 		}
@@ -249,7 +255,13 @@ func (e *env) livePod(t *testing.T, selector string) *corev1.Pod {
 // namespace: it shares the pod's network, so the pod's NetworkPolicies apply to it. It returns the pod's name.
 func (e *env) netprobe(t *testing.T, selector string) string {
 	t.Helper()
-	p := e.livePod(t, selector)
+	return e.netprobeIn(t, e.egress, selector)
+}
+
+// netprobeIn is netprobe, in another namespace.
+func (e *env) netprobeIn(t *testing.T, ns, selector string) string {
+	t.Helper()
+	p := e.livePodIn(t, ns, selector)
 	running := func(p *corev1.Pod) bool {
 		for _, s := range p.Status.EphemeralContainerStatuses {
 			if s.Name == "netprobe" && s.State.Running != nil {
@@ -267,12 +279,12 @@ func (e *env) netprobe(t *testing.T, selector string) string {
 			SecurityContext: &corev1.SecurityContext{RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To[int64](10001),
 				AllowPrivilegeEscalation: ptr.To(false), Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}},
 		}})
-		if _, err := e.kc.CoreV1().Pods(e.egress).UpdateEphemeralContainers(bg(t), p.Name, p, metav1.UpdateOptions{}); err != nil {
+		if _, err := e.kc.CoreV1().Pods(ns).UpdateEphemeralContainers(bg(t), p.Name, p, metav1.UpdateOptions{}); err != nil {
 			t.Fatalf("netprobe in %s: %v", p.Name, err)
 		}
 	}
 	if !eventually(time.Minute, time.Second, func() bool {
-		cur, err := e.kc.CoreV1().Pods(e.egress).Get(bg(t), p.Name, metav1.GetOptions{})
+		cur, err := e.kc.CoreV1().Pods(ns).Get(bg(t), p.Name, metav1.GetOptions{})
 		return err == nil && running(cur)
 	}) {
 		t.Fatalf("netprobe in %s not running", p.Name)

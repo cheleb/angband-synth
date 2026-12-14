@@ -71,6 +71,7 @@ Stage 2 creates and closes an issue and a pull request in the test repo, and pus
 | Without angband-api, a user's own store token: writes their values only (a file to hand to them) | `scripts/store.sh setup-user --env <env> --user <id>` |
 | The same for a user, as an admin | `scripts/store.sh put --env <env> --user <id> CLAUDE_OAUTH -` |
 | Which personal values a user has | `scripts/store.sh status --env <env> --user <id>` |
+| angband-api's own value, the web UI's | `scripts/store.sh put --env <env> --api GITHUB_OAUTH_CLIENT_SECRET -`, `… --web DATABASE_PASSWORD -` |
 | GitHub App key into Transit (new key, or a new version: a rotation) | `scripts/store.sh import-app-key --env orbstack <file.pem>` |
 | Once per cluster / per environment | `scripts/store.sh init`, then `scripts/store.sh setup --env <env> --egress-namespace <ns>` |
 
@@ -235,6 +236,18 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Use the CLI through the API (no kubeconfig needed) | `angband login --api https://<api.host> [--ca <angband-ca>]`, then any user command (without a login, a user command is refused); `angband logout` to forget it |
 | The kubeconfig's way (an admin's, break-glass) | add `--kubeconfig <file>`, `--context <ctx>` or `-n <ns>`; `angband cache` always is |
 | e2e: the API tests only | `make e2e E2E_ARGS="-run TestAPI"` (T119 reads, T120 actions); `-run TestCLILogin` (T121) |
+
+## The web UI (angband-web; [page 16](guide/16-web.md))
+
+| To | Run |
+|---|---|
+| Is it up | `curl --cacert <angband-ca> https://<web.host>/api/health` |
+| Its log (logins, who approved or refused whom) | `kubectl -n angband-web logs deploy/angband-web` |
+| Who asked to join | the *Requests* page, as an admin; or `kubectl -n angband-web exec deploy/angband-web-db -- psql -U angband_web -d angband_web -c 'select github, state, requested_at from registrations'` |
+| Its database's password, synced from the store or not | `kubectl -n angband-web get externalsecret angband-web-db` |
+| Sign everyone out | `kubectl -n angband-web rollout restart deploy/angband-web` |
+| Its image, built here and scanned (needs a JDK, sbt, bun, osv-scanner) | `make web-content web-image web-image-vuln` |
+| e2e: the web UI's tests only | `make e2e E2E_ARGS="-run TestWebUI"` (T129) |
 
 ## When something is denied
 

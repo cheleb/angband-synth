@@ -5,6 +5,7 @@ namespaces:
   egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets
   api: angband-api            # angband-api, alone (api.enabled)
   ingress: angband-ingress    # the ingress gateway in front of it (api.enabled)
+  web: angband-web            # the web UI and its database, alone (web.enabled)
   userSecrets: angband-user-secrets   # the users' personal secrets, no pod (secretStore.personalKeys)
   create: true                # Namespace objects (never deleted by ArgoCD: Delete=false,Prune=false)
 
@@ -109,8 +110,8 @@ api:
     clientId: ""                        # required
     url: https://github.com
     apiUrl: https://api.github.com
-  # Logging in with a browser (the web UI's): where GitHub sends it back, https://<the web UI's host>/<path>, the
-  # OAuth app's callback URL too. "" = off. It needs the app's client secret, in the store at angband/<env>/api/<secret>
+  # Logging in with a browser (the web UI's): where GitHub sends it back, https://<web.host>/login/callback, the OAuth
+  # app's callback URL too. "" = off. It needs the app's client secret, in the store at angband/<env>/api/<secret>
   # (scripts/store.sh put --env <env> --api <secret> -); the API reads it at each login.
   webLogin:
     callbackUrl: ""
@@ -145,6 +146,45 @@ api:
     resources:
       requests: {cpu: 50m, memory: 64Mi}
       limits: {cpu: "1", memory: 512Mi}
+
+# angband-web (plans/phase-8-api-and-web.md, step 8; docs/guide/16-web.md): the web UI, at https://<host> through the same
+# ingress gateway as the API. Its server holds people's sessions, in memory (one replica), and calls angband-api with
+# their tokens; it has no right of its own. Off by default: it needs api.webLogin, and its database's password in the
+# store (docs/guide/16-web.md).
+web:
+  enabled: false
+  name: angband-web
+  image:
+    repository: ghcr.io/cheleb/angband-web
+    tag: master
+    digest: ""                          # set it to pin: repository@digest wins over the tag
+    pullPolicy: IfNotPresent
+  host: ""                              # required: the name browsers reach it at (its certificate's)
+  tlsSecret: angband-web-tls            # the certificate for host, in namespaces.ingress: cert-manager's, from the API's issuer, or by hand
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 768Mi}             # a JVM: three quarters at most for its heap
+  # PostgreSQL: who asked to join, and what admins answered. Never who may do what.
+  database:
+    name: angband-web-db                # its Deployment, Service, volume, and the Secret with the password
+    user: angband_web
+    passwordKey: DATABASE_PASSWORD      # in the store, at angband/<env>/web/<passwordKey> (scripts/store.sh put --web)
+    # The chart's own: small, one pod, no backup.
+    image:
+      repository: postgres
+      tag: 18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+      pullPolicy: IfNotPresent
+    size: 1Gi
+    storageClass: ""                    # "" = the cluster's default class
+    resources:
+      requests: {cpu: 10m, memory: 64Mi}
+      limits: {memory: 256Mi}
+    # One outside instead: its url, jdbc:postgresql://<host>/<database>?sslmode=verify-full, without the password, and
+    # where it is, since the web UI may reach nothing else.
+    external:
+      url: ""
+      cidrs: []
+      port: 5432
 
 cache:
   name: angband-cache

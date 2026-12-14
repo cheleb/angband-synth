@@ -205,6 +205,14 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
    - **8d, deployed:** the chart (its namespace, NetworkPolicies, the database, its host on the ingress gateway), the
      e2e tests on kind, then OrbStack, where `api.signup` is switched off. **Wiremap:** `angband-web`, its database and
      its calls.
+     **Settled in 8d:** `web.enabled`, off by default. The server and its PostgreSQL share the namespace `angband-web`, with no
+     Kubernetes token in either. The password is at `angband/<env>/web/`, read by a third External Secrets release (each
+     has rights in one namespace only). The chart refuses a login callback that isn't the web UI's. **The image** is compiled
+     once and assembled for both architectures; its scan fails on what a newer version fixes, and counts the rest, as
+     Debian leaves some open. **CI:** a change to `web/` alone runs the cluster's setup and T129 only. **Two pull requests:**
+     OrbStack pins our images by digest, and this one's is first published when the first merges. The second turns it
+     on there, and adds it to the Wiremap model, which describes OrbStack. Guide:
+     [page 16](../docs/guide/16-web.md).
 
    **e2e** (fake GitHub): an account registers, and no `User` exists; an admin approves it, it signs in and signs out;
    a refused and a suspended one are told so; the web backend without an admin's login can't create a user; a
@@ -255,10 +263,15 @@ Things only a person can do. 2a built the service, 2b the chart, which reads wha
 
 ## By hand, before the web login runs on OrbStack (8d)
 
-- [ ] **Change the OAuth app's callback URL** to the web UI's host (decision 27), `angband-web.k8s.orb.local`. The CLI's
+- [ ] **Change the OAuth app's callback URL** to `https://angband-web.k8s.orb.local/login/callback` (decision 27). The CLI's
   login isn't affected.
-- [ ] **Generate the app's client secret**, and put it in OpenBao like the other secrets, never in values. 8b writes
-  the command.
+- [ ] **Generate the app's client secret**, on the same page of GitHub, and keep it for the next step.
+- [ ] **The store**, from the repository's root, on OrbStack's context: the commands of
+  [the store's README](../deploy/secret-store/README.md#the-web-uis-database-password) (the namespace, trust-manager, `setup`,
+  the third External Secrets, the database's password), then
+  `scripts/store.sh put --env orbstack --api GITHUB_OAUTH_CLIENT_SECRET -`, which asks for the secret.
+- [ ] **Merge the pull request** that turns it on (`web.enabled`, the callback, `api.signup` off). Then log in at
+  `https://angband-web.k8s.orb.local`, with a browser that trusts `angband-ca`.
 
 ## Open questions
 

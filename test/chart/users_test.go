@@ -130,7 +130,7 @@ func TestUsersRefused(t *testing.T) {
 		if err := os.WriteFile(f, []byte("users: "+c.users+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", e2eValues, "-f", f, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "api.enabled=false").CombinedOutput()
+		out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", e2eValues, "-f", f, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "api.enabled=false", "--set", "web.enabled=false").CombinedOutput()
 		if err == nil {
 			t.Errorf("%s: rendered", name)
 		} else if !strings.Contains(string(out), c.want) {

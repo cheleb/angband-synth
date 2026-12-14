@@ -1,0 +1,128 @@
+# 16. The web UI: signing in, and asking to join
+
+**angband-web** is Angband in a browser: pages, and the server they call. Today it signs people in with GitHub, lets
+someone who isn't a user **ask to join**, and gives admins the page that answers them. The agents' pages come next
+(phase 8, steps 9 and 10). Its code is in [`web/`](../../web/README.md).
+
+The question behind it: **how do you put a web application in front of Angband without making it something worth
+breaking into?** It holds no right of its own. What it does for someone, it asks angband-api, with their token.
+
+## Where things are
+
+```
+browser ──HTTPS──▶ ingress gateway ──HTTP──▶ angband-web ──their token──▶ angband-api ──as the user──▶ Kubernetes
+ (a cookie,        (angband-ingress,          (angband-web)
+  no token)         web.host)                      │
+                                                   └──5432──▶ angband-web-db (who asked to join, what an admin said)
+```
+
+| Piece | What it has | What it doesn't |
+|-------|-------------|-----------------|
+| **The browser** | a session cookie that scripts can't read | an Angband token: it never leaves the server |
+| **angband-web** | people's tokens, in memory, as long as their sessions; its database | a Kubernetes token or role, the internet, the store |
+| **angband-web-db** (PostgreSQL) | the registrations | anything that decides who may do what |
+
+All of it runs in the namespace `angband-web`, with Pod Security `restricted`. The NetworkPolicies let the ingress gateway into
+the server, the server to angband-api and to its database, and nothing else.
+
+**Who breaks into the server** gets the tokens of those signed in at that moment, so what they can do, and no more. **Who
+breaks into the database** can make up a registration; an admin still has to approve it, and angband-api asks GitHub
+whether the account's number and name go together (T129e).
+
+## Joining
+
+1. Someone logs in with GitHub and says why they want in. That is a line in the database: **no `User` yet**, nothing in the
+   cluster.
+2. An admin (`api.admins`) sees them on the *Requests* page, and approves, or refuses with a reason.
+3. Approving goes through angband-api **as that admin**: Kubernetes decides whether they may. The `User` is made,
+   `active`, and the person logs in once more.
+
+A refusal stays: asking again doesn't change it. `angband users add <handle>` is the way round it. Suspending
+someone is done on their `User` ([page 14](14-users.md#signing-up)); the web UI tells them so.
+
+With the web UI on, `angband signup` isn't needed. **Switch it off** (`api.signup.enabled: false`): angband-api then loses
+its own right to create a `User`.
+
+## Setting it up
+
+angband-api comes first ([page 15](15-api.md#setting-it-up)), and the secret store
+([`deploy/secret-store`](../../deploy/secret-store/README.md)).
+
+1. **The GitHub OAuth app:** its callback URL becomes `https://<web.host>/login/callback`, and it needs a client secret.
+   The CLI's login doesn't change.
+2. **The store:** what the web UI needs is in
+   [its README](../../deploy/secret-store/README.md#the-web-uis-database-password): the namespace, trust-manager, a third
+   External Secrets, `setup` again. Then the two values:
+
+   ```sh
+   scripts/store.sh put --env <env> --api GITHUB_OAUTH_CLIENT_SECRET -                  # asks for it, without showing it
+   openssl rand -hex 24 | scripts/store.sh put --env <env> --web DATABASE_PASSWORD -    # nobody needs to know it
+   ```
+3. **The values:**
+
+   ```yaml
+   api:
+     webLogin: {callbackUrl: "https://web.example.com/login/callback"}   # the same as on GitHub
+     signup: {enabled: false}
+   web:
+     enabled: true
+     host: web.example.com
+   ```
+
+   The chart refuses a callback that isn't the web UI's. `web.host` points at the ingress gateway's Service, as `api.host` does. Its
+   certificate comes from the same issuer: with Angband's private CA, browsers must trust that CA.
+
+**A database elsewhere** (production): `web.database.external`, with its `url` (no password in it; `sslmode=verify-full`) and
+its `cidrs`, the one place outside the server may reach. The chart then runs no PostgreSQL. The user `web.database.user` must own
+the database: the server makes its tables when it starts.
+
+## Running it
+
+- **One replica, and `Recreate`.** The sessions are in memory. A restart signs everyone out, and they click once to come back.
+- **The server restarts a few times on a first install:** it stops when its database doesn't answer yet, and Kubernetes
+  starts it again.
+- **The chart's PostgreSQL has no backup.** Losing it loses who is waiting and who was refused; no user, no agent. To
+  keep a copy: `kubectl -n angband-web exec deploy/angband-web-db -- pg_dump -U angband_web angband_web > web.sql`.
+- **A new major version of PostgreSQL starts empty:** each keeps its data in a directory of its own. Dump before, restore
+  after.
+- **Changing the database's password.** PostgreSQL reads it once, when its volume is empty. So change it there first,
+  then in the store, then restart the server (not tried yet, unlike the rest of this page):
+
+  ```sh
+  kubectl -n angband-web exec -it deploy/angband-web-db -- psql -U angband_web -d angband_web -c '\password'
+  scripts/store.sh put --env <env> --web DATABASE_PASSWORD -
+  kubectl -n angband-web annotate externalsecret angband-web-db force-sync="$(date +%s)" --overwrite   # or wait a minute
+  kubectl -n angband-web rollout restart deploy/angband-web
+  ```
+
+## When it doesn't work
+
+| What you see | Why |
+|--------------|-----|
+| `angband-web-db` waits in `ContainerCreating`, `angband-web` in `CreateContainerConfigError` | no password yet: `kubectl -n angband-web get externalsecret` says why |
+| `angband-web` restarts, its log says `password authentication failed` | the store's password isn't the one PostgreSQL was made with (above) |
+| Back from GitHub on `/login?failed=expired` | more than ten minutes on GitHub's page, the server restarted meanwhile, or the login started in another browser |
+| `/login?failed=unavailable` | angband-api or GitHub didn't answer: `kubectl -n angband-web logs deploy/angband-web`, then angband-api's log. Often the client secret isn't in the store |
+| GitHub says the redirect URI doesn't match | the OAuth app's callback URL isn't `https://<web.host>/login/callback` |
+
+## Tests
+
+**T129** (e2e, kind, through the ingress gateway, the test playing each person's browser):
+
+| Test | What it shows |
+|------|---------------|
+| T129a | A stranger sees the pages and nothing else; a request from another site's page is refused |
+| T129b | Users sign in; one is an admin, the other isn't |
+| T129c | Someone asks to join: waiting, and no `User` exists |
+| T129d | Only an admin sees who is waiting, approves or refuses; the web UI itself has no right to create a `User` |
+| T129e | A registration written straight into the database, with a number that isn't the account's: refused at the approval |
+| T129f | GitHub's answer to someone else's login, slipped into a browser: refused |
+| T129g | Who is waiting outlives the database's pod |
+| T129h | Refused: they're told why, and asking again changes nothing |
+| T129i | Approved: they sign in, then out, and the old cookie is worth nothing |
+| T129j | Suspended: an open session ends at the next call, and logging in says why |
+| T129k | The server reaches its database and angband-api, nothing else; nobody else reaches the database |
+| T129l | No browser received an Angband token; neither a token, GitHub's codes nor the database's password is in the log |
+
+The chart's tests (`test/chart/web_test.go`) hold what it may reach and who may reach it. The module's own are in
+[`web/`](../../web/README.md).

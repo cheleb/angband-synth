@@ -136,16 +136,26 @@ object HttpApiSpec extends ZIOSpecDefault:
         body <- old.body.asString
       yield assertTrue(out.status == 200, kept.isEmpty, stolen.body == "{}", body == "{}")
     },
-    test("suspended, then removed, while signed in") {
+    test("suspended while signed in: the session ends, and the next login says why") {
       for
-        api       <- fake
-        bobs      <- browser
-        _         <- bobs.logIn(api, bob)
-        _         <- api.setState(FakeAngbandApi.idOf(bob.githubId), UserState.suspended)
-        suspended <- whoAmI(bobs)
-        _         <- api.remove(bob.githubId)
-        removed   <- whoAmI(bobs)
-      yield assertTrue(suspended.contains(Account("bob", Standing.Suspended)), removed.isEmpty)
+        api    <- fake
+        bobs   <- browser
+        _      <- bobs.logIn(api, bob)
+        before <- whoAmI(bobs)
+        _      <- api.setState(FakeAngbandApi.idOf(bob.githubId), UserState.suspended)
+        after  <- whoAmI(bobs)
+        back   <- bobs.logIn(api, bob)
+      yield assertTrue(before.nonEmpty, after.isEmpty, back.location.contains("/login?failed=suspended"))
+    },
+    test("removed while signed in: the session ends") {
+      for
+        api    <- fake
+        bobs   <- browser
+        _      <- bobs.logIn(api, bob)
+        before <- whoAmI(bobs)
+        _      <- api.remove(bob.githubId)
+        after  <- whoAmI(bobs)
+      yield assertTrue(before.nonEmpty, after.isEmpty)
     },
     test("angband-api is down: said so, and the session stays") {
       for

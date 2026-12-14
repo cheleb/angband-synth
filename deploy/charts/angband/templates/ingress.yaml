@@ -1,8 +1,8 @@
 {{- if .Values.api.enabled }}
 {{- /*
 The ingress gateway (plans/phase-8-api-and-web.md, decision 11): the one way in from outside the cluster, to
-angband-api only. Istio's own Gateway and VirtualService (stable), on a gateway Deployment injected by istiod, as the
-egress gateway is (gateway.yaml): no Gateway API CRDs to install first. TLS ends here; the API behind it is outside
+angband-api and the web UI only, each by its name. Istio's own Gateway and VirtualService (stable), on a gateway Deployment injected by istiod, as the
+egress gateway is (gateway.yaml): no Gateway API CRDs to install first. TLS ends here; what is behind it is outside
 the mesh, reached over plain HTTP inside the cluster.
 */ -}}
 {{- $a := .Values.api -}}
@@ -88,7 +88,8 @@ spec:
   ports:
   - {name: https, port: 443, protocol: TCP, targetPort: 8443}
 ---
-# Only angband-api's name: any other SNI finds no listener.
+# Only angband-api's name, and the web UI's: any other SNI finds no listener. A certificate each, so a browser never
+# sends one's requests on the other's connection.
 apiVersion: networking.istio.io/v1
 kind: Gateway
 metadata:
@@ -104,6 +105,13 @@ spec:
     tls:
       mode: SIMPLE
       credentialName: {{ $i.tlsSecret }}
+  {{- if .Values.web.enabled }}
+  - port: {number: 443, name: https-web, protocol: HTTPS}
+    hosts: [{{ .Values.web.host | quote }}]
+    tls:
+      mode: SIMPLE
+      credentialName: {{ .Values.web.tlsSecret }}
+  {{- end }}
 ---
 apiVersion: networking.istio.io/v1
 kind: VirtualService
@@ -118,6 +126,22 @@ spec:
   http:
   - route:
     - destination: {host: {{ $a.name }}.{{ .Values.namespaces.api }}.svc.cluster.local, port: {number: 8080}}
+{{- if .Values.web.enabled }}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ .Values.web.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  hosts: [{{ .Values.web.host | quote }}]
+  gateways: [{{ $i.name }}]
+  exportTo: ["."]
+  http:
+  - route:
+    - destination: {host: {{ .Values.web.name }}.{{ .Values.namespaces.web }}.svc.cluster.local, port: {number: 8080}}
+{{- end }}
 {{- if .Values.pki.enabled }}
 ---
 apiVersion: cert-manager.io/v1
@@ -135,5 +159,23 @@ spec:
   usages: [server auth, digital signature]
   issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: {{ $i.issuer | default .Values.pki.issuer }}}
   revisionHistoryLimit: 3
+{{- if .Values.web.enabled }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.web.tlsSecret }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  secretName: {{ .Values.web.tlsSecret }}
+  dnsNames: [{{ .Values.web.host | quote }}]
+  duration: {{ .Values.pki.duration }}
+  renewBefore: {{ .Values.pki.renewBefore }}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [server auth, digital signature]
+  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: {{ $i.issuer | default .Values.pki.issuer }}}
+  revisionHistoryLimit: 3
+{{- end }}
 {{- end }}
 {{- end }}

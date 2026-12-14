@@ -17,6 +17,7 @@ Angband's real values (the GitHub token, the Anthropic API key, the GitHub App's
 | The `SecretStore`, the `ExternalSecret`, the ServiceAccount `angband-secrets`, the Bundle `angband-store-ca` | ArgoCD (the Angband chart) | |
 | The Secret `angband-real-secrets` | ESO | don't edit it by hand: ESO puts it back |
 | angband-api's own value, at `angband/<env>/api/GITHUB_OAUTH_CLIENT_SECRET`, only for logging in with a browser (`api.webLogin`) | you: `scripts/store.sh put --env <env> --api GITHUB_OAUTH_CLIENT_SECRET -` | read by angband-api itself at each login (the same role), by nothing else in the cluster; no Kubernetes Secret holds it |
+| The web UI's database password, at `angband/<env>/web/DATABASE_PASSWORD` (`web.enabled`) | you: `scripts/store.sh put --env <env> --web DATABASE_PASSWORD -` | a third ESO reads it into the Secret `angband-web-db` of `angband-web`, [below](#the-web-uis-database-password) |
 | An `ExternalSecret` and Secret `angband-user-<id>-<key>` per user and personal key (`secretStore.personalKeys`) | angband-users, then the second ESO | in `angband-user-secrets`, which angband-authz watches; deleted with the value, or the user |
 
 `scripts/store.sh` talks to the store's API through a port-forward, over TLS checked against the store CA. It keeps the unseal key, the root token and a writer token in `~/.config/angband-store/<kube context>/`, mode 600, and never prints them. **Back that directory up**: without the unseal key, the store's data is lost.
@@ -133,6 +134,25 @@ Check: `scripts/check-prereqs.sh` shows `external-secrets-users` scoped to `angb
 Check: `scripts/check-prereqs.sh` says `OpenBao lets angband-api in` and `trust-manager may write the store CA in angband-api`; once the chart is synced, `angband secrets` lists the names. Until all three are done, the API runs and only `/v1/me/secrets` answers 503.
 
 **Coming from before phase 8's step 5b,** the users' ExternalSecrets were in the egress namespace. From `setup` on, the first ESO may no longer read the users' values: those ExternalSecrets show an error and their Secrets keep the last value, until the new chart is synced. Then remove them: `kubectl -n angband-egress delete externalsecrets -l app.kubernetes.io/managed-by=angband-users`.
+
+## The web UI's database password
+
+Only with `web.enabled` ([page 16](../../docs/guide/16-web.md)). The web UI and its PostgreSQL share one password, in their namespace
+`angband-web`. Again its own External Secrets, with a store role that reads `angband/<env>/web/` and nothing else. After
+the steps above, and before the chart turns the web UI on:
+
+```sh
+kubectl create namespace angband-web                   # the chart adopts it (its labels included)
+helm upgrade trust-manager oci://quay.io/jetstack/charts/trust-manager --version v0.26.0 \
+  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml \
+  --set 'app.targetNamespaces={angband-agents,angband-egress,angband-user-secrets,angband-api,angband-web}'      # OrbStack
+scripts/store.sh setup --env orbstack --egress-namespace angband-egress                  # again: the role angband-<env>-web
+helm install external-secrets-web external-secrets/external-secrets --version 2.15.0 \
+  --namespace external-secrets -f deploy/secret-store/external-secrets-web.values.yaml
+openssl rand -hex 24 | scripts/store.sh put --env orbstack --web DATABASE_PASSWORD -     # nobody needs to know it
+```
+Check: `scripts/check-prereqs.sh` shows `external-secrets-web` scoped to `angband-web`; after the sync, `kubectl -n angband-web get
+externalsecret angband-web-db` says `SecretSynced`. Upgrade the three releases together.
 
 ## The GitHub App's key in Transit
 

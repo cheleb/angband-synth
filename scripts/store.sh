@@ -3,13 +3,14 @@
 #
 #   scripts/store.sh init                    once: initialise and unseal; the unseal key and root token go to files
 #   scripts/store.sh unseal                  after the store's pod restarted
-#   scripts/store.sh setup --env E --egress-namespace NS [--user-secrets-namespace NS] [--api-namespace NS]
+#   scripts/store.sh setup --env E --egress-namespace NS [--user-secrets-namespace NS] [--api-namespace NS] [--web-namespace NS]
 #                                            once per environment, idempotent: the KV engine, Kubernetes auth,
 #                                            ESO's read-only roles (the environment's values, in the egress
 #                                            namespace; the users', in angband-user-secrets by default),
 #                                            angband-api's role (from the namespace angband-api by default), which
-#                                            writes the users' values and reads only its own, under E/api/, and a
-#                                            writer token for `put`
+#                                            writes the users' values and reads only its own, under E/api/, the web
+#                                            UI's (ESO again, in angband-web by default), which reads E/web/ only,
+#                                            and a writer token for `put`
 #   scripts/store.sh setup-user --env E --user ID
 #                                            once per user, idempotent: a policy writing only angband/E/users/ID/*
 #                                            and its token, a file to hand to the user (plans/phase-7g-users.md, 9)
@@ -21,12 +22,14 @@
 #   scripts/store.sh put --env E --api KEY FILE
 #                                            angband-api's own value, which nothing else in the cluster reads (the
 #                                            OAuth app's client secret: GITHUB_OAUTH_CLIENT_SECRET)
-#   scripts/store.sh delete --env E [--user ID | --api] KEY
+#   scripts/store.sh put --env E --web KEY FILE
+#                                            the web UI's: its database's password (DATABASE_PASSWORD)
+#   scripts/store.sh delete --env E [--user ID | --api | --web] KEY
 #                                            remove KEY and all its versions (a value no longer used)
 #   scripts/store.sh import-app-key --env E FILE
 #                                            the GitHub App's private key (PEM) into Transit as github-app-E: a new
 #                                            key, or a new version of it (a rotation). Not exportable; only signs.
-#   scripts/store.sh status [--env E [--user ID | --api]]
+#   scripts/store.sh status [--env E [--user ID | --api | --web]]
 #                                            sealed or not, and the key names stored (never the values)
 #
 # The store is reached through `kubectl port-forward`, over TLS verified against the store CA (read from its
@@ -64,7 +67,7 @@ user_writer() { echo "$DIR/writer-$1-user-$2.header"; }
 # token if it is here: the file an admin handed to them; else the environment's writer, an admin's).
 target() {
   PREFIX=$ENV W=$(writer "$ENV")
-  [[ -z $OWN ]] || PREFIX=$ENV/api
+  [[ -z $OWN ]] || PREFIX=$ENV/$OWN
   if [[ -n $USER_ID ]]; then
     PREFIX=$ENV/users/$USER_ID
     [[ -s $(user_writer "$ENV" "$USER_ID") ]] && W=$(user_writer "$ENV" "$USER_ID")
@@ -108,15 +111,17 @@ api() {
 health() { curl -sS --cacert "$work/ca.crt" "$URL/v1/sys/health?sealedcode=200&uninitcode=200"; }
 
 env_args() {
-  ENV= EGRESS= USER_ID= OWN= USERS_NS=angband-user-secrets API_NS=angband-api
+  ENV= EGRESS= USER_ID= OWN= USERS_NS=angband-user-secrets API_NS=angband-api WEB_NS=angband-web
   while (($#)); do
     case $1 in
       --env) ENV=$2; shift 2 ;;
       --user) USER_ID=$2; shift 2 ;;
-      --api) OWN=1; shift ;;
+      --api|--web) [[ -z $OWN || $OWN == "${1#--}" ]] || die "--api or --web, not both"
+        OWN=${1#--}; shift ;;
       --egress-namespace) EGRESS=$2; shift 2 ;;
       --user-secrets-namespace) USERS_NS=$2; shift 2 ;;
       --api-namespace) API_NS=$2; shift 2 ;;
+      --web-namespace) WEB_NS=$2; shift 2 ;;
       *) REST+=("$1"); shift ;;
     esac
   done
@@ -129,7 +134,7 @@ set -- "${REST[@]+"${REST[@]}"}"
 # A user's id (a lowercase UUID, as in the chart's users list): it is a path segment in the store.
 [[ -z $USER_ID || $USER_ID =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
   || die "--user: a lowercase UUID (the id in the chart's users list)"
-[[ -z $USER_ID || -z $OWN ]] || die "--user or --api, not both"
+[[ -z $USER_ID || -z $OWN ]] || die "--user or --$OWN, not both"
 
 case $cmd in
 init)
@@ -191,6 +196,13 @@ path \"$MOUNT/data/$ENV/api/+\" { capabilities = [\"read\"] }" '{policy: $p}' \
     '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
       token_policies: [$pol], token_ttl: "10m", token_max_ttl: "10m"}' \
     | api POST "auth/kubernetes/role/angband-$ENV-api" "$ROOT" >/dev/null
+  # The web UI's own (its database's password), read in its namespace, and nothing else (phase 8, step 8d).
+  jq -n --arg p "path \"$MOUNT/data/$ENV/web/+\" { capabilities = [\"read\"] }" '{policy: $p}' \
+    | api PUT "sys/policies/acl/angband-$ENV-read-web" "$ROOT" >/dev/null
+  jq -n --arg sa "$ROLE_SA" --arg ns "$WEB_NS" --arg pol "angband-$ENV-read-web" --arg aud "$AUDIENCE" \
+    '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
+      token_policies: [$pol], token_ttl: "10m", token_max_ttl: "10m"}' \
+    | api POST "auth/kubernetes/role/angband-$ENV-web" "$ROOT" >/dev/null
   jq -n --arg p "path \"$MOUNT/data/$ENV/*\" { capabilities = [\"create\", \"update\"] }
 path \"$MOUNT/metadata/$ENV/*\" { capabilities = [\"list\", \"delete\"] }
 path \"$MOUNT/metadata/$ENV\" { capabilities = [\"list\"] }
@@ -211,9 +223,10 @@ path \"$TRANSIT/keys/github-app-$ENV\" { capabilities = [\"read\"] }" '{policy: 
     '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
       token_policies: [$pol], token_ttl: "10m", token_max_ttl: "10m"}' \
     | api POST "auth/kubernetes/role/angband-$ENV" "$ROOT" >/dev/null
-  echo "policies angband-$ENV-read, -read-users, -api, -write and -sign; role angband-$ENV: $EGRESS/$ROLE_SA, read-only;" \
+  echo "policies angband-$ENV-read, -read-users, -read-web, -api, -write and -sign; role angband-$ENV: $EGRESS/$ROLE_SA, read-only;" \
     "role angband-$ENV-users: $USERS_NS/$ROLE_SA, reads $MOUNT/$ENV/users/ only;" \
     "role angband-$ENV-api: $API_NS/$API_SA, writes $MOUNT/$ENV/users/, reads $MOUNT/$ENV/api/ only;" \
+    "role angband-$ENV-web: $WEB_NS/$ROLE_SA, reads $MOUNT/$ENV/web/ only;" \
     "role angband-$ENV-authz: $EGRESS/$AUTHZ_SA, signs with $TRANSIT/keys/github-app-$ENV; audience $AUDIENCE"
   # A writer token for `put` (renewed by each use; 31 days without use and it expires: run setup again).
   w=$(writer "$ENV")
@@ -244,7 +257,7 @@ path \"$MOUNT/metadata/$ENV/users/$USER_ID\" { capabilities = [\"list\"] }" '{po
   fi
   ;;
 put)
-  [[ -n $ENV && $# == 2 ]] || die "usage: put --env E [--user ID | --api] KEY FILE"
+  [[ -n $ENV && $# == 2 ]] || die "usage: put --env E [--user ID | --api | --web] KEY FILE"
   key=$1 file=$2
   [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die "KEY: upper case, digits and _ only"
   if [[ $file == - ]]; then
@@ -265,7 +278,7 @@ put)
   echo "$PREFIX/$key: version $v"
   ;;
 delete)
-  [[ -n $ENV && $# == 1 ]] || die "usage: delete --env E [--user ID | --api] KEY"
+  [[ -n $ENV && $# == 1 ]] || die "usage: delete --env E [--user ID | --api | --web] KEY"
   key=$1
   [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die "KEY: upper case, digits and _ only"
   target
@@ -313,5 +326,5 @@ status)
     echo "keys in $MOUNT/$PREFIX/: $(api LIST "$MOUNT/metadata/$PREFIX" "$W" 2>/dev/null | jq -r '.data.keys | join(" ")' || echo none)"
   fi
   ;;
-*) sed -n '2,30p' "$0" >&2; exit 2 ;;
+*) sed -n '2,38p' "$0" >&2; exit 2 ;;
 esac

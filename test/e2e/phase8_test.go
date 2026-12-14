@@ -44,17 +44,19 @@ func lockdownAddrs(t *testing.T, pod string) addrs {
 }
 
 // intruder is a plain pod in the egress namespace (no special labels): it must reach nothing.
-func intruder(t *testing.T) string {
+func intruder(t *testing.T) string { t.Helper(); return intruderIn(t, E.egress) }
+
+func intruderIn(t *testing.T, ns string) string {
 	t.Helper()
 	p := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "netprobe", Namespace: E.egress, Labels: map[string]string{"app": "e2e-intruder"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "netprobe", Namespace: ns, Labels: map[string]string{"app": "e2e-intruder"}},
 		Spec: corev1.PodSpec{
 			AutomountServiceAccountToken: ptr.To(false), TerminationGracePeriodSeconds: ptr.To[int64](1),
 			SecurityContext: &corev1.PodSecurityContext{RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To[int64](10001)},
 			Containers:      []corev1.Container{{Name: "netprobe", Image: E.agentImage, ImagePullPolicy: corev1.PullNever, Command: []string{"sleep", "3600"}}},
 		},
 	}
-	pods := E.kc.CoreV1().Pods(E.egress)
+	pods := E.kc.CoreV1().Pods(ns)
 	_ = pods.Delete(bg(t), p.Name, metav1.DeleteOptions{GracePeriodSeconds: ptr.To[int64](0)})
 	eventually(time.Minute, time.Second, func() bool { _, err := pods.Get(bg(t), p.Name, metav1.GetOptions{}); return err != nil })
 	if _, err := pods.Create(bg(t), p, metav1.CreateOptions{}); err != nil {
