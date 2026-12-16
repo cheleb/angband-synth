@@ -1,7 +1,7 @@
 # Installation record
 
 What was done by hand to install Angband, in order, with the check that says each step worked. It is the raw material of
-the full installation guide: a command is marked done only once it ran on a real cluster and its check passed. What ArgoCD
+the full installation guide, now [`install-guides/helm`](../install-guides/helm/README.md): a command is marked done only once it ran on a real cluster and its check passed. What ArgoCD
 deploys from git isn't here.
 
 **For each step:** what it's for, the command, the check, and what surprised us. Write it while doing it. Never a secret, a
@@ -163,12 +163,17 @@ Check: signed in with the GitHub account of a user. If not, [page 16](guide/16-w
 with the GitHub account. Not tried here yet: a second person asking to join, and an admin approving them (the e2e tests
 do it, with a fake GitHub).
 
-## To settle for the full guide
+## What the full guide settled
 
-- **An empty cluster.** Run A to G on a new one, and time it. Everything above grew one step at a time.
-- **The chicken and egg of the namespaces.** Some steps need a namespace ArgoCD makes later; here it's made by hand first.
-- **trust-manager's list** is typed on a command line and is easy to cut short. It belongs in a values file per
-  environment.
-- **Three External Secrets releases**, upgraded together by hand.
-- **The images' size:** minutes of waiting on a first install. Say so, or download them before.
-- **The browser and the private CA:** a public issuer (`api.ingress.issuer`) avoids the question where the name is public.
+[`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:
+
+| Question | Answer |
+|----------|--------|
+| **An empty cluster** | Parts A to G ran in one go, with made-up accounts |
+| **The namespaces' chicken and egg** | All five are made first; the chart adopts them (`--take-ownership` with Helm; ArgoCD needs nothing) |
+| **trust-manager's list**, typed by hand | A file in the environment's own repository |
+| **Three External Secrets releases** | Still three, installed by a loop |
+| **The images' size** | Between 1.5 and 2 GB in all, and a node downloads one at a time |
+| **The browser and the private CA** | A public issuer, with DNS-01. Not tested yet |
+
+Still open: a cloud provider's cluster, and what [its production page](../install-guides/helm/production.md) lists.

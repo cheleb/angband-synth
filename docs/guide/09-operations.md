@@ -2,7 +2,7 @@
 
 ## Setup order
 
-What was done by hand on a real cluster, step by step with its checks, is recorded in [`docs/installation.md`](../installation.md).
+**Installing on a cluster of your own? Follow [`install-guides/helm`](../../install-guides/helm/README.md).** What was done by hand on ours, step by step with its checks, is recorded in [`docs/installation.md`](../installation.md).
 
 Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bootstrap and the secrets. (The spike's fully manual order is in `spike/secret-injection/README.md`.)
 

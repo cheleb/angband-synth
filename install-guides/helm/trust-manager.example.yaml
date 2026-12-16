@@ -1,0 +1,9 @@
+# The namespaces trust-manager may write Angband's CA certificates in, on top of deploy/cert-manager/trust-manager.values.yaml.
+# Copy it to your configuration repository. The list replaces the other file's: a namespace left out stops being updated.
+app:
+  targetNamespaces:
+  - angband-agents
+  - angband-egress
+  - angband-user-secrets
+  - angband-api
+  - angband-web

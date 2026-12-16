@@ -1,0 +1,72 @@
+# Production: what to decide, and what isn't ready
+
+Angband runs every day on one developer's machine. **It hasn't run on a cloud provider's cluster yet.** This page says what we know will
+need a decision, and what we expect but haven't checked. [Back to the steps](README.md)
+
+## Limits
+
+Things the chart can't do today. Each is a change to Angband, not a setting.
+
+| Limit | What it means for you |
+|-------|----------------------|
+| **One API server address** (`cluster.apiServer.ip`) | Some managed clusters publish two or more, or change them. Angband's network rules allow one, so its services would lose the API server from time to time. **Don't install on such a cluster yet** |
+| **No annotations on the ingress Service** | No static address, private load balancer or provider setting through your values |
+| **No registry password for agents' pods** | The nodes must be able to pull the agents' image by themselves |
+| **No quota per person** | Nothing limits how many agents someone starts. Watch the cluster's size |
+
+## The store
+
+The store is one server, and it **starts sealed**. Each time its pod moves or restarts (a node upgrade is enough), someone runs
+`scripts/store.sh unseal`. Meanwhile:
+
+- values already copied keep working;
+- no new GitHub token can be signed, so agents lose GitHub within the hour;
+- nobody can sign in with a browser or store a personal secret.
+
+**To decide:** who unseals, and how they're told. OpenBao can unseal itself with a cloud provider's key service, and run as three servers:
+that is the way for production, and we haven't tested it.
+
+**Back up** the unseal key, and the data (a Raft snapshot, [by hand for now](../../deploy/secret-store/README.md#day-to-day)).
+
+## The certificate
+
+By default, the API's and the web UI's certificates come from Angband's own CA: browsers warn, and the CLI needs `--ca`. For a public
+one, make a `ClusterIssuer` in cert-manager and name it in `api.ingress.issuer`.
+
+**Use the DNS-01 check, not HTTP-01:** Angband's gateway only listens on 443, and HTTP-01 comes in on 80. Not tested yet.
+
+This changes nothing for agents: they keep trusting Angband's own CA, and only that one.
+
+## The network
+
+- **A second barrier, outside the cluster.** Only Angband's gateway may reach the internet, by rules inside the cluster. A firewall at the
+  cloud's edge, allowing only GitHub, Anthropic and your registries, still holds if a node is taken over.
+- **DNS on each node** (NodeLocal DNSCache): the rules allow DNS to the pods of `cluster.dns`, so a resolver on the node's own address would
+  probably be blocked. If names don't resolve in Angband's pods, look there.
+- **Check again on your network plugin,** once installed: from an agent, `curl -m 10 https://example.com` must fail, and
+  `angband check` must pass.
+
+## The database
+
+The chart's PostgreSQL is one pod with no backup. It holds who asked to join and the answers, never who may do what: losing it loses that
+history, not the access. For more, use a managed one: [`web.database.external`](../../docs/guide/16-web.md#setting-it-up). Not tested against a
+real one.
+
+## Angband's CA
+
+Its key is a Secret in the namespace `cert-manager`. Whoever can read it can pass for GitHub or Anthropic to your agents, so limit who reads
+Secrets there. The key is replaced every 180 days **if** you set up [the rotation job](../../deploy/cert-manager/README.md#set-it-up-once).
+
+## What has one copy
+
+The web UI (people sign in again after a restart), the artifact cache, the store, the gateways (`gateway.replicas`, `api.ingress.replicas`
+can be raised) and Prometheus, which keeps two days of data and loses them on restart. `angband-authz`, which decides on each request, has two.
+
+## Upgrades
+
+1. Read the changes between your commit and the new one, the values file and `deploy/` first.
+2. Upgrade the platform if a version changed there, with the same files as on pages 1 and 2. OpenBao's upgrade restarts it: unseal it.
+3. Make `images.yaml` again (page 3, step 2) from the new commit.
+4. **CRDs, then the chart:** change the commit in **both** Applications, or run page 3's `helm` commands again.
+
+There are no numbered releases yet: a version is a commit.
