@@ -65,8 +65,9 @@ no change to angband-authz. So:
 | 7 | **ArgoCD and runs** | Runs are created by the CLI or the control plane, never by ArgoCD (`specs/blocks.md`). **An Application owns only what carries its tracking marker** (ArgoCD 3.x: the annotation `argocd.argoproj.io/tracking-id`; 2.x: the label `app.kubernetes.io/instance`). An untracked object is not drift, never pruned, never self-healed, and a run's Job has no owner, so it isn't in the UI's tree either. **The danger is a copied marker:** with `prune: true`, ArgoCD would delete a running Job, and its grant with it, at the next sync. This could come from a helper copying the chart's labels, or from `angband-controller` copying its own metadata onto Jobs (7d). **A test checks that no object built by `internal/agent` carries ArgoCD's annotation or label.** The safeguards already in place stay: the namespaces' `Delete=false`, `prune: false` on `angband-crds` (deleting the CRD would delete every AgentGrant), and no resources finalizer on the Applications. **Rejected:** `resource.exclusions` in `argocd-cm` (global to the ArgoCD install, and it would hide a copied marker instead of catching it), and runs as objects in git (a commit per run). |
 | 8 | **Which harnesses, and their credentials (7c)** | **Decided (2026-12-05): `claude` only for the MVP**, which already works through the gateway (spike T24, T25). **`gemini` follows.** `codex`, `opencode` and `pi` are out of scope until someone asks. For each new harness, here: a catalog secret, the hosts and a profile for each harness, after checking which header carries the key, that the harness accepts a placeholder, which hosts it calls (from its debug log, as was done for `claude`), and how it trusts a CA. A harness whose key can't travel in a header is **out**, since placeholders go in headers only. API keys only: subscription logins keep their tokens in `HOME`. The harness programs go in an image: `angband-orca`'s, since Orca drives them. |
 | 9 | **What starts a run (7d)** | **A control-plane service, `angband-controller`** (the "later" service from phase 6). It receives a **GitHub App webhook**, signed with HMAC, which it checks. It maps an event to a profile and a command from a table in the chart. For example, the label `angband:implement` on an issue runs `orca run implement.sc "<issue>"` with the profile `orca`. It creates the run through 7b. It is the first thing in Angband to accept traffic from outside: its own plan settles how webhooks reach it (an ingress gateway, or a relay where the cluster has no public address, such as OrbStack). |
-| 10 | **The production cluster (7e)** | **Decided (2026-12-05): Scaleway Kapsule to test on, and every vendor supported** (`PLAN.md`, decision 7). Kapsule is the cluster the tests run on; no other vendor is tested for now. |
+| 10 | **The production cluster (7e)** | **Decided (2026-12-05): Scaleway Kapsule to test on, and every vendor supported** (`PLAN.md`, decision 7). Kapsule is the cluster the tests run on first; the others follow (decision 12). |
 | 11 | **What "every vendor" means** | **The core uses only Kubernetes and stable Istio APIs**, which every conformant cluster has: no cloud SDK in angband-authz or the CLI, and no cloud product required. What differs between vendors lives in **values files and a guide page per vendor**, never in code: the load balancer's annotations, the storage class, the registry, the outer firewall, how the service-account issuer is published. **The GitHub App key stays in OpenBao Transit everywhere**: a cloud key service (Scaleway Key Manager, AWS KMS, …) would mean a signer per vendor, added only if someone needs it. **Images are built for amd64 and arm64**, since some vendors' cheaper machines are ARM (Scaleway's COPARM1, AWS Graviton). Stage 1 on kind remains the vendor-neutral proof; Kapsule is the real one. |
+| 12 | **Which vendors, and when one is "supported"** | **Decided (2026-12-16): four named targets, in this order: Scaleway Kapsule, Clever Cloud (CKE), AWS (EKS), Google (GKE).** A vendor is **supported once the installation guide has run on a real cluster there**; until then its page says "not tested". Details [below](#the-four-vendors). |
 
 ## The sub-phases in brief
 
@@ -119,7 +120,30 @@ Each gets its own plan, which can change these outlines.
   - **The outer firewall:** Kapsule's default network plugin is Cilium. Can its domain rules (`toFQDNs`) be used there?
     If not, the outer layer is IP-level (security groups) and the gateway stays the only domain-level control.
   - **ARM nodes in Kapsule pools** (COPARM1): a pool of each architecture would test the amd64 and arm64 images.
-- A guide page per vendor follows the Scaleway one; other vendors are documented, not tested, until someone runs them.
+- A guide page per vendor follows the Scaleway one; a vendor is documented, not supported, until the guide has run there (decision 12).
+
+#### The four vendors
+
+**All four are managed Kubernetes:** the vendor runs the control plane, we install Angband on it. A managed cluster that exists already does too, if it
+meets [the guide's list](../install-guides/helm/README.md#what-you-need).
+
+**Shared by all:** the chart, the platform (Istio, cert-manager, OpenBao, ArgoCD), the installation guide and its checks. **Per vendor:** one page, with
+its values (`cluster.apiServer`, `cluster.dns`, the load balancer's annotations, the storage class), and how to make and delete a cluster. No common
+program makes the four clusters: their networks, accounts and rights have too little in common, so each has a short one of its own.
+
+| Order | Vendor | Why then | To check first (read in their documentation on 2026-12-16, not tried) |
+|-------|--------|----------|------------------------|
+| 1 | **Scaleway Kapsule** | [planned](phase-7e-scaleway-test.md) | Cilium by default: does it obey a rule naming the API server's address? |
+| 2 | **Clever Cloud, CKE** | a cluster is one command, so it shows best whether the guide is really shared | **Public beta.** Cilium; with the topology `ALL_IN_ONE`, the control plane is on the nodes, where that same rule is the likeliest to fail. The load balancer's address can't be chosen, and an organization has two public addresses by default, the number one load balancer takes. Storage is an option to switch on. No Besom library found: its command line, or its Terraform provider |
+| 3 | **AWS, EKS** | the most different: its own network plugin | **NetworkPolicy has to be switched on** (`enableNetworkPolicy`): without it, agents can go around the gateway. The API server has 2 to 4 network interfaces, replaced at each Kubernetes upgrade: `cluster.apiServer.ips` probably needs their subnets' ranges |
+| 4 | **Google, GKE** | based on Cilium too | NetworkPolicy is always on with Dataplane V2. **Standard mode first:** Autopilot refuses `NET_ADMIN`, which Istio uses, unless the cluster allows it |
+
+Sources: [CKE](https://github.com/CleverCloud/documentation/blob/main/content/doc/deploy/kubernetes/_index.md) and
+[its load balancers](https://github.com/CleverCloud/documentation/blob/main/content/doc/deploy/kubernetes/load-balancer.md); EKS's
+[network](https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html) and
+[policies](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy-configure.html); GKE's
+[Dataplane V2](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/dataplane-v2) and
+[Autopilot](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-security). Prices: compared before each test.
 
 ## Done when
 
@@ -128,4 +152,4 @@ Each gets its own plan, which can change these outlines.
 - [ ] angband-orca: Orca runs through the gateway, as an agent and as a run.
 - [ ] 7c: `gemini` works with placeholders.
 - [x] 7d: a GitHub event starts a run, with no person involved (2026-12-08: [`plans/phase-7d-triggers.md`](phase-7d-triggers.md); webhooks with 7e).
-- [ ] 7e: the platform runs on Scaleway Kapsule, with a guide page per vendor.
+- [ ] 7e: the platform runs on Scaleway Kapsule, with a guide page per vendor. The other three vendors come after, one at a time (decision 12).
