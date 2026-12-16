@@ -110,6 +110,7 @@ Each gets its own plan, which can change these outlines.
   are tested as narrowly as the CLI's, and an unsigned or replayed webhook starts nothing.
 
 ### 7e: the production cluster
+- **First step, proposed 2026-12-16:** the installation guide run on a Kapsule cluster that lives a day or two ([`phase-7e-scaleway-test.md`](phase-7e-scaleway-test.md)).
 - On Kapsule: `deploy/values/scaleway.yaml`, published images, and stage 2 of the tests run there.
 - **Unknowns to check first** (not found in Scaleway's docs, 2026-12-05):
   - **Anthropic federation** needs the cluster's service-account issuer and its keys (JWKS) reachable by Anthropic. Does
