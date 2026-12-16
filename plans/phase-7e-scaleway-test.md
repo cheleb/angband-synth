@@ -50,7 +50,7 @@ Prices read on Scaleway's pages on 2026-12-16 ([instances](https://www.scaleway.
 [network](https://www.scaleway.com/en/pricing/network/), [storage](https://www.scaleway.com/en/pricing/storage/)). The disks' size is an estimate.
 Anthropic's calls come on top: a few cents. **Forgotten, it would cost about €115 a month:** hence a billing alert at €10, and the last step.
 
-Angband and its platform asked for 2 CPUs and 4 GB on kind. If PLAY2-MICRO isn't offered for Kapsule, PRO2-XS is the next one (about €6.60 a day in all).
+Angband and its platform asked for 2 CPUs and 4 GB on kind. If PLAY2-MICRO isn't offered for Kapsule, PRO2-XS is the next one (about €6.50 a day in all).
 
 ## The Besom program
 
