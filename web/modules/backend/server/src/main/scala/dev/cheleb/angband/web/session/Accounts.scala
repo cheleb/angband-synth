@@ -1,7 +1,7 @@
 package dev.cheleb.angband.web.session
 
 import dev.cheleb.angband.web.account.*
-import dev.cheleb.angband.web.domain.errors.InvalidException
+import dev.cheleb.angband.web.domain.errors.{ForbiddenException, InvalidException}
 import dev.cheleb.angband.web.domain.registration.*
 import dev.cheleb.angband.web.domain.session.Session
 import zio.*
@@ -17,6 +17,14 @@ object Accounts:
           case RegistrationState.Approved => Standing.Approved
           case RegistrationState.Refused  => Standing.Refused
         Account(who.github, standing, askedAt = Some(r.requestedAt), reason = r.reason)
+
+  /**
+   * Only a user has a token to call angband-api with.
+   */
+  def user(session: Session): IO[ForbiddenException, Session.OfUser] =
+    session match
+      case user: Session.OfUser  => ZIO.succeed(user)
+      case _: Session.OfStranger => ZIO.fail(ForbiddenException("You aren't a user"))
 
 object Messages:
 

@@ -4,6 +4,7 @@ import dev.cheleb.angband.web.fake.FakeAngbandApi
 import zio.*
 import zio.http.*
 import zio.json.*
+import zio.stream.*
 
 /**
  * A browser on our pages: it keeps the cookies, and says where its requests
@@ -18,6 +19,19 @@ final class Browser private (app: Routes[Any, Response], jar: Ref[Map[String, St
   def post(path: String, body: String = "", origin: Option[String] = Some(Browser.origin)): Task[Answer] =
     val request = Request.post(url(path), Body.fromString(body)).addHeader("Content-Type", "application/json")
     send(origin.fold(request)(request.addHeader("Origin", _)))
+
+  /**
+   * An `EventSource`: its events, as text. It ends when the server ends it, or
+   * the scope does.
+   */
+  def follow(path: String, lastEventId: Option[String] = None): ZIO[Scope, Throwable, ZStream[Any, Throwable, String]] =
+    for
+      kept     <- jar.get
+      cookie    = kept.map((name, value) => s"$name=$value").mkString("; ")
+      request   = Request.get(url(path)).addHeader("Cookie", cookie)
+      response <- app.runZIO(lastEventId.fold(request)(request.addHeader("Last-Event-ID", _)))
+      _        <- ZIO.unless(response.status.code == 200)(ZIO.fail(RuntimeException(s"following: ${response.status}")))
+    yield response.body.asStream.via(ZPipeline.utf8Decode >>> ZPipeline.splitOn("\n\n"))
 
   def cookies: UIO[Map[String, String]] = jar.get
 

@@ -15,6 +15,7 @@ object Header:
         child <-- Session.account.map {
           case Some(account) if account.standing == Standing.User =>
             span(
+              a(href := s"/${Pages.agents}", "Agents"),
               Option.when(account.admin)(a(href := s"/${Pages.requests}", "Requests")),
               a(href := "/profile", account.github)
             )

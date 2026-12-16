@@ -1002,3 +1002,15 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **A gateway answers to the name the client sends,** not to what the DNS says. Without a record, anyone who knows the address and guesses the name still
   gets in. What isn't public needs a port the public Service doesn't have.
 - **A public certificate publishes the name too,** in the certificate logs. What stays inside takes Angband's own CA.
+
+## 59. A live page, and the connections it leaves behind (2026-12-16)
+
+- **A test that fails one time in three was right.** "The page is closed: so is our connection to angband-api" looked like a flaky test. Opening
+  30 streams and leaving at 0, 5, 12, 20 ms showed it: left while it was being opened, a stream stayed open for ever. The answer came once nobody was
+  there to read it, or to close it.
+- **Give a stream an HTTP client of its own,** and shut the client down with it. Cancelling a request on a shared one doesn't cover the moment
+  between the answer and its first reader.
+- **`EventSource` reopens a connection that drops, not one that is refused.** A single 503, as while a server restarts, stops it for good: the page
+  has to try again itself.
+- **A page can be right and unreadable.** Looking at it in a browser showed dark text on a dark background, and a checkbox whose tick our security
+  policy blocked. No test says so.

@@ -3,8 +3,8 @@
 Angband's web UI, the `angband-web` module: ZIO and Tapir on the JVM, Scala.js in the browser, one sbt build.
 The plan: [`plans/phase-8-api-and-web.md`](../plans/phase-8-api-and-web.md), step 8.
 
-**Today**: logging in with GitHub, asking to join, and the admins' page that answers who asked. The agents' pages come
-with step 9. Deploying it: [page 16 of the guide](../docs/guide/16-web.md).
+**Today**: logging in with GitHub, asking to join, the admins' page that answers who asked, and a user's agents, with their
+requests live. Runs come with the rest of step 9. Deploying it: [page 16 of the guide](../docs/guide/16-web.md).
 
 ## How it fits
 
@@ -29,6 +29,12 @@ memory: a restart signs everyone out, and there can be one replica only.
 
 A request that changes something must come from our own pages (its `Origin`), and the pages load nothing from elsewhere
 (`Content-Security-Policy`): see `http/Guard.scala`.
+
+### An agent's requests, live
+
+`GET /api/agents/{name}/decisions` is a stream of Server-Sent Events, read by the page's `EventSource` with the session
+cookie. Behind it is one stream of angband-api's per open page, with an HTTP client of its own: shutting that down is the
+only sure way to close it. It ends when the page closes, or within 5 seconds of signing out.
 
 ## Stack
 

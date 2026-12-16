@@ -62,6 +62,7 @@ object Dependencies {
       "com.softwaremill.sttp.tapir"   %% "tapir-core"         % Versions.tapir,
       "com.softwaremill.sttp.tapir"   %% "tapir-json-zio"     % Versions.tapir,
       "com.softwaremill.sttp.tapir"   %% "tapir-sttp-client4" % Versions.tapir,
+      "com.softwaremill.sttp.tapir"   %% "tapir-zio"          % Versions.tapir,
       "com.softwaremill.sttp.client4" %% "zio"                % Versions.sttp,
       "dev.zio"                       %% "zio-json"           % Versions.zioJson,
       "com.softwaremill.sttp.tapir"   %% "tapir-openapi-docs" % Versions.tapir       % Test,

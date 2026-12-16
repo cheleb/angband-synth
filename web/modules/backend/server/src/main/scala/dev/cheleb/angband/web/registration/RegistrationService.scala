@@ -1,7 +1,7 @@
 package dev.cheleb.angband.web.registration
 
 import dev.cheleb.angband.web.account.{Account, JoinRequest}
-import dev.cheleb.angband.web.angbandapi.*
+import dev.cheleb.angband.web.angbandapi.{AngbandClient, User, UserAddition}
 import dev.cheleb.angband.web.domain.errors.*
 import dev.cheleb.angband.web.domain.registration.*
 import dev.cheleb.angband.web.domain.session.Session
@@ -43,7 +43,7 @@ final class RegistrationServiceLive private (angband: AngbandClient, registratio
    */
   override def approve(session: Session, githubId: Long): Task[Unit] =
     for
-      admin  <- user(session)
+      admin  <- Accounts.user(session)
       person <- find(githubId)
       _      <- angband
              .addUser(admin.token.value, UserAddition(person.github, Some(githubId)))
@@ -84,17 +84,12 @@ final class RegistrationServiceLive private (angband: AngbandClient, registratio
 
   private def alreadyDecided = ConflictException("Another admin has answered already")
 
-  private def user(session: Session): IO[ForbiddenException, Session.OfUser] =
-    session match
-      case user: Session.OfUser  => ZIO.succeed(user)
-      case _: Session.OfStranger => ZIO.fail(ForbiddenException("You aren't a user"))
-
   /**
    * Only an admin gets the users' list: Kubernetes says who is one.
    */
   private def asAdmin(session: Session): Task[(Session.OfUser, List[User])] =
     for
-      admin <- user(session)
+      admin <- Accounts.user(session)
       users <- angband.users(admin.token.value).mapError(Failures.toBrowser)
     yield (admin, users)
 
