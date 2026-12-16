@@ -291,6 +291,11 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress:
   - ports: [{protocol: TCP, port: 8443}]
+  {{- if $api.internal }}
+  # angband-api's own port: the cluster's pods only.
+  - from: [{namespaceSelector: {}}]
+    ports: [{protocol: TCP, port: 8444}]
+  {{- end }}
   egress:
   - to:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}

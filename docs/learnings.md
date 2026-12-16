@@ -995,3 +995,10 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   angband-users, which has no right on Secrets on purpose. Look at who would have to do the work before calling a change small.
 - **A new folder is "code" to CI until told otherwise.** The installation guide's pull request ran every end-to-end test for examples nothing there
   reads. The default is the safe one; adding a folder includes saying which jobs read it.
+
+## 58. A name that isn't in the DNS isn't hidden (2026-12-16)
+
+- **Ask who calls it before publishing it.** The API was public because the CLI needed it. The browser never calls it: the web UI's server does, inside.
+- **A gateway answers to the name the client sends,** not to what the DNS says. Without a record, anyone who knows the address and guesses the name still
+  gets in. What isn't public needs a port the public Service doesn't have.
+- **A public certificate publishes the name too,** in the certificate logs. What stays inside takes Angband's own CA.

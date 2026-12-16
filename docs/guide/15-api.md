@@ -113,6 +113,26 @@ the user**, and answers only for the user's namespace.
    must trust that CA, or use a public issuer. On OrbStack, its own proxy answers instead, with a certificate the Mac
    trusts: no `--ca` there ([page 16](16-web.md#on-orbstack-two-addresses)).
 
+### Keeping it inside the cluster
+
+`api.internal: true`, when the web UI is all the internet should see. The web UI doesn't notice: it calls angband-api directly, inside the cluster.
+
+- The ingress gateway serves `api.host` on port **8444** only, behind a Service of its own, `angband-ingress-internal` (ClusterIP). The public Service
+  has 443 alone, where the API's name has neither a certificate nor a route. **Leaving the name out of the DNS wouldn't do that:** anyone could still
+  send it to the public address.
+- Its certificate comes from `pki.issuer` (Angband's CA), so the name is in no public log. `api.ingress.issuer` is then the web UI's only.
+- A `host` that works in the cluster with no DNS record: `angband-ingress-internal.angband-ingress.svc`.
+
+The CLI from a laptop, for someone whose kubeconfig allows port-forwards in `angband-ingress` (an admin):
+
+```sh
+kubectl -n angband-ingress port-forward service/angband-ingress-internal 8444 &
+angband login --api https://<api.host>:8444 --address 127.0.0.1:8444 --ca angband-ca.crt    # remembered: the next commands need only the port-forward
+```
+
+From a machine or a pod inside the cluster, the same without `--address` nor the port-forward. A pod needs a NetworkPolicy that lets it out to 8444.
+**Everyone else has the web UI only,** until they have such a place to work from.
+
 ## Starting an agent, and running commands in it
 
 `PUT /v1/agents/{name}` with `{"repository": "owner/repo"}` is `angband up`: the grant, accepted by angband-authz; the
@@ -185,6 +205,9 @@ curl -s -X DELETE $API/agents/orca -H "Authorization: Bearer $TOKEN"            
 curl doesn't speak `angband.exec.v1`; the CLI does (`angband exec`, once logged in).
 
 ## Tested
+
+**T130** (e2e, `api.internal`): on the public port, the API's name is refused in the handshake, and a request for it under the web UI's name gets a
+404; the API answers on its own port, the web UI doesn't.
 
 **T119** (e2e, kind, the fake GitHub's device flow, through the ingress gateway): a user logs in; no token, a forged
 one or a client too old is refused; Alice sees her agent, run and decisions; Bob, through the API, sees none of

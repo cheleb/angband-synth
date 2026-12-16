@@ -73,7 +73,8 @@ scripts/check-prereqs.sh --egress-namespace angband-egress --agents-namespaces a
 kubectl -n angband-ingress get service angband-ingress     # EXTERNAL-IP
 ```
 
-Point both names, `api.host` and `web.host`, at that address in your DNS.
+Point both names, `api.host` and `web.host`, at that address in your DNS. With `api.internal`, only `web.host`, and the API's check goes through
+[a port-forward](../../docs/guide/15-api.md#keeping-it-inside-the-cluster).
 
 **Check:**
 

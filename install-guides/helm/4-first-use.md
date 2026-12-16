@@ -17,7 +17,8 @@ go install github.com/cheleb/angband-synth/cmd/angband@<the commit you installed
 angband login --api https://<api.host> --ca angband-ca.crt     # prints a code to type on github.com/login/device
 ```
 
-`angband-ca.crt` is the file from [page 3](3-angband.md#4-the-names). With a public certificate, leave `--ca` out.
+`angband-ca.crt` is the file from [page 3](3-angband.md#4-the-names). With a public certificate, leave `--ca` out. With `api.internal`,
+[through a port-forward](../../docs/guide/15-api.md#keeping-it-inside-the-cluster).
 
 ## 3. A first agent
 

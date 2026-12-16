@@ -9,6 +9,7 @@ the mesh, reached over plain HTTP inside the cluster.
 {{- $i := .Values.api.ingress -}}
 {{- $ns := .Values.namespaces.ingress -}}
 {{- $labels := include "angband.labels" . -}}
+{{- $public := or .Values.web.enabled (not $a.internal) -}}{{/* something to publish */}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -69,11 +70,15 @@ spec:
         image: auto                    # replaced by the injector
         ports:
         - {containerPort: 8443, protocol: TCP}
+        {{- if $a.internal }}
+        - {containerPort: 8444, protocol: TCP}
+        {{- end }}
         resources: {{- toYaml $i.resources | nindent 10 }}
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
           capabilities: {drop: ["ALL"]}
+{{- if $public }}
 ---
 apiVersion: v1
 kind: Service
@@ -90,6 +95,24 @@ spec:
     istio: {{ $i.selector }}
   ports:
   - {name: https, port: 443, protocol: TCP, targetPort: 8443}
+{{- end }}
+{{- if $a.internal }}
+---
+# angband-api's way in, from inside the cluster only. Always a ClusterIP, and on a port the Service above doesn't have:
+# a name missing from the DNS hides nothing, since whoever knows it can send it to the public address.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $i.name }}-internal
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    istio: {{ $i.selector }}
+  ports:
+  - {name: https-internal, port: 8444, protocol: TCP, targetPort: 8444}
+{{- end }}
 ---
 # Only angband-api's name, and the web UI's: any other SNI finds no listener. A certificate each, so a browser never
 # sends one's requests on the other's connection.
@@ -103,7 +126,7 @@ spec:
   selector:
     istio: {{ $i.selector }}
   servers:
-  - port: {number: 443, name: https, protocol: HTTPS}
+  - port: {{ if $a.internal }}{number: 8444, name: https-internal, protocol: HTTPS}{{ else }}{number: 443, name: https, protocol: HTTPS}{{ end }}
     hosts: [{{ $a.host | quote }}]
     tls:
       mode: SIMPLE
@@ -160,7 +183,8 @@ spec:
   renewBefore: {{ .Values.pki.renewBefore }}
   privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
   usages: [server auth, digital signature]
-  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: {{ $i.issuer | default .Values.pki.issuer }}}
+  {{- /* Internal: never a public CA's, which couldn't check the name, and would list it publicly. */}}
+  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: {{ if $a.internal }}{{ .Values.pki.issuer }}{{ else }}{{ $i.issuer | default .Values.pki.issuer }}{{ end }}}
   revisionHistoryLimit: 3
 {{- if .Values.web.enabled }}
 ---
