@@ -23,7 +23,6 @@ in all: on a slow link, they are most of the wait. GitHub's forms and DNS are th
 **A cluster:**
 
 - Kubernetes 1.30 or later, and a version your Istio supports. Tested on 1.36 (OrbStack) and 1.37 (kind).
-- **One address for its API server**: some managed clusters publish several, and Angband can't handle that yet ([limits](production.md#limits)).
 - About 4 GB of memory and 2 CPUs free for Angband and its platform, then what your agents need.
 - A network plugin that **enforces NetworkPolicy**: page 1 checks it. Without it, agents can go around the gateway.
 - A default StorageClass (`ReadWriteOnce`), for about 25 GB: the artifact cache (20), the store, the web UI's database, and 1 GB per agent.

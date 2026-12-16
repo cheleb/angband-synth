@@ -3,8 +3,8 @@
 
 cluster:
   # CHANGE. kubectl get endpointslice kubernetes -n default -o jsonpath='{.endpoints[*].addresses[*]}:{.ports[0].port}{"\n"}'
-  # One address only (production.md, "Limits").
-  apiServer: {ip: 192.0.2.10, port: 443}
+  # Every address it prints, or the range they stay in (production.md, "The network").
+  apiServer: {ips: [192.0.2.10], port: 443}
   # The pods that answer DNS, if they aren't labelled k8s-app=kube-dns in kube-system:
   # dns: {namespace: kube-system, podLabels: {k8s-app: kube-dns}}
 
@@ -57,6 +57,7 @@ api:
   webLogin: {callbackUrl: "https://web.angband.example.com/login/callback"}   # CHANGE: https://<web.host>/login/callback
   # A public certificate instead of one from Angband's own CA (production.md):
   # ingress: {issuer: letsencrypt}
+  # Your provider's load balancer settings go there too: ingress: {annotations: {…}}
 
 web:
   enabled: true

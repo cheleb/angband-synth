@@ -55,6 +55,9 @@ chart:
 	  helm lint --quiet $(CHART) -f $$v; \
 	  helm template angband $(CHART) -f $$v | $(KUBECONFORM) -; \
 	done
+	@out="$$(gofmt -l test/chart)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	go vet ./test/chart/
+	$(TOOL) staticcheck ./test/chart/
 	CHART_TEST=1 go test ./test/chart/
 	$(MAKE) rules
 # (The CRD itself is checked by a real API server in the envtest tests.)

@@ -28,7 +28,8 @@ jobs:
   # A change to the web UI only (web/, images/angband-web/) runs the web job, and the web UI's end-to-end tests alone:
   # nothing in Go reads them. The web job also runs for api/openapi.yaml, which the web UI's client of the API is checked against.
   # A change to values files only (deploy/values/, e2e's aside), such as the digest PR's, runs the chart job alone:
-  # it lints, renders and validates every values file, and nothing else reads them. A dispatch is classified like a
+  # it lints, renders and validates every values file, and nothing else reads them. The same for the installation guides'
+  # example files and the chart's own tests (install-guides/, test/chart/), which that job runs, vets and checks. A dispatch is classified like a
   # pull request, its branch against master (the digest PR's checks come from one); a dispatch on master, with no
   # change against master, runs everything.
   # On a push, the tests are skipped when the merged PR's last successful run tested this very tree: a squash merge onto
@@ -138,7 +139,8 @@ jobs:
           esac
           printf '%s\n' "$files"
           # Documentation only: at least one file, and none outside *.md, docs/ and plans/. Values only: the same,
-          # with deploy/values/*.yaml allowed too (but e2e.yaml: the e2e job installs it). No grep -q: under
+          # with deploy/values/*.yaml (but e2e.yaml: the e2e job installs it), install-guides/ and test/chart/ allowed
+          # too: what the chart job reads, and nothing else does. No grep -q: under
           # pipefail, grep exiting first could fail printf and turn "code changed" into "documentation only".
           others=$(printf '%s\n' "$files" | grep -Ev '\.md$|^docs/|^plans/' || true)
           # The web UI's inputs, its job's included; then what is left without its own files.
@@ -146,13 +148,13 @@ jobs:
             echo "the web UI's inputs changed"; echo web=true >> "$GITHUB_OUTPUT"
           fi
           noweb=$(printf '%s\n' "$others" | grep -Ev '^web/|^images/angband-web/' || true)
-          rest=$(printf '%s\n' "$others" | grep -Ev '^deploy/values/[^/]+\.yaml$' || true)
+          rest=$(printf '%s\n' "$others" | grep -Ev '^deploy/values/[^/]+\.yaml$|^install-guides/|^test/chart/' || true)
           if [ -n "$files" ] && [ -z "$others" ]; then
             echo "documentation only: the costly jobs are skipped"; printf 'code=false\nchart=false\n' >> "$GITHUB_OUTPUT"
           elif [ -n "$files" ] && [ -z "$noweb" ]; then
             echo "the web UI only: its job, its end-to-end tests"; printf 'code=false\nchart=false\n' >> "$GITHUB_OUTPUT"
           elif [ -n "$files" ] && [ -z "$rest" ] && ! printf '%s\n' "$others" | grep -Fx deploy/values/e2e.yaml >/dev/null; then
-            echo "values files only: the chart job alone"; printf 'code=false\nchart=true\n' >> "$GITHUB_OUTPUT"
+            echo "values files, the guides' examples or the chart's tests only: the chart job alone"; printf 'code=false\nchart=true\n' >> "$GITHUB_OUTPUT"
           else
             printf 'code=true\nchart=true\n' >> "$GITHUB_OUTPUT"
           fi

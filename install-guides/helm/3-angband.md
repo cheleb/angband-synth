@@ -22,7 +22,8 @@ In `$CONFIG/values.yaml`, change every line marked `CHANGE`. The address of the 
 kubectl get endpointslice kubernetes -n default -o jsonpath='{.endpoints[*].addresses[*]}:{.ports[0].port}{"\n"}'
 ```
 
-If it prints more than one address, stop and read [the limit](production.md#limits).
+**If it prints several addresses**, list them all: `apiServer: {ips: [192.0.2.10, 192.0.2.11], port: 443}`. If your provider changes them over time,
+[give their range](production.md#the-network).
 
 Then pin Angband's own images to the versions this commit was run with. Without this, they follow a tag that moves:
 

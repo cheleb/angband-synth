@@ -9,9 +9,7 @@ Things the chart can't do today. Each is a change to Angband, not a setting.
 
 | Limit | What it means for you |
 |-------|----------------------|
-| **One API server address** (`cluster.apiServer.ip`) | Some managed clusters publish two or more, or change them. Angband's network rules allow one, so its services would lose the API server from time to time. **Don't install on such a cluster yet** |
-| **No annotations on the ingress Service** | No static address, private load balancer or provider setting through your values |
-| **No registry password for agents' pods** | The nodes must be able to pull the agents' image by themselves |
+| **No registry password for agents' pods** | The nodes must be able to pull the agents' image by themselves: a registry your cloud provider connects to its clusters, or one that needs no password. People's namespaces are made as they join, and what makes them has, on purpose, no right on Secrets |
 | **No quota per person** | Nothing limits how many agents someone starts. Watch the cluster's size |
 
 ## The store
@@ -41,6 +39,10 @@ This changes nothing for agents: they keep trusting Angband's own CA, and only t
 
 - **A second barrier, outside the cluster.** Only Angband's gateway may reach the internet, by rules inside the cluster. A firewall at the
   cloud's edge, allowing only GitHub, Anthropic and your registries, still holds if a node is taken over.
+- **The API server's addresses.** Angband's services may only reach those in your values (`cluster.apiServer`). If your provider changes them,
+  the services lose the API server until you update the list. Ask your provider for the range they stay in, and give that range, as small as
+  possible: Angband's services can reach every address in it, on the API server's port.
+- **The load balancer** is public by default. For a static address or a private one, put your provider's settings in `api.ingress.annotations`.
 - **DNS on each node** (NodeLocal DNSCache): the rules allow DNS to the pods of `cluster.dns`, so a resolver on the node's own address would
   probably be blocked. If names don't resolve in Angband's pods, look there.
 - **Check again on your network plugin,** once installed: from an agent, `curl -m 10 https://example.com` must fail, and

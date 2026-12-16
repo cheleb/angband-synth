@@ -348,7 +348,6 @@ spec:
   podSelector: {matchLabels: {app: {{ $r.name }}}}
   policyTypes: [Ingress, Egress]
   egress:
-  - to:
-    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+  - to: {{ include "angband.apiServerPeers" . }}
     ports: [{protocol: TCP, port: {{ .Values.cluster.apiServer.port }}}]
 {{- end }}

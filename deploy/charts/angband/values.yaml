@@ -41,8 +41,10 @@ reconciler:
 
 cluster:
   # The API server's endpoint (the kubernetes EndpointSlice), not the Service: NetworkPolicy is checked after
-  # Service translation. Required.
-  apiServer: {ip: "", port: 443}
+  # Service translation. Required: ip, or ips when the cluster publishes several (managed ones often do). Each is an
+  # address, or a range (10.0.0.0/28) where they change within one: as small as possible, Angband's services reach it all.
+  # kubectl get endpointslice kubernetes -n default -o jsonpath='{.endpoints[*].addresses[*]}:{.ports[0].port}{"\n"}'
+  apiServer: {ip: "", ips: [], port: 443}
   dns: {namespace: kube-system, podLabels: {k8s-app: kube-dns}}
   istiod: {namespace: istio-system, podLabels: {app: istiod}}
   # "Public" for the gateway's upstream traffic: everything except private, shared and link-local ranges.
@@ -140,6 +142,7 @@ api:
     name: angband-ingress               # the gateway's Deployment, ServiceAccount and Service
     selector: angband-ingress           # pod label istio=<selector>
     serviceType: LoadBalancer           # ClusterIP where nothing outside the cluster calls it (the e2e tests)
+    annotations: {}                     # the Service's: the cloud provider's settings (a static address, a private load balancer)
     tlsSecret: angband-api-tls          # the certificate for host, from cert-manager (pki.enabled) or by hand
     issuer: ""                          # its ClusterIssuer; "" = pki.issuer (a private CA: clients must trust it)
     replicas: 1

@@ -177,7 +177,8 @@ for id in "${USER_IDS[@]}"; do
   kubectl get ns "angband-u-$id" >/dev/null 2>&1 && kubectl annotate ns "angband-u-$id" helm.sh/resource-policy=keep --overwrite >/dev/null
 done
 # --force-conflicts: the tests edit the catalog's ConfigMap (their own field manager); the chart takes it back here.
-helm upgrade --install angband deploy/charts/angband --namespace default -f deploy/values/e2e.yaml --set cluster.apiServer.ip="$API_IP" --force-conflicts
+# Two addresses for the API server, the real one last: as on a managed cluster that publishes several (192.0.2.1 is nobody's).
+helm upgrade --install angband deploy/charts/angband --namespace default -f deploy/values/e2e.yaml --set cluster.apiServer.ip= --set "cluster.apiServer.ips={192.0.2.1,$API_IP}" --force-conflicts
 kubectl -n $EGRESS rollout restart deploy/angband-authz deploy/angband-cache deploy/angband-users >/dev/null
 kubectl -n $API_NS rollout restart deploy/angband-api >/dev/null
 kubectl -n $WEB_NS rollout restart deploy/angband-web >/dev/null
