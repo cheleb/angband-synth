@@ -963,3 +963,10 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   request, the environment that pins it in the next.
 - **"Built when its inputs change" never builds what was there before the rule.** The web image's publishing job came in a
   pull request that changed nothing in the image, so the merge published nothing. The next change to the image did.
+
+## 55. What answers may not be what you deployed (2026-12-16)
+
+- **Look at the certificate's issuer, not only at "verified".** OrbStack puts its own HTTPS proxy before the cluster's
+  LoadBalancer. The web UI answered, its certificate was valid, and it wasn't ours.
+- **`curl --cacert` on macOS adds a CA to the system's, where Go's `RootCAs` replaces them.** So one said yes and the CLI's `--ca`
+  would say no, for the same address. To check who signed, use `openssl s_client` with `-CAfile`, against the gateway's IP.

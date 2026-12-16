@@ -129,11 +129,20 @@ Check: `kubectl -n argocd get application angband` says `Synced` and `Healthy`, 
 kubectl -n angband-web get externalsecret,pods
 kubectl -n angband-ingress get certificate angband-web-tls
 kubectl -n angband-agents get configmap angband-ca -o jsonpath='{.data.ca\.crt}' > angband-ca.crt
-curl --cacert angband-ca.crt https://angband-web.k8s.orb.local/api/health
+curl https://angband-web.k8s.orb.local/api/health
+
+# the gateway's own certificate, past OrbStack's proxy
+GATEWAY=$(kubectl -n angband-ingress get svc angband-ingress -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+openssl s_client -connect $GATEWAY:443 -servername angband-web.k8s.orb.local -CAfile angband-ca.crt \
+  -verify_return_error </dev/null 2>/dev/null | grep 'Verify return code'
 ```
 
 Check: `SecretSynced`; both pods ready (the server may restart a few times while the database starts); the certificate `True`;
-`OK`.
+`OK`; `Verify return code: 0 (ok)`.
+
+**Corrected 2026-12-16:** this step used `curl --cacert angband-ca.crt` to check the certificate. It proved nothing: macOS's `curl`
+also accepts the CAs the Mac trusts, and what answers is
+[OrbStack's proxy](guide/16-web.md#on-orbstack-two-addresses), with its own certificate.
 
 **What we saw:** nine minutes from the merge to a server that answers, nearly all of it spent downloading the two images (about
 330 and 310 MB). The database's first download was cancelled (`ErrImagePull`); Kubernetes tried again by itself. The server
@@ -141,9 +150,12 @@ restarted three times, then stayed up. Nothing to do but wait.
 
 ### 11. The first login
 
-In a browser, `https://angband-web.k8s.orb.local`. The certificate comes from Angband's own CA, so the browser warns: accept it
-**for this site only**. Adding that CA to the laptop's trusted roots also removes the warning, but nothing limits the
-CA to our names: whoever got its key from the cluster could then pass for any site on that laptop.
+In a browser, `https://angband-web.k8s.orb.local`. On OrbStack there is no warning: its proxy answers with a certificate from
+OrbStack's CA, which the Mac trusts.
+
+**On another cluster**, the certificate comes from Angband's own CA, so the browser warns: accept it **for this site
+only**. Adding that CA to the laptop's trusted roots also removes the warning, but nothing limits the CA to our names:
+whoever got its key from the cluster could then pass for any site on that laptop.
 
 Check: signed in with the GitHub account of a user. If not, [page 16](guide/16-web.md#when-it-doesnt-work) has the causes.
 

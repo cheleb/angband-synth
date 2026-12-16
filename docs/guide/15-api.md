@@ -110,7 +110,8 @@ the user**, and answers only for the user's namespace.
    through.
 4. **Reaching it.** The ingress gateway's Service is a LoadBalancer (`api.ingress.serviceType`): point `api.host` at
    its address. Its certificate comes from `api.ingress.issuer` (default `pki.issuer`, Angband's private CA): clients
-   must trust that CA, or use a public issuer.
+   must trust that CA, or use a public issuer. On OrbStack, its own proxy answers instead, with a certificate the Mac
+   trusts: no `--ca` there ([page 16](16-web.md#on-orbstack-two-addresses)).
 
 ## Starting an agent, and running commands in it
 
