@@ -113,6 +113,30 @@ the old one on GitHub. angband-api reads it at each login, so nothing restarts.
 
 **For OrbStack:** `<env>` is `orbstack`, and the redirect URI is `https://angband-web.k8s.orb.local/login/callback`.
 
+## On OrbStack: two addresses
+
+**`https://<web.host>` is the front door**, here `https://angband-web.k8s.orb.local`:
+
+```
+browser ──▶ OrbStack's HTTPS proxy ──▶ angband-ingress :443 ──▶ angband-web.angband-web.svc.cluster.local:8080
+            OrbStack's certificate     Angband's certificate,    plain HTTP, inside the cluster
+                                       the route, by host name
+```
+
+- **The name:** OrbStack resolves every name under `k8s.orb.local` on the Mac, and sends it to the cluster's LoadBalancer. Ours
+  is the only one. `web.host` is what our gateway knows; another name gets a 502.
+- **The certificate:** OrbStack's proxy ends the browser's TLS and opens its own to the gateway. Its CA is trusted on the Mac,
+  so the browser doesn't warn. The same goes for `api.host`: there, use the CLI **without** `--ca`, which trusts
+  the given CA only, and refuses OrbStack's certificate.
+
+**`http://angband-web.angband-web.svc.cluster.local:8080` is the Service's own address.** OrbStack's window links to it, as it
+does for any Service. From the Mac the name resolves, but **the connection times out, on purpose**: the NetworkPolicy
+lets only the ingress gateway in. Opening it wouldn't help: the session's cookies need HTTPS, the server accepts changes only
+from pages at `https://<web.host>`, and GitHub sends people back there.
+
+OrbStack (2.2.5) documents no way to change that link: its label `dev.orbstack.domains` is for Docker containers. Use a
+bookmark.
+
 ## Running it
 
 - **One replica, and `Recreate`.** The sessions are in memory. A restart signs everyone out, and they click once to come back.
@@ -140,6 +164,7 @@ the old one on GitHub. angband-api reads it at each login, so nothing restarts.
 | `angband-web` restarts, its log says `password authentication failed` | the store's password isn't the one PostgreSQL was made with (above) |
 | Back from GitHub on `/login?failed=expired` | more than ten minutes on GitHub's page, the server restarted meanwhile, or the login started in another browser |
 | `/login?failed=unavailable` | angband-api or GitHub didn't answer: `kubectl -n angband-web logs deploy/angband-web`, then angband-api's log. Often the client secret isn't in the store |
+| The link in OrbStack's window times out | it's the Service's internal address: use `https://<web.host>` ([above](#on-orbstack-two-addresses)) |
 | GitHub says the redirect URI doesn't match | the OAuth app's redirect URI isn't `https://<web.host>/login/callback` |
 
 ## Tests
