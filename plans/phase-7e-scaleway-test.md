@@ -1,6 +1,6 @@
 # Phase 7e, step 1: the installation guide on Scaleway Kapsule
 
-**Status:** accepted 2026-12-16. Nothing is created at Scaleway before you run `pulumi up` (step 2).
+**Status:** accepted, then **postponed, on 2026-12-16**. Nothing was created at Scaleway. Read the prices and versions again before resuming.
 
 **The question:** does [`install-guides/helm`](../install-guides/helm/README.md) work, as written, on a managed cluster that we didn't build
 ourselves? The cluster lives for a day or two, then everything is deleted.

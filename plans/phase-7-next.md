@@ -111,6 +111,9 @@ Each gets its own plan, which can change these outlines.
   are tested as narrowly as the CLI's, and an unsigned or replayed webhook starts nothing.
 
 ### 7e: the production cluster
+**Postponed (2026-12-16), all four vendors.** Nothing was created at any of them. Ready for when it resumes: the Scaleway plan, its Besom program
+(previewed only), and `api.internal`. Prices, versions and Clever Cloud's beta are to be read again then.
+
 - **First step, proposed 2026-12-16:** the installation guide run on a Kapsule cluster that lives a day or two ([`phase-7e-scaleway-test.md`](phase-7e-scaleway-test.md)).
 - On Kapsule: `deploy/values/scaleway.yaml`, published images, and stage 2 of the tests run there.
 - **Unknowns to check first** (not found in Scaleway's docs, 2026-12-05):
