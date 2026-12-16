@@ -986,3 +986,12 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   swap and the store's signature, with no real credential at risk.
 - **Writing for someone else's cluster shows the assumptions.** One API server address, no annotations on the load balancer's Service, no pull
   secret for agents: none matters on a laptop, each can stop an installation elsewhere.
+
+## 57. Three limits that looked alike, and one that wasn't (2026-12-16)
+
+- **Two were a list and a map in the chart.** `cluster.apiServer.ips` and `api.ingress.annotations`, with the objects of every existing environment
+  unchanged (compared before and after).
+- **The third is a question of rights.** A registry password for agents' pods must be a Secret in each person's namespace, made while Angband runs by
+  angband-users, which has no right on Secrets on purpose. Look at who would have to do the work before calling a change small.
+- **A new folder is "code" to CI until told otherwise.** The installation guide's pull request ran every end-to-end test for examples nothing there
+  reads. The default is the safe one; adding a folder includes saying which jobs read it.

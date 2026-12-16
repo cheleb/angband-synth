@@ -207,3 +207,17 @@ is both personal and shared. A JSON list.
 {{- range .Values.controller.triggers }}{{ $p = append $p .profile }}{{ end }}
 {{- $p | uniq | sortAlpha | toJson }}
 {{- end }}
+
+{{/* The API server, as a NetworkPolicy's peers: cluster.apiServer.ip and ips, each an address or a range. */}}
+{{- define "angband.apiServerPeers" -}}
+{{- $a := .Values.cluster.apiServer -}}
+{{- $peers := list -}}
+{{- range concat (list $a.ip) ($a.ips | default list) | compact | uniq -}}
+{{- if not (regexMatch "^([0-9]{1,3}([.][0-9]{1,3}){3}|[0-9a-fA-F:]*:[0-9a-fA-F:.]*)(/[1-9][0-9]*)?$" .) }}{{ fail (printf "cluster.apiServer: %q: want an address, or a range such as 10.0.0.0/28" .) }}{{ end -}}
+{{- $cidr := . -}}
+{{- if not (contains "/" .) }}{{ $cidr = printf "%s/%s" . (ternary "128" "32" (contains ":" .)) }}{{ end -}}
+{{- $peers = append $peers (dict "ipBlock" (dict "cidr" $cidr)) -}}
+{{- end -}}
+{{- if not $peers }}{{ fail "cluster.apiServer.ip (or ips) is required: the kubernetes EndpointSlice's addresses" }}{{ end -}}
+{{- toJson $peers -}}
+{{- end }}

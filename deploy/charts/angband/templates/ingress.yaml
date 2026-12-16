@@ -81,6 +81,9 @@ metadata:
   name: {{ $i.name }}
   namespace: {{ $ns }}
   labels: {{- $labels | nindent 4 }}
+  {{- with $i.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   type: {{ $i.serviceType }}
   selector:

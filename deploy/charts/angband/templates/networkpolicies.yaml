@@ -1,5 +1,4 @@
 {{- if .Values.networkPolicies.enabled }}
-{{- if not .Values.cluster.apiServer.ip }}{{ fail "cluster.apiServer.ip is required (the kubernetes EndpointSlice address)" }}{{ end }}
 {{- $labels := include "angband.labels" . -}}
 {{- $gw := .Values.gateway.selector -}}
 {{- $authz := .Values.authz.name -}}
@@ -156,8 +155,7 @@ spec:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
       podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
     ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
-  - to:
-    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+  - to: {{ include "angband.apiServerPeers" . }}
     ports: [{protocol: TCP, port: {{ .Values.cluster.apiServer.port }}}]
   - to:
     - podSelector: {matchLabels: {istio: {{ $gw }}}}
@@ -197,8 +195,7 @@ spec:
   - from:
     - podSelector: {matchLabels: {istio: {{ $gw }}}}
     ports: [{protocol: TCP, port: 8080}]
-  - from:
-    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+  - from: {{ include "angband.apiServerPeers" . }}
     ports: [{protocol: TCP, port: 8081}]
   egress:
   - to:
@@ -255,8 +252,7 @@ spec:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
       podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
     ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
-  - to:
-    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+  - to: {{ include "angband.apiServerPeers" . }}
     ports: [{protocol: TCP, port: {{ .Values.cluster.apiServer.port }}}]
   - to:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $egress }}}}
