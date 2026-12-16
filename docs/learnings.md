@@ -970,3 +970,19 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   LoadBalancer. The web UI answered, its certificate was valid, and it wasn't ours.
 - **`curl --cacert` on macOS adds a CA to the system's, where Go's `RootCAs` replaces them.** So one said yes and the CLI's `--ca`
   would say no, for the same address. To check who signed, use `openssl s_client` with `-CAfile`, against the gateway's IP.
+
+## 56. An installation guide is only true once it has run on an empty cluster (2026-12-16)
+
+- **Install what is waited for before what waits.** Namespaces, platform, secrets, then Angband: every certificate and secret was
+  ready 25 seconds after the chart. The order we grew in (the chart first) starts with everything denied.
+- **A slow link looks like a broken installation.** `istioctl` gave up after 5 minutes on a pod that was only downloading, and
+  ArgoCD on a 45 MB repository. A node downloads one image at a time, so one big image holds up all the others.
+- **`--take-ownership` (Helm 3.17) adopts objects made by hand,** without the labels and annotations `test/e2e/setup.sh` writes. ArgoCD then
+  took the release over from Helm with no pod restarted.
+- **ArgoCD can read the chart from one repository and the values from another** (`sources`, with a `ref`). Nobody needs a fork of this one
+  to keep private values.
+- **ArgoCD says `Progressing` for as long as a LoadBalancer Service has no address.** On kind, for ever.
+- **Made-up accounts test more than expected.** The provider's refusal (`invalid x-api-key`, `Integration not found`) proves the way out, the
+  swap and the store's signature, with no real credential at risk.
+- **Writing for someone else's cluster shows the assumptions.** One API server address, no annotations on the load balancer's Service, no pull
+  secret for agents: none matters on a laptop, each can stop an installation elsewhere.
