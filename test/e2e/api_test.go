@@ -48,8 +48,9 @@ type apiConn struct {
 	http *nethttp.Client
 	tr   *nethttp.Transport // its dial and TLS, for a WebSocket
 	base string
-	fwd  *forwarder
-	ca   string // PEM: the CA that signs the API\'s certificate
+	fwd  *forwarder // to angband-api's port, which only the cluster reaches (api.internal)
+	web  *forwarder // to the public port, the web UI's
+	ca   string     // PEM: the CA that signs the API\'s certificate
 }
 
 // apiConnect port-forwards to an ingress gateway pod and returns a client that dials it, TLS checked against the
@@ -66,11 +67,16 @@ func apiConnect(t *testing.T) *apiConn {
 	}
 	u := E.kc.CoreV1().RESTClient().Post().Resource("pods").Namespace(ingressNS).Name(pods.Items[0].Name).SubResource("portforward").URL()
 	dialer := spdy.NewDialerForStreaming(upgrader, &nethttp.Client{Transport: rt}, nethttp.MethodPost, u)
-	f, err := newForwarder(dialer, "8443")
+	f, err := newForwarder(dialer, "8444")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.close)
+	web, err := newForwarder(dialer, "8443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(web.close)
 	ca, err := E.kc.CoreV1().ConfigMaps(E.ns).Get(bg(t), "angband-ca", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -81,12 +87,16 @@ func apiConnect(t *testing.T) *apiConn {
 	}
 	tr := &nethttp.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, f.addr)
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			to := web.addr
+			if host, _, _ := net.SplitHostPort(addr); host == apiName {
+				to = f.addr
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, to)
 		},
 	}
 	return &apiConn{http: &nethttp.Client{Transport: tr, Timeout: 30 * time.Second}, tr: tr, base: "https://" + apiName + "/v1",
-		fwd: f, ca: ca.Data["ca.crt"]}
+		fwd: f, web: web, ca: ca.Data["ca.crt"]}
 }
 
 // forwarder forwards a local port to a pod's, each connection on a stream connection of its own. client-go's

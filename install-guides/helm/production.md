@@ -42,6 +42,9 @@ This changes nothing for agents: they keep trusting Angband's own CA, and only t
 - **The API server's addresses.** Angband's services may only reach those in your values (`cluster.apiServer`). If your provider changes them,
   the services lose the API server until you update the list. Ask your provider for the range they stay in, and give that range, as small as
   possible: Angband's services can reach every address in it, on the API server's port.
+- **The API needn't be on the internet.** The web UI calls it inside the cluster; only the CLI uses its public name. `api.internal: true` takes it off
+  the public address, and the CLI then goes through a port-forward, or runs inside
+  ([how](../../docs/guide/15-api.md#keeping-it-inside-the-cluster)).
 - **The load balancer** is public by default. For a static address or a private one, put your provider's settings in `api.ingress.annotations`.
 - **DNS on each node** (NodeLocal DNSCache): the rules allow DNS to the pods of `cluster.dns`, so a resolver on the node's own address would
   probably be blocked. If names don't resolve in Angband's pods, look there.

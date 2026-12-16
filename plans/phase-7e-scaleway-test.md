@@ -13,7 +13,7 @@ ourselves? The cluster lives for a day or two, then everything is deleted.
 | # | Decision | Accepted 2026-12-16 |
 |---|----------|----------|
 | 1 | **Who runs what at Scaleway** | You create the account's parts and run `pulumi up` and `pulumi destroy`: they cost money and use your key. I prepare the commands, and run `kubectl` and `helm` on that one cluster |
-| 2 | **The names** | **A `.dev` domain of yours, at Cloudflare**, with a public certificate: `angband-synth.<domain>` for the web UI, `angband-synth-api.<domain>` for the API (written that way here: this repository is public). See "The names and the certificate" |
+| 2 | **The names** | **A `.dev` domain of yours, at Cloudflare**, with a public certificate: `angband-synth.<domain>`, for the web UI only (written that way here: this repository is public). **The API isn't on the internet** (`api.internal`). See "The names and the certificate" |
 | 3 | **The agents' image** | Public, **without `claude`** (the `base` target: git, gh, curl). See "The registry", below |
 | 4 | **The accounts** | New ones for the test, deleted after: a GitHub App on `angband-spike` only, an OAuth app, and an Anthropic key with a low spending limit |
 | 5 | **The network plugin** | Cilium, Kapsule's default, since it's what people will have. Calico if check 2 fails |
@@ -46,10 +46,15 @@ publishing it would be redistributing someone else's program.
   first**, the real one once that works: the real one limits how often one may ask.
 - **Cloudflare's token can change every record of the domain,** not only ours: Cloudflare limits a token to a domain, no further. So it's made for
   this test: *Zone, DNS, Edit* on that one domain, with an end date two days later, and deleted at the end. It's a Secret in the namespace `cert-manager`.
-- **The two records are made by you,** after `pulumi up` gives the address: type `A`, **"DNS only" (the grey cloud)**. Through Cloudflare's proxy, the
+- **The record is made by you,** after `pulumi up` gives the address: type `A`, **"DNS only" (the grey cloud)**. Through Cloudflare's proxy, the
   certificate people see would be Cloudflare's, and it would read everything that passes, sign-ins included.
-- **Two names on one level**, not `api.angband-synth.<domain>`: Cloudflare's free certificate doesn't cover a second level, should the proxy ever be used.
-- **Both names become public for good:** every certificate is listed in public logs.
+- **The name becomes public for good:** every certificate is listed in public logs.
+
+**The API stays inside** ([how](../docs/guide/15-api.md#keeping-it-inside-the-cluster)). The browser never calls it: the web UI's server does, in the
+cluster. For the test, the CLI goes through `kubectl port-forward`, so nothing more is opened.
+
+**Later, if wanted: a place to work inside the cluster,** reached by SSH or as a Rex server, with the CLI in it. It's what people without a kubeconfig would
+need. It's a new component, with its own way in and its own rights, so it gets its own plan; this test doesn't need it.
 
 ## The cluster
 
@@ -85,12 +90,12 @@ use Scaleway's CLI: Besom is on trial, the guide isn't.
 |---|------|-----|-----------|
 | 0 | A Scaleway **Project for this test only**, an API key limited to it, a billing alert. The three accounts of decision 4, and Cloudflare's token | you | the key works, and is in no file of the repository |
 | 1 | The Besom program, checked with `pulumi preview` | me, then you | the preview lists only what's in the table |
-| 2 | `pulumi up`, then the two DNS records | you | two nodes `Ready`; both names answer with the address |
+| 2 | `pulumi up`, then the DNS record | you | two nodes `Ready`; the name answers with the address |
 | 3 | **The risky checks first**, with one pod each: is NetworkPolicy enforced; the API server's addresses; is a rule naming them obeyed; can a node pull from a private registry | me | four answers, written down. **If the third is no, we stop and choose:** Calico, or a change to the chart |
-| 4 | The guide, pages 1 to 3, **as written** | me | every check passes, with a certificate from Let's Encrypt; each difference becomes a correction of the guide |
+| 4 | The guide, pages 1 to 3, **as written** | me | every check passes, with a certificate from Let's Encrypt, and the API doesn't answer on the public address; each difference becomes a correction of the guide |
 | 5 | Page 4, for real: sign in with the browser and the CLI, an agent that clones and pushes a branch, a call to Anthropic with `curl` | you sign in, me | `angband logs` shows them allowed, and `example.com` is blocked |
 | 6 | Drain the node that holds the store | me | what breaks, for how long, and that `scripts/store.sh unseal` repairs it |
-| 7 | **Delete everything:** Angband's load balancer and disks, then `pulumi destroy`, then a look at the console. The GitHub apps, the Anthropic key, Cloudflare's token and the two DNS records too | you, with my list | the Project is empty, and no cost appears the next day |
+| 7 | **Delete everything:** Angband's load balancer and disks, then `pulumi destroy`, then a look at the console. The GitHub apps, the Anthropic key, Cloudflare's token and the DNS record too | you, with my list | the Project is empty, and no cost appears the next day |
 | 8 | The guide corrected, a page on Scaleway, the lessons | me | a pull request |
 
 **We stop early** if the cost passes €10, or if step 3 says no and neither choice works within the day: the answer is then the result.

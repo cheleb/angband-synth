@@ -104,6 +104,11 @@ api:
     digest: ""                          # set it to pin: repository@digest wins over the tag
     pullPolicy: IfNotPresent
   host: ""                              # required: the name clients reach the API at (its certificate's)
+  # true: angband-api is not published. The ingress gateway serves host on port 8444 only, which the public Service
+  # doesn't have: behind a Service of its own, <ingress.name>-internal (ClusterIP), for clients in the cluster or through
+  # a port-forward, with a certificate from pki.issuer. The web UI stays public, and doesn't need this: it calls
+  # angband-api directly. A name that works in the cluster without DNS: angband-ingress-internal.angband-ingress.svc
+  internal: false
   # The GitHub OAuth app (GitHub: Settings, Developer settings, OAuth Apps), with Enable Device Flow ticked, and its
   # callback URL the web UI's (webLogin below; unused without it). Its client ID is not a secret; the CLI's login
   # (device flow) needs no client secret.
@@ -144,7 +149,7 @@ api:
     serviceType: LoadBalancer           # ClusterIP where nothing outside the cluster calls it (the e2e tests)
     annotations: {}                     # the Service's: the cloud provider's settings (a static address, a private load balancer)
     tlsSecret: angband-api-tls          # the certificate for host, from cert-manager (pki.enabled) or by hand
-    issuer: ""                          # its ClusterIssuer; "" = pki.issuer (a private CA: clients must trust it)
+    issuer: ""                          # their ClusterIssuer (the web UI's only, with internal); "" = pki.issuer (a private CA: clients must trust it)
     replicas: 1
     resources:
       requests: {cpu: 50m, memory: 64Mi}

@@ -52,6 +52,9 @@ users:
 api:
   enabled: true
   host: api.angband.example.com             # CHANGE
+  # Only the web UI on the internet, the API inside the cluster (production.md). Then no DNS record for the API, and host:
+  # angband-ingress-internal.angband-ingress.svc
+  # internal: true
   github: {clientId: Ov23lixxxxxxxxxxxxxx}  # CHANGE: the OAuth app's client ID (not the GitHub App's)
   admins: [11111111-1111-4111-8111-111111111111]   # CHANGE: who approves the others
   webLogin: {callbackUrl: "https://web.angband.example.com/login/callback"}   # CHANGE: https://<web.host>/login/callback

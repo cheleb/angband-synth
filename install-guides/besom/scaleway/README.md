@@ -43,7 +43,7 @@ pulumi preview                  # 4 resources, and the stack
 pulumi up                       # allow ten minutes or so
 
 pulumi stack output kubeconfig --show-secrets > ~/.config/angband-scaleway/kubeconfig
-pulumi stack output address     # for the two DNS records
+pulumi stack output address     # for the DNS record
 pulumi stack output addressId   # for the load balancer's annotation
 ```
 
