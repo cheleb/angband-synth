@@ -50,7 +50,7 @@ type apiConn struct {
 	base string
 	fwd  *forwarder // to angband-api's port, which only the cluster reaches (api.internal)
 	web  *forwarder // to the public port, the web UI's
-	ca   string // PEM: the CA that signs the API\'s certificate
+	ca   string     // PEM: the CA that signs the API\'s certificate
 }
 
 // apiConnect port-forwards to an ingress gateway pod and returns a client that dials it, TLS checked against the
