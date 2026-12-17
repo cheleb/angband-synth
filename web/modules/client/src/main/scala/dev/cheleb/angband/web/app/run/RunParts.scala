@@ -1,9 +1,8 @@
 package dev.cheleb.angband.web.app.run
 
 import com.raquo.laminar.api.L.*
-import dev.cheleb.angband.web.Pages
-import dev.cheleb.angband.web.app.UserPages
-import dev.cheleb.angband.web.run.Run
+import dev.cheleb.angband.web.app.{Session, UserPages}
+import dev.cheleb.angband.web.run.{Run, RunOwner}
 
 import scala.scalajs.js
 
@@ -12,7 +11,26 @@ import scala.scalajs.js
  */
 object RunParts:
 
-  def address(run: String): String = s"/${Pages.runs}/$run"
+  def address(owner: RunOwner, run: String): String = s"/${owner.path}/$run"
+
+  def title(owner: RunOwner): String = owner match
+    case RunOwner.Me           => "Your runs"
+    case RunOwner.Organization => "The organization's runs"
+
+  /**
+   * The organization's are for admins only. The server refuses anyone else.
+   */
+  def forReaders(owner: RunOwner)(content: => HtmlElement): Signal[HtmlElement] = owner match
+    case RunOwner.Me           => UserPages.forUsers(content)
+    case RunOwner.Organization =>
+      UserPages.forUsers(
+        div(
+          child <-- Session.account
+            .map(_.exists(_.admin))
+            .distinct
+            .map(if _ then content else p("This page is for Angband's admins."))
+        )
+      )
 
   def state(run: Run): HtmlElement =
     run.state match

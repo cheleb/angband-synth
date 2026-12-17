@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -41,6 +42,8 @@ type Server struct {
 	Secrets SecretStore
 	// SecretsPath is where they are in the store: <env>/users, then the user's id and the secret's name.
 	SecretsPath string
+	// AgentsNamespace is the shared agents' namespace, where the organization's runs are; empty where nothing says it.
+	AgentsNamespace string
 	// Repositories is how repositories are declared; nil where they can't be, through the API.
 	Repositories *Repositories
 	// Web is how people log in with a browser; nil where they can't.
@@ -387,8 +390,12 @@ func (s *Server) agentStatus(ctx context.Context, name string) (agent.Status, er
 }
 
 // ListRuns is the user's runs.
-func (s *Server) ListRuns(ctx context.Context, _ gen.ListRunsRequestObject) (gen.ListRunsResponseObject, error) {
-	l, err := sessionOf(ctx).agents.Runs(ctx, "")
+func (s *Server) ListRuns(ctx context.Context, req gen.ListRunsRequestObject) (gen.ListRunsResponseObject, error) {
+	ac, err := s.runsOf(ctx, req.Params.Owner)
+	if err != nil {
+		return nil, err
+	}
+	l, err := s.runs(ctx, ac)
 	if err != nil {
 		return nil, err
 	}
@@ -399,9 +406,40 @@ func (s *Server) ListRuns(ctx context.Context, _ gen.ListRunsRequestObject) (gen
 	return out, nil
 }
 
-// GetRun is one of the user's runs.
+// runsOf is the caller's client for the runs asked for. The organization's are in the shared namespace, still read as
+// the caller: the admins' Role there (the chart's api.admins) is what lets them, and Kubernetes' refusal what stops
+// anyone else.
+func (s *Server) runsOf(ctx context.Context, owner *gen.RunOwner) (*agent.Client, error) {
+	ac := *sessionOf(ctx).agents
+	if owner == nil || *owner == gen.RunOwnerMe {
+		return &ac, nil
+	}
+	if *owner != gen.RunOwnerOrganization {
+		return nil, invalid("owner: %q is neither me nor organization", *owner)
+	}
+	if s.AgentsNamespace == "" {
+		return nil, &Problem{Status: http.StatusNotImplemented, Code: gen.NotImplemented, Detail: "this cluster doesn't show the organization's runs"}
+	}
+	ac.Namespace = s.AgentsNamespace
+	return &ac, nil
+}
+
+// runs are those ac reads.
+func (s *Server) runs(ctx context.Context, ac *agent.Client) ([]agent.RunStatus, error) {
+	l, err := ac.Runs(ctx, "")
+	if apierrors.IsForbidden(err) && ac.Namespace == s.AgentsNamespace {
+		return nil, forbidden("the organization's runs are for Angband's admins")
+	}
+	return l, err
+}
+
+// GetRun is one run.
 func (s *Server) GetRun(ctx context.Context, req gen.GetRunRequestObject) (gen.GetRunResponseObject, error) {
-	l, err := sessionOf(ctx).agents.Runs(ctx, "")
+	ac, err := s.runsOf(ctx, req.Params.Owner)
+	if err != nil {
+		return nil, err
+	}
+	l, err := s.runs(ctx, ac)
 	if err != nil {
 		return nil, err
 	}

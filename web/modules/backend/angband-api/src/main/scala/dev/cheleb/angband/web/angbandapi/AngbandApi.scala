@@ -69,25 +69,28 @@ object AngbandApi:
       .in(query[Boolean]("follow"))
       .out(streamTextBody(ZioStreams)(CodecFormat.TextEventStream(), Some(UTF_8)))
 
-  val runs: Endpoint[String, Unit, Problem, RunList, Any] =
-    secured.get.in("runs").out(jsonBody[RunList])
+  private val owner = query[RunOwner]("owner")
 
-  val run: Endpoint[String, String, Problem, Run, Any] =
-    secured.get.in("runs" / path[String]("run")).out(jsonBody[Run])
+  val runs: Endpoint[String, RunOwner, Problem, RunList, Any] =
+    secured.get.in("runs").in(owner).out(jsonBody[RunList])
+
+  val run: Endpoint[String, (String, RunOwner), Problem, Run, Any] =
+    secured.get.in("runs" / path[String]("run")).in(owner).out(jsonBody[Run])
 
   /**
    * Not called, like `decisions`: here for the check.
    */
-  val output: Endpoint[String, String, Problem, String, Any] =
-    secured.get.in("runs" / path[String]("run") / "output").out(stringBody)
+  val output: Endpoint[String, (String, RunOwner), Problem, String, Any] =
+    secured.get.in("runs" / path[String]("run") / "output").in(owner).out(stringBody)
 
   /**
    * The same operation with `follow`: all the run has written, then what it
    * writes, until it ends. Nothing is answered before the run's first byte.
    */
-  val followOutput: Endpoint[String, (String, Boolean), Problem, Stream[Throwable, Byte], ZioStreams] =
+  val followOutput: Endpoint[String, (String, RunOwner, Boolean), Problem, Stream[Throwable, Byte], ZioStreams] =
     secured.get
       .in("runs" / path[String]("run") / "output")
+      .in(owner)
       .in(query[Boolean]("follow"))
       .out(streamTextBody(ZioStreams)(CodecFormat.TextPlain(), Some(UTF_8)))
 
@@ -169,6 +172,19 @@ final case class Decision(
   leak: Option[Boolean] = None
 ) derives JsonCodec,
       Schema
+
+/**
+ * Whose runs are asked for. The organization's are for Angband's admins.
+ */
+enum RunOwner:
+  case Me, Organization
+
+object RunOwner:
+  given Codec[String, RunOwner, CodecFormat.TextPlain] =
+    Codec.derivedEnumeration[String, RunOwner](
+      word => RunOwner.values.find(_.toString.toLowerCase == word),
+      _.toString.toLowerCase
+    )
 
 final case class RunList(runs: List[Run]) derives JsonCodec, Schema
 

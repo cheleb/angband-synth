@@ -264,17 +264,26 @@ func (c *Client) Down(ctx context.Context, name string, keepWorkspace bool) erro
 	return c.call(ctx, http.MethodDelete, "/agents/"+url.PathEscape(name), q, nil, nil)
 }
 
+// owner is whose runs are asked for.
+func (c *Client) owner() url.Values {
+	q := url.Values{}
+	if c.Organization {
+		q.Set("owner", string(gen.RunOwnerOrganization))
+	}
+	return q
+}
+
 // Runs is the user's runs (name == "") or one.
 func (c *Client) Runs(ctx context.Context, name string) ([]agent.RunStatus, error) {
 	if name != "" {
 		var r gen.Run
-		if err := c.call(ctx, http.MethodGet, "/runs/"+url.PathEscape(name), nil, nil, &r); err != nil {
+		if err := c.call(ctx, http.MethodGet, "/runs/"+url.PathEscape(name), c.owner(), nil, &r); err != nil {
 			return nil, err
 		}
 		return []agent.RunStatus{RunStatusOf(r)}, nil
 	}
 	var l gen.RunList
-	if err := c.call(ctx, http.MethodGet, "/runs", nil, nil, &l); err != nil {
+	if err := c.call(ctx, http.MethodGet, "/runs", c.owner(), nil, &l); err != nil {
 		return nil, err
 	}
 	out := make([]agent.RunStatus, 0, len(l.Runs))
@@ -300,7 +309,7 @@ func (c *Client) DownRun(ctx context.Context, name string) error {
 
 // Output writes the run's output to w; with follow, until the run ends.
 func (c *Client) Output(ctx context.Context, name string, follow bool, w io.Writer) error {
-	q := url.Values{}
+	q := c.owner()
 	if follow {
 		q.Set("follow", "true")
 	}

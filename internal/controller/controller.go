@@ -244,13 +244,13 @@ func (c *Controller) consider(ctx context.Context, t *trigger.Trigger, is trigge
 		if err == nil {
 			c.Log.Info("run started", "run", name, "repo", o+"/"+r, "issue", n, "label", t.Label, "by", labelled.Actor,
 				"runAs", t.RunAs, "user", as.user.ID, "namespace", as.namespace)
-			where := ""
+			where, who, whose := ", for the organization", "Angband's admins", " --organization"
 			if as.user.ID != "" {
-				where = fmt.Sprintf(", as @%s, in their namespace", labelled.Actor)
+				where, who, whose = fmt.Sprintf(", as @%s, in their namespace", labelled.Actor), "@"+labelled.Actor, ""
 			}
 			return true, c.GitHub.Comment(ctx, o, r, n, fmt.Sprintf(
-				"Started run `%s` (label `%s`, put on by @%s%s). People with access to the cluster: `angband output %s -f`.",
-				name, t.Label, labelled.Actor, where, name))
+				"Started run `%s` (label `%s`, put on by @%s%s). %s can follow it on Angband's web UI, or with `angband output %s -f%s`.",
+				name, t.Label, labelled.Actor, where, who, name, whose))
 		}
 	}
 	c.Log.Warn("run not started", "repo", o+"/"+r, "issue", n, "user", as.user.ID, "err", err)

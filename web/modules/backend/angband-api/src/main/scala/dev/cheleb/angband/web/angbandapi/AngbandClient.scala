@@ -48,14 +48,14 @@ trait AngbandClient:
    */
   def followDecisions(token: String, agent: String, since: Option[OffsetDateTime]): ZStream[Any, ApiFailure, Decision]
 
-  def runs(token: String): IO[ApiFailure, List[Run]]
-  def run(token: String, name: String): IO[ApiFailure, Run]
+  def runs(token: String, owner: RunOwner): IO[ApiFailure, List[Run]]
+  def run(token: String, owner: RunOwner, name: String): IO[ApiFailure, Run]
 
   /**
    * All the run has written, from its start, then what it writes, until it
    * ends. The API says nothing before the first byte.
    */
-  def followOutput(token: String, run: String): ZStream[Any, ApiFailure, String]
+  def followOutput(token: String, owner: RunOwner, run: String): ZStream[Any, ApiFailure, String]
 
 final case class AngbandClientConfig(baseUrl: Uri, version: String)
 
@@ -84,9 +84,11 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   override def agent(token: String, name: String): IO[ApiFailure, Agent] = secured(AngbandApi.agent, token, name)
 
-  override def runs(token: String): IO[ApiFailure, List[Run]] = secured(AngbandApi.runs, token, ()).map(_.runs)
+  override def runs(token: String, owner: RunOwner): IO[ApiFailure, List[Run]] =
+    secured(AngbandApi.runs, token, owner).map(_.runs)
 
-  override def run(token: String, name: String): IO[ApiFailure, Run] = secured(AngbandApi.run, token, name)
+  override def run(token: String, owner: RunOwner, name: String): IO[ApiFailure, Run] =
+    secured(AngbandApi.run, token, (name, owner))
 
   override def followDecisions(
     token: String,
@@ -95,9 +97,9 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
   ): ZStream[Any, ApiFailure, Decision] =
     decisionsIn(stream(AngbandApi.followDecisions, token, (agent, since, true), Some(AngbandClientLive.patience)))
 
-  override def followOutput(token: String, run: String): ZStream[Any, ApiFailure, String] =
+  override def followOutput(token: String, owner: RunOwner, run: String): ZStream[Any, ApiFailure, String] =
     // A run that has written nothing has no answer either, for as long as it likes.
-    stream(AngbandApi.followOutput, token, (run, true), None)
+    stream(AngbandApi.followOutput, token, (run, owner, true), None)
       .via(ZPipeline.utf8Decode.mapError(ApiFailure.NoAnswer(_)))
 
   /**

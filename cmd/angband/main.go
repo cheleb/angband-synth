@@ -67,8 +67,8 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   check <agent>       check the agent's image against the agent image contract
   logs <agent>        angband-authz's decisions for the agent               --since -f --json
   down <agent|run>    delete the agent, its grant and its workspace; or stop a run --keep-workspace --yes
-  runs [<run>]        the runs in the namespace (started by angband-controller), or one
-  output <run>        the run's output                                       -f
+  runs [<run>]        your runs (started by angband-controller), or one      --organization (an admin's)
+  output <run>        the run's output                                       -f --organization
   users               the users, those waiting for approval first (an admin's)
   users add <handle>  make a GitHub account a user, who hasn't asked to join
   users approve <who> let a user in: their GitHub handle or id; also reject (a pending one), suspend --yes
@@ -86,6 +86,8 @@ global flags, before or after the command: --api URL (angband-api's way, with th
 --kubeconfig, --context, -n/--namespace (as kubectl: the kubeconfig's way, an admin's, even when logged in; cache
 always goes that way)
 `
+
+const orgFlag = "the organization's runs (a trigger's runAs: federated), which Angband's admins may read"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -178,6 +180,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		egressNS              string
 		caFile, address       string
 		runAs                 string
+		organization          bool
 	)
 	switch cmd {
 	case "login", "signup":
@@ -197,8 +200,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fs.BoolVar(&yes, "yes", false, "remove: don't ask for confirmation")
 		fs.StringVar(&profile, "profile", "", "trigger: what its runs' grants hold")
 		fs.StringVar(&runAs, "run-as", "", "trigger: labeller (the default), or an admin's federated or labeller-or-federated")
+	case "runs":
+		fs.BoolVar(&organization, "organization", false, orgFlag)
 	case "output":
 		fs.BoolVar(&follow, "f", false, "follow: until the run ends")
+		fs.BoolVar(&organization, "organization", false, orgFlag)
 	case "logs":
 		fs.StringVar(&since, "since", "10m", "how far back")
 		fs.BoolVar(&follow, "f", false, "follow: print new decisions as they come")
@@ -245,6 +251,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	b, err := c.backend()
 	if err != nil {
 		return c.fail(err)
+	}
+	if organization {
+		a, ok := b.(api)
+		if !ok {
+			return c.fail(errors.New("--organization goes through angband-api (angband login); with a kubeconfig, they're the runs of the agents' namespace: -n " + DefaultNamespace))
+		}
+		a.Organization = true
 	}
 
 	switch cmd {

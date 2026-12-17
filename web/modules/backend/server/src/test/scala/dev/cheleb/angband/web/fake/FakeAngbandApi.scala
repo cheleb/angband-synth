@@ -61,6 +61,11 @@ final class FakeAngbandApi private (
     state.update(s => s.copy(runs = s.runs.updated(idOf(of.githubId), are.toList)))
 
   /**
+   * Those a label starts for the organization.
+   */
+  def organizationRuns(are: Run*): UIO[Unit] = state.update(_.copy(organizationRuns = are.toList))
+
+  /**
    * Their run's command writes this. Runs' names are unique here.
    */
   def write(run: String, text: String): UIO[Unit] =
@@ -187,11 +192,11 @@ final class FakeAngbandApi private (
 
   private val runs = AngbandApi.runs
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
-    .serverLogicSuccess(user => _ => state.get.map(s => RunList(s.runsOf(user))))
+    .serverLogic(user => owner => state.get.map(_.runsOf(user, owner).map(RunList(_))))
 
   private val run = AngbandApi.run
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
-    .serverLogic(user => name => state.get.map(_.runOf(user, name)))
+    .serverLogic(user => (name, owner) => state.get.map(_.runOf(user, owner, name)))
 
   /**
    * As angband-api: no answer before the first byte, or the end.
@@ -199,9 +204,9 @@ final class FakeAngbandApi private (
   private val followOutput = AngbandApi.followOutput
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
     .serverLogic(user =>
-      (name, _) =>
+      (name, owner, _) =>
         state.get.flatMap { s =>
-          s.runOf(user, name) match
+          s.runOf(user, owner, name) match
             case Left(refused)                       => ZIO.succeed(Left(refused))
             case Right(r) if r.reason.contains(gone) =>
               ZIO.succeed(Left(problem(504, "timeout", s"run $name has no pod")))
@@ -304,16 +309,23 @@ object FakeAngbandApi:
     decisions: List[Happened] = Nil,
     followers: Int = 0,
     runs: Map[UUID, List[Run]] = Map.empty,
+    organizationRuns: List[Run] = Nil,
     outputs: Map[String, Vector[String]] = Map.empty,
     cuts: Int = 0
   ):
-    def runsOf(user: User): List[Run] = runs.getOrElse(user.id, Nil)
+    def runsOf(user: User, owner: RunOwner): Either[Problem, List[Run]] = owner match
+      case RunOwner.Me                                          => Right(runs.getOrElse(user.id, Nil))
+      case RunOwner.Organization if user.github == alice.github => Right(organizationRuns)
+      case RunOwner.Organization                                =>
+        Left(problem(403, "forbidden", "the organization's runs are for Angband's admins"))
 
-    def runOf(user: User, name: String): Either[Problem, Run] =
-      runsOf(user).find(_.name == name).toRight(problem(404, "not_found", s"no run $name"))
+    def runOf(user: User, owner: RunOwner, name: String): Either[Problem, Run] =
+      runsOf(user, owner).flatMap(_.find(_.name == name).toRight(problem(404, "not_found", s"no run $name")))
 
     def isOver(run: String): Boolean =
-      runs.values.flatten.find(_.name == run).forall(r => r.state != "running" && r.state != "pending")
+      (organizationRuns ++ runs.values.flatten)
+        .find(_.name == run)
+        .forall(r => r.state != "running" && r.state != "pending")
 
     def agentsOf(user: User): List[Agent] = agents.getOrElse(user.id, Nil)
 
@@ -425,6 +437,12 @@ private def runSamples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
     run("orca-x7k2p", "running", 2, 120).copy(trigger = issue),
     Run("silmaril-b3w6n", "angband/silmaril", "pending")
   ) *>
+    fake.organizationRuns(
+      run("palantir-58c2k", "succeeded", 300, 412).copy(exitCode = Some(0), trigger = issue),
+      run("palantir-t6r1w", "running", 4, 240).copy(trigger = issue)
+    ) *>
+    fake.write("palantir-58c2k", "Cloning angband/orca\nAll 41 tests pass.\n") *>
+    fake.write("palantir-t6r1w", "Cloning angband/orca\n") *>
     fake.write(
       "orca-9q4zd",
       "Cloning angband/orca\nAll 41 tests pass.\nOpened https://github.com/angband/orca/pull/43\n"

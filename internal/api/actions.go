@@ -169,9 +169,9 @@ func (s *Server) PutPreferences(ctx context.Context, req gen.PutPreferencesReque
 	return gen.PutPreferences200JSONResponse{Credentials: stored}, nil
 }
 
-// runExists says there is no such run of the user's, as a problem.
-func runExists(ctx context.Context, name string) error {
-	l, err := sessionOf(ctx).agents.Runs(ctx, "")
+// runExists says there is no such run among those ac reads, as a problem.
+func (s *Server) runExists(ctx context.Context, ac *agent.Client, name string) error {
+	l, err := s.runs(ctx, ac)
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func runExists(ctx context.Context, name string) error {
 
 // DownRun stops a run, or removes a finished one.
 func (s *Server) DownRun(ctx context.Context, req gen.DownRunRequestObject) (gen.DownRunResponseObject, error) {
-	if err := runExists(ctx, req.Run); err != nil {
+	if err := s.runExists(ctx, sessionOf(ctx).agents, req.Run); err != nil {
 		return nil, err
 	}
 	if err := sessionOf(ctx).agents.DownRun(ctx, req.Run); err != nil {
@@ -196,10 +196,14 @@ func (s *Server) DownRun(ctx context.Context, req gen.DownRunRequestObject) (gen
 
 // GetRunOutput is a run's output; with follow, until the run ends.
 func (s *Server) GetRunOutput(ctx context.Context, req gen.GetRunOutputRequestObject) (gen.GetRunOutputResponseObject, error) {
-	if err := runExists(ctx, req.Run); err != nil {
+	ac, err := s.runsOf(ctx, req.Params.Owner)
+	if err != nil {
 		return nil, err
 	}
-	return runOutput{s: s, ctx: ctx, name: req.Run, follow: req.Params.Follow != nil && *req.Params.Follow}, nil
+	if err := s.runExists(ctx, ac, req.Run); err != nil {
+		return nil, err
+	}
+	return runOutput{s: s, ctx: ctx, agents: ac, name: req.Run, follow: req.Params.Follow != nil && *req.Params.Follow}, nil
 }
 
 // runOutput streams the output as it comes. It answers 200 with the first byte: until then (the pod not started yet)
@@ -207,13 +211,14 @@ func (s *Server) GetRunOutput(ctx context.Context, req gen.GetRunOutputRequestOb
 type runOutput struct {
 	s      *Server
 	ctx    context.Context
+	agents *agent.Client
 	name   string
 	follow bool
 }
 
 func (o runOutput) VisitGetRunOutputResponse(w http.ResponseWriter) error {
 	lw := &lazyText{w: w, rc: http.NewResponseController(w)}
-	err := sessionOf(o.ctx).agents.Output(o.ctx, o.name, o.follow, lw)
+	err := o.agents.Output(o.ctx, o.name, o.follow, lw)
 	switch {
 	case err != nil && !lw.started:
 		if p := o.s.problemOf(sessionOf(o.ctx).req.URL.Path, err); p != nil {

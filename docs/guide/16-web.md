@@ -71,8 +71,10 @@ angband-authz's log ──▶ angband-api ──▶ angband-web ──Server-Sen
 page adds **what it writes, live**, then *complete*.
 
 - **Only yours are there:** those whose trigger runs as the labeller (`runAs: labeller`,
-  [page 13](13-triggers.md#whose-run-it-is)), when you put the label on. One that runs for the organization (`federated`, the default in
-  the values) isn't, even if the label was yours. A cluster admin can read it: `kubectl -n angband-agents logs -f job/<run> -c agent`.
+  [page 13](13-triggers.md#whose-run-it-is)), when you put the label on.
+- **The organization's runs are for Angband's admins** (`api.admins`): those that run as no one (`federated`, the default in the
+  values), whoever put the label on. An admin has a link to them above their own: the same pages, at `/organization-runs`. They
+  may read them, and not stop them.
 - **Silence is normal.** `claude -p` writes nothing until it's done: the page says *Nothing yet*, and waits.
 - **A dropped connection starts the output over,** from the beginning: nothing is missing, and nothing is there twice.
 - **The output goes with the run.** Kubernetes removes a finished run after an hour (`agents.runs.ttlAfterFinished`), and its page with it. The page shows
@@ -238,6 +240,8 @@ bookmark.
 | T132a | Alice sees her run; Bob gets a 404 for it, and a stranger a 401 |
 | T132b | Its output reaches the open page as it's written, after 35 seconds of silence too, then its end |
 | T132c | Once it's over, the page has all of it, once, and its exit code |
+| T138a, b | Alice, an admin, sees a run of the organization's, apart from her own, and its output |
+| T138c | Bob gets a 403 for all of it, from the web UI and from angband-api, and a stranger a 401. Alice can't stop it: Kubernetes lets her read, nothing more |
 
 The chart's tests (`test/chart/web_test.go`) hold what it may reach and who may reach it. The module's own are in
 [`web/`](../../web/README.md).
