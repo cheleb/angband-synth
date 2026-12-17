@@ -1,7 +1,7 @@
 package dev.cheleb.angband.web.http.endpoints
 
 import dev.cheleb.angband.web.BaseEndpoint
-import dev.cheleb.angband.web.run.Run
+import dev.cheleb.angband.web.run.{Run, RunOwner}
 import sttp.tapir.*
 import sttp.tapir.json.zio.*
 
@@ -9,19 +9,19 @@ object RunEndpoint extends BaseEndpoint:
 
   val name: EndpointInput.PathCapture[String] = Names.in("run")
 
-  val list: PublicEndpoint[Unit, Throwable, List[Run], Any] = baseEndpoint
+  def list(owner: RunOwner): PublicEndpoint[Unit, Throwable, List[Run], Any] = baseEndpoint
     .tag("runs")
-    .name("runs")
+    .name(owner.path)
     .get
-    .in("runs")
+    .in(owner.path)
     .out(jsonBody[List[Run]])
-    .description("The user's runs, oldest first")
+    .description(s"The runs, oldest first (${owner.toString.toLowerCase}'s)")
 
-  val one: PublicEndpoint[String, Throwable, Run, Any] = baseEndpoint
+  def one(owner: RunOwner): PublicEndpoint[String, Throwable, Run, Any] = baseEndpoint
     .tag("runs")
-    .name("run")
+    .name(s"${owner.path}: one")
     .get
-    .in("runs" / name)
+    .in(owner.path / name)
     .out(jsonBody[Run])
     .description("One run")
 
@@ -31,7 +31,7 @@ object RunEndpoint extends BaseEndpoint:
    * starts from the beginning. Declared on the server only, as a page can't
    * type a stream.
    */
-  def outputPath(run: String): String = s"/api/runs/$run/$output"
-  val output                          = "output"
-  val outputEvent                     = "output"
-  val endEvent                        = "end"
+  def outputPath(owner: RunOwner, run: String): String = s"/api/${owner.path}/$run/$output"
+  val output                                           = "output"
+  val outputEvent                                      = "output"
+  val endEvent                                         = "end"

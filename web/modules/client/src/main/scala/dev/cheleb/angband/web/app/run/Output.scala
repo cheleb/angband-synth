@@ -3,7 +3,7 @@ package dev.cheleb.angband.web.app.run
 import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.app.{LiveStream, UserPages}
 import dev.cheleb.angband.web.http.endpoints.RunEndpoint
-import dev.cheleb.angband.web.run.OutputEnd
+import dev.cheleb.angband.web.run.{OutputEnd, RunOwner}
 import org.scalajs.dom
 import zio.json.*
 
@@ -27,11 +27,15 @@ object Output:
     case Following
     case Ended(problem: Option[String])
 
-  def apply(run: String): HtmlElement =
+  def apply(owner: RunOwner, run: String): HtmlElement =
     val state = Var[State](State.Following)
     val some  = Var(false)
     val cut   = Var(false)
     val text  = pre(cls := "output", tabIndex := 0, aria.label := "The run's output", hidden <-- some.signal.map(!_))
+
+    val command = owner match
+      case RunOwner.Me           => s"angband output $run"
+      case RunOwner.Organization => s"angband output $run --organization"
 
     val shown = Shown(text.ref)
 
@@ -41,7 +45,7 @@ object Output:
       some.set(false)
       cut.set(false)
 
-    lazy val stream: LiveStream = LiveStream(RunEndpoint.outputPath(run), () => clear())(
+    lazy val stream: LiveStream = LiveStream(RunEndpoint.outputPath(owner, run), () => clear())(
       RunEndpoint.outputEvent -> (_.fromJson[String].foreach { written =>
         some.set(true)
         if shown.append(escapes.replaceAllIn(written, "")) then cut.set(true)
@@ -72,7 +76,7 @@ object Output:
         case _                               => None
       },
       child.maybe <-- cut.signal.map(
-        Option.when(_)(p("The beginning isn't shown: ", code(s"angband output $run"), " has it all."))
+        Option.when(_)(p("The beginning isn't shown: ", code(command), " has it all."))
       ),
       text
     )

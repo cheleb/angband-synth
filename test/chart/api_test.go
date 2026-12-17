@@ -217,7 +217,23 @@ func TestAPISignup(t *testing.T) {
 	if err != nil || !cfg.Signup.Enabled || cfg.Signup.MaxPending != 7 {
 		t.Errorf("configuration: %+v %v", cfg, err)
 	}
+	// The organization's runs (decision 31): the admins read them, where the API looks, and nothing more.
+	shared := objKey{"Role", "angband-agents", "angband-api-admins"}
+	for _, r := range list2(dig(on[shared], "rules")) {
+		for _, v := range strs(dig(r, "verbs")) {
+			if v != "get" && v != "list" || slices.ContainsFunc(strs(dig(r, "resources")), func(s string) bool { return s != "jobs" && s != "pods" && s != "pods/log" }) {
+				t.Errorf("the admins, in the agents' namespace: %v", r)
+			}
+		}
+	}
+	sb := on[objKey{"RoleBinding", "angband-agents", "angband-api-admins"}]
+	if on[shared] == nil || dig(sb, "subjects", 0, "name") != "angband:user:"+alice || dig(sb, "subjects", 1, "name") != "angband:user:"+dave || dig(sb, "subjects", 2) != nil {
+		t.Errorf("who reads the organization's runs: %v", dig(sb, "subjects"))
+	}
 	off := apiObjects(t, "--set", "api.signup.enabled=false", "--set", "api.admins=null")
+	if off[shared] != nil {
+		t.Error("no admin, but a Role for them")
+	}
 	if v := verbs(off[own]); !slices.Equal(v, []string{"get", "list", "watch"}) || off[admins] != nil {
 		t.Errorf("sign-ups off, no admin: %v, %v", v, off[admins])
 	}

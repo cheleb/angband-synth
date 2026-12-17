@@ -67,6 +67,13 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	mux.HandleFunc("POST /v1/signup", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(gen.Token{Token: "tok-alice", ExpiresAt: time.Now().Add(12 * time.Hour), User: gen.Me{Github: "alice", State: gen.UserStatePending}})
 	})
+	mux.HandleFunc("GET /v1/runs", auth(func(w http.ResponseWriter, r *http.Request) {
+		name := map[string]string{"": "orca-mine1", "organization": "orca-ours1"}[r.URL.Query().Get("owner")]
+		_ = json.NewEncoder(w).Encode(gen.RunList{Runs: []gen.Run{{Name: name, Repository: "o/orca", State: gen.RunStateSucceeded}}})
+	}))
+	mux.HandleFunc("GET /v1/runs/{run}/output", auth(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, r.PathValue("run")+" "+r.URL.RawQuery+"\n")
+	}))
 	mux.HandleFunc("GET /v1/users", auth(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(gen.UserList{Users: []gen.User{
 			{Id: uuid.MustParse(fakeDan), Github: "dan", GithubId: 4, State: gen.UserStatePending},
@@ -244,6 +251,16 @@ func TestLoginThenTheAPI(t *testing.T) {
 	}
 	if code, _, errs := runCLI(t, "", "exec", "kraken", "--", "id"); code != 1 || !strings.Contains(errs, "no agent kraken") {
 		t.Errorf("exec in no agent: exit %d %q", code, errs)
+	}
+	// One's own runs, or the organization's when asked for.
+	if code, out, errs := runCLI(t, "", "runs"); code != 0 || !strings.Contains(out, "orca-mine1") {
+		t.Errorf("runs: exit %d %q %q", code, out, errs)
+	}
+	if code, out, errs := runCLI(t, "", "runs", "--organization"); code != 0 || !strings.Contains(out, "orca-ours1") || strings.Contains(out, "orca-mine1") {
+		t.Errorf("the organization's runs: exit %d %q %q", code, out, errs)
+	}
+	if code, out, errs := runCLI(t, "", "output", "orca-ours1", "-f", "--organization"); code != 0 || out != "orca-ours1 follow=true&owner=organization\n" {
+		t.Errorf("their output: exit %d %q %q", code, out, errs)
 	}
 	f.mu.Lock()
 	for _, s := range f.seen {

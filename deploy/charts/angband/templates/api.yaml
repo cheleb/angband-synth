@@ -77,6 +77,31 @@ subjects:
 {{- if not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" (toString $id)) }}{{ fail (printf "api.admins[%d]: %v is not a user's id (a lowercase UUID)" $i $id) }}{{ end }}
 - {apiGroup: rbac.authorization.k8s.io, kind: User, name: "angband:user:{{ $id }}"}
 {{- end }}
+---
+# They read the organization's runs and their output (decision 31): those of triggers with runAs: federated, in the shared
+# agents' namespace. Reading only: they start, stop and enter nothing there.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $a.name }}-admins
+  namespace: {{ .Values.namespaces.agents }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [batch], resources: [jobs], verbs: [list]}
+- {apiGroups: [""], resources: [pods], verbs: [list]}
+- {apiGroups: [""], resources: [pods/log], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $a.name }}-admins
+  namespace: {{ .Values.namespaces.agents }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $a.name }}-admins}
+subjects:
+{{- range $a.admins }}
+- {apiGroup: rbac.authorization.k8s.io, kind: User, name: "angband:user:{{ . }}"}
+{{- end }}
 {{- end }}
 ---
 # What angband-api, and a user it acts as, may do to User objects (decisions 21 and 24). The API itself: make a pending
@@ -275,6 +300,8 @@ spec:
         env:
         - {name: ANGBAND_API_CONFIG, value: /etc/angband-api/config/config.yaml}
         - {name: ANGBAND_API_KEY, value: /etc/angband-api/key/tls.key}
+        # Where the organization's runs are, for the admins. Not in its configuration either: an older image would refuse it.
+        - {name: ANGBAND_AGENTS_NAMESPACE, value: {{ .Values.namespaces.agents }}}
         # GitHub, through the egress gateway's pass-through listener (by SNI): {{ join ", " $gh }}.
         - {name: ANGBAND_EGRESS, value: "{{ .Values.gateway.internalService }}.{{ $egress }}.svc.cluster.local:8444"}
         {{- if $repos }}

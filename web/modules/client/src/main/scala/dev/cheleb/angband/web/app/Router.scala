@@ -2,6 +2,7 @@ package dev.cheleb.angband.web.app
 
 import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.Pages
+import dev.cheleb.angband.web.run.RunOwner
 import frontroute.*
 
 /**
@@ -34,10 +35,16 @@ object Router:
               agent.AgentPage(name)
             },
             path(Pages.runs) {
-              run.RunsPage()
+              run.RunsPage(RunOwner.Me)
             },
             path(Pages.runs / segment) { name =>
-              run.RunPage(name)
+              run.RunPage(RunOwner.Me, name)
+            },
+            path(Pages.organizationRuns) {
+              run.RunsPage(RunOwner.Organization)
+            },
+            path(Pages.organizationRuns / segment) { name =>
+              run.RunPage(RunOwner.Organization, name)
             },
             path(Pages.requests) {
               admin.RequestsPage()

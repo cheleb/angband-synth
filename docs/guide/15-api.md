@@ -155,6 +155,12 @@ there when the command starts.
 `GET /v1/runs/{name}/output?follow=true` is the run's output as plain text, streamed until the run ends. It waits up
 to a minute for the run's pod to start; until the first byte, an error is still a problem.
 
+**The organization's runs** (those a trigger starts with `runAs: federated`, which belong to no user) are asked for with
+`?owner=organization`, on the three operations that read runs. They are for Angband's admins (`api.admins`); anyone else gets `403`
+(`forbidden`). Kubernetes decides, not the API: it still acts as the caller, and the chart gives the admins a Role in the shared
+agents' namespace (`angband-api-admins`: list the runs and their pods, read the output). No operation stops one; a cluster admin can, with
+`angband down <run> -n angband-agents`.
+
 ## The CLI through the API
 
 ```sh
@@ -170,7 +176,7 @@ host:port` connects somewhere else than the URL's host (a port-forward, a name n
 the name. A login again reuses the saved URL and CA.
 
 Once logged in, **every user command goes through the API**: `up` (its steps as they happen), `exec` (the WebSocket,
-with your terminal), `extend`, `status`, `check`, `logs`, `down`, `runs`, `output`. So do `users`, `secrets` and `repositories`, which exist only there. The others print what they printed
+with your terminal), `extend`, `status`, `check`, `logs`, `down`, `runs`, `output`. So do `users`, `secrets` and `repositories`, which exist only there, and an admin's `runs --organization` and `output --organization`. The others print what they printed
 through the kubeconfig: the client (`internal/apiclient`) turns the API's answers back into `internal/agent`'s types,
 and a test checks the round trip. Two differences: `up`, `extend` and `down` say `angband-api <url>, as <github>`
 instead of a context and namespace; and `logs --json` prints the API's decisions (`verdict`, `method`, `host`,

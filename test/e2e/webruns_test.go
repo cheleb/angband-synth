@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	authzv1 "k8s.io/api/authorization/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/cheleb/angband-synth/internal/agent"
 )
 
@@ -115,6 +118,68 @@ func TestWebRuns(t *testing.T) {
 		text, end, _ := readOutput(t, lines, 20*time.Second, func(_ string, end bool) bool { return end })
 		if !end || strings.Count(text, "t132-one\n") != 1 || strings.Count(text, "t132-two\n") != 1 {
 			t.Errorf("the output: %q, end %v", text, end)
+		}
+	})
+}
+
+// The organization's runs (T138), in the shared namespace and no user's: Alice, an admin, reads them apart from her own.
+func TestWebOrganizationRuns(t *testing.T) {
+	c := apiConnect(t)
+	_, _ = apiUser(t, c, "e2e-alice", aliceID)
+	alice, bob := newBrowser(t, c), newBrowser(t, c)
+	alice.login(t, "e2e-alice", "")
+	bob.login(t, "e2e-bob", "")
+	ac := E.agents(t)
+	name := E.startRun(t, ac, agent.RunOptions{Command: []string{"sh", "-c", "echo t138-one; sleep 5; echo t138-two"}})
+	pages := "/api/organization-runs"
+
+	t.Run("T138a an admin sees it, and not among their own", func(t *testing.T) {
+		if r := alice.call(t, nethttp.MethodGet, pages, ""); r.code != nethttp.StatusOK || !strings.Contains(r.body, `"`+name+`"`) {
+			t.Errorf("the organization's: %s", r)
+		}
+		if r := alice.call(t, nethttp.MethodGet, "/api/runs", ""); r.code != nethttp.StatusOK || strings.Contains(r.body, `"`+name+`"`) {
+			t.Errorf("her own: %s", r)
+		}
+		if r := alice.call(t, nethttp.MethodGet, "/api/runs/"+name, ""); r.code != nethttp.StatusNotFound {
+			t.Errorf("it, as hers: %s", r)
+		}
+	})
+
+	t.Run("T138b its output, to its end", func(t *testing.T) {
+		waitRun(t, ac, name, 2*time.Minute)
+		lines, stop := alice.follow(t, pages+"/"+name+"/output", "")
+		defer stop()
+		text, end, _ := readOutput(t, lines, 30*time.Second, func(_ string, end bool) bool { return end })
+		if !end || !strings.Contains(text, "t138-one\n") || !strings.Contains(text, "t138-two\n") {
+			t.Errorf("the output: %q, end %v", text, end)
+		}
+	})
+
+	t.Run("T138c nobody else does, and an admin only reads", func(t *testing.T) {
+		for _, path := range []string{pages, pages + "/" + name, pages + "/" + name + "/output"} {
+			if r := bob.call(t, nethttp.MethodGet, path, ""); r.code != nethttp.StatusForbidden {
+				t.Errorf("Bob, %s: %s", path, r)
+			}
+			if r := newBrowser(t, c).call(t, nethttp.MethodGet, path, ""); r.code != nethttp.StatusUnauthorized {
+				t.Errorf("a stranger, %s: %s", path, r)
+			}
+		}
+		bobTok := c.token(t, "e2e-bob", bobID)
+		for _, path := range []string{"/runs", "/runs/" + name, "/runs/" + name + "/output"} {
+			if r := c.call(t, nethttp.MethodGet, path+"?owner=organization", bobTok, nil); r.code != nethttp.StatusForbidden {
+				t.Errorf("Bob, angband-api's %s: %s", path, r)
+			}
+		}
+		if r := c.call(t, nethttp.MethodDelete, "/runs/"+name+"?owner=organization", c.token(t, "e2e-alice", aliceID), nil); r.code != nethttp.StatusNotFound {
+			t.Errorf("Alice stops it: %s", r)
+		}
+		// Kubernetes' own answer, as her: nothing but reading.
+		for _, a := range []struct{ verb, group, resource, sub string }{{"delete", "batch", "jobs", ""}, {"create", "batch", "jobs", ""}, {"create", "", "pods", "exec"}, {"get", "", "secrets", ""}} {
+			r, err := E.kc.AuthorizationV1().SubjectAccessReviews().Create(bg(t), &authzv1.SubjectAccessReview{Spec: authzv1.SubjectAccessReviewSpec{User: "angband:user:" + aliceID,
+				ResourceAttributes: &authzv1.ResourceAttributes{Namespace: ac.Namespace, Verb: a.verb, Group: a.group, Resource: a.resource, Subresource: a.sub}}}, metav1.CreateOptions{})
+			if err != nil || r.Status.Allowed {
+				t.Errorf("Alice in %s, %+v: allowed %v, %v", ac.Namespace, a, r != nil && r.Status.Allowed, err)
+			}
 		}
 	})
 }

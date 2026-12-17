@@ -230,7 +230,8 @@ func TestLabelledByWriter(t *testing.T) {
 	if l := w.labels(n); !slices.Equal(l, []string{LabelRunning}) {
 		t.Errorf("labels %v, want only %s", l, LabelRunning)
 	}
-	if c := w.comments(n); len(c) != 1 || !strings.Contains(c[0], "Started run `angband-spike-run1`") || !strings.Contains(c[0], "@angband-e2e") {
+	if c := w.comments(n); len(c) != 1 || !strings.Contains(c[0], "Started run `angband-spike-run1`") || !strings.Contains(c[0], "@angband-e2e") ||
+		!strings.Contains(c[0], "for the organization") || !strings.Contains(c[0], "`angband output angband-spike-run1 -f --organization`") {
 		t.Errorf("comments %q", c)
 	}
 	w.poll() // still running: nothing new

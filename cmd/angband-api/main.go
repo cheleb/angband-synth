@@ -106,6 +106,7 @@ func run(log *slog.Logger) error {
 			CAFile: env("ANGBAND_STORE_CA", "/var/run/angband/store/ca.crt"), TokenFile: env("ANGBAND_STORE_TOKEN", "/var/run/angband/store/token")})
 	}
 	// Logging in with a browser (decision 27). The app's client secret is read when it's needed: a new one needs no restart.
+	s.AgentsNamespace = os.Getenv("ANGBAND_AGENTS_NAMESPACE")
 	if cb := os.Getenv("ANGBAND_WEB_CALLBACK"); cb != "" {
 		path := os.Getenv("ANGBAND_WEB_SECRET_PATH")
 		if s.Secrets == nil || path == "" {

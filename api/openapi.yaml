@@ -638,7 +638,9 @@ paths:
     get:
       tags: [runs]
       operationId: listRuns
-      summary: The user's runs, oldest first
+      summary: The user's runs, or the organization's, oldest first
+      parameters:
+      - $ref: '#/components/parameters/Owner'
       responses:
         '200':
           description: The runs.
@@ -654,6 +656,8 @@ paths:
       tags: [runs]
       operationId: getRun
       summary: One run
+      parameters:
+      - $ref: '#/components/parameters/Owner'
       responses:
         '200':
           description: The run.
@@ -681,6 +685,7 @@ paths:
         Its output as it wrote it (standard output and error together). Waits up to a minute for the run to start.
         With `follow`, the response streams until the run ends or the client goes away.
       parameters:
+      - $ref: '#/components/parameters/Owner'
       - name: follow
         in: query
         schema: {type: boolean, default: false}
@@ -707,6 +712,11 @@ components:
       in: path
       required: true
       schema: {$ref: '#/components/schemas/Name'}
+    Owner:
+      name: owner
+      in: query
+      description: Whose runs. Default, `me`.
+      schema: {$ref: '#/components/schemas/RunOwner'}
     RunName:
       name: run
       in: path
@@ -1195,6 +1205,14 @@ components:
         runs:
           type: array
           items: {$ref: '#/components/schemas/Run'}
+
+    RunOwner:
+      description: |
+        `me`: the caller's. `organization`: those a trigger starts with the organization's access (`runAs`), which belong to
+        no user. Only Angband's admins may read them: `403` (`forbidden`) for anyone else. Reading is all: no operation
+        stops one.
+      type: string
+      enum: [me, organization]
 
     Run:
       type: object

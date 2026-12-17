@@ -203,6 +203,60 @@ func TestAsTheUser(t *testing.T) {
 		}
 	})
 
+	// Alice is an admin: she has the Role the chart binds to api.admins in the agents' namespace. Bob doesn't.
+	t.Run("the organization's runs are an admin's to read", func(t *testing.T) {
+		const shared, run = "angband-agents", "angband-scala-58c2k"
+		s.AgentsNamespace = shared
+		must[*corev1.Namespace](t)(kc.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: shared}}, metav1.CreateOptions{}))
+		must[*rbacv1.Role](t)(kc.RbacV1().Roles(shared).Create(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "admins"}, Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{"batch"}, Resources: []string{"jobs"}, Verbs: []string{"list"}},
+			{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"list"}},
+			{APIGroups: []string{""}, Resources: []string{"pods/log"}, Verbs: []string{"get"}}}}, metav1.CreateOptions{}))
+		must[*rbacv1.RoleBinding](t)(kc.RbacV1().RoleBindings(shared).Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "admins"},
+			Subjects: []rbacv1.Subject{{Kind: "User", Name: "angband:user:" + aliceID, APIGroup: rbacv1.GroupName}},
+			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "admins"}}, metav1.CreateOptions{}))
+		must[*batchv1.Job](t)(kc.BatchV1().Jobs(shared).Create(ctx, &batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: run, Labels: map[string]string{agent.LabelRun: "true", agent.LabelAgent: run, "angband.io/issue": "16"},
+				Annotations: map[string]string{agent.AnnotationRepo: "o/angband-scala", "angband.io/trigger": "angband:implement"}},
+			Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever,
+				Containers: []corev1.Container{{Name: agent.Container, Image: "example.org/agent:1"}}}}},
+		}, metav1.CreateOptions{}))
+
+		var l gen.RunList
+		for deadline := time.Now().Add(10 * time.Second); get("/v1/runs?owner=organization", alice, &l) != 200 && time.Now().Before(deadline); {
+			time.Sleep(100 * time.Millisecond) // RBAC takes a moment
+		}
+		if len(l.Runs) != 1 || l.Runs[0].Name != run || l.Runs[0].Trigger == nil || l.Runs[0].Trigger.Issue != 16 {
+			t.Fatalf("the organization's runs, to an admin: %+v", l)
+		}
+		if st := get("/v1/runs/"+run+"?owner=organization", alice, nil); st != 200 {
+			t.Errorf("one of them: %d", st)
+		}
+		var own gen.RunList
+		if st := get("/v1/runs?owner=me", alice, &own); st != 200 || len(own.Runs) != 0 {
+			t.Errorf("her own: %d %+v", st, own)
+		}
+		// Not hers: never there without asking for the organization's.
+		for _, p := range []string{"/v1/runs/" + run, "/v1/runs/" + run + "/output"} {
+			if st := get(p, alice, nil); st != 404 {
+				t.Errorf("%s: %d, want 404", p, st)
+			}
+		}
+		for _, p := range []string{"/v1/runs", "/v1/runs/" + run, "/v1/runs/" + run + "/output"} {
+			st, h, b := do(t, hs, call{method: "GET", path: p + "?owner=organization", token: bob})
+			problem(t, "bob, "+p, st, h, b, 403, gen.Forbidden)
+		}
+		st, h, b := do(t, hs, call{method: "GET", path: "/v1/runs?owner=alice", token: bob})
+		problem(t, "an owner that isn't one", st, h, b, 400, gen.Invalid)
+		// Reading is all: the parameter doesn't reach what stops a run.
+		if st, _, _ := do(t, hs, call{method: "DELETE", path: "/v1/runs/" + run + "?owner=organization", token: alice}); st != 404 {
+			t.Errorf("stopping it: %d, want 404", st)
+		}
+		s.AgentsNamespace = ""
+		st, h, b = do(t, hs, call{method: "GET", path: "/v1/runs?owner=organization", token: alice})
+		problem(t, "where nothing says their namespace", st, h, b, 501, gen.NotImplemented)
+	})
+
 	t.Run("me, profiles and credentials", func(t *testing.T) {
 		var me gen.Me
 		if st := get("/v1/me", alice, &me); st != 200 || me.Github != "alice" || me.Preferences.Credentials["anthropic"] != "personal" {

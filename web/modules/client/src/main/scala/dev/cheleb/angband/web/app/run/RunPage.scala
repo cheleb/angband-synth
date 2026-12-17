@@ -1,10 +1,9 @@
 package dev.cheleb.angband.web.app.run
 
 import com.raquo.laminar.api.L.*
-import dev.cheleb.angband.web.Pages
 import dev.cheleb.angband.web.app.{ActionButton, UserPages}
 import dev.cheleb.angband.web.http.endpoints.RunEndpoint
-import dev.cheleb.angband.web.run.Run
+import dev.cheleb.angband.web.run.{Run, RunOwner}
 import dev.cheleb.ziotapir.*
 
 /**
@@ -12,23 +11,23 @@ import dev.cheleb.ziotapir.*
  */
 object RunPage:
 
-  def apply(name: String): HtmlElement =
+  def apply(owner: RunOwner, name: String): HtmlElement =
     div(
       cls := "agents-page",
-      p(a(href := s"/${Pages.runs}", "Your runs")),
+      p(a(href := s"/${owner.path}", RunParts.title(owner))),
       h1(name),
-      child <-- UserPages.forUsers(run(name))
+      child <-- RunParts.forReaders(owner)(run(owner, name))
     )
 
-  private def run(name: String): HtmlElement =
+  private def run(owner: RunOwner, name: String): HtmlElement =
     val found = Var(Option.empty[Run])
     val error = Var(Option.empty[String])
     div(
-      UserPages.readAgain(RunEndpoint.one(name), found.writer.contramapSome, error.writer),
+      UserPages.readAgain(RunEndpoint.one(owner)(name), found.writer.contramapSome, error.writer),
       ActionButton.errorText(error.signal),
       child.maybe <-- found.signal.map(_.map(facts)),
       // Only once there is such a run.
-      child.maybe <-- found.signal.map(_.isDefined).distinct.map(Option.when(_)(Output(name)))
+      child.maybe <-- found.signal.map(_.isDefined).distinct.map(Option.when(_)(Output(owner, name)))
     )
 
   private def facts(run: Run): HtmlElement =
