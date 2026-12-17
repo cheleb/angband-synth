@@ -63,18 +63,12 @@ reconciler:                              # angband-users
 cache:
   image: {digest: sha256:b65968e95cbdcb4105afc24e7be790e3323ae03ad23cd09c88a0703dc251ea07}
 
-# angband-controller (phase 7d): an issue of angband-scala labelled angband:implement by someone with write permission
-# runs Orca's implement_tested flow on it (its PR opens only if the tests pass), as that person: in their namespace, so they see the run in the
-# web UI and with angband runs. Someone who isn't an Angband user is refused, with a comment on the issue.
+# angband-controller (phase 7d): a label on an issue starts a run. Which repositories, and their triggers, aren't here:
+# people onboard them on the web UI (docs/guide/16-web.md, "Your repositories"), or with angband repositories.
 controller:
   enabled: true
   image: {pullPolicy: Always, digest: sha256:0cead22725412f44fce75dc801b4124e8c5911ccc06d05e57ef2313d6ce91fe3}
-  repositories: [AngbandSpikeOrg/angband-scala]
-  triggers:
-  - label: "angband:implement"
-    profile: orca
-    command: [orca, run, implement_tested, "{{.Task}}"]
-    runAs: labeller
+  profiles: [orca]                     # what their triggers may use
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
 telemetry:
