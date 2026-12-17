@@ -1,6 +1,6 @@
 package dev.cheleb.angband.web.run
 
-import dev.cheleb.angband.web.angbandapi.{AngbandClient, ApiFailure}
+import dev.cheleb.angband.web.angbandapi.{AngbandClient, ApiFailure, RunOwner as ApiOwner}
 import dev.cheleb.angband.web.http.*
 import dev.cheleb.angband.web.http.endpoints.RunEndpoint
 import dev.cheleb.angband.web.session.{Accounts, Failures, LiveEvents, SessionService}
@@ -17,40 +17,46 @@ import zio.stream.{Stream, ZStream}
 import java.nio.charset.StandardCharsets.UTF_8
 
 /**
- * The user's runs. Like the agents', whose they are is angband-api's to decide.
+ * The runs, the user's and the organization's. Like the agents', who may see
+ * them is angband-api's to decide: it refuses the organization's to anyone but
+ * an admin.
  */
 class RunController private (sessions: SessionService, angband: AngbandClient) extends BaseController[ZioStreams]:
 
   import RunController.*
 
-  private val list: ServerEndpoint[Any, Task] = RunEndpoint.list
+  private def list(owner: RunOwner): ServerEndpoint[Any, Task] = RunEndpoint
+    .list(owner)
     .withSession(sessions)
     .serverLogicRecoverErrors(session =>
       _ =>
         Accounts
           .user(session)
-          .flatMap(user => angband.runs(user.token.value).mapError(Failures.toBrowser))
+          .flatMap(user => angband.runs(user.token.value, owner.transformInto[ApiOwner]).mapError(Failures.toBrowser))
           .map(_.map(_.transformInto[Run]))
-          .logged("the runs")
+          .logged(owner.path)
     )
 
-  private val one: ServerEndpoint[Any, Task] = RunEndpoint.one
+  private def one(owner: RunOwner): ServerEndpoint[Any, Task] = RunEndpoint
+    .one(owner)
     .withSession(sessions)
     .serverLogicRecoverErrors(session =>
       name =>
         Accounts
           .user(session)
-          .flatMap(user => angband.run(user.token.value, name).mapError(Failures.toBrowser))
+          .flatMap(user =>
+            angband.run(user.token.value, owner.transformInto[ApiOwner], name).mapError(Failures.toBrowser)
+          )
           .map(_.transformInto[Run])
           .logged(s"run $name")
     )
 
-  private val output: ServerEndpoint[ZioStreams, Task] = RunEndpoint.baseEndpoint
+  private def output(owner: RunOwner): ServerEndpoint[ZioStreams, Task] = RunEndpoint.baseEndpoint
     .tag("runs")
-    .name("output")
+    .name(s"${owner.path}: output")
     .description("What the run writes, from its start, then live until it ends")
     .get
-    .in("runs" / RunEndpoint.name / RunEndpoint.output)
+    .in(owner.path / RunEndpoint.name / RunEndpoint.output)
     .in(cookie[Option[String]](Cookies.session).schema(_.hidden(true)))
     .out(streamTextBody(ZioStreams)(CodecFormat.TextEventStream(), Some(UTF_8)))
     .withSession(sessions)
@@ -59,14 +65,16 @@ class RunController private (sessions: SessionService, angband: AngbandClient) e
         (for
           user <- Accounts.user(session)
           // Asked first: once a stream has started, the page can't be told why it isn't one.
-          _ <- angband.run(user.token.value, name).mapError(Failures.toBrowser)
-        yield LiveEvents.serve(s"run $name", sessions, key, events(angband, user.token.value, name)))
+          _ <- angband.run(user.token.value, owner.transformInto[ApiOwner], name).mapError(Failures.toBrowser)
+        yield LiveEvents
+          .serve(s"run $name", sessions, key, events(angband, user.token.value, owner.transformInto[ApiOwner], name)))
           .logged(s"following run $name")
     )
 
-  override val routes: List[ServerEndpoint[Any, Task]] = List(list, one)
+  override val routes: List[ServerEndpoint[Any, Task]] =
+    RunOwner.values.toList.flatMap(owner => List(list(owner), one(owner)))
 
-  override val streamRoutes: List[ServerEndpoint[ZioStreams, Task]] = List(output)
+  override val streamRoutes: List[ServerEndpoint[ZioStreams, Task]] = RunOwner.values.toList.map(output)
 
 object RunController:
 
@@ -80,20 +88,25 @@ object RunController:
    * the run hasn't started. Only the run's state tells a cut from an end, as
    * angband-api's answer stops the same way in both.
    */
-  private def events(angband: AngbandClient, token: String, name: String): Stream[ApiFailure, ServerSentEvent] =
+  private def events(
+    angband: AngbandClient,
+    token: String,
+    owner: ApiOwner,
+    name: String
+  ): Stream[ApiFailure, ServerSentEvent] =
     val written = angband
-      .followOutput(token, name)
+      .followOutput(token, owner, name)
       .groupedWithin(1_000, 200.millis)
       .map(text => event(RunEndpoint.outputEvent, text.mkString.toJson))
       .catchSome {
         case refused @ ApiFailure.Refused(problem) if Set(404, 504)(problem.status) =>
           ZStream
-            .fromZIO(ifOver(angband, token, name, OutputEnd(Some("Its output isn't there any more."))))
+            .fromZIO(ifOver(angband, token, owner, name, OutputEnd(Some("Its output isn't there any more."))))
             .flatMap(_.fold(ZStream.fail(refused))(ZStream.succeed(_)))
       }
     val whole = ZStream
       .fromZIO(
-        ifOver(angband, token, name, OutputEnd())
+        ifOver(angband, token, owner, name, OutputEnd())
           .repeat(Schedule.recurUntil[Option[ServerSentEvent]](_.isDefined) <* stateLag)
       )
       .collectSome
@@ -102,11 +115,12 @@ object RunController:
   private def ifOver(
     angband: AngbandClient,
     token: String,
+    owner: ApiOwner,
     name: String,
     end: OutputEnd
   ): IO[ApiFailure, Option[ServerSentEvent]] =
     angband
-      .run(token, name)
+      .run(token, owner, name)
       .map(_.transformInto[Run].over)
       .catchSome { case ApiFailure.Refused(problem) if problem.status == 404 => ZIO.succeed(true) }
       .map(Option.when(_)(event(RunEndpoint.endEvent, end.toJson)))

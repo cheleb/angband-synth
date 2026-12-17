@@ -513,6 +513,34 @@ object HttpApiSpec extends ZIOSpecDefault:
         nobody.forall(_.status == 401)
       )
     },
+    test("the organization's are for admins, apart from their own") {
+      ZIO.scoped {
+        for
+          api     <- fake
+          _       <- api.runs(alice, aRun)
+          _       <- api.organizationRuns(aRun.copy(name = "palantir-58c2k", state = "succeeded"))
+          _       <- api.write("palantir-58c2k", "done\n")
+          alices  <- browser
+          bobs    <- browser
+          _       <- alices.logIn(api, alice)
+          _       <- bobs.logIn(api, bob)
+          own     <- alices.get("/api/runs").flatMap(a => read[List[pageRuns.Run]](a))
+          all     <- alices.get("/api/organization-runs").flatMap(a => read[List[pageRuns.Run]](a))
+          output  <- alices.follow("/api/organization-runs/palantir-58c2k/output").flatMap(outputOf)
+          crossed <- ZIO.foreach(List("/api/runs/palantir-58c2k", "/api/organization-runs/orca-x7k2p"))(alices.get)
+          paths    = List("", "/palantir-58c2k", "/palantir-58c2k/output").map(p => s"/api/organization-runs$p")
+          his     <- ZIO.foreach(paths)(bobs.get)
+          nobody  <- browser.flatMap(b => ZIO.foreach(paths)(b.get))
+        yield assertTrue(
+          own.map(_.name) == List("orca-x7k2p"),
+          all.map(_.name) == List("palantir-58c2k"),
+          output == ("done\n", Some(pageRuns.OutputEnd())),
+          crossed.forall(_.status == 404),
+          his.forall(_.status == 403),
+          nobody.forall(_.status == 401)
+        )
+      }
+    },
     test("its output: what it wrote, what it writes, and its end") {
       ZIO.scoped {
         for

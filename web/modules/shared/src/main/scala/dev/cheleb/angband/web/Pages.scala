@@ -20,9 +20,14 @@ object Pages:
    */
   val runs = "runs"
 
-  val all: List[String] = List(login, register, profile, requests, agents, runs)
+  /**
+   * The same again, for the admins: the runs that belong to no user.
+   */
+  val organizationRuns = "organization-runs"
+
+  val all: List[String] = List(login, register, profile, requests, agents, runs, organizationRuns)
 
   /**
    * Those with a page for each name under them.
    */
-  val lists: List[String] = List(agents, runs)
+  val lists: List[String] = List(agents, runs, organizationRuns)

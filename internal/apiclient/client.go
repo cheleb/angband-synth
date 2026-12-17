@@ -31,6 +31,8 @@ type Client struct {
 	dialer *net.Dialer
 	tls    *tls.Config
 	addr   string
+	// Organization: Runs and Output are the organization's runs, not the user's (an admin's to read).
+	Organization bool
 }
 
 // Options say how to reach the API.

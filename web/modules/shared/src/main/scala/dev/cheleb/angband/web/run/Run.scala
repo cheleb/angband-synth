@@ -1,12 +1,22 @@
 package dev.cheleb.angband.web.run
 
+import dev.cheleb.angband.web.Pages
 import sttp.tapir.Schema
 import zio.json.JsonCodec
 
 import java.time.OffsetDateTime
 
 /**
- * One of the user's runs, as the pages show it. `state` is angband-api's word
+ * Whose runs: the user's, or those a label starts for the organization, which
+ * only admins may read. `path` is where they are, for the pages and for the
+ * server's API alike.
+ */
+enum RunOwner(val path: String):
+  case Me           extends RunOwner(Pages.runs)
+  case Organization extends RunOwner(Pages.organizationRuns)
+
+/**
+ * A run, as the pages show it. `state` is angband-api's word
  * (`api/openapi.yaml`), kept as text: it may add some.
  */
 final case class Run(

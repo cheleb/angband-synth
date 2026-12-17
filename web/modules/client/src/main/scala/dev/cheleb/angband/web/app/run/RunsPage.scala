@@ -1,45 +1,66 @@
 package dev.cheleb.angband.web.app.run
 
 import com.raquo.laminar.api.L.*
-import dev.cheleb.angband.web.app.{ActionButton, UserPages}
+import dev.cheleb.angband.web.app.{ActionButton, Session, UserPages}
 import dev.cheleb.angband.web.http.endpoints.RunEndpoint
-import dev.cheleb.angband.web.run.Run
+import dev.cheleb.angband.web.run.{Run, RunOwner}
 import dev.cheleb.ziotapir.*
 
 /**
- * The user's runs, the newest first.
+ * The user's runs, or the organization's, the newest first.
  */
 object RunsPage:
 
-  def apply(): HtmlElement =
-    div(cls := "agents-page", h1("Your runs"), child <-- UserPages.forUsers(runs()))
+  def apply(owner: RunOwner): HtmlElement =
+    div(
+      cls := "agents-page",
+      h1(RunParts.title(owner)),
+      child.maybe <-- Session.account.map(_.exists(_.admin)).distinct.map(Option.when(_)(theOthers(owner))),
+      child <-- RunParts.forReaders(owner)(runs(owner))
+    )
 
-  private def runs(): HtmlElement =
+  /**
+   * An admin has two lists.
+   */
+  private def theOthers(owner: RunOwner): HtmlElement =
+    val other = owner match
+      case RunOwner.Me           => RunOwner.Organization
+      case RunOwner.Organization => RunOwner.Me
+    p(a(href := s"/${other.path}", RunParts.title(other)))
+
+  private def empty(owner: RunOwner): HtmlElement = owner match
+    case RunOwner.Me =>
+      p(
+        "You have no run. Putting a declared repository's label on an issue, on GitHub, starts one. ",
+        "It's here if the label runs as you; those a label starts for the organization are for Angband's admins."
+      )
+    case RunOwner.Organization =>
+      p("There is no run of the organization's. A label starts one when its trigger runs as ", code("federated"), ".")
+
+  private def runs(owner: RunOwner): HtmlElement =
     val found = Var(Option.empty[List[Run]])
     val error = Var(Option.empty[String])
     div(
       UserPages
-        .readAgain(RunEndpoint.list(()), found.writer.contramap[List[Run]](all => Some(all.reverse)), error.writer),
+        .readAgain(
+          RunEndpoint.list(owner)(()),
+          found.writer.contramap[List[Run]](all => Some(all.reverse)),
+          error.writer
+        ),
       ActionButton.errorText(error.signal),
       child.maybe <-- found.signal
         .combineWith(error.signal)
         .map {
-          case (None, None)      => Some(p("Asking for your runs"))
-          case (Some(Nil), None) =>
-            Some(
-              p(
-                "You have no run. Putting a declared repository's label on an issue, on GitHub, starts one. ",
-                "It's here if the label runs as you; the runs a label starts for the organization aren't shown."
-              )
-            )
-          case _ => None
+          case (None, None)      => Some(p("Asking for the runs"))
+          case (Some(Nil), None) => Some(empty(owner))
+          case _                 => None
         },
-      ul(children <-- found.signal.map(_.getOrElse(Nil)).split(_.name)((name, _, run) => item(name, run)))
+      ul(children <-- found.signal.map(_.getOrElse(Nil)).split(_.name)((name, _, run) => item(owner, name, run)))
     )
 
-  private def item(name: String, run: Signal[Run]): HtmlElement =
+  private def item(owner: RunOwner, name: String, run: Signal[Run]): HtmlElement =
     li(
-      div(cls := "agent-head", h2(a(href := RunParts.address(name), name)), child <-- run.map(RunParts.state)),
+      div(cls := "agent-head", h2(a(href := RunParts.address(owner, name), name)), child <-- run.map(RunParts.state)),
       p(
         cls := "agent-facts",
         child <-- run.map(r => UserPages.repository(r.repository)),

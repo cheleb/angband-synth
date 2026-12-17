@@ -211,6 +211,7 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | A labeller's run, from the user's own context (their namespace) | `angband runs`, `angband output <run> -f` |
 | The runs, their state and exit codes | `angband runs [<run>]` |
 | A run's output (stays an hour after it ends) | `angband output <run> [-f]` |
+| The organization's runs (triggers with `runAs: federated`), an Angband admin | `angband runs --organization`, `angband output <run> -f --organization`, or the web UI's `/organization-runs` |
 | Stop a run (its pod and grant go with it) | `angband down <run>` |
 | What the controller decided | `kubectl -n angband-agents logs deploy/angband-controller` (`run started`, `refused`, `run reported`) |
 | Its GitHub calls, as angband-authz saw them | `angband logs angband-controller` |
@@ -247,7 +248,7 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Its database's password, synced from the store or not | `kubectl -n angband-web get externalsecret angband-web-db` |
 | Sign everyone out | `kubectl -n angband-web rollout restart deploy/angband-web` |
 | Its image, built here and scanned (needs a JDK, sbt, bun, osv-scanner) | `make web-content web-image web-image-vuln` |
-| e2e: the web UI's tests only | `make e2e E2E_ARGS="-run TestWeb"` (T129, T131, T132) |
+| e2e: the web UI's tests only | `make e2e E2E_ARGS="-run TestWeb"` (T129, T131, T132, T138) |
 
 ## When something is denied
 

@@ -1035,3 +1035,11 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Our tests started their runs as Alice, so Alice saw them.** The one deployment we have started them another way. Try a new page on the real setup, with
   what really happens there.
 - **An empty page must say why it may be empty.** "You have no run" was true, and sent the reader looking for a bug.
+
+## 62. A new view needs a right, not a filter (2026-12-17)
+
+- **The organization's runs for admins took one small Role.** The API acts as the caller, so it asks Kubernetes in the shared namespace and passes on the
+  answer. There is no "is this person an admin" in our code to get wrong.
+- **A read-only view is three rights:** list the Jobs, list the pods, get the log. The test asks Kubernetes what an admin can't do, not only what they can.
+- **A message shown to people goes stale too.** The issue's comment said "people with access to the cluster", true before there was a web UI. It now says who
+  can follow the run, and where.
