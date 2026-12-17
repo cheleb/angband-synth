@@ -398,7 +398,8 @@ paths:
       summary: Replace a declared repository's profile and triggers
       description: |
         Whoever declared it, still `admin` on it on GitHub, or an Angband admin; `403` (`forbidden`) for anyone else.
-        One that comes from Angband's configuration is changed there: `409` (`conflict`).
+        One that comes from Angband's configuration is changed there: `409` (`conflict`). `409` too for leaving it without a
+        trigger while one of its runs is going (`running`), as for removing it.
       requestBody:
         required: true
         content:
@@ -416,7 +417,8 @@ paths:
       operationId: removeRepository
       summary: Remove a declared repository
       description: |
-        Its labels start nothing any more; runs already started go on. Whoever declared it, or an Angband admin.
+        Its labels start nothing any more. Whoever declared it, or an Angband admin. `409` (`conflict`) while one of its
+        runs is going (`running`): its end couldn't be told on its issue.
       responses:
         '204': {description: Removed.}
         default: {$ref: '#/components/responses/Problem'}
@@ -937,7 +939,7 @@ components:
     DeclaredRepository:
       description: A repository whose labelled issues start runs.
       type: object
-      required: [repository, triggers, state, createdAt]
+      required: [repository, triggers, state, running, createdAt]
       properties:
         repository: {$ref: '#/components/schemas/Repository'}
         declaredBy: {type: string, description: "The GitHub handle of the user who declared it; absent for one from Angband's configuration.", example: alice}
@@ -952,6 +954,13 @@ components:
           type: string
           enum: [preparing, watched, idle, refused]
         detail: {type: string}
+        running:
+          description: |
+            The issues whose run is going: it hasn't ended, or its end isn't on the issue yet. Meanwhile the repository can't
+            be removed.
+          type: array
+          items: {type: integer, minimum: 1}
+          example: [16]
         createdAt: {type: string, format: date-time}
 
     DeclaredRepositoryList:

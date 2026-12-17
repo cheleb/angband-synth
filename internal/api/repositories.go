@@ -216,7 +216,7 @@ func repositoryObject(o *unstructured.Unstructured) (*v1alpha1.Repository, error
 
 // declaredOf is a Repository as the API says it.
 func (s *Server) declaredOf(r *v1alpha1.Repository) gen.DeclaredRepository {
-	out := gen.DeclaredRepository{Repository: r.Spec.Repository, Triggers: []gen.RepositoryTrigger{}, State: gen.DeclaredRepositoryStatePreparing,
+	out := gen.DeclaredRepository{Repository: r.Spec.Repository, Triggers: []gen.RepositoryTrigger{}, State: gen.DeclaredRepositoryStatePreparing, Running: []int{},
 		CreatedAt: r.CreationTimestamp.UTC()}
 	if r.Spec.Profile != "" {
 		out.Profile = &r.Spec.Profile
@@ -227,6 +227,9 @@ func (s *Server) declaredOf(r *v1alpha1.Repository) gen.DeclaredRepository {
 			by = u.GitHub
 		}
 		out.DeclaredBy = &by
+	}
+	for _, n := range r.Status.Running {
+		out.Running = append(out.Running, int(n))
 	}
 	for _, t := range r.Spec.Triggers {
 		x := gen.RepositoryTrigger{Label: t.Label, Command: t.Command, RunAs: ptr(gen.TriggerRunAs(cmp.Or(t.RunAs, v1alpha1.RunAsFederated)))}
@@ -362,6 +365,19 @@ func (s *Server) changeable(ctx context.Context, owner, repo string) (*unstructu
 	return o, r, s.ownRepositories(), false, nil
 }
 
+// going refuses what takes the controller's access to a repository away while one of its runs is going. The caller's write
+// must name the version that was read: the controller says a run is going before it starts it.
+func going(r *v1alpha1.Repository) error {
+	if len(r.Status.Running) == 0 {
+		return nil
+	}
+	var issues []string
+	for _, n := range r.Status.Running {
+		issues = append(issues, fmt.Sprintf("#%d", n))
+	}
+	return conflict("%s has a run going (issue %s): try again once its end is on the issue", r.Spec.Repository, strings.Join(issues, ", "))
+}
+
 // UpdateRepository replaces a repository's profile and triggers. GitHub is asked again about who declared it: they may
 // have left the repository since.
 func (s *Server) UpdateRepository(ctx context.Context, req gen.UpdateRepositoryRequestObject) (gen.UpdateRepositoryResponseObject, error) {
@@ -378,6 +394,11 @@ func (s *Server) UpdateRepository(ctx context.Context, req gen.UpdateRepositoryR
 	}
 	if !admin {
 		if _, err := s.onGitHub(ctx, r.Spec.Repository); err != nil {
+			return nil, err
+		}
+	}
+	if len(spec.Triggers) == 0 && len(r.Spec.Triggers) > 0 {
+		if err := going(r); err != nil {
 			return nil, err
 		}
 	}
@@ -399,16 +420,22 @@ func (s *Server) UpdateRepository(ctx context.Context, req gen.UpdateRepositoryR
 	return gen.UpdateRepository200JSONResponse(s.declaredOf(r)), nil
 }
 
-// RemoveRepository removes a declared repository.
+// RemoveRepository removes a declared repository, unless one of its runs is going.
 func (s *Server) RemoveRepository(ctx context.Context, req gen.RemoveRepositoryRequestObject) (gen.RemoveRepositoryResponseObject, error) {
 	o, r, client, _, err := s.changeable(ctx, req.Owner, req.Repo)
 	if err != nil {
 		return nil, err
 	}
-	// The one that was read: not one someone else declared meanwhile.
-	uid := o.GetUID()
-	err = client.Delete(ctx, o.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
-	if err != nil && !apierrors.IsNotFound(err) {
+	if err := going(r); err != nil {
+		return nil, err
+	}
+	// As it was read: not one someone else declared meanwhile, nor one whose run just started.
+	uid, version := o.GetUID(), o.GetResourceVersion()
+	err = client.Delete(ctx, o.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version}})
+	switch {
+	case apierrors.IsConflict(err):
+		return nil, conflict("%s changed meanwhile: look again", r.Spec.Repository)
+	case err != nil && !apierrors.IsNotFound(err):
 		return nil, s.ownFailure("remove", err)
 	}
 	s.Log.Info("repository removed", "repository", r.Spec.Repository, "by", sessionOf(ctx).user.ID)

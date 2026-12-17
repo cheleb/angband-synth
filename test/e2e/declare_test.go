@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -50,7 +51,7 @@ func TestDeclareRepository(t *testing.T) {
 		return slices.ContainsFunc(l.Items, func(u unstructured.Unstructured) bool { return u.GetName() == name })
 	}
 	trigger := []string{"trigger", other.repo, label, "--profile", "repo-rw"}
-	command := []string{"--", "sh", "-c", "echo declared"}
+	command := []string{"--", "sh", "-c", "sleep 20; echo declared"}
 
 	t.Run("T127a only its admin on GitHub declares it, and only where the App is", func(t *testing.T) {
 		refused(t, carol, "aren't an admin of", "declare", other.repo)
@@ -79,6 +80,12 @@ func TestDeclareRepository(t *testing.T) {
 		}
 		n := other.newIssue(t, "T127 labelled by Alice")
 		other.labelIssue(t, aliceWriter, n, label)
+		// Meanwhile, nobody takes the controller's access away: it couldn't report the run's end.
+		other.waitIssue(t, n, 2*time.Minute, "running", func(s issueState) bool { return slices.Contains(s.labels, "angband:running") })
+		going := fmt.Sprintf("has a run going (issue #%d)", n)
+		refused(t, bob, going, "remove", other.repo, "--yes")
+		refused(t, alice, going, "remove", other.repo, "--yes")
+		refused(t, bob, going, "untrigger", other.repo, label)
 		s := other.waitIssue(t, n, 3*time.Minute, "done", func(s issueState) bool { return slices.Contains(s.labels, "angband:done") })
 		if !hasComment(s, "as @e2e-alice, in their namespace") || !hasComment(s, "succeeded") || len(other.issueJobs(t, n)) != 0 {
 			t.Errorf("comments %q, %d Jobs in the shared namespace", s.comments, len(other.issueJobs(t, n)))
@@ -178,6 +185,7 @@ func TestDeclareRepository(t *testing.T) {
 	})
 
 	t.Run("T127e removed by who declared it", func(t *testing.T) {
+		// Its run's end is on the issue: the controller says so at the same poll.
 		if r := bob.run(t, "", "repositories", "remove", other.repo, "--yes"); r.code != 0 || exists(t) {
 			t.Errorf("Bob: %s; still there: %v", r, exists(t))
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
@@ -197,7 +199,36 @@ func TestRepositories(t *testing.T) {
 	st, h, b = del(bob, "org/values")
 	problem(t, "the configuration's, Bob", st, h, b, 403, gen.Forbidden)
 
+	// While a run is going, its controller needs the repository: not removed, nor left without a trigger, by anyone.
+	running := func(issues string) {
+		t.Helper()
+		must[*unstructured.Unstructured](t)(repos.Patch(ctx, "org.bobs--app", types.MergePatchType, []byte(`{"status":{"running":`+issues+`}}`), metav1.PatchOptions{}, "status"))
+	}
+	gh.admins["Org/Bobs_App"] = 1002
+	running("[16,21]")
+	for _, x := range list() {
+		if want := x.Repository == "Org/Bobs_App"; slices.Equal(x.Running, []int{16, 21}) != want || x.Running == nil {
+			t.Errorf("%s: running %v", x.Repository, x.Running)
+		}
+	}
+	for what, f := range map[string]func() (int, http.Header, []byte){
+		"Bob removes it":         func() (int, http.Header, []byte) { return del(bob, "org/bobs_app") },
+		"an admin removes it":    func() (int, http.Header, []byte) { return del(alice, "org/bobs_app") },
+		"Bob takes its triggers": func() (int, http.Header, []byte) { return put(bob, "org/bobs_app", "") },
+	} {
+		st, h, b = f()
+		problem(t, what+", a run going", st, h, b, 409, gen.Conflict)
+		if !strings.Contains(string(b), "issue #16, #21") {
+			t.Errorf("%s: %s", what, b)
+		}
+	}
+	if st, _, b := put(bob, "org/bobs_app", trig+"}"); st != 200 {
+		t.Errorf("another trigger, a run going: %d %s", st, b)
+	}
+	running("null")
+
 	// Removed: by who declared it even if they left the repository, or by an admin.
+	gh.admins["Org/Bobs_App"] = 0
 	if st, _, b := del(bob, "Org/Bobs_App"); st != 204 {
 		t.Errorf("Bob removes his: %d %s", st, b)
 	}

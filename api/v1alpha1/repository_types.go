@@ -114,7 +114,7 @@ const (
 	ReasonGrantNotAccepted = "GrantNotAccepted"
 )
 
-// RepositoryStatus is what angband-users made of the Repository.
+// RepositoryStatus is what angband-users made of the Repository, and the runs angband-controller has there.
 type RepositoryStatus struct {
 	// The generation last reconciled.
 	// +optional
@@ -125,6 +125,14 @@ type RepositoryStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// The issues whose run is going: not ended, or its end not on the issue yet. angband-controller writes them, each
+	// before it starts the run. Without the Repository the controller couldn't report it, so angband-api doesn't remove one
+	// that has any.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=1000
+	Running []int64 `json:"running,omitempty"`
 }
 
 // RepositoryList is a list of Repositories.
