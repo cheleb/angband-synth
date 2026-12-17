@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cheleb/angband-synth/internal/agent"
 )
 
 // follow opens a stream as the page's EventSource does, and gives its lines until it ends or stop is called.
@@ -80,9 +82,12 @@ func TestWebAgents(t *testing.T) {
 	alice.login(t, "e2e-alice", "")
 	bob.login(t, "e2e-bob", "")
 	const page = "/api/agents/" + name
-	denied := func(marker string) {
+	// A placeholder where it has no business. Not a host out of the catalog: the network drops that, and there is no verdict.
+	denied := func(t *testing.T, marker string) {
 		t.Helper()
-		E.shIn(t, owner.ns, name+"-0", "curl -s -m 10 -o /dev/null https://example.com/"+marker+" || true")
+		if r := E.shIn(t, owner.ns, agent.PodName(name), "curl -s -m 10 -o /dev/null -w '%{http_code}' -H 'x-api-key: ANGBAND_PH_ANTHROPIC_API_KEY' https://api.github.com/"+marker); r.stdout != "403" {
+			t.Fatalf("the control: the placeholder isn't stopped: %s%s, exit %d", r.stdout, r.stderr, r.exit)
+		}
 	}
 	has := func(marker string) func(string) bool {
 		return func(l string) bool { return strings.HasPrefix(l, "data:") && strings.Contains(l, marker) }
@@ -117,7 +122,7 @@ func TestWebAgents(t *testing.T) {
 		if _, ok, _ := waitLine(lines, 40*time.Second, func(string) bool { return true }); !ok {
 			t.Fatal("an open stream says nothing, not even a ping")
 		}
-		denied("t131-live")
+		denied(t, "t131-live")
 		var id string
 		data, ok, ended := waitLine(lines, 20*time.Second, func(l string) bool {
 			if v, is := strings.CutPrefix(l, "id:"); is {
@@ -125,7 +130,7 @@ func TestWebAgents(t *testing.T) {
 			}
 			return has("t131-live")(l)
 		})
-		if !ok || !strings.Contains(data, `"deny"`) || !strings.Contains(data, "example.com") {
+		if !ok || !strings.Contains(data, `"deny"`) || !strings.Contains(data, "api.github.com") || !strings.Contains(data, `"leak":true`) {
 			t.Fatalf("the decision: %q, ended: %v", data, ended)
 		}
 		// The id may come after the data: an event ends with an empty line.
@@ -141,7 +146,7 @@ func TestWebAgents(t *testing.T) {
 	})
 
 	t.Run("T131c opened again, the page misses nothing", func(t *testing.T) {
-		denied("t131-missed")
+		denied(t, "t131-missed")
 		lines, stop := alice.follow(t, page+"/decisions", last)
 		defer stop()
 		if _, ok, ended := waitLine(lines, 20*time.Second, has("t131-missed")); !ok {

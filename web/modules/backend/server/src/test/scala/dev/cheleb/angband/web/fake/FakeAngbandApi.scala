@@ -346,10 +346,10 @@ private val requests: List[Decision] =
       at,
       "deny",
       "GET",
-      "example.com",
-      "/",
+      "repo1.maven.org",
+      "/maven2/",
       reason = Some("host_not_allowed"),
-      detail = Some("no secret of the grant reaches example.com")
+      detail = Some("host repo1.maven.org not allowed for agent orca")
     ),
     Decision(
       at,
@@ -357,8 +357,8 @@ private val requests: List[Decision] =
       "POST",
       "repo1.maven.org",
       "/collect",
-      reason = Some("placeholder_leak"),
-      detail = Some("GITHUB_TOKEN isn't for this host"),
+      reason = Some("secret_wrong_host"),
+      detail = Some("secret GITHUB_TOKEN not allowed for host repo1.maven.org"),
       leak = Some(true)
     )
   )

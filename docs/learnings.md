@@ -1014,3 +1014,5 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   has to try again itself.
 - **A page can be right and unreadable.** Looking at it in a browser showed dark text on a dark background, and a checkbox whose tick our security
   policy blocked. No test says so.
+- **Made-up samples invent behavior.** Ours showed `example.com` denied by the gateway. In the cluster that request never gets there: the network
+  drops it, so there is no verdict to show. The end-to-end test said so; the stand-in had agreed with us.

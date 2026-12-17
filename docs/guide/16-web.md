@@ -52,6 +52,9 @@ An agent's page adds **what it asks the gateway, live**: each request, the verdi
 denied. It starts with the last ten minutes. *Denied only* leaves the rest out. A **leak** is a placeholder sent to a host
 its secret isn't for: look at those first.
 
+**Only what reaches the gateway is there.** A host that isn't in the catalog never does: the network drops the request, so
+the agent times out and the page shows nothing.
+
 ```
 angband-authz's log ──▶ angband-api ──▶ angband-web ──Server-Sent Events──▶ the page
                          (their token)                  (their cookie)
@@ -210,7 +213,7 @@ bookmark.
 | Test | What it shows |
 |------|---------------|
 | T131a | Alice sees her agent; Bob gets a 404 for it, and a stranger a 401 |
-| T131b | A request denied now reaches the open page now, through the ingress gateway |
+| T131b | A leaked placeholder, denied now, reaches the open page now, through the ingress gateway |
 | T131c | Opened again from the last decision seen, the stream has what happened meanwhile |
 | T131d | Signed out, an open stream ends |
 | T131e | No browser received an Angband token |
