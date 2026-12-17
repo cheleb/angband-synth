@@ -267,13 +267,18 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
       - **Without the database,** what is up keeps working. The CLI knows only what is up.
       - **Each person sees what they onboarded;** an admin sees everyone's. A repository has one object, so a second person's *Up* is refused, and
         they are told whose it is.
-      - **Down during a run, to settle first:** the controller's access to the repository goes with the object, so the run can't report its end and its
-        issue keeps `angband:running`. Either the controller keeps that access until its runs there have reported, or the page says so
-        before. The first is better: whoever presses *Down* may not see every run.
+      - **No *Down* while a run is going.** The controller's access to the repository goes with the object: the run couldn't report
+        its end, and its issue would keep `angband:running`. So the button is disabled, with the issues it waits for, and angband-api refuses
+        (`409`, `conflict`), whoever asks: `angband repositories remove` has the same problem today.
+        - *Going* is a run that hasn't ended, or whose end isn't on its issue yet. The controller writes their issues in the
+          `Repository`'s status, before it starts one. Not read from the label: angband-api can't (`metadata: read`), and one left behind
+          would block *Down* for ever.
+        - It can't last: a run has a deadline (2 h), and one that can't report is forgotten an hour after its end.
       - **Then `angband-scala` and its trigger leave `deploy/values/orbstack.yaml`,** and are onboarded from the page. `controller.repositories`
         stays in the chart, for those who want it all in git. The first admin stays in the values; others join on the web UI.
       - **The installation guide gets the database's backup and restore.** Until now, losing it cost little.
       - **e2e, T136:** Alice onboards a repository, and no object exists; up, its label starts a run; changed, the old trigger still runs until *Apply*;
+        *Down* is refused during the run, for the CLI too; then
         down, the label starts nothing, and up again, it does. One she doesn't administer on GitHub is refused at *Up*, in words she
         can read. Bob sees none of it.
     - **10c, the terminal.** `claude` or a shell, in the browser, with xterm.js (MIT). The browser opens a WebSocket to our
