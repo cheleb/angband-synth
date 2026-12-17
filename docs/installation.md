@@ -171,10 +171,13 @@ do it, with a fake GitHub).
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | On *Repositories*, *Save it here* on `angband-scala` | it says *someone else's*, from Angband's configuration | to do |
-| 2 | Merge the pull request that takes it out of the values, while none of its runs is going | `kubectl get repositories.angband.io` no longer lists it | to do |
-| 3 | *Up* | the same command lists it again, `Watched` | to do |
-| 4 | Put `angband:implement` on an issue | a run starts, and is on *Runs* | to do |
+| 1 | On *Repositories*, *Save it here* on `angband-scala` | it says *someone else's*, from Angband's configuration | done 2026-12-17 |
+| 2 | Merge the pull request that takes it out of the values, while none of its runs is going | `kubectl get repositories.angband.io` no longer lists it | done 2026-12-17 |
+| 3 | *Up* | the same command lists it again, `Watched` | done 2026-12-17 |
+| 4 | Put `angband:implement` on an issue | a run starts, and is on *Runs* | done 2026-12-17 |
+
+**What we saw:** its label started nothing for three minutes, between the merge and *Up*. Three minutes after *Up*, a label on an issue had its run; it took
+two minutes, and its end was on the issue. The command was changed on the page and applied, with no commit and no deployment.
 
 ## What the full guide settled
 

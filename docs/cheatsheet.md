@@ -247,6 +247,7 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Its log (logins, who approved or refused whom) | `kubectl -n angband-web logs deploy/angband-web` |
 | Who asked to join | the *Requests* page, as an admin; or `kubectl -n angband-web exec deploy/angband-web-db -- psql -U angband_web -d angband_web -c 'select github, state, requested_at from registrations'` |
 | Its database's password, synced from the store or not | `kubectl -n angband-web get externalsecret angband-web-db` |
+| Back up its database (restore: [page 16](guide/16-web.md#the-databases-backup)) | `kubectl -n angband-web exec deploy/angband-web-db -- pg_dump -U angband_web --clean --if-exists angband_web > web.sql` |
 | Sign everyone out | `kubectl -n angband-web rollout restart deploy/angband-web` |
 | Its image, built here and scanned (needs a JDK, sbt, bun, osv-scanner) | `make web-content web-image web-image-vuln` |
 | e2e: the web UI's tests only | `make e2e E2E_ARGS="-run TestWeb"` (T129, T131, T132, T138) |

@@ -54,9 +54,29 @@ This changes nothing for agents: they keep trusting Angband's own CA, and only t
 ## The database
 
 The chart's PostgreSQL is one pod with no backup. It holds who asked to join, the answers, and the repositories people prepared, never who may do
-what: losing it stops nothing that is up. [Back it up and restore it](../../docs/guide/16-web.md#the-databases-backup) with two commands, on a schedule of
-your own. For more, use a managed one: [`web.database.external`](../../docs/guide/16-web.md#setting-it-up). Not tested against a
-real one.
+what: losing it stops nothing that is up, but people would have to write those repositories again.
+
+**Back it up** before each upgrade, and on a schedule of your own:
+
+```sh
+kubectl -n angband-web exec deploy/angband-web-db -- \
+  pg_dump -U angband_web --clean --if-exists angband_web > "angband-web-$(date +%F).sql"
+tail -n 5 "angband-web-$(date +%F).sql"      # "PostgreSQL database dump complete": it's whole
+```
+
+Keep the file private, and out of git: it has people's GitHub names and what they wrote. No password and no token is in it.
+
+**Restore it,** once the web UI has started at least once. It replaces what is there, or changes nothing if it fails:
+
+```sh
+kubectl -n angband-web exec -i deploy/angband-web-db -- \
+  psql -U angband_web -d angband_web -v ON_ERROR_STOP=1 --single-transaction -q < angband-web-<date>.sql
+```
+
+On a rebuilt cluster, each person then puts their repositories up again ([page 16](../../docs/guide/16-web.md#the-databases-backup)).
+
+For more, use a managed PostgreSQL, with its provider's backups: [`web.database.external`](../../docs/guide/16-web.md#setting-it-up). Not tested against
+a real one.
 
 ## Angband's CA
 
@@ -70,7 +90,7 @@ can be raised) and Prometheus, which keeps two days of data and loses them on re
 
 ## Upgrades
 
-1. Read the changes between your commit and the new one, the values file and `deploy/` first.
+1. Read the changes between your commit and the new one, the values file and `deploy/` first. [Back up the database](#the-database).
 2. Upgrade the platform if a version changed there, with the same files as on pages 1 and 2. OpenBao's upgrade restarts it: unseal it.
 3. Make `images.yaml` again (page 3, step 2) from the new commit.
 4. **CRDs, then the chart:** change the commit in **both** Applications, or run page 3's `helm` commands again.
