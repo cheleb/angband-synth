@@ -62,12 +62,12 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
 | 15 | **A Zig CLI** | **Open, decided after step 4.** With a thin HTTP API, the objection of PLAN.md's comparison (no `client-go`) is gone. What's left: no mature OpenAPI generator (the client is written by hand), no WebSocket in Zig's standard library (for `exec`), a raw terminal to handle, and a pre-1.0 language. Worth it only if the small binary or fast start-up matters to someone. |
 | 16 | **Admin operations** | **Not in the API at first:** `angband cache stats`, `ls` and `rm` stay kubeconfig operations. The cache's admin Role is bound to nobody, so they are admin tools today, not user ones (checked while writing the contract, step 1). An `admins` list and admin endpoints can come later. |
 | 17 | **Versioning** | Paths under `/v1`. Additive changes stay in v1; a breaking change makes v2, served alongside until the clients move. The CLI and the web backend send their version; the API refuses one too old with a clear message, as the CLI does with the ConfigMap's format today. |
-| 18 | **The API is the front door** | **Every new feature starts as API resources** in `api/openapi.yaml`, in Angband's vocabulary, then reaches the CLI and the web UI. **Only after parity with the current CLI** (step 4); signing up and repositories are then the first ones beyond the CLI's commands (decisions 21 and 23). *One exception (2026-12-13):* registering belongs to the web UI (decision 29); everything from the approval on is the API's. |
+| 18 | **The API is the front door** | **Every new feature starts as API resources** in `api/openapi.yaml`, in Angband's vocabulary, then reaches the CLI and the web UI. **Only after parity with the current CLI** (step 4); signing up and repositories are then the first ones beyond the CLI's commands (decisions 21 and 23). *One exception (2026-12-13):* registering belongs to the web UI (decision 29); everything from the approval on is the API's. *Another (2026-12-17):* onboarding a repository, until it's up (step 10b). |
 | 19 | **Where the API's own state lives** | **In Kubernetes, as Angband's own resources** (CRDs in `angband.io`), not in a database: no new store to back up and secure, ArgoCD can write the same objects as the API, and controllers can watch them. **The API never builds what follows from them** (namespaces, RBAC, Secrets); a reconciler does, in Go, which keeps the API's own rights small. |
 | 20 | **Users become objects** | **A cluster-scoped `User`** (name: the user's `id`): `githubId`, `github`, an optional `kube` subject (decision 9), and a state, `pending`, `active` or `suspended`. **The chart renders a `User` for each entry of `users[]`**, so the admins' GitOps list still works and seeds the first users. **A reconciler** (in `angband-controller`, or a new `angband-users`: decided in step 5) renders from each active `User` what the chart renders today: the namespace and its labels, NetworkPolicies, the ConfigMaps, the Roles and their bindings, the per-user ExternalSecret. Deleting a `User` keeps the namespace, as today. **A user who signs up has no Kubernetes identity:** the API impersonates a name made for them, `angband:user:<id>`, and their RoleBindings name it. A `kube` subject is only for users who also use `kubectl`. |
 | 21 | **Signing up** | Log in with GitHub (decision 6). An account that isn't a `User` may `POST /v1/signup`, which creates its `User` as `pending`; a pending user can see only their own state. **Approval** by an admin through the API (`admins`: a list of user ids in the values), or **automatically** for members of GitHub organizations the values name (checked at sign-up, through the GitHub App). An admission policy (`ValidatingAdmissionPolicy`, stable) lets `angband-api`'s ServiceAccount create a `User` only as `pending`, and lets only an admin, impersonated by the API, make it `active` or `suspended`. Then onboarding: preferences (`PUT /v1/me/preferences`) and personal secrets (decision 22). *Replaced for the web UI (2026-12-13) by decision 29:* a `User` is created at the approval, not at the request. |
 | 22 | **Personal secrets through the API** | **Write-only:** `PUT /v1/me/secrets/{name}` and `DELETE`, and a list of names and dates; never a value back. The API writes to OpenBao under `angband/<env>/users/<id>/<KEY>` with a policy that may create, update and delete there, **but not read**. It replaces 7g's per-user writer token handed over by an admin (decision 9 there). Only the catalog's `scope: user` secrets can be written. |
-| 23 | **Declaring a repository** | **A cluster-scoped `Repository`** (one per GitHub repository, name derived from `owner/repo`): the declaring user, its default profile, and its triggers (label, profile, command, `runAs`). **`POST /v1/repositories`** checks, through the triggers' GitHub App, that the App is installed on it and that the caller has `admin` on it (their `githubId`'s permission). **The controller watches `Repository` objects** instead of `controller.repositories`, and their own triggers instead of the global `triggers`; the chart renders `Repository` objects from those values, as for users. **`angband up` doesn't require a declared repository** (decided 2026-12-12): declaring is for triggers. **Other users may start agents on a repository someone else declared** (the same day): each agent runs in its user's own namespace, with their own credentials; only who declared it, or an admin, may change its triggers. **`federated` triggers are for admins only** (decided 2026-12-13), and so is `labeller-or-federated`: otherwise any user could let everyone with `write` on their repository spend the organization's credit. Other users' triggers run as the labeller. |
+| 23 | **Declaring a repository** | **A cluster-scoped `Repository`** (one per GitHub repository, name derived from `owner/repo`): the declaring user, its default profile, and its triggers (label, profile, command, `runAs`). **`POST /v1/repositories`** checks, through the triggers' GitHub App, that the App is installed on it and that the caller has `admin` on it (their `githubId`'s permission). **The controller watches `Repository` objects** instead of `controller.repositories`, and their own triggers instead of the global `triggers`; the chart renders `Repository` objects from those values, as for users. **`angband up` doesn't require a declared repository** (decided 2026-12-12): declaring is for triggers. **Other users may start agents on a repository someone else declared** (the same day): each agent runs in its user's own namespace, with their own credentials; only who declared it, or an admin, may change its triggers. **`federated` triggers are for admins only** (decided 2026-12-13), and so is `labeller-or-federated`: otherwise any user could let everyone with `write` on their repository spend the organization's credit. Other users' triggers run as the labeller. **From the web UI, in two phases** (2026-12-17): saved in its database first, declared when its owner puts it up (step 10b). |
 | 24 | **What the API decides by itself** | Creating cluster-scoped `User` and `Repository` objects is beyond any user's RBAC, so for those **the API acts with its own ServiceAccount**, after its own checks: who may sign up (decision 21), who may declare which repository (decision 23). **This is the only authorization the API does itself**; it is narrow, and admission policies hold the invariants (decision 21). Everything that acts in a user's namespace is still impersonated (decision 9). |
 | 25 | **Keeping Tapir and OpenAPI in sync** (2026-12-13) | There are two contracts. **Browser to web backend:** Tapir endpoints in a module compiled into both sides, so they can't drift. **Web backend to angband-api:** Tapir endpoints **written by hand, and a test that checks them against `api/openapi.yaml`** as it is in the same checkout. The test renders them to OpenAPI and, for each operation the client has, requires: the same method, path and security; a request with every field the file requires and none it doesn't know; a case for each status the file declares; in the answers, no field required that the file leaves optional, and the same types and enum values. What the client doesn't use is not compared, and an addition to the API (decision 17) must not fail it. The check is itself tested, on altered copies of the file. Streams (SSE) and `exec` are outside what it can compare: the e2e tests cover them. Rejected: generating the client with Tapir's OpenAPI generator, judged not stable enough. |
 | 26 | **CI for `web/`** (2026-12-13) | **A `web` job:** format check, compile, tests (decision 25's too), the frontend's production build. It runs when `web/` or `api/openapi.yaml` changes. **A change to `web/` alone** skips the Go jobs, and runs only the web UI's e2e tests. A change to the API or the chart runs them all. **The image** (`ghcr.io/cheleb/angband-web`, amd64 and arm64) is built when its inputs change, and its digest joins the digest PR. **Vulnerabilities:** `make vuln` reads Go only, so the web image is scanned for its Java and npm packages; the tool is chosen in 8a. Renovate follows the sbt and npm versions. |
@@ -235,7 +235,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
    for as long as it likes. **e2e:** T132.
 10. **`angband-web`, actions, the terminal, onboarding, repositories, and the admin module.** angband-api has every operation
     needed, but one (the catalog of images, below). **Five pull requests**, in this order, each usable by itself. After
-    10b, the web UI does the everyday work; 10c to 10e are what is now done once, from the command line.
+    10c, the web UI does the everyday work; 10d and 10e are what is now done once, from the command line.
 
     - **10a, actions.** *Start an agent:* a repository, a profile (`GET /v1/profiles`, with what each reaches), a credential
       for each provider, and for how long. *Extend* its grant. *Stop* it, and *stop or remove a run*.
@@ -246,7 +246,36 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
         the workspace, or stop and delete it. No default, and not the browser's `confirm`.
       - **e2e, T133:** Alice starts an agent from the page, extends it, and stops it keeping the workspace, then not; Bob can't
         touch it; a name taken by another repository is refused with a message a person can read.
-    - **10b, the terminal.** `claude` or a shell, in the browser, with xterm.js (MIT). The browser opens a WebSocket to our
+    - **10b, repositories: onboarded, then up or down** (decided 2026-12-17). The same idea as registering (decision 29): the web
+      UI's database holds what a person wants, and the `Repository` object exists only while it's up.
+
+      | | In the database | In the cluster |
+      |---|---|---|
+      | **Onboarded** | the repository, its profile and triggers, who added it | nothing |
+      | **Up** | the same | the `Repository`: its labels start runs |
+      | **Down** | the same, for next time | nothing: its labels start none |
+
+      - **Why:** what people change every day leaves the values, where it's mixed with the infrastructure. It can be prepared before
+        it runs, and put up again after the cluster is rebuilt, from the database's backup.
+      - **The checks are at *Up*,** which is the API's declaration (decision 23), as the person: their rights on GitHub, the GitHub App's
+        access, the profile, `federated` for admins only. A row in the database gives no right, so whoever changes one gains nothing.
+      - **While it's up, the object says what runs.** Saving a change doesn't apply it: the page says *not applied yet*, with
+        *Apply*. Nothing copies one to the other behind people's backs.
+      - **The page shows both.** It reads the object through the API: one changed or declared elsewhere (`angband repositories`,
+        `kubectl`) is shown as different, or offered to be saved.
+      - **Without the database,** what is up keeps working. The CLI knows only what is up.
+      - **Each person sees what they onboarded;** an admin sees everyone's. A repository has one object, so a second person's *Up* is refused, and
+        they are told whose it is.
+      - **Down during a run, to settle first:** the controller's access to the repository goes with the object, so the run can't report its end and its
+        issue keeps `angband:running`. Either the controller keeps that access until its runs there have reported, or the page says so
+        before. The first is better: whoever presses *Down* may not see every run.
+      - **Then `angband-scala` and its trigger leave `deploy/values/orbstack.yaml`,** and are onboarded from the page. `controller.repositories`
+        stays in the chart, for those who want it all in git. The first admin stays in the values; others join on the web UI.
+      - **The installation guide gets the database's backup and restore.** Until now, losing it cost little.
+      - **e2e, T136:** Alice onboards a repository, and no object exists; up, its label starts a run; changed, the old trigger still runs until *Apply*;
+        down, the label starts nothing, and up again, it does. One she doesn't administer on GitHub is refused at *Up*, in words she
+        can read. Bob sees none of it.
+    - **10c, the terminal.** `claude` or a shell, in the browser, with xterm.js (MIT). The browser opens a WebSocket to our
       server, which opens `angband.exec.v1` with the user's token and relays the frames. No protocol of our own: the browser
       speaks the same one (`api/exec.md`).
       - **It checks where it's opened from, by itself.** A WebSocket opens with a `GET`, and `Guard.sameOrigin` lets those
@@ -263,11 +292,9 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
         session through the ingress gateway after an idle hour.
       - **e2e, T134:** Alice types a command and reads its answer and exit code; the size follows the window; Bob, a stranger, and
         another site's page are refused; signed out, it closes.
-    - **10c, the person's own.** On the profile page: the default credential for each provider, and the personal secrets, by
+    - **10d, the person's own.** On the profile page: the default credential for each provider, and the personal secrets, by
       name with their date: store, replace, delete. A value goes one way only: the field is emptied once it's sent, and
       nothing logs or stores it here. **e2e, T135:** a stored value isn't in any answer, nor in our log.
-    - **10d, repositories.** The declared ones, their triggers and state; declaring one, changing it, removing it. The API's
-      refusals are shown as they are (not an admin of it on GitHub, the GitHub App has no access). **e2e, T136.**
     - **10e, the admin module.** Users: the list, suspending one, letting them back. It joins *Requests* under *Admin*, for admins
       only; the API decides, not the page. **e2e, T137:** suspended from the page, a user's next call fails.
 
@@ -336,8 +363,8 @@ The first two, and storing the secret, are explained in
 - ~~Tapir's OpenAPI code generator~~: **decided (step 8):** not used; written by hand, and checked (decision 25).
 - ~~The web UI's GitHub login, one OAuth app or two~~: **decided (step 8):** one per environment (decision 27).
 - **What of the imported project's login stays:** the spike of 8a. Its database does (decision 30).
-- **Whether a terminal survives a closed tab** (step 10b): a multiplexer such as tmux, in our agent images and perhaps in the image
-  contract, which people's own images follow too. Decide once 10b has been used for a while.
+- **Whether a terminal survives a closed tab** (step 10c): a multiplexer such as tmux, in our agent images and perhaps in the image
+  contract, which people's own images follow too. Decide once 10c has been used for a while.
 - **The catalog of agent images, changed by an admin** (decision 30): its object, its API, and who uses it. After step 10.
 - **Whether the CLI gets a signup back**, once the web UI registers people (decision 29).
 - **The tool that scans the web image** for vulnerable packages: 8a.
