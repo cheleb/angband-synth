@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -142,7 +143,7 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	if _, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Patch(ctx, o.Name, types.MergePatchType, []byte(owner), metav1.PatchOptions{}); err != nil {
 		return fmt.Errorf("grant %s: owner: %w", o.Name, err)
 	}
-	if err := c.waitReady(ctx, o.Name, 3*time.Minute); err != nil {
+	if err := c.waitReady(ctx, o.Name, existing, 3*time.Minute); err != nil {
 		return err
 	}
 	// 4. The image follows a contract version this package supports (docs/guide/10-agent-images.md), or nothing is
@@ -234,12 +235,18 @@ func (c *Client) waitAccepted(ctx context.Context, name string, d time.Duration)
 	}
 }
 
-func (c *Client) waitReady(ctx context.Context, name string, d time.Duration) error {
+// waitReady waits for set's pod. Right after a down, the pod of that name is still the old agent's: ready, on a
+// workspace that may be going away with it.
+func (c *Client) waitReady(ctx context.Context, name string, set *appsv1.StatefulSet, d time.Duration) error {
 	var last string
 	err := wait.PollUntilContextTimeout(ctx, time.Second, d, true, func(ctx context.Context) (bool, error) {
 		p, err := c.KC.CoreV1().Pods(c.Namespace).Get(ctx, PodName(name), metav1.GetOptions{})
 		if err != nil {
 			last = err.Error()
+			return false, nil
+		}
+		if !metav1.IsControlledBy(p, set) {
+			last = "the previous agent of that name is still stopping"
 			return false, nil
 		}
 		last = podState(p)

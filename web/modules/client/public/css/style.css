@@ -1190,22 +1190,81 @@ body:has(.agents-page) header.app-header a {
   overflow-wrap: anywhere;
 }
 
-/* The repositories: .agents-page, with forms. */
-.repositories-page {
+/* The forms and buttons of the agents', runs' and repositories' pages. */
+.agents-page {
   --u: 0.55px; /* for the scenes' buttons and fields */
 }
 
-.repositories-page .request-actions {
+.agents-page .request-actions {
   flex-wrap: wrap;
 }
 
-.repositories-page .repository-add,
+.agents-page .repository-add,
 .repository-new {
   margin-bottom: 1rem;
 }
 
-.repositories-page .repository-new {
+.agents-page .repository-new {
   display: block;
+}
+
+.agent-start,
+.agent-actions {
+  margin-top: 2rem;
+}
+
+.agent-start ol {
+  margin: 1rem 0 0;
+  padding-left: 1.5rem;
+}
+
+/* A list's items are boxes elsewhere on these pages. */
+.agents-page .agent-start li {
+  padding: 0.2rem 0;
+  border: 0;
+  background: none;
+  overflow-wrap: anywhere;
+}
+
+.agent-extend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+  margin-bottom: 1rem;
+}
+
+.agent-extend .repository-field {
+  flex: 0 1 12rem;
+  margin: 0;
+}
+
+.agent-extend .repository-field .scene-field {
+  margin-bottom: 0;
+}
+
+.agent-actions .scene-button {
+  min-width: 10rem;
+  padding: 0 1rem;
+}
+
+.agent-question {
+  padding: 1.25rem;
+  border: 1px solid #6b3327;
+  border-radius: 0.5rem;
+  background: #171312;
+}
+
+.agent-question p {
+  margin: 0 0 0.5rem;
+}
+
+/* Its answers are sentences. */
+.agent-question .scene-button {
+  flex: 0 1 auto;
+  height: auto;
+  min-height: 44px;
+  white-space: normal;
 }
 
 .repository-form fieldset {

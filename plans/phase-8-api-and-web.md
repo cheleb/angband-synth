@@ -238,7 +238,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
     needed, but one (the catalog of images, below). **Five pull requests**, in this order, each usable by itself. After
     10c, the web UI does the everyday work; 10d and 10e are what is now done once, from the command line.
 
-    - **10a, actions.** *Start an agent:* a repository, a profile (`GET /v1/profiles`, with what each reaches), a credential
+    - **10a, actions** (done 2026-12-17). *Start an agent:* a repository, a profile (`GET /v1/profiles`, with what each reaches), a credential
       for each provider, and for how long. *Extend* its grant. *Stop* it, and *stop or remove a run*.
       - **Starting goes on when the page closes.** In the API a start stops if its client goes away. Our server is that
         client, and carries on; the page follows the steps, and finds them again if it's reloaded. A restart of our
@@ -247,6 +247,8 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
         the workspace, or stop and delete it. No default, and not the browser's `confirm`.
       - **e2e, T133:** Alice starts an agent from the page, extends it, and stops it keeping the workspace, then not; Bob can't
         touch it; a name taken by another repository is refused with a message a person can read.
+      - **As built:** the steps stay ten minutes after the end. A run started by an issue, stopped from its page, leaves `angband:running` on the
+        issue, as with the CLI: the page says so. Having the controller report it is a later idea.
     - **10b, repositories: onboarded, then up or down** (decided and done 2026-12-17). The same idea as registering (decision 29): the web
       UI's database holds what a person wants, and the `Repository` object exists only while it's up.
 

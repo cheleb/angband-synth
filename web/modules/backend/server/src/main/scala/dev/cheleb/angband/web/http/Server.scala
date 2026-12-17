@@ -2,6 +2,7 @@ package dev.cheleb.angband.web.http
 
 import dev.cheleb.angband.web.{BuildInfo, Pages}
 import com.augustnagro.magnum.ziomagnum.Slf4jMagnumLogger
+import dev.cheleb.angband.web.agent.StartServiceLive
 import dev.cheleb.angband.web.angbandapi.AngbandClientLive
 import dev.cheleb.angband.web.backend.magnum.{OnboardingMagnumAdapter, RegistrationMagnumAdapter}
 import dev.cheleb.angband.web.config.{AngbandConfig, DatabaseConfig, ServerConfig}
@@ -95,5 +96,6 @@ object Server:
         InMemorySessionStore.layer[LoginInProgress],
         SessionServiceLive.layer,
         RegistrationServiceLive.layer,
-        OnboardingServiceLive.layer
+        OnboardingServiceLive.layer,
+        StartServiceLive.layer
       )

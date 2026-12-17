@@ -15,28 +15,27 @@ object AgentsPage:
     div(cls := "agents-page", h1("Your agents"), child <-- UserPages.forUsers(agents()))
 
   private def agents(): HtmlElement =
-    val found = Var(Option.empty[List[Agent]])
-    val error = Var(Option.empty[String])
+    val found  = Var(Option.empty[List[Agent]])
+    val error  = Var(Option.empty[String])
+    val adding = Var(false)
     div(
       UserPages.readAgain(AgentEndpoint.list(()), found.writer.contramapSome, error.writer),
       ActionButton.errorText(error.signal),
+      child <-- adding.signal.map(if _ then StartForm(() => adding.set(false)) else startButton(adding)),
       child.maybe <-- found.signal
         .combineWith(error.signal)
         .map {
           case (None, None)      => Some(p("Asking for your agents"))
-          case (Some(Nil), None) => Some(none)
+          case (Some(Nil), None) => Some(p("You have no agent."))
           case _                 => None
         },
       ul(children <-- found.signal.map(_.getOrElse(Nil)).split(_.name)((name, _, agent) => item(name, agent)))
     )
 
-  /**
-   * Starting one from here comes later (phase 8, step 10).
-   */
-  private def none: HtmlElement =
+  private def startButton(adding: Var[Boolean]): HtmlElement =
     div(
-      p("You have no agent running. Start one with the command line:"),
-      pre("angband up <owner/repo>")
+      cls := "request-actions repository-add",
+      button(typ := "button", cls := "scene-button", "Start an agent", onClick.mapTo(true) --> adding.writer)
     )
 
   private def item(name: String, agent: Signal[Agent]): HtmlElement =

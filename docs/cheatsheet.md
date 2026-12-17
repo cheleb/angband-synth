@@ -143,6 +143,7 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | Your default Anthropic credential (a user, in your namespace) | `kubectl create configmap angband-user --from-literal=anthropic=personal` (`--anthropic` on `up` still wins) |
 | Let someone run agents in the shared namespace (cluster admin) | `kubectl -n <agents ns> create rolebinding <user>-agents --role angband-agent-operator --user <user>`, and in the egress namespace `--role angband-agent-logs` |
 | Start a per-repo agent (StatefulSet + workspace + grant) | `angband up <owner/repo> [--ttl 8h]` |
+| The same from the web UI, and extend or stop it | the *Agents* page ([page 16](guide/16-web.md#starting-one)) |
 | The same, with `claude` on your Claude subscription instead of federation ([page 12](guide/12-claude-subscription.md)) | `angband up <owner/repo> --anthropic personal` (Orca: `--profile orca --anthropic personal`) |
 | Run a command in it (interactive when in a terminal) | `angband exec <agent> -- <cmd…>` |
 | Extend its session | `angband extend <agent> [--ttl 8h]` |
@@ -250,7 +251,7 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Back up its database (restore: [page 16](guide/16-web.md#the-databases-backup)) | `kubectl -n angband-web exec deploy/angband-web-db -- pg_dump -U angband_web --clean --if-exists angband_web > web.sql` |
 | Sign everyone out | `kubectl -n angband-web rollout restart deploy/angband-web` |
 | Its image, built here and scanned (needs a JDK, sbt, bun, osv-scanner) | `make web-content web-image web-image-vuln` |
-| e2e: the web UI's tests only | `make e2e E2E_ARGS="-run TestWeb"` (T129, T131, T132, T138) |
+| e2e: the web UI's tests only | `make e2e E2E_ARGS="-run TestWeb"` (T129, T131, T132, T133, T136, T138) |
 
 ## When something is denied
 

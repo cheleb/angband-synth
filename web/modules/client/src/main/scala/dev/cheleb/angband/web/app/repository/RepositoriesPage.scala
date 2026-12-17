@@ -1,7 +1,7 @@
 package dev.cheleb.angband.web.app.repository
 
 import com.raquo.laminar.api.L.*
-import dev.cheleb.angband.web.app.{ActionButton, Session, UserPages}
+import dev.cheleb.angband.web.app.{ActionButton, Forms, Session, UserPages}
 import dev.cheleb.angband.web.http.endpoints.RepositoryEndpoint
 import dev.cheleb.angband.web.onboarding.*
 import dev.cheleb.ziotapir.*
@@ -74,7 +74,7 @@ object RepositoriesPage:
         settings => RepositoryEndpoint.add(NewRepository(name.now(), settings)) *> ZIO.succeed(close()) *> reload,
         close
       )(
-        SettingsForm.field(
+        Forms.field(
           "Repository",
           input(
             cls         := "scene-field",

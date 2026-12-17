@@ -1,6 +1,7 @@
 package dev.cheleb.angband.web.app.repository
 
 import com.raquo.laminar.api.L.*
+import dev.cheleb.angband.web.app.Forms.field
 import dev.cheleb.angband.web.app.{ActionButton, Session}
 import dev.cheleb.angband.web.onboarding.*
 import dev.cheleb.ziotapir.*
@@ -57,9 +58,6 @@ object SettingsForm:
         button(typ                                   := "button", cls := "scene-button secondary", "Cancel", onClick --> (_ => cancel()))
       )
     )
-
-  def field(name: String, control: HtmlElement, help: Modifier[HtmlElement]*): HtmlElement =
-    label(cls := "repository-field", span(name), control, help)
 
   private def trigger(
     draft: Signal[Draft],

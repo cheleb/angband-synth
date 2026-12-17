@@ -3,7 +3,7 @@
 Angband's web UI, the `angband-web` module: ZIO and Tapir on the JVM, Scala.js in the browser, one sbt build.
 The plan: [`plans/phase-8-api-and-web.md`](../plans/phase-8-api-and-web.md), step 8.
 
-**Today**: logging in with GitHub, asking to join, the admins' page that answers who asked, and a user's agents, with their
+**Today**: logging in with GitHub, asking to join, the admins' page that answers who asked, and a user's agents, to start, extend and stop, with their
 requests live, their runs, with their output, and their repositories, to onboard and put up or down. Deploying it: [page 16 of the guide](../docs/guide/16-web.md).
 
 ## How it fits
@@ -42,6 +42,13 @@ removes it there. The database is never asked whether something is up, and nothi
 cookie. Behind it is one stream of angband-api's per open page, with an HTTP client of its own: shutting that down is the
 only sure way to close it. It ends when the page closes, or within 5 seconds of signing out.
 
+### An agent's start
+
+angband-api stops a start when its client goes away. That client is this server, not the page: `POST /api/agents/{name}/start` answers once
+`StartService` has the start going in a fiber of its own. `GET /api/agents/{name}/start` is a stream of `start` events, each with the whole `Start`
+(its steps and its end), or `null`. So a page opened at any moment needs only the next event. An ended start is forgotten after ten minutes, and all of
+them when the server stops. angband-api says whether the agent is up; a `Start` never does.
+
 ### A run's output, live
 
 `GET /api/runs/{name}/output` (and `/api/organization-runs/{name}/output`, an admin's) is the same kind of stream. angband-api answers nothing before the run's first byte, so there's no
@@ -49,7 +56,7 @@ time limit on it. Its answer stops the same way when the run ends and when it's 
 for up to 5 seconds as Kubernetes is a little
 late to say so, and sends `end` only if it's over. Without `end`, the browser opens the stream again, and gets it from the start.
 
-Both streams share `session/LiveEvents.scala` on the server, and `app/LiveStream.scala` in the page.
+The streams share `session/LiveEvents.scala` on the server, and `app/LiveStream.scala` in the page.
 
 ## Stack
 

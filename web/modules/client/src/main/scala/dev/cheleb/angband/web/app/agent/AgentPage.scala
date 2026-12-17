@@ -2,13 +2,14 @@ package dev.cheleb.angband.web.app.agent
 
 import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.Pages
-import dev.cheleb.angband.web.agent.Agent
-import dev.cheleb.angband.web.app.{ActionButton, UserPages}
+import dev.cheleb.angband.web.agent.{Agent, Expiry, Start}
+import dev.cheleb.angband.web.app.{ActionButton, LiveStream, UserPages}
 import dev.cheleb.angband.web.http.endpoints.AgentEndpoint
 import dev.cheleb.ziotapir.*
+import zio.json.*
 
 /**
- * One agent, and what it asks the gateway.
+ * One agent: its start, what can be done with it, and what it asks the gateway.
  */
 object AgentPage:
 
@@ -21,15 +22,31 @@ object AgentPage:
     )
 
   private def agent(name: String): HtmlElement =
-    val found = Var(Option.empty[Agent])
-    val error = Var(Option.empty[String])
-    div(
-      UserPages.readAgain(AgentEndpoint.one(name), found.writer.contramapSome, error.writer),
-      ActionButton.errorText(error.signal),
-      child.maybe <-- found.signal.map(_.map(facts)),
-      // Only once there is such an agent.
-      child.maybe <-- found.signal.map(_.isDefined).distinct.map(Option.when(_)(Decisions(name)))
+    val found     = Var(Option.empty[Agent])
+    val error     = Var(Option.empty[String])
+    val start     = Var(Option.empty[Start])
+    val following = LiveStream(AgentEndpoint.startPath(name))(
+      AgentEndpoint.startEvent -> (_.fromJson[Option[Start]].foreach(start.set))
     )
+    // While it starts, or if it couldn't, there may be no such agent: the start says more.
+    val missing = error.signal.combineWith(found.signal, start.signal).map { (problem, agent, begun) =>
+      problem.filterNot(_ => agent.isEmpty && begun.isDefined)
+    }
+    div(
+      following.whileMounted,
+      UserPages.readAgain(AgentEndpoint.one(name), found.writer.contramapSome, error.writer),
+      ActionButton.errorText(missing),
+      child.maybe <-- found.signal.map(_.map(facts)),
+      child.maybe <-- start.signal.map(_.map(Starting(name, _))),
+      // Only once there is such an agent.
+      children <-- found.signal
+        .map(_.isDefined)
+        .distinct
+        .map(if _ then List(AgentActions(name, extended(found, _)), Decisions(name)) else Nil)
+    )
+
+  private def extended(found: Var[Option[Agent]], to: Expiry): Unit =
+    found.update(_.map(a => a.copy(grant = a.grant.copy(expiresAt = Some(to.expiresAt)))))
 
   private def facts(agent: Agent): HtmlElement =
     dl(
