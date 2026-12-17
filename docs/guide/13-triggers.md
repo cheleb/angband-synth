@@ -128,7 +128,7 @@ A trigger's **`runAs`** says whose identity its runs act with ([plan 7g](../../p
 
 | `runAs` | Where the run goes, and its credentials |
 |---------|------------------------------------------|
-| **`federated`** (the default in the values and in a `Repository`; an admin's only through the API) | The shared agents' namespace, as no one, with `controller.credentials` (the organization's): the runs above |
+| **`federated`** (the default in the values and in a `Repository`; an admin's only through the API) | The shared agents' namespace, as no one, with `controller.credentials` (the organization's): the runs above. **No user sees them** in the web UI or with `angband runs`, whoever put the label on |
 | **`labeller`** | The label's author, who must be an active `User` ([page 14](14-users.md)) (their GitHub handle, ignoring case): **in their namespace** ([page 6](06-agents.md)), with **their own default credentials** (their `angband-user` preference, else the cluster's default). Anyone else's label is refused, with a comment |
 | **`labeller-or-federated`** | The author's, as `labeller`, if they're a user; anyone else's (still with `write`), federated |
 
