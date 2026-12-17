@@ -44,14 +44,14 @@ api:
   webLogin: {callbackUrl: "https://angband-web.k8s.orb.local/login/callback"}   # the OAuth app's callback URL too
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
-  image: {digest: sha256:8b833b355dbe9f072b91500eedbc655b7b7b5919ee8a77857a12a3b3079af8ef}   # pinned like the others
+  image: {digest: sha256:f466969a563099dff58f82ea739ffc815db25665b513fb0ca41187c49eec6bc5}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
 web:
   enabled: true
   host: angband-web.k8s.orb.local
-  image: {digest: sha256:00b85eb2e562b41c9f0a08a0b7b31b839d5acfa3c5e617e4a6dad618b21a8c53}   # pinned like the others
+  image: {digest: sha256:073b560e82e0aca2bc20b8730cbd44c74405dc1b57533dbfa389dd5588c27f4a}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
@@ -59,7 +59,7 @@ web:
 authz:
   image: {pullPolicy: Always, digest: sha256:2f83fbe75206463bafc886a60d6ec1aac8f097d6dabe36905c60078c46d2449d}
 reconciler:                              # angband-users
-  image: {digest: sha256:68cb1f9995ce72bc4a6facd06966c861c584598ddf83de58c1f4d0f59d6b87e0}
+  image: {digest: sha256:a371f6c6658718e0a99ed6fdc214720f10f7c1da64514f92087270fb3e5ba704}
 cache:
   image: {digest: sha256:b65968e95cbdcb4105afc24e7be790e3323ae03ad23cd09c88a0703dc251ea07}
 
@@ -67,7 +67,7 @@ cache:
 # people onboard them on the web UI (docs/guide/16-web.md, "Your repositories"), or with angband repositories.
 controller:
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:0cead22725412f44fce75dc801b4124e8c5911ccc06d05e57ef2313d6ce91fe3}
+  image: {pullPolicy: Always, digest: sha256:3aaadf6c33522fe37d535a9d324a4972ee198477c687b996eb806b2723eb5747}
   profiles: [orca]                     # what their triggers may use
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
