@@ -44,7 +44,7 @@ api:
   webLogin: {callbackUrl: "https://angband-web.k8s.orb.local/login/callback"}   # the OAuth app's callback URL too
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
-  image: {digest: sha256:6d30018015f2cd058ad12b5f2c24f9da0ca132797905ffde9a6504a9e2ba1f9e}   # pinned like the others
+  image: {digest: sha256:8b833b355dbe9f072b91500eedbc655b7b7b5919ee8a77857a12a3b3079af8ef}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
@@ -57,9 +57,9 @@ web:
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:5fb0cd06caf3eabb9c16171079787fa569d2eaddceed964126fc739859d1bcaa}
+  image: {pullPolicy: Always, digest: sha256:2f83fbe75206463bafc886a60d6ec1aac8f097d6dabe36905c60078c46d2449d}
 reconciler:                              # angband-users
-  image: {digest: sha256:77d3fcc1259a46a060e175930f528e0a8d8a0ffbe71e68c2bbee63e37af595d1}
+  image: {digest: sha256:68cb1f9995ce72bc4a6facd06966c861c584598ddf83de58c1f4d0f59d6b87e0}
 cache:
   image: {digest: sha256:b65968e95cbdcb4105afc24e7be790e3323ae03ad23cd09c88a0703dc251ea07}
 
@@ -68,7 +68,7 @@ cache:
 # web UI and with angband runs. Someone who isn't an Angband user is refused, with a comment on the issue.
 controller:
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:12ae52642e496c3442d73c1aab5795dee588fefd708973ed1f0fc4816bc0a442}
+  image: {pullPolicy: Always, digest: sha256:0cead22725412f44fce75dc801b4124e8c5911ccc06d05e57ef2313d6ce91fe3}
   repositories: [AngbandSpikeOrg/angband-scala]
   triggers:
   - label: "angband:implement"
