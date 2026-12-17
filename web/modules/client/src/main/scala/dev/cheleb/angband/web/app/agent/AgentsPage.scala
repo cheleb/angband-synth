@@ -2,7 +2,7 @@ package dev.cheleb.angband.web.app.agent
 
 import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.agent.Agent
-import dev.cheleb.angband.web.app.ActionButton
+import dev.cheleb.angband.web.app.{ActionButton, UserPages}
 import dev.cheleb.angband.web.http.endpoints.AgentEndpoint
 import dev.cheleb.ziotapir.*
 
@@ -12,13 +12,13 @@ import dev.cheleb.ziotapir.*
 object AgentsPage:
 
   def apply(): HtmlElement =
-    div(cls := "agents-page", h1("Your agents"), child <-- AgentParts.forUsers(agents()))
+    div(cls := "agents-page", h1("Your agents"), child <-- UserPages.forUsers(agents()))
 
   private def agents(): HtmlElement =
     val found = Var(Option.empty[List[Agent]])
     val error = Var(Option.empty[String])
     div(
-      AgentParts.readAgain(AgentEndpoint.list(()), found.writer.contramapSome, error.writer),
+      UserPages.readAgain(AgentEndpoint.list(()), found.writer.contramapSome, error.writer),
       ActionButton.errorText(error.signal),
       child.maybe <-- found.signal
         .combineWith(error.signal)
@@ -46,6 +46,11 @@ object AgentsPage:
         h2(a(href := AgentParts.address(name), name)),
         child <-- agent.map(AgentParts.state)
       ),
-      p(cls := "agent-facts", child <-- agent.map(AgentParts.repository), " · ", child <-- agent.map(AgentParts.grant)),
+      p(
+        cls := "agent-facts",
+        child <-- agent.map(a => UserPages.repository(a.repository)),
+        " · ",
+        child <-- agent.map(AgentParts.grant)
+      ),
       child.maybe <-- agent.map(_.detail.map(p(cls := "agent-detail", _)))
     )

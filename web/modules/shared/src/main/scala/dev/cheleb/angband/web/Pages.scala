@@ -15,4 +15,14 @@ object Pages:
    */
   val agents = "agents"
 
-  val all: List[String] = List(login, register, profile, requests, agents)
+  /**
+   * The same: the list, and `runs/<name>`.
+   */
+  val runs = "runs"
+
+  val all: List[String] = List(login, register, profile, requests, agents, runs)
+
+  /**
+   * Those with a page for each name under them.
+   */
+  val lists: List[String] = List(agents, runs)

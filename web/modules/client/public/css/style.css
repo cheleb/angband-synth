@@ -1009,7 +1009,7 @@ body:has(.requests-page) header.app-header a {
 }
 
 /*
- * The agents' list, and one agent's page.
+ * The agents' and the runs' lists, and the page of each.
  */
 body:has(.agents-page) {
   background: #0d0b0c;
@@ -1167,5 +1167,14 @@ body:has(.agents-page) header.app-header a {
 
 .decisions .request {
   min-width: 14rem;
+  overflow-wrap: anywhere;
+}
+
+.agents-page .output {
+  margin-top: 1rem;
+  max-height: 70vh;
+  overflow-y: auto;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

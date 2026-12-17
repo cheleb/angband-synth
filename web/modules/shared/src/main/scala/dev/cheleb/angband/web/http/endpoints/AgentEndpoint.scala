@@ -7,11 +7,7 @@ import sttp.tapir.json.zio.*
 
 object AgentEndpoint extends BaseEndpoint:
 
-  /**
-   * `Name`, in `api/openapi.yaml`: it goes into a path of angband-api's.
-   */
-  val name: EndpointInput.PathCapture[String] = path[String]("agent")
-    .validate(Validator.pattern[String]("[a-z0-9]([-a-z0-9]*[a-z0-9])?").and(Validator.maxLength(50)))
+  val name: EndpointInput.PathCapture[String] = Names.in("agent")
 
   val list: PublicEndpoint[Unit, Throwable, List[Agent], Any] = baseEndpoint
     .tag("agents")

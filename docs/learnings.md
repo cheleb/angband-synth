@@ -1016,3 +1016,14 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   policy blocked. No test says so.
 - **Made-up samples invent behavior.** Ours showed `example.com` denied by the gateway. In the cluster that request never gets there: the network
   drops it, so there is no verdict to show. The end-to-end test said so; the stand-in had agreed with us.
+
+## 60. Silence, an end, and a cut look the same (2026-12-17)
+
+- **A time limit on the first answer is a limit on silence.** angband-api answers a run's output with its first byte, so that an error can still be an
+  error. `claude -p` writes nothing until it's done: our 30 seconds, right for every other call, would have cut every real run.
+- **A stream that stops doesn't say why.** The run ended, the API restarted, or the connection dropped: all three are the end of an answer. Ask
+  something else, here the run's state, and tell the page explicitly. Otherwise `EventSource` reads a finished output again, for ever.
+- **The state comes after the fact.** For a second after its last line, the cluster still said `running`. The stand-in changed both at once, so only the
+  end-to-end test saw it.
+- **Start over when you can't resume.** The decisions have times to resume from; text has none. Reading it again from the start is simple and right.
+- **The contract check pays for itself.** It refused a duration we had as 64 bits and the API hadn't, before any page existed.

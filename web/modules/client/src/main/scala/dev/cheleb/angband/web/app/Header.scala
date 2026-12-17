@@ -16,6 +16,7 @@ object Header:
           case Some(account) if account.standing == Standing.User =>
             span(
               a(href := s"/${Pages.agents}", "Agents"),
+              a(href := s"/${Pages.runs}", "Runs"),
               Option.when(account.admin)(a(href := s"/${Pages.requests}", "Requests")),
               a(href := "/profile", account.github)
             )

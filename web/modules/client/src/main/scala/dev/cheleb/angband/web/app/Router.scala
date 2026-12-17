@@ -33,6 +33,12 @@ object Router:
             path(Pages.agents / segment) { name =>
               agent.AgentPage(name)
             },
+            path(Pages.runs) {
+              run.RunsPage()
+            },
+            path(Pages.runs / segment) { name =>
+              run.RunPage(name)
+            },
             path(Pages.requests) {
               admin.RequestsPage()
             }

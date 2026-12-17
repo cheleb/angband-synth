@@ -9,6 +9,7 @@ import dev.cheleb.angband.web.domain.session.*
 import dev.cheleb.angband.web.fake.FakeAngbandApi
 import dev.cheleb.angband.web.fake.FakeAngbandApi.{alice, bob, carol, dan, erin}
 import dev.cheleb.angband.web.registration.*
+import dev.cheleb.angband.web.run as pageRuns
 import dev.cheleb.angband.web.session.*
 import zio.*
 import zio.http.{Response, Routes}
@@ -476,7 +477,140 @@ object HttpApiSpec extends ZIOSpecDefault:
     }
   ) @@ TestAspect.sequential @@ TestAspect.timeout(30.seconds)
 
-  def spec = suite("the browser's API")(loggingIn, joining, agents, guards).provide(
+  private val aRun = Run("orca-x7k2p", "angband/orca", "running", trigger = Some(RunTrigger("angband:implement", 42)))
+
+  /**
+   * An output as a page ends up with it, and its end.
+   */
+  private def outputOf(events: ZStream[Any, Throwable, String]): Task[(String, Option[pageRuns.OutputEnd])] =
+    val data = (event: String) => event.linesIterator.find(_.startsWith("data: ")).fold("")(_.drop(6))
+    events.runFold(("", Option.empty[pageRuns.OutputEnd])) { case ((text, end), event) =>
+      if event.contains("event: output") then (text + data(event).fromJson[String].getOrElse("?"), end)
+      else if event.contains("event: end") then (text, data(event).fromJson[pageRuns.OutputEnd].toOption)
+      else (text, end)
+    }
+
+  private val runs = suite("runs")(
+    test("everyone sees their own, and nobody else's") {
+      for
+        api    <- fake
+        _      <- api.runs(alice, aRun)
+        alices <- browser
+        bobs   <- browser
+        _      <- alices.logIn(api, alice)
+        _      <- bobs.logIn(api, bob)
+        hers   <- alices.get("/api/runs").flatMap(a => read[List[pageRuns.Run]](a))
+        one    <- alices.get("/api/runs/orca-x7k2p").flatMap(a => read[pageRuns.Run](a))
+        his    <- bobs.get("/api/runs")
+        peek   <- ZIO.foreach(List("", "/output"))(p => bobs.get(s"/api/runs/orca-x7k2p$p"))
+        nobody <-
+          browser.flatMap(b => ZIO.foreach(List("", "/orca-x7k2p", "/orca-x7k2p/output"))(p => b.get(s"/api/runs$p")))
+      yield assertTrue(
+        hers == List(one),
+        one.trigger.map(_.issue).contains(42),
+        his.body == "[]",
+        peek.forall(_.status == 404),
+        nobody.forall(_.status == 401)
+      )
+    },
+    test("its output: what it wrote, what it writes, and its end") {
+      ZIO.scoped {
+        for
+          api    <- fake
+          _      <- api.runs(alice, aRun.copy(name = "orca-live1"))
+          _      <- api.write("orca-live1", "one\n\n  two é\r\n")
+          alices <- browser
+          _      <- alices.logIn(api, alice)
+          all    <- alices.follow("/api/runs/orca-live1/output").flatMap(outputOf(_).forkScoped)
+          _      <- api.followers.repeatUntil(_ == 1)
+          _      <- api.write("orca-live1", "data: three")
+          _      <- api.setRun("orca-live1", "succeeded", Some(0))
+          read   <- all.join
+        yield assertTrue(read == ("one\n\n  two é\r\ndata: three", Some(pageRuns.OutputEnd())))
+      }
+    },
+    test("a run that writes nothing for a while is still followed") {
+      ZIO.scoped {
+        for
+          api    <- fake
+          _      <- api.runs(alice, aRun.copy(name = "orca-quiet"))
+          alices <- browser
+          _      <- alices.logIn(api, alice)
+          events <- alices.follow("/api/runs/orca-quiet/output")
+          all    <- outputOf(events).forkScoped
+          _      <- (api.write("orca-quiet", "done\n") *> api.setRun("orca-quiet", "succeeded", Some(0))).delay(1.second)
+          read   <- all.join
+        yield assertTrue(read == ("done\n", Some(pageRuns.OutputEnd())))
+      }
+    },
+    test("cut while it runs: no end, so the page opens it again, from the start") {
+      ZIO.scoped {
+        for
+          api    <- fake
+          _      <- api.runs(alice, aRun.copy(name = "orca-cut1"))
+          _      <- api.write("orca-cut1", "one\n")
+          alices <- browser
+          _      <- alices.logIn(api, alice)
+          cut    <- alices.follow("/api/runs/orca-cut1/output").flatMap(outputOf(_).forkScoped)
+          _      <- api.followers.repeatUntil(_ == 1)
+          _      <- api.cutOutputs
+          before <- cut.join
+          _      <- api.write("orca-cut1", "two\n") *> api.setRun("orca-cut1", "failed", Some(1))
+          after  <- alices.follow("/api/runs/orca-cut1/output").flatMap(outputOf)
+        yield assertTrue(before == ("one\n", None), after == ("one\ntwo\n", Some(pageRuns.OutputEnd())))
+      }
+    },
+    test("its state says it is over a moment after its output does") {
+      ZIO.scoped {
+        for
+          api    <- fake
+          _      <- api.runs(alice, aRun.copy(name = "orca-lag"))
+          _      <- api.write("orca-lag", "one\n")
+          alices <- browser
+          _      <- alices.logIn(api, alice)
+          all    <- alices.follow("/api/runs/orca-lag/output").flatMap(outputOf(_).forkScoped)
+          _      <- api.followers.repeatUntil(_ == 1)
+          _      <- api.cutOutputs
+          _      <- api.setRun("orca-lag", "succeeded", Some(0)).delay(1.second)
+          read   <- all.join
+        yield assertTrue(read == ("one\n", Some(pageRuns.OutputEnd())))
+      }
+    },
+    test("an old run whose output is gone: the page is told, once") {
+      ZIO.scoped {
+        for
+          api    <- fake
+          _      <- api.runs(alice, aRun.copy(name = "orca-old", state = "failed", reason = Some(FakeAngbandApi.gone)))
+          alices <- browser
+          _      <- alices.logIn(api, alice)
+          read   <- alices.follow("/api/runs/orca-old/output").flatMap(outputOf)
+        yield assertTrue(read._1 == "", read._2.exists(_.problem.nonEmpty))
+      }
+    },
+    test("the page is closed: so is our connection to angband-api") {
+      for
+        api    <- fake
+        _      <- api.runs(alice, aRun.copy(name = "orca-left"))
+        _      <- api.write("orca-left", "one\n")
+        alices <- browser
+        _      <- alices.logIn(api, alice)
+        _      <- api.followers.delay(50.millis).repeatUntil(_ == 0)
+        _      <- ZIO.scoped {
+               alices.follow("/api/runs/orca-left/output").flatMap(_.runDrain.forkScoped) *>
+                 api.followers.repeatUntil(_ == 1)
+             }
+        _ <- api.followers.delay(50.millis).repeatUntil(_ == 0)
+      yield assertCompletes
+    }
+  ) @@ TestAspect.sequential @@ TestAspect.timeout(30.seconds)
+
+  // One after the other: the agents' and the runs' count who is following.
+  def spec = suite("the browser's API")(
+    loggingIn,
+    joining,
+    suite("live")(agents, runs) @@ TestAspect.sequential,
+    guards
+  ).provide(
     FakeAngbandApi.layer(s"${Browser.origin}/login/callback"),
     AngbandClientLive.layer,
     RegistrationsInMemory.layer,

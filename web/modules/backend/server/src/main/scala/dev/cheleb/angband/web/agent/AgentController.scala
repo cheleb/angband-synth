@@ -1,19 +1,17 @@
 package dev.cheleb.angband.web.agent
 
-import dev.cheleb.angband.web.angbandapi.{AngbandClient, ApiFailure}
+import dev.cheleb.angband.web.angbandapi.AngbandClient
 import dev.cheleb.angband.web.http.*
 import dev.cheleb.angband.web.http.endpoints.AgentEndpoint
-import dev.cheleb.angband.web.session.{Accounts, Failures, SessionService}
+import dev.cheleb.angband.web.session.{Accounts, Failures, LiveEvents, SessionService}
 import dev.cheleb.ziotapir.server.BaseController
 import io.scalaland.chimney.dsl.*
 import sttp.capabilities.zio.ZioStreams
 import sttp.model.sse.ServerSentEvent
 import sttp.tapir.*
 import sttp.tapir.server.ServerEndpoint
-import sttp.tapir.ztapir.ZioServerSentEvents
 import zio.*
 import zio.json.*
-import zio.stream.{Stream, ZStream}
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.time.OffsetDateTime
@@ -68,21 +66,10 @@ class AgentController private (sessions: SessionService, angband: AngbandClient)
           user <- Accounts.user(session)
           // Asked first: once a stream has started, the page can't be told why it isn't one.
           _        <- angband.agent(user.token.value, name).mapError(Failures.toBrowser)
-          decisions = angband.followDecisions(user.token.value, name, last)
-        yield ZioServerSentEvents.serialiseSSEToBytes(events(name, decisions, isOver(key))))
+          decisions = angband.followDecisions(user.token.value, name, last).map(event)
+        yield LiveEvents.serve(s"agent $name", sessions, key, decisions))
           .logged(s"following $name")
     )
-
-  /**
-   * Signing out, or the token's end, ends the streams opened before it too.
-   */
-  private def isOver(sessionKey: Option[String]): UIO[Unit] =
-    ZIO
-      .foreach(sessionKey)(sessions.find)
-      .map(_.flatten.isEmpty)
-      .orElseSucceed(true)
-      .repeat(Schedule.recurUntil[Boolean](identity) && Schedule.spaced(sessionCheck))
-      .unit
 
   override val routes: List[ServerEndpoint[Any, Task]] = List(list, one)
 
@@ -90,36 +77,12 @@ class AgentController private (sessions: SessionService, angband: AngbandClient)
 
 object AgentController:
 
-  val sessionCheck: Duration = 5.seconds
-
-  /**
-   * Below the usual timeouts of proxies. It is also how we notice that the
-   * browser is gone, when the agent asks for nothing.
-   */
-  val pings: Duration = 20.seconds
-
-  private def events(
-    agent: String,
-    decisions: ZStream[Any, ApiFailure, dev.cheleb.angband.web.angbandapi.Decision],
-    over: UIO[Unit]
-  ): Stream[Throwable, ServerSentEvent] =
-    decisions
-      .map(d =>
-        ServerSentEvent(
-          data = Some(d.transformInto[Decision].toJson),
-          eventType = Some(AgentEndpoint.decisionEvent),
-          id = Some(d.time.toString)
-        )
-      )
-      // The answer has started: the browser can't be told why, and opens it again.
-      .catchAll(failure => ZStream.fromZIO(ZIO.logWarning(s"following $agent: ${failure.getMessage}")).drain)
-      .merge(ping.repeat(Schedule.spaced(pings)), ZStream.HaltStrategy.Left)
-      .interruptWhen(over)
-
-  /**
-   * An event without data: the browser ignores it.
-   */
-  private val ping: Stream[Nothing, ServerSentEvent] = ZStream.succeed(ServerSentEvent(eventType = Some("ping")))
+  private def event(d: dev.cheleb.angband.web.angbandapi.Decision): ServerSentEvent =
+    ServerSentEvent(
+      data = Some(d.transformInto[Decision].toJson),
+      eventType = Some(AgentEndpoint.decisionEvent),
+      id = Some(d.time.toString)
+    )
 
   def makeZIO: URIO[SessionService & AngbandClient, AgentController] =
     for

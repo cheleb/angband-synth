@@ -36,8 +36,10 @@ object Server:
     val loader = getClass.getClassLoader
     // Not staticResourceGetServerEndpoint: it answers below the page's path too.
     def index = ZIO.attemptBlockingIO(Source.fromResource("public/index.html", loader).mkString)
-    Pages.all.map(page => endpoint.get.in(page).out(htmlBodyUtf8).serverLogicSuccess[Task](_ => index)) :+
-      endpoint.get.in(Pages.agents / path[String]("agent")).out(htmlBodyUtf8).serverLogicSuccess[Task](_ => index) :+
+    Pages.all.map(page => endpoint.get.in(page).out(htmlBodyUtf8).serverLogicSuccess[Task](_ => index)) ++
+      Pages.lists.map(list =>
+        endpoint.get.in(list / path[String]("name")).out(htmlBodyUtf8).serverLogicSuccess[Task](_ => index)
+      ) :+
       staticResourcesGetServerEndpoint[Task](emptyInput)(loader, "public")
 
   private def serverOptions(metricsInterceptor: MetricsRequestInterceptor[Task])(using
