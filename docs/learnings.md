@@ -1027,3 +1027,11 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   end-to-end test saw it.
 - **Start over when you can't resume.** The decisions have times to resume from; text has none. Reading it again from the start is simple and right.
 - **The contract check pays for itself.** It refused a duration we had as 64 bits and the API hadn't, before any page existed.
+
+## 61. "My" run wasn't mine (2026-12-17)
+
+- **The first real look at the runs' page showed nothing.** The person who put the label on expected their run; the trigger ran for the organization, in
+  a namespace no user reads. Every part was right, and the result was useless.
+- **Our tests started their runs as Alice, so Alice saw them.** The one deployment we have started them another way. Try a new page on the real setup, with
+  what really happens there.
+- **An empty page must say why it may be empty.** "You have no run" was true, and sent the reader looking for a bug.

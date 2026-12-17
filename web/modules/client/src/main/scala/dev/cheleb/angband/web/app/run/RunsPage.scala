@@ -26,7 +26,12 @@ object RunsPage:
         .map {
           case (None, None)      => Some(p("Asking for your runs"))
           case (Some(Nil), None) =>
-            Some(p("You have no run. One starts when you put a declared repository's label on an issue, on GitHub."))
+            Some(
+              p(
+                "You have no run. Putting a declared repository's label on an issue, on GitHub, starts one. ",
+                "It's here if the label runs as you; the runs a label starts for the organization aren't shown."
+              )
+            )
           case _ => None
         },
       ul(children <-- found.signal.map(_.getOrElse(Nil)).split(_.name)((name, _, run) => item(name, run)))

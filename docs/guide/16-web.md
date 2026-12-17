@@ -70,6 +70,9 @@ angband-authz's log ──▶ angband-api ──▶ angband-web ──Server-Sen
 **Runs** lists yours, the newest first: state, repository, the issue whose label started it, when, and for how long. A run's
 page adds **what it writes, live**, then *complete*.
 
+- **Only yours are there:** those whose trigger runs as the labeller (`runAs: labeller`,
+  [page 13](13-triggers.md#whose-run-it-is)), when you put the label on. One that runs for the organization (`federated`, the default in
+  the values) isn't, even if the label was yours. A cluster admin can read it: `kubectl -n angband-agents logs -f job/<run> -c agent`.
 - **Silence is normal.** `claude -p` writes nothing until it's done: the page says *Nothing yet*, and waits.
 - **A dropped connection starts the output over,** from the beginning: nothing is missing, and nothing is there twice.
 - **The output goes with the run.** Kubernetes removes a finished run after an hour (`agents.runs.ttlAfterFinished`), and its page with it. The page shows
