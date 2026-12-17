@@ -27,6 +27,12 @@ object Router:
             path(Pages.profile) {
               auth.ProfilePage()
             },
+            path(Pages.agents) {
+              agent.AgentsPage()
+            },
+            path(Pages.agents / segment) { name =>
+              agent.AgentPage(name)
+            },
             path(Pages.requests) {
               admin.RequestsPage()
             }

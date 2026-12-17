@@ -22,10 +22,10 @@ extension [A](task: Task[A])
  * The endpoint, for a browser with a session. Only here is the cookie declared:
  * the pages' scripts can't read it.
  */
-extension [I, O](endpoint: PublicEndpoint[I, Throwable, O, Any])
+extension [I, O, R](endpoint: PublicEndpoint[I, Throwable, O, R])
   def withSession(
     sessions: SessionService
-  ): PartialServerEndpoint[Option[String], Session, I, Throwable, O, Any, Task] =
+  ): PartialServerEndpoint[Option[String], Session, I, Throwable, O, R, Task] =
     endpoint
       .securityIn(cookie[Option[String]](Cookies.session))
       .serverSecurityLogic[Session, Task](key =>

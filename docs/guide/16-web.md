@@ -1,8 +1,8 @@
 # 16. The web UI: signing in, and asking to join
 
 **angband-web** is Angband in a browser: pages, and the server they call. Today it signs people in with GitHub, lets
-someone who isn't a user **ask to join**, and gives admins the page that answers them. The agents' pages come next
-(phase 8, steps 9 and 10). Its code is in [`web/`](../../web/README.md).
+someone who isn't a user **ask to join**, gives admins the page that answers them, and shows users **their agents**. Runs
+come next, then starting and stopping from a page (phase 8, steps 9 and 10). Its code is in [`web/`](../../web/README.md).
 
 The question behind it: **how do you put a web application in front of Angband without making it something worth
 breaking into?** It holds no right of its own. What it does for someone, it asks angband-api, with their token.
@@ -42,6 +42,28 @@ someone is done on their `User` ([page 14](14-users.md#signing-up)); the web UI 
 
 With the web UI on, `angband signup` isn't needed. **Switch it off** (`api.signup.enabled: false`): angband-api then loses
 its own right to create a `User`.
+
+## Your agents
+
+**Agents** lists yours: state, repository, and how long the grant still lasts, or why it was refused. The list is read
+again every 5 seconds.
+
+An agent's page adds **what it asks the gateway, live**: each request, the verdict, and the secrets put in, or why it was
+denied. It starts with the last ten minutes. *Denied only* leaves the rest out. A **leak** is a placeholder sent to a host
+its secret isn't for: look at those first.
+
+**Only what reaches the gateway is there.** A host that isn't in the catalog never does: the network drops the request, so
+the agent times out and the page shows nothing.
+
+```
+angband-authz's log ──▶ angband-api ──▶ angband-web ──Server-Sent Events──▶ the page
+                         (their token)                  (their cookie)
+```
+
+- **A dropped connection reopens by itself,** and the page says *connecting* meanwhile. The browser sends the last decision it has, so
+  nothing between is missed.
+- **Signing out, in any tab, closes the stream** within 5 seconds.
+- **The page only looks.** Starting and stopping is still `angband up` and `angband down`.
 
 ## Setting it up
 
@@ -185,6 +207,16 @@ bookmark.
 | T129j | Suspended: an open session ends at the next call, and logging in says why |
 | T129k | The server reaches its database and angband-api, nothing else; nobody else reaches the database |
 | T129l | No browser received an Angband token; neither a token, GitHub's codes nor the database's password is in the log |
+
+**T131**, the agents' pages, the same way:
+
+| Test | What it shows |
+|------|---------------|
+| T131a | Alice sees her agent; Bob gets a 404 for it, and a stranger a 401 |
+| T131b | A leaked placeholder, denied now, reaches the open page now, through the ingress gateway |
+| T131c | Opened again from the last decision seen, the stream has what happened meanwhile |
+| T131d | Signed out, an open stream ends |
+| T131e | No browser received an Angband token |
 
 The chart's tests (`test/chart/web_test.go`) hold what it may reach and who may reach it. The module's own are in
 [`web/`](../../web/README.md).

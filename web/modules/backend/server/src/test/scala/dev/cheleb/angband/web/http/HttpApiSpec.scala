@@ -2,6 +2,7 @@ package dev.cheleb.angband.web.http
 
 import dev.cheleb.angband.web.account.*
 import dev.cheleb.angband.web.angbandapi.*
+import dev.cheleb.angband.web.agent as pages
 import dev.cheleb.angband.web.config.ServerConfig
 import dev.cheleb.angband.web.domain.registration.RegistrationPort
 import dev.cheleb.angband.web.domain.session.*
@@ -12,7 +13,10 @@ import dev.cheleb.angband.web.session.*
 import zio.*
 import zio.http.{Response, Routes}
 import zio.json.*
+import zio.stream.ZStream
 import zio.test.*
+
+import java.time.OffsetDateTime
 
 /**
  * The browser's whole way: our routes, the real client of angband-api, and a
@@ -310,7 +314,169 @@ object HttpApiSpec extends ZIOSpecDefault:
     }
   )
 
-  def spec = suite("the browser's API")(loggingIn, joining, guards).provide(
+  private val orca = FakeAngbandApi.agentOf("orca", "angband/orca")
+
+  private def request(path: String, at: OffsetDateTime) =
+    Decision(at, "allow", "GET", "github.com", path, secrets = Some(List("GITHUB_TOKEN")))
+
+  /**
+   * The stream's decisions, without its pings.
+   */
+  private def decisionsOf(events: ZStream[Any, Throwable, String]): ZStream[Any, Throwable, (String, pages.Decision)] =
+    events
+      .filter(_.contains("event: decision"))
+      .mapZIO { event =>
+        val field =
+          (name: String) => event.linesIterator.find(_.startsWith(s"$name: ")).fold("")(_.drop(name.length + 2))
+        ZIO.fromEither(field("data").fromJson[pages.Decision]).mapBoth(RuntimeException(_), field("id") -> _)
+      }
+
+  private val agents = suite("agents")(
+    test("everyone sees their own, and nobody else's") {
+      for
+        api    <- fake
+        _      <- api.agents(alice, orca)
+        alices <- browser
+        bobs   <- browser
+        dans   <- browser
+        _      <- alices.logIn(api, alice)
+        _      <- bobs.logIn(api, bob)
+        _      <- dans.logIn(api, dan)
+        hers   <- alices.get("/api/agents").flatMap(a => read[List[pages.Agent]](a))
+        one    <- alices.get("/api/agents/orca").flatMap(a => read[pages.Agent](a))
+        his    <- bobs.get("/api/agents")
+        peek   <- bobs.get("/api/agents/orca")
+        spy    <- bobs.get("/api/agents/orca/decisions")
+        dan    <- dans.get("/api/agents")
+        nobody <- browser.flatMap(_.get("/api/agents"))
+      yield assertTrue(
+        hers.map(a => (a.name, a.repository, a.state)) == List(("orca", "angband/orca", "ready")),
+        one == hers.head,
+        his.body == "[]",
+        peek.status == 404,
+        spy.status == 404,
+        dan.status == 403,
+        nobody.status == 401
+      )
+    },
+    test("a name that isn't one goes no further") {
+      for
+        api     <- fake
+        alices  <- browser
+        _       <- alices.logIn(api, alice)
+        answers <-
+          ZIO.foreach(List("%2e%2e", "Orca", "a%2Fb", "x" * 51))(name => alices.get(s"/api/agents/$name/decisions"))
+      yield assertTrue(answers.forall(a => Set(400, 404)(a.status)))
+    },
+    test("decisions: the last ones, then each new one") {
+      ZIO.scoped {
+        for
+          api    <- fake
+          now    <- Clock.currentDateTime
+          _      <- api.agents(alice, orca)
+          _      <- api.decide(alice, "orca", request("/before", now.minusMinutes(1)))
+          _      <- api.decide(alice, "orca", request("/long-ago", now.minusHours(1)))
+          _      <- api.decide(alice, "another", request("/another", now))
+          alices <- browser
+          _      <- alices.logIn(api, alice)
+          seen   <- Queue.unbounded[(String, pages.Decision)]
+          events <- alices.follow("/api/agents/orca/decisions")
+          _      <- decisionsOf(events).runForeach(seen.offer).forkScoped
+          first  <- seen.take
+          _      <- api.decide(
+                 alice,
+                 "orca",
+                 Decision(now, "deny", "GET", "example.com", "/", reason = Some("no"), leak = Some(true))
+               )
+          second <- seen.take
+        yield assertTrue(
+          first._2.path == "/before",
+          first._2.secrets.contains(List("GITHUB_TOKEN")),
+          second._2.host == "example.com",
+          second._2.denied,
+          second._2.leaked,
+          second._1 == now.toString
+        )
+      }
+    },
+    test("opened again, the stream goes on from the last one seen") {
+      ZIO.scoped {
+        for
+          api    <- fake
+          now    <- Clock.currentDateTime
+          _      <- api.agents(alice, orca)
+          _      <- ZIO.foreachDiscard(1 to 3)(n => api.decide(alice, "orca", request(s"/$n", now.minusMinutes(5L - n))))
+          alices <- browser
+          _      <- alices.logIn(api, alice)
+          all    <- alices.follow("/api/agents/orca/decisions").flatMap(e => decisionsOf(e).take(3).runCollect)
+          again  <- alices
+                     .follow("/api/agents/orca/decisions", Some(all(1)._1))
+                     .flatMap(e => decisionsOf(e).take(2).runCollect)
+        yield assertTrue(all.map(_._2.path) == Chunk("/1", "/2", "/3"), again.map(_._2.path) == Chunk("/2", "/3"))
+      }
+    },
+    test("the page is closed: so is our connection to angband-api") {
+      for
+        api    <- fake
+        _      <- api.agents(alice, orca)
+        alices <- browser
+        _      <- alices.logIn(api, alice)
+        before <- api.followers.delay(50.millis).repeatUntil(_ == 0)
+        during <- ZIO.scoped {
+                    for
+                      events <- alices.follow("/api/agents/orca/decisions")
+                      _      <- events.runDrain.forkScoped
+                      one    <- api.followers.repeatUntil(_ == 1)
+                    yield one
+                  }
+        _ <- api.followers.delay(50.millis).repeatUntil(_ == 0)
+      yield assertTrue(before == 0, during == 1)
+    },
+    test("even when it's closed while we're still connecting") {
+      for
+        api    <- fake
+        _      <- api.agents(alice, orca)
+        alices <- browser
+        _      <- alices.logIn(api, alice)
+        _      <- ZIO.foreachParDiscard(1 to 20)(n =>
+               ZIO.scoped(
+                 alices.follow("/api/agents/orca/decisions").flatMap(_.runDrain.forkScoped) *> ZIO.sleep((n * 2).millis)
+               )
+             )
+        // Those that were connecting have had the time to.
+        _ <- api.followers.delay(50.millis).repeatUntil(_ == 0).delay(1.second)
+      yield assertCompletes
+    },
+    test("signed out, what was open ends") {
+      ZIO.scoped {
+        for
+          api    <- fake
+          _      <- api.agents(alice, orca)
+          alices <- browser
+          _      <- alices.logIn(api, alice)
+          events <- alices.follow("/api/agents/orca/decisions")
+          end    <- events.runDrain.forkScoped
+          _      <- api.followers.repeatUntil(_ == 1)
+          _      <- alices.post("/api/logout")
+          _      <- end.join
+          _      <- api.followers.delay(50.millis).repeatUntil(_ == 0)
+        yield assertCompletes
+      }
+    },
+    test("angband-api doesn't answer: the page is told, before any stream") {
+      for
+        api     <- fake
+        _       <- api.agents(alice, orca)
+        alices  <- browser
+        _       <- alices.logIn(api, alice)
+        _       <- api.down(true)
+        answers <- ZIO.foreach(List("/api/agents", "/api/agents/orca", "/api/agents/orca/decisions"))(alices.get)
+        _       <- api.down(false)
+      yield assertTrue(answers.forall(_.status == 503))
+    }
+  ) @@ TestAspect.sequential @@ TestAspect.timeout(30.seconds)
+
+  def spec = suite("the browser's API")(loggingIn, joining, agents, guards).provide(
     FakeAngbandApi.layer(s"${Browser.origin}/login/callback"),
     AngbandClientLive.layer,
     RegistrationsInMemory.layer,

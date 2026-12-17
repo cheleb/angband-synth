@@ -1,6 +1,7 @@
 package dev.cheleb.angband.web.app
 
 import com.raquo.laminar.api.L.*
+import dev.cheleb.angband.web.Pages
 import dev.cheleb.angband.web.account.Standing
 
 /**
@@ -18,7 +19,11 @@ object HomePage:
         img(cls := "home-eye", src := "/img/ai/eye-network.webp", alt := ""),
         child <-- Session.account.map {
           case Some(account) if account.standing == Standing.User =>
-            div(cls := "home-actions", a(cls := "scene-button", href := "/profile", "Profile"))
+            div(
+              cls := "home-actions",
+              a(cls := "scene-button", href           := s"/${Pages.agents}", "Your agents"),
+              a(cls := "scene-button secondary", href := s"/${Pages.profile}", "Profile")
+            )
           case Some(_) => div(cls := "home-actions", a(cls := "scene-button", href := "/register", "Your request"))
           case None    => loggedOut
         },

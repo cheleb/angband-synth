@@ -1007,3 +1007,165 @@ body:has(.requests-page) header.app-header a {
 .request-actions .scene-button {
   flex: 0 1 10rem;
 }
+
+/*
+ * The agents' list, and one agent's page.
+ */
+body:has(.agents-page) {
+  background: #0d0b0c;
+  color: #e9e6e1;
+}
+
+body:has(.agents-page) header.app-header {
+  background: #120d0c;
+  border-bottom: 1px solid #5a3316;
+}
+
+body:has(.agents-page) header.app-header a {
+  color: #f0c48a;
+}
+
+.agents-page h1 {
+  color: #f0a23a;
+  font: 500 1.5rem system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.agents-page h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+
+.agents-page a {
+  color: #ffb06a;
+}
+
+.agents-page ul {
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agents-page li,
+.agent-sheet {
+  margin: 0;
+  padding: 1.25rem;
+  border: 1px solid #3b3634;
+  border-radius: 0.5rem;
+  background: #171312;
+}
+
+.agents-page pre {
+  padding: 1rem;
+  overflow-x: auto;
+  border-radius: 0.5rem;
+  background: #171312;
+}
+
+.agent-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.agent-facts,
+.agent-detail {
+  margin: 0.5rem 0 0;
+  color: #a9a7a2;
+  overflow-wrap: anywhere;
+}
+
+.agent-sheet {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 1rem;
+}
+
+.agent-sheet dt {
+  color: #a9a7a2;
+  font-size: 0.875rem;
+}
+
+.agent-sheet dd {
+  margin: 0.25rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* The word says it too: never the colour alone. */
+.chip {
+  padding: 0.1rem 0.6rem;
+  border: 1px solid currentcolor;
+  border-radius: 1rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.chip.good {
+  color: #8fd19e;
+}
+
+.chip.busy {
+  color: #f0c48a;
+}
+
+.chip.bad,
+.bad-text {
+  color: #ff9d8f;
+}
+
+.decisions {
+  margin-top: 2rem;
+}
+
+.agents-page .only-denied {
+  margin-left: auto;
+  color: #e9e6e1;
+}
+
+/* The browser's own: WebAwesome draws the tick with an image the page's security policy refuses. */
+.agents-page .only-denied input {
+  appearance: auto;
+  accent-color: #f0a23a;
+}
+
+.agents-page .only-denied input:checked::after {
+  content: none;
+  mask: none;
+}
+
+.table-scroll {
+  margin-top: 1rem;
+  overflow-x: auto;
+}
+
+.decisions table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.decisions th {
+  color: #a9a7a2;
+  font-weight: 500;
+  text-align: left;
+}
+
+.decisions th,
+.decisions td {
+  padding: 0.5rem 0.75rem 0.5rem 0;
+  border-bottom: 1px solid #2a2523;
+  vertical-align: top;
+}
+
+.decisions td:first-child {
+  white-space: nowrap;
+}
+
+.decisions .request {
+  min-width: 14rem;
+  overflow-wrap: anywhere;
+}

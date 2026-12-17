@@ -1,11 +1,19 @@
 package dev.cheleb.angband.web.angbandapi
 
+import sttp.capabilities.zio.ZioStreams
 import sttp.client4.*
 import sttp.client4.httpclient.zio.HttpClientZioBackend
 import sttp.model.Uri
 import sttp.tapir.{DecodeResult, Endpoint, PublicEndpoint}
 import sttp.tapir.client.sttp4.SttpClientInterpreter
+import sttp.tapir.client.sttp4.stream.StreamSttpClientInterpreter
+import sttp.tapir.ztapir.ZioServerSentEvents
 import zio.*
+import zio.json.*
+import zio.stream.{Stream, ZStream}
+
+import java.net.http.HttpClient
+import java.time.OffsetDateTime
 
 /**
  * angband-api didn't do what we asked.
@@ -31,13 +39,23 @@ trait AngbandClient:
   def me(token: String): IO[ApiFailure, Me]
   def users(token: String): IO[ApiFailure, List[User]]
   def addUser(token: String, addition: UserAddition): IO[ApiFailure, User]
+  def agents(token: String): IO[ApiFailure, List[Agent]]
+  def agent(token: String, name: String): IO[ApiFailure, Agent]
+
+  /**
+   * The agent's decisions since then, and each new one, until the API ends the
+   * stream. Running it opens the connection, and stopping it closes it.
+   */
+  def followDecisions(token: String, agent: String, since: Option[OffsetDateTime]): ZStream[Any, ApiFailure, Decision]
 
 final case class AngbandClientConfig(baseUrl: Uri, version: String)
 
 final class AngbandClientLive private (config: AngbandClientConfig, backend: Backend[Task]) extends AngbandClient:
 
   private val interpreter = SttpClientInterpreter()
+  private val streaming   = StreamSttpClientInterpreter()
   private val base        = Some(config.baseUrl.addPath("v1"))
+  private val client      = s"angband-web/${config.version}"
 
   override def startWebLogin(request: WebLoginRequest): IO[ApiFailure, WebLogin] =
     open(AngbandApi.startWebLogin, request)
@@ -52,6 +70,60 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
   override def addUser(token: String, addition: UserAddition): IO[ApiFailure, User] =
     secured(AngbandApi.addUser, token, addition)
 
+  override def agents(token: String): IO[ApiFailure, List[Agent]] =
+    secured(AngbandApi.agents, token, ()).map(_.agents)
+
+  override def agent(token: String, name: String): IO[ApiFailure, Agent] = secured(AngbandApi.agent, token, name)
+
+  override def followDecisions(
+    token: String,
+    agent: String,
+    since: Option[OffsetDateTime]
+  ): ZStream[Any, ApiFailure, Decision] =
+    ZStream.unwrapScoped(
+      for
+        http  <- ownClient
+        bytes <- streaming
+                   .toSecureRequest[
+                     String,
+                     (String, Option[OffsetDateTime], Boolean),
+                     Problem,
+                     Stream[Throwable, Byte],
+                     ZioStreams
+                   ](AngbandApi.followDecisions, base)
+                   .apply(token)
+                   .apply((agent, since, true))
+                   .header("Angband-Client", client)
+                   // Not `patience`: from Java 26 a request's timeout covers its body, which here has no end.
+                   .readTimeout(scala.concurrent.duration.Duration.Inf)
+                   .send(HttpClientZioBackend.usingClient(http))
+                   .mapError(ApiFailure.NoAnswer(_))
+                   .timeoutFail(ApiFailure.NoAnswer(RuntimeException("no answer in time")))(
+                     Duration.fromScala(AngbandClientLive.patience)
+                   )
+                   .flatMap(read)
+      yield decisionsIn(bytes)
+    )
+
+  /**
+   * A client for one stream, shut down with it. With the shared one, a stream
+   * left while it was being opened stayed open for ever: its answer arrived
+   * once nobody was there to read it, or to close it.
+   */
+  private val ownClient: URIO[Scope, HttpClient] =
+    ZIO.acquireRelease(ZIO.succeed(HttpClient.newHttpClient()))(http => ZIO.succeed(http.shutdownNow()))
+
+  private def decisionsIn(events: Stream[Throwable, Byte]): ZStream[Any, ApiFailure, Decision] =
+    ZioServerSentEvents
+      .parseBytesToSSE(events)
+      .filter(_.eventType.contains(DecisionEvent.decision))
+      .mapZIO(event =>
+        ZIO
+          .fromEither(event.data.getOrElse("").fromJson[Decision])
+          .mapError(_ => RuntimeException("a decision we can't read"))
+      )
+      .mapError(ApiFailure.NoAnswer(_))
+
   private def open[I, O](endpoint: PublicEndpoint[I, Problem, O, Any], input: I): IO[ApiFailure, O] =
     send(interpreter.toRequest(endpoint, base)(input))
 
@@ -60,18 +132,19 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   private def send[O](request: Request[DecodeResult[Either[Problem, O]]]): IO[ApiFailure, O] =
     request
-      .header("Angband-Client", s"angband-web/${config.version}")
+      .header("Angband-Client", client)
       .readTimeout(AngbandClientLive.patience)
       .send(backend)
       .mapError(ApiFailure.NoAnswer(_))
-      .flatMap { response =>
-        response.body match
-          case DecodeResult.Value(Right(answer)) => ZIO.succeed(answer)
-          case DecodeResult.Value(Left(problem)) => ZIO.fail(ApiFailure.Refused(problem))
-          // Not the body: it may hold a token.
-          case _: DecodeResult.Failure =>
-            ZIO.fail(ApiFailure.NoAnswer(RuntimeException(s"an answer we can't read, status ${response.code}")))
-      }
+      .flatMap(read)
+
+  private def read[O](response: Response[DecodeResult[Either[Problem, O]]]): IO[ApiFailure, O] =
+    response.body match
+      case DecodeResult.Value(Right(answer)) => ZIO.succeed(answer)
+      case DecodeResult.Value(Left(problem)) => ZIO.fail(ApiFailure.Refused(problem))
+      // Not the body: it may hold a token.
+      case _: DecodeResult.Failure =>
+        ZIO.fail(ApiFailure.NoAnswer(RuntimeException(s"an answer we can't read, status ${response.code}")))
 
 object AngbandClientLive:
   /**

@@ -209,7 +209,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
      Kubernetes token in either. The password is at `angband/<env>/web/`, read by a third External Secrets release (each
      has rights in one namespace only). The chart refuses a login callback that isn't the web UI's. **The image** is compiled
      once and assembled for both architectures; its scan fails on what a newer version fixes, and counts the rest, as
-     Debian leaves some open. **CI:** a change to `web/` alone runs the cluster's setup and T129 only. **Three pull requests:**
+     Debian leaves some open. **CI:** a change to `web/` alone runs the cluster's setup and the web UI's tests only (`TestWeb…`). **Three pull requests:**
      OrbStack pins our images by digest, so the image has to be published first. #158 brought the publishing but changed
      nothing in the image, so a small change to it followed. The third turns it on for OrbStack, and adds it to the Wiremap
      model, which describes OrbStack. Guide:
@@ -222,6 +222,13 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
 9. **`angband-web`, the views.** Agents, one agent with its decisions live (SSE), runs, one run with its output. The
    API has no stream of the lists' changes: they are read again every few seconds, and a stream is added only if that
    isn't enough. No cache view: the API has no cache operations (decision 16).
+   **Two pull requests:** 9a, the agents and their decisions; 9b, the runs and their output.
+
+   **Settled in 9a:** the browser's own `EventSource` reads the decisions, with the session cookie: no token in a page. The
+   web UI's server reads angband-api's stream and sends each decision on with its time as the event's id, so a connection
+   that reopens misses nothing. One stream of angband-api's per open page, each with an HTTP client of its own
+   (learnings, 59); it ends when the page closes, or within 5 seconds of signing out. The lists are read every 5 seconds,
+   only while the tab is looked at. **e2e:** T131.
 10. **`angband-web`, actions, the terminal, onboarding, repositories, and the admin module.** Up, extend, down, stop a
     run; `exec` in the browser with xterm.js; preferences and personal secrets; declaring a repository and its
     triggers. **The admin module:** the users, suspending one, the catalog of agent images (decision 30), for admins only.

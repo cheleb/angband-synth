@@ -1,5 +1,7 @@
 package dev.cheleb.angband.web.http
 
+import dev.cheleb.angband.web.agent.AgentController
+import dev.cheleb.angband.web.angbandapi.AngbandClient
 import dev.cheleb.angband.web.health.HealthController
 import dev.cheleb.angband.web.registration.*
 import dev.cheleb.angband.web.session.*
@@ -7,7 +9,7 @@ import dev.cheleb.ziotapir.server.*
 import sttp.capabilities.zio.ZioStreams
 import zio.*
 
-type Deps = SessionService & RegistrationService
+type Deps = SessionService & RegistrationService & AngbandClient
 
 /**
  * Register new controllers in `makeControllers`. `Server.start` provides what
@@ -22,4 +24,5 @@ object HttpApi extends Routes[Deps]:
       health       <- HealthController.makeZIO
       session      <- SessionController.makeZIO
       registration <- RegistrationController.makeZIO
-    yield List(health, session, registration)
+      agents       <- AgentController.makeZIO
+    yield List(health, session, registration, agents)

@@ -10,4 +10,9 @@ object Pages:
   val profile  = "profile"
   val requests = "requests"
 
-  val all: List[String] = List(login, register, profile, requests)
+  /**
+   * The list, and one agent's page under it: `agents/<name>`.
+   */
+  val agents = "agents"
+
+  val all: List[String] = List(login, register, profile, requests, agents)
