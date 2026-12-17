@@ -48,6 +48,34 @@ object AngbandApi:
     secured.get.in("agents" / path[String]("agent")).out(jsonBody[Agent])
 
   /**
+   * Not called: it's here for the check, like `decisions`. The `done` event of
+   * `followStart` holds the same `Agent`.
+   */
+  val startAgent: Endpoint[String, (String, AgentStart), Problem, Agent, Any] =
+    secured.put.in("agents" / path[String]("agent")).in(jsonBody[AgentStart]).out(jsonBody[Agent])
+
+  /**
+   * The same operation, its steps as server-sent events (`StartEvent`). It
+   * stops when we leave, and asking again resumes it. Outside `all`, as a
+   * stream.
+   */
+  val followStart: Endpoint[String, (String, AgentStart), Problem, Stream[Throwable, Byte], ZioStreams] =
+    secured.put
+      .in("agents" / path[String]("agent"))
+      .in(header("Accept", MediaType.TextEventStream.toString))
+      .in(jsonBody[AgentStart])
+      .out(streamTextBody(ZioStreams)(CodecFormat.TextEventStream(), Some(UTF_8)))
+
+  val extendAgent: Endpoint[String, (String, Extension), Problem, Expiry, Any] =
+    secured.post.in("agents" / path[String]("agent") / "extend").in(jsonBody[Extension]).out(jsonBody[Expiry])
+
+  val stopAgent: Endpoint[String, (String, Boolean), Problem, Unit, Any] =
+    secured.delete
+      .in("agents" / path[String]("agent"))
+      .in(query[Boolean]("keepWorkspace"))
+      .out(statusCode(StatusCode.NoContent))
+
+  /**
    * Not called: it's here for the check, which can't read a stream. The events
    * of `followDecisions` hold the same `Decision`.
    */
@@ -78,6 +106,12 @@ object AngbandApi:
     secured.get.in("runs" / path[String]("run")).in(owner).out(jsonBody[Run])
 
   /**
+   * Stops it, or removes one that is over. The user's own only.
+   */
+  val stopRun: Endpoint[String, String, Problem, Unit, Any] =
+    secured.delete.in("runs" / path[String]("run")).out(statusCode(StatusCode.NoContent))
+
+  /**
    * Not called, like `decisions`: here for the check.
    */
   val output: Endpoint[String, (String, RunOwner), Problem, String, Any] =
@@ -96,6 +130,9 @@ object AngbandApi:
 
   val profiles: Endpoint[String, Unit, Problem, ProfileList, Any] =
     secured.get.in("profiles").out(jsonBody[ProfileList])
+
+  val credentials: Endpoint[String, Unit, Problem, CredentialProviderList, Any] =
+    secured.get.in("credentials").out(jsonBody[CredentialProviderList])
 
   val repositories: Endpoint[String, Unit, Problem, DeclaredRepositoryList, Any] =
     secured.get.in("repositories").out(jsonBody[DeclaredRepositoryList])
@@ -124,11 +161,16 @@ object AngbandApi:
     addUser,
     agents,
     agent,
+    startAgent,
+    extendAgent,
+    stopAgent,
     decisions,
     runs,
     run,
+    stopRun,
     output,
     profiles,
+    credentials,
     repositories,
     declareRepository,
     updateRepository,
@@ -162,7 +204,13 @@ final case class Token(token: String, expiresAt: OffsetDateTime, user: Me) deriv
 /**
  * `state` stays text, like every value that may grow.
  */
-final case class Me(id: UUID, github: String, state: String) derives JsonCodec, Schema
+final case class Me(id: UUID, github: String, state: String, preferences: Preferences) derives JsonCodec, Schema
+
+/**
+ * Provider → the user's own default choice. A provider that isn't here gets the
+ * cluster's.
+ */
+final case class Preferences(credentials: Map[String, String]) derives JsonCodec, Schema
 
 final case class User(id: UUID, github: String, githubId: Long, state: String) derives JsonCodec, Schema
 
@@ -192,6 +240,26 @@ final case class Grant(state: String, reason: Option[String], expiresAt: Option[
       Schema
 
 final case class Workspace(state: String) derives JsonCodec, Schema
+
+/**
+ * `credentials`: provider → choice.
+ */
+final case class AgentStart(
+  repository: String,
+  profile: Option[String],
+  ttlSeconds: Option[Int],
+  credentials: Option[Map[String, String]]
+) derives JsonCodec,
+      Schema
+
+/**
+ * One step of a start, for people.
+ */
+final case class Progress(message: String) derives JsonCodec
+
+final case class Extension(ttlSeconds: Int) derives JsonCodec, Schema
+
+final case class Expiry(expiresAt: OffsetDateTime) derives JsonCodec, Schema
 
 final case class DecisionList(decisions: List[Decision]) derives JsonCodec, Schema
 
@@ -240,9 +308,19 @@ final case class Run(
 
 final case class RunTrigger(label: String, issue: Int) derives JsonCodec, Schema
 
-final case class ProfileList(profiles: List[Profile]) derives JsonCodec, Schema
+final case class ProfileList(default: String, profiles: List[Profile]) derives JsonCodec, Schema
 
-final case class Profile(name: String) derives JsonCodec, Schema
+final case class Profile(name: String, secrets: List[String], hosts: List[String]) derives JsonCodec, Schema
+
+final case class CredentialProviderList(providers: List[CredentialProvider]) derives JsonCodec, Schema
+
+final case class CredentialProvider(name: String, default: String, choices: List[CredentialChoice])
+    derives JsonCodec,
+      Schema
+
+final case class CredentialChoice(name: String, secret: String, hosts: List[String], personal: Option[Boolean] = None)
+    derives JsonCodec,
+      Schema
 
 /**
  * As we read one: `runAs` stays text, like the states.
@@ -298,6 +376,17 @@ final case class DeclaredRepositoryList(repositories: List[DeclaredRepository]) 
 
 object DecisionEvent:
   val decision = "decision"
+
+/**
+ * `progress`, then one `done` or `error`.
+ */
+object StartEvent:
+  val progress = "progress"
+  val done     = "done"
+  val error    = "error"
+
+object ProblemCode:
+  val nameTaken = "name_taken"
 
 object UserState:
   val active    = "active"

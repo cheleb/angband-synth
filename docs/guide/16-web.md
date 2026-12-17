@@ -1,8 +1,8 @@
 # 16. The web UI: signing in, and asking to join
 
 **angband-web** is Angband in a browser: pages, and the server they call. Today it signs people in with GitHub, lets
-someone who isn't a user **ask to join**, gives admins the page that answers them, shows users **their agents and
-runs**, and lets them **onboard a repository**. Starting and stopping agents from a page comes next (phase 8, step 10). Its code is in [`web/`](../../web/README.md).
+someone who isn't a user **ask to join**, gives admins the page that answers them, lets users **start and
+stop their agents**, shows what those and **their runs** do, and lets them **onboard a repository**. Its code is in [`web/`](../../web/README.md).
 
 The question behind it: **how do you put a web application in front of Angband without making it something worth
 breaking into?** It holds no right of its own. What it does for someone, it asks angband-api, with their token.
@@ -64,7 +64,24 @@ angband-authz's log ──▶ angband-api ──▶ angband-web ──Server-Sen
 - **A dropped connection reopens by itself,** and the page says *connecting* meanwhile. The browser sends the last decision it has, so
   nothing between is missed.
 - **Signing out, in any tab, closes the stream** within 5 seconds.
-- **The page only looks.** Starting and stopping is still `angband up` and `angband down`.
+
+### Starting one
+
+*Start an agent*: its repository, a profile, a credential for each provider (yours to begin with, if you have a preference), and for how long.
+The form says what each profile may use and reach. It does what `angband up` does, and the same checks answer.
+
+- **It goes on if you leave the page,** unlike `angband up` when you close the terminal. The agent's page shows its steps as they come, and finds
+  them again for ten minutes after the end.
+- **It stopped half-way?** The page says why, and *Try again* resumes it. If angband-web restarts meanwhile, the steps are lost: start the same
+  repository again from the form, which resumes too.
+- **A name belongs to one repository.** If yours is taken, the form says by which: give this one another name.
+- **The personal credential needs your own secret first:** `angband secrets set` ([page 14](14-users.md)).
+
+### Extending and stopping one
+
+- **Extend** moves the grant's end to that long *from now*. It can shorten it too.
+- **Stop asks what becomes of the workspace,** with the work nobody pushed. *Keep*: the next agent of that name starts on it. *Delete*: it's lost.
+  There's no default, and the server refuses a stop that doesn't say. (`angband down` deletes it unless given `--keep-workspace`.)
 
 ## Your runs
 
@@ -76,6 +93,8 @@ page adds **what it writes, live**, then *complete*.
 - **The organization's runs are for Angband's admins** (`api.admins`): those that run as no one (`federated`, the default in the
   values), whoever put the label on. An admin has a link to them above their own: the same pages, at `/organization-runs`. They
   may read them, and not stop them.
+- **Stop** a run, or **remove** one that is over, from its page: its output goes with it. **An issue keeps `angband:running`** if its
+  run is stopped this way, as no run is left to report its end: take the label off on GitHub.
 - **Silence is normal.** `claude -p` writes nothing until it's done: the page says *Nothing yet*, and waits.
 - **A dropped connection starts the output over,** from the beginning: nothing is missing, and nothing is there twice.
 - **The output goes with the run.** Kubernetes removes a finished run after an hour (`agents.runs.ttlAfterFinished`), and its page with it. The page shows
@@ -287,6 +306,18 @@ kubectl -n angband-web exec -i deploy/angband-web-db -- \
 | T132c | Once it's over, the page has all of it, once, and its exit code |
 | T138a, b | Alice, an admin, sees a run of the organization's, apart from her own, and its output |
 | T138c | Bob gets a 403 for all of it, from the web UI and from angband-api, and a stranger a 401. Alice can't stop it: Kubernetes lets her read, nothing more |
+
+**T133**, starting, extending and stopping:
+
+| Test | What it shows |
+|------|---------------|
+| T133a | The profiles and the credentials Alice can choose |
+| T133b | The page closed at the first step, the start goes on; opened again, it has all the steps, and the agent has its clone |
+| T133c | Her agent's name for another repository: refused, and the message says which one has it |
+| T133d | Bob can't see, extend or stop it, nor see its start |
+| T133e | Extended by two hours |
+| T133f | A stop that doesn't say what becomes of the workspace is refused. Kept, and started again at once: the file nobody pushed is there. Deleted, and started again at once: it's gone, and there's a new clone |
+| T133g | Alice stops her run, and Bob can't |
 
 **T136**, onboarding a repository:
 

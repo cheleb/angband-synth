@@ -1068,3 +1068,14 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Put the checks where the effect is.** A row gives no right, so saving needs few checks, and changing one behind our back gains nothing: *Up* asks
   GitHub and Kubernetes, as the person.
 - **A list read again every 5 seconds mustn't redraw the form someone is typing in.** Keep what they write apart from what the server says.
+
+## 66. A name isn't an identity (2026-12-17)
+
+- **Stop an agent, start it again at once, and the new start said "up" while looking at the old one.** The old pod has the same name, and stays ready for a
+  second or two. The clone went into a workspace that was being deleted. 2 runs in 9.
+- **Ask who owns the pod, not only its name and its state.** A start now waits for a pod of its own StatefulSet, by its UID. The deletion mark isn't enough:
+  Kubernetes puts it on a moment later.
+- **The command line had the bug too.** Nobody types `down` and `up` within a second; two buttons on a page make it ordinary.
+- **One pass says little about a race.** The test passed the first time. It was repeated because the code left a doubt, and that found it.
+- **What must outlive the page belongs to the server.** The API stops a start when its client goes away, so the client is our server, and the page only
+  watches. Sending the whole state at each change, rather than what changed, makes a reload need nothing special.

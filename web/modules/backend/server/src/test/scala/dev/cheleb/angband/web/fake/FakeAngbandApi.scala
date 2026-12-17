@@ -57,6 +57,21 @@ final class FakeAngbandApi private (
     val happened = Happened(idOf(whose.githubId), agent, decision)
     state.update(s => s.copy(decisions = s.decisions :+ happened)) *> live.publish(happened).unit
 
+  /**
+   * The agents being started wait there, or go on.
+   */
+  def holdStarts(is: Boolean): UIO[Unit] = state.update(_.copy(held = is))
+
+  /**
+   * Between two steps of a start.
+   */
+  def pace(is: Duration): UIO[Unit] = state.update(_.copy(pace = is))
+
+  /**
+   * The workspaces kept when their agent was stopped.
+   */
+  def keptWorkspaces: UIO[Set[String]] = state.get.map(_.kept)
+
   def runs(of: Account, are: Run*): UIO[Unit] =
     state.update(s => s.copy(runs = s.runs.updated(idOf(of.githubId), are.toList)))
 
@@ -184,6 +199,94 @@ final class FakeAngbandApi private (
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
     .serverLogic(user => name => state.get.map(_.agentOf(user, name)))
 
+  private val followStart = AngbandApi.followStart
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(user =>
+      (name, wanted) => ZIO.succeed(ZioServerSentEvents.serialiseSSEToBytes(steps(user, name, wanted)))
+    )
+
+  /**
+   * As angband-api's: what it refuses comes as an event too, and leaving the
+   * stream stops the start.
+   */
+  private def steps(user: User, name: String, wanted: AgentStart): ZStream[Any, Nothing, ServerSentEvent] =
+    val say                              = (step: String) => ServerSentEvent(Some(Progress(step).toJson), Some(StartEvent.progress))
+    def change(f: Agent => Agent)        = state.update(_.changing(user, name)(f))
+    def next(does: UIO[ServerSentEvent]) =
+      ZStream.fromZIO(
+        state.get
+          .map(_.pace)
+          .flatMap(ZIO.sleep(_)) *> state.get.map(_.held).delay(10.millis).repeatWhile(identity) *> does
+      )
+    val goesOn = ZStream.unwrapScoped(
+      for
+        _    <- ZIO.acquireRelease(state.update(_.following(1)))(_ => state.update(_.following(-1)))
+        now  <- Clock.currentDateTime
+        until = now.plusSeconds(wanted.ttlSeconds.getOrElse(28800).toLong)
+        _    <- state.update(s =>
+               if s.agentOf(user, name).isRight then s
+               else
+                 s.copy(agents =
+                   s.agents.updated(user.id, s.agentsOf(user) :+ agentOf(name, wanted.repository, "starting"))
+                 )
+             )
+      yield ZStream.succeed(say(s"grant $name: until $until")) ++
+        next(
+          change(_.copy(grant = Grant("accepted", None, Some(until))))
+            .as(say(s"agent $name: created (pod agent-$name-0)"))
+        ) ++
+        next(ZIO.succeed(say(s"agent $name: image follows contract version 1"))) ++
+        next(ZIO.succeed(say(s"agent $name up: ${wanted.repository} at 1a2b3c4 A first commit"))) ++
+        next(
+          change(_.copy(state = "ready")) *> state.get.map(s =>
+            s.agentOf(user, name).fold(stopped, up => ServerSentEvent(Some(up.toJson), Some(StartEvent.done)))
+          )
+        )
+    )
+    ZStream.fromZIO(state.get).flatMap { s =>
+      if s.agentOf(user, name).exists(_.repository != wanted.repository) then
+        ZStream.succeed(stopped(problem(409, "name_taken", s"agent $name already exists, for another")))
+      else if !wanted.repository.startsWith("angband/") then
+        ZStream(
+          say(s"grant $name"),
+          stopped(
+            problem(403, "refused", s"grant $name not accepted: ${wanted.repository} isn't one of the GitHub App's")
+          )
+        )
+      else goesOn
+    }
+
+  private def stopped(why: Problem) = ServerSentEvent(Some(why.toJson), Some(StartEvent.error))
+
+  private val extendAgent = AngbandApi.extendAgent
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      (name, extension) =>
+        for
+          now <- Clock.currentDateTime
+          at   = now.plusSeconds(extension.ttlSeconds.toLong)
+          is  <-
+            state.modify(s =>
+              (s.agentOf(user, name), s.changing(user, name)(a => a.copy(grant = a.grant.copy(expiresAt = Some(at)))))
+            )
+        yield is.map(_ => Expiry(at))
+    )
+
+  private val stopAgent = AngbandApi.stopAgent
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      (name, keep) =>
+        state.modify(s =>
+          (
+            s.agentOf(user, name).map(_ => ()),
+            s.copy(
+              agents = s.agents.updated(user.id, s.agentsOf(user).filterNot(_.name == name)),
+              kept = if keep && s.agentOf(user, name).isRight then s.kept + name else s.kept - name
+            )
+          )
+        )
+    )
+
   private val followDecisions = AngbandApi.followDecisions
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
     .serverLogic(user =>
@@ -215,6 +318,18 @@ final class FakeAngbandApi private (
   private val run = AngbandApi.run
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
     .serverLogic(user => (name, owner) => state.get.map(_.runOf(user, owner, name)))
+
+  private val stopRun = AngbandApi.stopRun
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      name =>
+        state.modify(s =>
+          (
+            s.runOf(user, RunOwner.Me, name).map(_ => ()),
+            s.copy(runs = s.runs.updated(user.id, s.runs.getOrElse(user.id, Nil).filterNot(_.name == name)))
+          )
+        )
+    )
 
   /**
    * As angband-api: no answer before the first byte, or the end.
@@ -248,7 +363,38 @@ final class FakeAngbandApi private (
 
   private val profiles = AngbandApi.profiles
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
-    .serverLogicSuccess(_ => _ => ZIO.succeed(ProfileList(List(Profile("orca"), Profile("repo-rw")))))
+    .serverLogicSuccess(_ =>
+      _ =>
+        ZIO.succeed(
+          ProfileList(
+            "repo-rw",
+            List(
+              Profile("orca", List("GITHUB_APP_RW", "MAVEN"), List("github.com", "api.github.com", "repo1.maven.org")),
+              Profile("repo-rw", List("GITHUB_APP_RW"), List("github.com", "api.github.com"))
+            )
+          )
+        )
+    )
+
+  private val credentials = AngbandApi.credentials
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(_ =>
+      _ =>
+        ZIO.succeed(
+          CredentialProviderList(
+            List(
+              CredentialProvider(
+                "anthropic",
+                "federated",
+                List(
+                  CredentialChoice("federated", "ANTHROPIC_WIF", List("api.anthropic.com")),
+                  CredentialChoice("personal", "CLAUDE_OAUTH", List("api.anthropic.com"), Some(true))
+                )
+              )
+            )
+          )
+        )
+    )
 
   private val listRepositories = AngbandApi.repositories
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
@@ -314,11 +460,16 @@ final class FakeAngbandApi private (
         addUser,
         agents,
         agent,
+        followStart,
+        extendAgent,
+        stopAgent,
         followDecisions,
         runs,
         run,
+        stopRun,
         followOutput,
         profiles,
+        credentials,
         listRepositories,
         declareRepository,
         updateRepository,
@@ -355,8 +506,14 @@ object FakeAngbandApi:
     organizationRuns: List[Run] = Nil,
     outputs: Map[String, Vector[String]] = Map.empty,
     cuts: Int = 0,
-    repositories: List[DeclaredRepository] = Nil
+    repositories: List[DeclaredRepository] = Nil,
+    held: Boolean = false,
+    pace: Duration = Duration.Zero,
+    kept: Set[String] = Set.empty
   ):
+    def changing(user: User, agent: String)(f: Agent => Agent): State =
+      copy(agents = agents.updated(user.id, agentsOf(user).map(a => if a.name == agent then f(a) else a)))
+
     def declaring(r: DeclaredRepository): State =
       copy(repositories = repositories.filterNot(_.repository.equalsIgnoreCase(r.repository)) :+ r)
 
@@ -453,7 +610,10 @@ object FakeAngbandApi:
 
   private def problem(status: Int, code: String, detail: String) = Problem(code, status, code, Some(detail))
 
-  private def meOf(user: User) = Me(user.id, user.github, user.state)
+  private def meOf(user: User) =
+    // Alice has a choice of her own.
+    val preferences = if user.github == alice.github then Map("anthropic" -> "personal") else Map.empty
+    Me(user.id, user.github, user.state, Preferences(preferences))
 
   private def userOf(a: Account, state: String) = User(idOf(a.githubId), a.github, a.githubId, state)
 
@@ -501,7 +661,7 @@ object FakeAngbandApi:
       fake <- make(ZIO.succeed(s"http://localhost:$port"), callback)
       _    <- Console.printLine(s"Not angband-api, not GitHub: http://localhost:$port, back to $callback")
       now  <- Clock.currentDateTime
-      _    <- samples(fake, now)
+      _    <- samples(fake, now) *> fake.pace(2.seconds)
       _    <-
         ZIO
           .foreachDiscard(requests)(d =>

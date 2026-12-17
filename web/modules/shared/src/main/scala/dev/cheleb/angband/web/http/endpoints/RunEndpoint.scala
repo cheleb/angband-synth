@@ -26,6 +26,16 @@ object RunEndpoint extends BaseEndpoint:
     .description("One run")
 
   /**
+   * The user's own only: nobody stops the organization's.
+   */
+  val stop: PublicEndpoint[String, Throwable, Unit, Any] = baseEndpoint
+    .tag("runs")
+    .name("stop a run")
+    .delete
+    .in(RunOwner.Me.path / name)
+    .description("Stop a run, or remove one that is over")
+
+  /**
    * What it writes, live, for the browser's own `EventSource`: `output` events,
    * each with a JSON string, then `end` with an `OutputEnd`. Opened again, it
    * starts from the beginning. Declared on the server only, as a page can't

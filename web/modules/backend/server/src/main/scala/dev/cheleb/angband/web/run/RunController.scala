@@ -51,6 +51,17 @@ class RunController private (sessions: SessionService, angband: AngbandClient) e
           .logged(s"run $name")
     )
 
+  private val stop: ServerEndpoint[Any, Task] = RunEndpoint.stop
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      name =>
+        (for
+          user <- Accounts.user(session)
+          _    <- angband.stopRun(user.token.value, name).mapError(Failures.toBrowser)
+          _    <- ZIO.logInfo(s"run $name: stopped or removed by ${user.id}")
+        yield ()).logged(s"stopping run $name")
+    )
+
   private def output(owner: RunOwner): ServerEndpoint[ZioStreams, Task] = RunEndpoint.baseEndpoint
     .tag("runs")
     .name(s"${owner.path}: output")
@@ -72,7 +83,7 @@ class RunController private (sessions: SessionService, angband: AngbandClient) e
     )
 
   override val routes: List[ServerEndpoint[Any, Task]] =
-    RunOwner.values.toList.flatMap(owner => List(list(owner), one(owner)))
+    RunOwner.values.toList.flatMap(owner => List(list(owner), one(owner))) :+ stop
 
   override val streamRoutes: List[ServerEndpoint[ZioStreams, Task]] = RunOwner.values.toList.map(output)
 

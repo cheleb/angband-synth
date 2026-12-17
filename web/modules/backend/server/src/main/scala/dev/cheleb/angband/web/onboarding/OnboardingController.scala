@@ -45,7 +45,7 @@ class OnboardingController private (sessions: SessionService, repositories: Onbo
         Accounts
           .user(session)
           .flatMap(user => angband.profiles(user.token.value).mapError(Failures.toBrowser))
-          .map(_.map(_.name))
+          .map(_.profiles.map(_.name))
           .logged("profiles")
     )
 

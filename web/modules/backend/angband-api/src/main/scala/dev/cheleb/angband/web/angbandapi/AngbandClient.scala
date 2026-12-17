@@ -4,6 +4,7 @@ import sttp.capabilities.zio.ZioStreams
 import sttp.client4.*
 import sttp.client4.httpclient.zio.HttpClientZioBackend
 import sttp.model.Uri
+import sttp.model.sse.ServerSentEvent
 import sttp.tapir.{DecodeResult, Endpoint, PublicEndpoint}
 import sttp.tapir.client.sttp4.SttpClientInterpreter
 import sttp.tapir.client.sttp4.stream.StreamSttpClientInterpreter
@@ -43,6 +44,14 @@ trait AngbandClient:
   def agent(token: String, name: String): IO[ApiFailure, Agent]
 
   /**
+   * Starts it, or resumes a start: the steps, then the end of the stream once
+   * the agent is up. Leaving it stops the start.
+   */
+  def startAgent(token: String, name: String, start: AgentStart): ZStream[Any, ApiFailure, String]
+  def extendAgent(token: String, name: String, ttlSeconds: Int): IO[ApiFailure, OffsetDateTime]
+  def stopAgent(token: String, name: String, keepWorkspace: Boolean): IO[ApiFailure, Unit]
+
+  /**
    * The agent's decisions since then, and each new one, until the API ends the
    * stream. Running it opens the connection, and stopping it closes it.
    */
@@ -50,6 +59,7 @@ trait AngbandClient:
 
   def runs(token: String, owner: RunOwner): IO[ApiFailure, List[Run]]
   def run(token: String, owner: RunOwner, name: String): IO[ApiFailure, Run]
+  def stopRun(token: String, name: String): IO[ApiFailure, Unit]
 
   /**
    * All the run has written, from its start, then what it writes, until it
@@ -57,7 +67,8 @@ trait AngbandClient:
    */
   def followOutput(token: String, owner: RunOwner, run: String): ZStream[Any, ApiFailure, String]
 
-  def profiles(token: String): IO[ApiFailure, List[Profile]]
+  def profiles(token: String): IO[ApiFailure, ProfileList]
+  def credentials(token: String): IO[ApiFailure, List[CredentialProvider]]
 
   /**
    * Everyone's.
@@ -105,8 +116,19 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
   override def run(token: String, owner: RunOwner, name: String): IO[ApiFailure, Run] =
     secured(AngbandApi.run, token, (name, owner))
 
-  override def profiles(token: String): IO[ApiFailure, List[Profile]] =
-    secured(AngbandApi.profiles, token, ()).map(_.profiles)
+  override def stopRun(token: String, name: String): IO[ApiFailure, Unit] =
+    secured(AngbandApi.stopRun, token, name, AngbandClientLive.stopping)
+
+  override def extendAgent(token: String, name: String, ttlSeconds: Int): IO[ApiFailure, OffsetDateTime] =
+    secured(AngbandApi.extendAgent, token, (name, Extension(ttlSeconds))).map(_.expiresAt)
+
+  override def stopAgent(token: String, name: String, keepWorkspace: Boolean): IO[ApiFailure, Unit] =
+    secured(AngbandApi.stopAgent, token, (name, keepWorkspace), AngbandClientLive.stopping)
+
+  override def profiles(token: String): IO[ApiFailure, ProfileList] = secured(AngbandApi.profiles, token, ())
+
+  override def credentials(token: String): IO[ApiFailure, List[CredentialProvider]] =
+    secured(AngbandApi.credentials, token, ()).map(_.providers)
 
   override def repositories(token: String): IO[ApiFailure, List[DeclaredRepository]] =
     secured(AngbandApi.repositories, token, ()).map(_.repositories)
@@ -125,6 +147,20 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   override def removeRepository(token: String, owner: String, repo: String): IO[ApiFailure, Unit] =
     secured(AngbandApi.removeRepository, token, (owner, repo))
+
+  override def startAgent(token: String, name: String, start: AgentStart): ZStream[Any, ApiFailure, String] =
+    eventsIn(stream(AngbandApi.followStart, token, (name, start), Some(AngbandClientLive.patience)))
+      .mapZIO(event =>
+        event.eventType match
+          case Some(StartEvent.progress) => readEvent[Progress](event).map(step => Some(Some(step.message)))
+          case Some(StartEvent.done)     => ZIO.some(None)
+          case Some(StartEvent.error)    => readEvent[Problem](event).flatMap(p => ZIO.fail(ApiFailure.Refused(p)))
+          case _                         => ZIO.none
+      )
+      .collectSome
+      // Cut before it said how it ended, as when the API restarts.
+      .concat(ZStream.fail(ApiFailure.NoAnswer(RuntimeException("the start's steps were cut"))))
+      .collectWhileSome
 
   override def followDecisions(
     token: String,
@@ -181,18 +217,20 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
     )(http => ZIO.succeed(http.shutdownNow()))
 
   private def decisionsIn(events: Stream[ApiFailure, Byte]): ZStream[Any, ApiFailure, Decision] =
+    eventsIn(events).filter(_.eventType.contains(DecisionEvent.decision)).mapZIO(readEvent[Decision])
+
+  private def eventsIn(bytes: Stream[ApiFailure, Byte]): ZStream[Any, ApiFailure, ServerSentEvent] =
     ZioServerSentEvents
-      .parseBytesToSSE(events)
-      .filter(_.eventType.contains(DecisionEvent.decision))
-      .mapZIO(event =>
-        ZIO
-          .fromEither(event.data.getOrElse("").fromJson[Decision])
-          .mapError(_ => RuntimeException("a decision we can't read"))
-      )
+      .parseBytesToSSE(bytes)
       .mapError {
         case failure: ApiFailure => failure
         case other               => ApiFailure.NoAnswer(other)
       }
+
+  private def readEvent[A: JsonDecoder](event: ServerSentEvent): IO[ApiFailure, A] =
+    ZIO
+      .fromEither(event.data.getOrElse("").fromJson[A])
+      .mapError(_ => ApiFailure.NoAnswer(RuntimeException("an event we can't read")))
 
   private def open[I, O](endpoint: PublicEndpoint[I, Problem, O, Any], input: I): IO[ApiFailure, O] =
     send(interpreter.toRequest(endpoint, base)(input))
@@ -200,10 +238,20 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
   private def secured[I, O](endpoint: Endpoint[String, I, Problem, O, Any], token: String, input: I) =
     send(interpreter.toSecureRequest(endpoint, base)(token)(input))
 
-  private def send[O](request: Request[DecodeResult[Either[Problem, O]]]): IO[ApiFailure, O] =
+  private def secured[I, O](
+    endpoint: Endpoint[String, I, Problem, O, Any],
+    token: String,
+    input: I,
+    patience: scala.concurrent.duration.FiniteDuration
+  ) = send(interpreter.toSecureRequest(endpoint, base)(token)(input), patience)
+
+  private def send[O](
+    request: Request[DecodeResult[Either[Problem, O]]],
+    patience: scala.concurrent.duration.FiniteDuration = AngbandClientLive.patience
+  ): IO[ApiFailure, O] =
     request
       .header("Angband-Client", client)
-      .readTimeout(AngbandClientLive.patience)
+      .readTimeout(patience)
       .send(backend)
       .mapError(ApiFailure.NoAnswer(_))
       .flatMap(read)
@@ -221,6 +269,11 @@ object AngbandClientLive:
    * The API itself asks GitHub, during a login and an approval.
    */
   private val patience = scala.concurrent.duration.DurationInt(30).seconds
+
+  /**
+   * The API answers once the grant is gone, and waits a minute for that.
+   */
+  private val stopping = scala.concurrent.duration.DurationInt(90).seconds
 
   val layer: RLayer[AngbandClientConfig, AngbandClient] =
     ZLayer.scoped {

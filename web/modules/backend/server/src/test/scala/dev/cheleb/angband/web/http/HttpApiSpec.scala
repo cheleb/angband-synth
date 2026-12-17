@@ -478,6 +478,196 @@ object HttpApiSpec extends ZIOSpecDefault:
     }
   ) @@ TestAspect.sequential @@ TestAspect.timeout(30.seconds)
 
+  private def wanted(repository: String = "angband/orca", name: String = "orca") =
+    (s"/api/agents/$name/start", pages.NewAgent(repository, Some("orca"), 3600, Map("anthropic" -> "personal")).toJson)
+
+  private def startsOf(events: ZStream[Any, Throwable, String]): ZStream[Any, Throwable, Option[pages.Start]] =
+    events
+      .filter(_.contains("event: start"))
+      .mapZIO(event =>
+        ZIO
+          .fromEither(
+            event.linesIterator.find(_.startsWith("data: ")).fold("")(_.drop(6)).fromJson[Option[pages.Start]]
+          )
+          .mapError(RuntimeException(_))
+      )
+
+  /**
+   * What a page opened now sees, until it's enough.
+   */
+  private def startUntil(browser: Browser, name: String = "orca")(enough: Option[pages.Start] => Boolean) =
+    ZIO.scoped(
+      browser.follow(s"/api/agents/$name/start").flatMap(e => startsOf(e).filter(enough).runHead.map(_.flatten))
+    )
+
+  private def startingAs(who: FakeAngbandApi.Account) =
+    for
+      api  <- fake
+      _    <- api.agents(alice) *> api.agents(bob) *> api.holdStarts(false) *> api.down(false)
+      page <- browser
+      _    <- page.logIn(api, who)
+    yield (api, page)
+
+  private val ended = (s: Option[pages.Start]) => s.exists(_.end.isDefined)
+
+  private val starting = suite("starting and stopping agents")(
+    test("what can be chosen, with their own default first in mind") {
+      for
+        (api, alices) <- startingAs(alice)
+        bobs          <- browser
+        _             <- bobs.logIn(api, bob)
+        hers          <- alices.get("/api/agent-choices").flatMap(a => read[pages.StartChoices](a))
+        his           <- bobs.get("/api/agent-choices").flatMap(a => read[pages.StartChoices](a))
+        nobody        <- browser.flatMap(_.get("/api/agent-choices"))
+      yield assertTrue(
+        hers.defaultProfile == "repo-rw",
+        hers.profiles.map(_.name) == List("orca", "repo-rw"),
+        hers.providers.map(p => (p.name, p.chosen)) == List(("anthropic", "personal")),
+        hers.providers.flatMap(_.choices).filter(_.personal).map(_.name) == List("personal"),
+        his.providers.map(_.chosen) == List("federated"),
+        nobody.status == 401
+      )
+    },
+    test("it goes on without the page, which finds its steps again") {
+      for
+        (api, alices) <- startingAs(alice)
+        _             <- api.holdStarts(true)
+        nothing       <- startUntil(alices)(_ => true)
+        (path, body)   = wanted()
+        begun         <- alices.post(path, body)
+        first         <- startUntil(alices)(_.exists(_.steps.nonEmpty))
+        // No page is open now.
+        going <- api.followers.delay(300.millis)
+        twice <- alices.post(path, body)
+        _     <- api.holdStarts(false)
+        last  <- startUntil(alices)(ended)
+        agent <- alices.get("/api/agents/orca").flatMap(a => read[pages.Agent](a))
+        again <- alices.post(path, body)
+        _     <- startUntil(alices)(ended)
+      yield assertTrue(
+        nothing.isEmpty,
+        begun.status == 200,
+        first.exists(_.end.isEmpty),
+        going == 1,
+        twice.status == 409,
+        twice.body.contains("starting already"),
+        last.exists(s => s.steps.size == 4 && s.end.contains(pages.StartEnd())),
+        agent.state == "ready",
+        again.status == 200
+      )
+    },
+    test("a name taken by another repository: refused before anything starts, in words") {
+      for
+        (api, alices) <- startingAs(alice)
+        _             <- api.agents(alice, orca)
+        (path, body)   = wanted("angband/silmaril")
+        taken         <- alices.post(path, body)
+        start         <- startUntil(alices)(_ => true)
+        (_, sameOne)   = wanted("Angband/Orca")
+        _             <- alices.post(path, sameOne)
+        resumed       <- startUntil(alices)(ended)
+      yield assertTrue(
+        resumed.exists(s => s.wanted.repository == "angband/orca" && s.end.contains(pages.StartEnd())),
+        taken.status == 409,
+        taken.body.contains("works on angband/orca already: give this one another name"),
+        start.isEmpty
+      )
+    },
+    test("refused on the way: the steps, and why it stopped") {
+      for
+        (_, alices) <- startingAs(alice)
+        (path, body) = wanted("someone/else", "refused")
+        _           <- alices.post(path, body)
+        last        <- startUntil(alices, "refused")(ended)
+      yield assertTrue(
+        last.exists(_.steps.size == 1),
+        last.flatMap(_.end).flatMap(_.problem).exists(_.contains("isn't one of the GitHub App's"))
+      )
+    },
+    test("what can't be right isn't asked") {
+      for
+        (_, alices) <- startingAs(alice)
+        answers     <- ZIO.foreach(List(wanted("orca"), wanted(name = "Orca"), wanted("angband/orca/x")))(alices.post(_, _))
+      yield assertTrue(answers.forall(a => Set(400, 404)(a.status)))
+    },
+    test("extended, then stopped: asked about its workspace, each time") {
+      for
+        (api, alices) <- startingAs(alice)
+        (path, body)   = wanted()
+        _             <- alices.post(path, body) *> startUntil(alices)(ended)
+        now           <- Clock.currentDateTime
+        until         <- alices
+                   .post("/api/agents/orca/extend", pages.Extension(86400).toJson)
+                   .flatMap(a => read[pages.Expiry](a))
+        agent    <- alices.get("/api/agents/orca").flatMap(a => read[pages.Agent](a))
+        unsaid   <- alices.delete("/api/agents/orca")
+        still    <- alices.get("/api/agents/orca")
+        keeping  <- alices.delete("/api/agents/orca?keepWorkspace=true")
+        kept     <- api.keptWorkspaces
+        gone     <- alices.get("/api/agents/orca")
+        nothing  <- startUntil(alices)(_ => true)
+        _        <- alices.post(path, body) *> startUntil(alices)(ended)
+        deleting <- alices.delete("/api/agents/orca?keepWorkspace=false")
+        none     <- api.keptWorkspaces
+      yield assertTrue(
+        until.expiresAt.isAfter(now.plusHours(23)),
+        agent.grant.expiresAt.map(_.toInstant).contains(until.expiresAt.toInstant),
+        unsaid.status == 400,
+        still.status == 200,
+        keeping.status == 200,
+        kept == Set("orca"),
+        gone.status == 404,
+        nothing.isEmpty,
+        deleting.status == 200,
+        none.isEmpty
+      )
+    },
+    test("stopped while it starts: the start ends too") {
+      for
+        (api, alices) <- startingAs(alice)
+        _             <- api.holdStarts(true)
+        (path, body)   = wanted()
+        _             <- alices.post(path, body) *> startUntil(alices)(_.exists(_.steps.nonEmpty))
+        stopped       <- alices.delete("/api/agents/orca?keepWorkspace=false")
+        _             <- api.followers.delay(50.millis).repeatUntil(_ == 0)
+        start         <- startUntil(alices)(_ => true)
+        _             <- api.holdStarts(false)
+      yield assertTrue(stopped.status == 200, start.isEmpty)
+    },
+    test("nobody else's: not to see, extend nor stop") {
+      for
+        (api, alices) <- startingAs(alice)
+        (path, body)   = wanted()
+        _             <- alices.post(path, body) *> startUntil(alices)(ended)
+        bobs          <- browser
+        _             <- bobs.logIn(api, bob)
+        seen          <- startUntil(bobs)(_ => true)
+        extended      <- bobs.post("/api/agents/orca/extend", pages.Extension(86400).toJson)
+        stopped       <- bobs.delete("/api/agents/orca?keepWorkspace=false")
+        stranger      <- browser
+        nobody        <- ZIO.foreach(List(path, "/api/agents/orca/extend"))(stranger.post(_, body))
+        still         <- alices.get("/api/agents/orca")
+      yield assertTrue(
+        seen.isEmpty,
+        extended.status == 404,
+        stopped.status == 404,
+        nobody.forall(_.status == 401),
+        still.status == 200
+      )
+    },
+    test("angband-api doesn't answer: the form is told, and nothing starts") {
+      for
+        (api, alices) <- startingAs(alice)
+        (path, body)   = wanted()
+        _             <- api.down(true)
+        answer        <- alices.post(path, body)
+        choices       <- alices.get("/api/agent-choices")
+        _             <- api.down(false)
+        start         <- startUntil(alices)(_ => true)
+      yield assertTrue(answer.status == 503, choices.status == 503, start.isEmpty)
+    }
+  ) @@ TestAspect.sequential @@ TestAspect.timeout(60.seconds)
+
   private val aRun = Run("orca-x7k2p", "angband/orca", "running", trigger = Some(RunTrigger("angband:implement", 42)))
 
   /**
@@ -541,6 +731,25 @@ object HttpApiSpec extends ZIOSpecDefault:
           nobody.forall(_.status == 401)
         )
       }
+    },
+    test("stopped by its owner, and by nobody else; never the organization's") {
+      for
+        api    <- fake
+        _      <- api.runs(alice, aRun) *> api.organizationRuns(aRun.copy(name = "palantir-58c2k"))
+        alices <- browser
+        bobs   <- browser
+        _      <- alices.logIn(api, alice)
+        _      <- bobs.logIn(api, bob)
+        his    <- bobs.delete("/api/runs/orca-x7k2p")
+        theirs <- ZIO.foreach(List("/api/runs/palantir-58c2k", "/api/organization-runs/palantir-58c2k"))(alices.delete)
+        hers   <- alices.delete("/api/runs/orca-x7k2p")
+        left   <- alices.get("/api/runs")
+      yield assertTrue(
+        his.status == 404,
+        theirs.forall(a => Set(404, 405)(a.status)),
+        hers.status == 200,
+        left.body == "[]"
+      )
     },
     test("its output: what it wrote, what it writes, and its end") {
       ZIO.scoped {
@@ -855,7 +1064,7 @@ object HttpApiSpec extends ZIOSpecDefault:
   def spec = suite("the browser's API")(
     loggingIn,
     joining,
-    suite("live")(agents, runs, onboarding) @@ TestAspect.sequential,
+    suite("live")(agents, starting, runs, onboarding) @@ TestAspect.sequential,
     guards
   ).provide(
     FakeAngbandApi.layer(s"${Browser.origin}/login/callback"),
@@ -867,5 +1076,6 @@ object HttpApiSpec extends ZIOSpecDefault:
     SessionServiceLive.layer,
     RegistrationServiceLive.layer,
     OnboardingServiceLive.layer,
+    pages.StartServiceLive.layer,
     app
   ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(2.minutes)

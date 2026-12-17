@@ -207,7 +207,7 @@ object OnboardingServiceLive:
     val (owner, name) = repository.span(_ != '/')
     (owner, name.drop(1))
 
-  private def repositoryName(written: String): IO[InvalidException, String] =
+  def repositoryName(written: String): IO[InvalidException, String] =
     val name = written.trim
     if repositoryPattern.matches(name) && name.length <= maxRepository then ZIO.succeed(name)
     else ZIO.fail(InvalidException("A repository is owner/name, as on GitHub"))
