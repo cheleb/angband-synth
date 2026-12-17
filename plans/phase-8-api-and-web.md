@@ -247,7 +247,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
         the workspace, or stop and delete it. No default, and not the browser's `confirm`.
       - **e2e, T133:** Alice starts an agent from the page, extends it, and stops it keeping the workspace, then not; Bob can't
         touch it; a name taken by another repository is refused with a message a person can read.
-    - **10b, repositories: onboarded, then up or down** (decided 2026-12-17; built, but for `angband-scala` leaving the values). The same idea as registering (decision 29): the web
+    - **10b, repositories: onboarded, then up or down** (decided and done 2026-12-17). The same idea as registering (decision 29): the web
       UI's database holds what a person wants, and the `Repository` object exists only while it's up.
 
       | | In the database | In the cluster |
