@@ -233,9 +233,47 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
    **Settled in 9b:** a run's output is a stream like the decisions'. It can't resume, so it starts over when it's opened again.
    Its end is an event of its own, sent once the run's state says so. No time limit before the first byte: a run may be silent
    for as long as it likes. **e2e:** T132.
-10. **`angband-web`, actions, the terminal, onboarding, repositories, and the admin module.** Up, extend, down, stop a
-    run; `exec` in the browser with xterm.js; preferences and personal secrets; declaring a repository and its
-    triggers. **The admin module:** the users, suspending one, the catalog of agent images (decision 30), for admins only.
+10. **`angband-web`, actions, the terminal, onboarding, repositories, and the admin module.** angband-api has every operation
+    needed, but one (the catalog of images, below). **Five pull requests**, in this order, each usable by itself. After
+    10b, the web UI does the everyday work; 10c to 10e are what is now done once, from the command line.
+
+    - **10a, actions.** *Start an agent:* a repository, a profile (`GET /v1/profiles`, with what each reaches), a credential
+      for each provider, and for how long. *Extend* its grant. *Stop* it, and *stop or remove a run*.
+      - **Starting goes on when the page closes.** In the API a start stops if its client goes away. Our server is that
+        client, and carries on; the page follows the steps, and finds them again if it's reloaded. A restart of our
+        server stops a start half-way: asking again resumes it, as the API says.
+      - **Stopping an agent deletes its workspace,** with the work nobody pushed. The page says so, and asks: stop and keep
+        the workspace, or stop and delete it. No default, and not the browser's `confirm`.
+      - **e2e, T133:** Alice starts an agent from the page, extends it, and stops it keeping the workspace, then not; Bob can't
+        touch it; a name taken by another repository is refused with a message a person can read.
+    - **10b, the terminal.** `claude` or a shell, in the browser, with xterm.js (MIT). The browser opens a WebSocket to our
+      server, which opens `angband.exec.v1` with the user's token and relays the frames. No protocol of our own: the browser
+      speaks the same one (`api/exec.md`).
+      - **It checks where it's opened from, by itself.** A WebSocket opens with a `GET`, and `Guard.sameOrigin` lets those
+        through: another site's page could otherwise open a terminal with the user's cookie. **e2e:** another `Origin` is
+        refused.
+      - **A document of its own,** `/terminal/<agent>`, in its own tab. xterm.js writes `<style>` elements, which our policy
+        refuses. Only that page gets `style-src 'unsafe-inline'`; its scripts still come from our host only. The other pages
+        keep the strict policy, and don't load the library.
+      - **Signing out closes it** within 5 seconds, like the streams. The token's expiry doesn't, as for the CLI.
+      - **Closing the tab ends the command,** as closing a terminal does: the page warns before it closes. The same goes for a
+        lost connection, and for a new version of our server. Keeping it alive would need a terminal multiplexer in the
+        agent images: an open question, below.
+      - **First, a spike:** zio-http's WebSockets with a subprotocol, both ways, a slow reader slowing the command down, and the
+        session through the ingress gateway after an idle hour.
+      - **e2e, T134:** Alice types a command and reads its answer and exit code; the size follows the window; Bob, a stranger, and
+        another site's page are refused; signed out, it closes.
+    - **10c, the person's own.** On the profile page: the default credential for each provider, and the personal secrets, by
+      name with their date: store, replace, delete. A value goes one way only: the field is emptied once it's sent, and
+      nothing logs or stores it here. **e2e, T135:** a stored value isn't in any answer, nor in our log.
+    - **10d, repositories.** The declared ones, their triggers and state; declaring one, changing it, removing it. The API's
+      refusals are shown as they are (not an admin of it on GitHub, the GitHub App has no access). **e2e, T136.**
+    - **10e, the admin module.** Users: the list, suspending one, letting them back. It joins *Requests* under *Admin*, for admins
+      only; the API decides, not the page. **e2e, T137:** suspended from the page, a user's next call fails.
+
+    **Left out: the catalog of agent images** (decision 30). Images are in Angband's configuration today, in each profile. An
+    admin changing them from a page needs a new object and API operations first (decision 18): a step of its own.
+
 11. **Maybe: a Zig CLI** (decision 15).
 
 **Later: several replicas of the web backend**, with the sessions in PostgreSQL, Redis or Apache Geode (decision 28).
@@ -298,6 +336,9 @@ The first two, and storing the secret, are explained in
 - ~~Tapir's OpenAPI code generator~~: **decided (step 8):** not used; written by hand, and checked (decision 25).
 - ~~The web UI's GitHub login, one OAuth app or two~~: **decided (step 8):** one per environment (decision 27).
 - **What of the imported project's login stays:** the spike of 8a. Its database does (decision 30).
+- **Whether a terminal survives a closed tab** (step 10b): a multiplexer such as tmux, in our agent images and perhaps in the image
+  contract, which people's own images follow too. Decide once 10b has been used for a while.
+- **The catalog of agent images, changed by an admin** (decision 30): its object, its API, and who uses it. After step 10.
 - **Whether the CLI gets a signup back**, once the web UI registers people (decision 29).
 - **The tool that scans the web image** for vulnerable packages: 8a.
 - ~~trust-manager and dynamic namespaces~~: **decided (step 5):** the reconciler copies the bundle into the
