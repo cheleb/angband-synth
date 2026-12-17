@@ -40,15 +40,15 @@ func (k kube) Up(ctx context.Context, o agent.UpOptions, progress func(string)) 
 }
 
 func (k kube) Decisions(ctx context.Context, name string, since time.Time, follow bool, emit func(agent.Decision)) error {
-	l, err := k.Logs(ctx, name, since)
+	past, err := k.Logs(ctx, name, since)
 	if err != nil {
 		return err
 	}
-	for _, x := range l {
+	for _, x := range past.Decisions {
 		emit(x)
 	}
 	if follow {
-		return k.Follow(ctx, name, emit)
+		return k.Follow(ctx, name, past, emit)
 	}
 	return nil
 }
