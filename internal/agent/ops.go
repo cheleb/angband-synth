@@ -418,21 +418,39 @@ type Decision struct {
 	Record map[string]any
 }
 
+// Past is what was read of an agent's decisions: where following them starts, so that none is missed in between.
+type Past struct {
+	Decisions []Decision
+	since     time.Time
+	read      time.Time // when the reading started
+}
+
+// overlap is how much of the past following reads again: for a decision made while it was read, and for a node's clock
+// that isn't ours.
+const overlap = time.Minute
+
+// key tells a record from another.
+func (d Decision) key() string {
+	b, _ := json.Marshal(d.Record)
+	return string(b)
+}
+
 // DirectLogs and DirectFollow read angband-authz's records for an agent of c's namespace straight from its pods'
 // logs, with c's own rights: for angband-api, which reads them as itself (pods/log in angband-authz's namespace)
 // for the namespace of the user it has authenticated (plans/phase-8-api-and-web.md, decision 10). cfg is the
 // agents' configuration of that namespace (LoadConfig), read as the user.
-func (c *Client) DirectLogs(ctx context.Context, cfg *Config, name string, since time.Time) ([]Decision, error) {
+func (c *Client) DirectLogs(ctx context.Context, cfg *Config, name string, since time.Time) (*Past, error) {
 	return c.directLogs(ctx, cfg, name, since)
 }
 
-func (c *Client) DirectFollow(ctx context.Context, cfg *Config, name string, emit func(Decision)) error {
-	return c.directFollow(ctx, cfg, name, emit)
+func (c *Client) DirectFollow(ctx context.Context, cfg *Config, name string, past *Past, emit func(Decision)) error {
+	return c.directFollow(ctx, cfg, name, past, emit)
 }
 
 // directLogs reads angband-authz's records for the agent since a time from its pods' logs, from every replica, in
 // time order: for whoever may read them (an admin, or angband-api for a user's namespace).
-func (c *Client) directLogs(ctx context.Context, cfg *Config, name string, since time.Time) ([]Decision, error) {
+func (c *Client) directLogs(ctx context.Context, cfg *Config, name string, since time.Time) (*Past, error) {
+	read := time.Now()
 	pods, err := c.authzPods(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -451,19 +469,31 @@ func (c *Client) directLogs(ctx context.Context, cfg *Config, name string, since
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Decision) int { return a.Time.Compare(b.Time) })
-	return out, nil
+	return &Past{Decisions: out, since: since, read: read}, nil
 }
 
-// directFollow streams angband-authz's new records for the agent from its pods' logs, until ctx ends (directLogs).
-func (c *Client) directFollow(ctx context.Context, cfg *Config, name string, emit func(Decision)) error {
+// directFollow streams angband-authz's records for the agent from its pods' logs, until ctx ends: those that aren't in
+// past, which directLogs read. Its end is read again, without what it has: a decision made between the two isn't lost.
+func (c *Client) directFollow(ctx context.Context, cfg *Config, name string, past *Past, emit func(Decision)) error {
 	pods, err := c.authzPods(ctx, cfg)
 	if err != nil {
 		return err
 	}
+	from := past.read.Add(-overlap)
+	if from.Before(past.since) {
+		from = past.since
+	}
+	seen := map[string]bool{}
+	for _, d := range past.Decisions {
+		if !d.Time.Before(from.Truncate(time.Second)) { // the log's start is to the second
+			seen[d.key()] = true
+		}
+	}
+	st := metav1.NewTime(from)
 	ch, errs := make(chan Decision), make(chan error, len(pods))
 	for _, p := range pods {
 		go func() {
-			r, err := c.KC.CoreV1().Pods(cfg.Authz.Namespace).GetLogs(p, &corev1.PodLogOptions{Follow: true, TailLines: ptr.To[int64](0)}).Stream(ctx)
+			r, err := c.KC.CoreV1().Pods(cfg.Authz.Namespace).GetLogs(p, &corev1.PodLogOptions{Follow: true, SinceTime: &st}).Stream(ctx)
 			if err != nil {
 				errs <- fmt.Errorf("angband-authz's log (%s): %w", p, err)
 				return
@@ -489,7 +519,9 @@ func (c *Client) directFollow(ctx context.Context, cfg *Config, name string, emi
 	for done := 0; done < len(pods); {
 		select {
 		case d := <-ch:
-			emit(d)
+			if !d.Time.Before(past.since) && !seen[d.key()] {
+				emit(d)
+			}
 		case err := <-errs:
 			if err != nil {
 				return err

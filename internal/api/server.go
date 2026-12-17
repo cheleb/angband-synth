@@ -468,20 +468,20 @@ func (s *Server) ListDecisions(ctx context.Context, req gen.ListDecisionsRequest
 	if req.Params.Since != nil {
 		since = *req.Params.Since
 	}
-	backlog, err := own.DirectLogs(ctx, cfg, req.Agent, since)
+	past, err := own.DirectLogs(ctx, cfg, req.Agent, since)
 	if err != nil {
 		return nil, err
 	}
 	if req.Params.Follow == nil || !*req.Params.Follow {
 		out := gen.ListDecisions200JSONResponse{Decisions: []gen.Decision{}}
-		for _, d := range backlog {
+		for _, d := range past.Decisions {
 			out.Decisions = append(out.Decisions, DecisionOf(d))
 		}
 		return out, nil
 	}
-	return decisionStream{ctx: ctx, backlog: backlog, log: s.Log,
+	return decisionStream{ctx: ctx, backlog: past.Decisions, log: s.Log,
 		follow: func(ctx context.Context, emit func(agent.Decision)) error {
-			return own.DirectFollow(ctx, cfg, req.Agent, emit)
+			return own.DirectFollow(ctx, cfg, req.Agent, past, emit)
 		}}, nil
 }
 
