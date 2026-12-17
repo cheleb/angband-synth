@@ -21,6 +21,7 @@ again on an empty cluster, in this order.
 | E | The catalog, the users, the triggers | [page 9](guide/09-operations.md#setup-order), [page 14](guide/14-users.md), [page 13](guide/13-triggers.md#setting-it-up) | no |
 | F | The API and its GitHub OAuth app | [page 15](guide/15-api.md#setting-it-up) | no |
 | G | The web UI | [page 16](guide/16-web.md#setting-it-up) | **yes, below** |
+| H | The repositories whose labels start runs | [page 16](guide/16-web.md#your-repositories) | **yes, below** |
 
 ## G. The web UI, on OrbStack
 
@@ -162,6 +163,18 @@ Check: signed in with the GitHub account of a user. If not, [page 16](guide/16-w
 **What we saw:** it worked the first time, against the real GitHub, which the tests never call. angband-api's log has a `login` line
 with the GitHub account. Not tried here yet: a second person asking to join, and an admin approving them (the e2e tests
 do it, with a fake GitHub).
+
+## H. The repositories, on OrbStack
+
+`AngbandSpikeOrg/angband-scala` moves from `deploy/values/orbstack.yaml` to the web UI's database. On a new installation, only
+*Add a repository* and *Up* are needed, with the profiles in `controller.profiles`.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | On *Repositories*, *Save it here* on `angband-scala` | it says *someone else's*, from Angband's configuration | to do |
+| 2 | Merge the pull request that takes it out of the values, while none of its runs is going | `kubectl get repositories.angband.io` no longer lists it | to do |
+| 3 | *Up* | the same command lists it again, `Watched` | to do |
+| 4 | Put `angband:implement` on an issue | a run starts, and is on *Runs* | to do |
 
 ## What the full guide settled
 
