@@ -144,6 +144,9 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 rules:
 - {apiGroups: [angband.io], resources: [users, repositories], verbs: [get, list, watch]}
+# Which issues have a run going, so that none is removed under its run. The rest of a status is angband-users': changing it
+# would give the controller nothing, as its access is in its grant.
+- {apiGroups: [angband.io], resources: [repositories/status], verbs: [patch]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

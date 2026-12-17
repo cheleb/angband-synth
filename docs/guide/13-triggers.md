@@ -108,6 +108,9 @@ angband repositories remove owner/repo
   the two lists.
 - **Those from the values** (`controller.repositories`) have no declarer. The API refuses to change them, even for
   an Angband admin: ArgoCD would put them back.
+- **Not removed while a run is going.** The controller's access goes with the `Repository`, so the run couldn't report its end and its
+  issue would stay on `angband:running`. `remove`, and taking the last trigger away, are refused until then, and name the issues: they're in the object's
+  `status.running`, which the controller writes before it starts a run. Runs have a deadline, so it doesn't last. `kubectl delete` isn't stopped.
 - **Suspending a user leaves their repositories.** Their triggers still run as whoever puts the label on. Remove them
   with `angband repositories remove`.
 
@@ -231,7 +234,7 @@ has no portable signal for that, and `ping` can't stand in (a Service ClusterIP 
 | T126a–d | The chart's `Repository` is watched, and only it; another made while everything runs: not watched with a profile triggers may not use, then its label starts its own trigger and no other repository's; removed, the controller's access goes |
 | T126e | angband-users' identity: the controller's grant with another secret or host, or another agent's grant, is refused |
 | T127a | Declaring: refused for someone with only `write` on GitHub, an Angband admin included, and where the App isn't; its GitHub admin declares it |
-| T127b | Its label starts its own trigger, as the labeller, in their namespace |
+| T127b | Its label starts its own trigger, as the labeller, in their namespace; while it runs, the repository can't be removed, nor lose its last trigger |
 | T127c | Nobody else changes or removes it; only an Angband admin gives it `federated`; the values' own can't be changed |
 | T127d | angband-api's identity and an admin's: every refusal of the policy, each with its control; its one grant holds `GITHUB_APP_CHECK` only |
 | T127e | Removed by who declared it |

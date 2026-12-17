@@ -133,7 +133,8 @@ spec:
               rule: has(self.profile) || !has(self.triggers) || self.triggers.all(t,
                 has(t.profile))
           status:
-            description: RepositoryStatus is what angband-users made of the Repository.
+            description: RepositoryStatus is what angband-users made of the Repository,
+              and the runs angband-controller has there.
             properties:
               conditions:
                 description: 'Ready: its triggers are valid here and angband-controller
@@ -200,6 +201,17 @@ spec:
                 description: The generation last reconciled.
                 format: int64
                 type: integer
+              running:
+                description: |-
+                  The issues whose run is going: not ended, or its end not on the issue yet. angband-controller writes them, each
+                  before it starts the run. Without the Repository the controller couldn't report it, so angband-api doesn't remove one
+                  that has any.
+                items:
+                  format: int64
+                  type: integer
+                maxItems: 1000
+                type: array
+                x-kubernetes-list-type: set
             type: object
         required:
         - spec

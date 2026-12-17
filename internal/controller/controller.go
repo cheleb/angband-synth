@@ -69,16 +69,19 @@ type Controller struct {
 	Cfg *Config
 	// Repositories are what it watches, asked at each poll (KubeRepositories). With an error, those it could read.
 	Repositories func(ctx context.Context) ([]Repository, error)
-	Users        *userdir.Dir // the active Users: who a label's author is
-	GitHub       *GitHub
-	Runs         Runs
-	Log          *slog.Logger
-	Deadline     time.Duration // 0: the agents' ConfigMap's
+	// Running says on each repository which issues have a run going; nil: nowhere (some tests).
+	Running  Running
+	Users    *userdir.Dir // the active Users: who a label's author is
+	GitHub   *GitHub
+	Runs     Runs
+	Log      *slog.Logger
+	Deadline time.Duration // 0: the agents' ConfigMap's
 	// Credentials are the cluster's (the agents' ConfigMap's): a labeller's run resolves its author's choices with them.
 	Credentials agent.Credentials
 	Now         func() time.Time
 	waiting     map[string]bool // issues told they wait for a free run (once each, per process)
 	watched     []string        // the repositories last logged
+	going       Going           // as of this poll
 }
 
 // Poll reports the runs that ended, then starts runs for the labelled issues, within MaxRuns.
@@ -93,15 +96,23 @@ func (c *Controller) Poll(ctx context.Context) error {
 	var errs []error
 	active := 0
 	busy := map[string]bool{}
+	c.going = Going{}
 	for _, r := range runs {
 		if !r.Ended {
 			active++
 			busy[key(r.Owner, r.Repo, r.Issue)] = true
+			c.going.add(r.Owner, r.Repo, r.Issue)
 			continue
 		}
 		if !r.Reported {
-			errs = append(errs, c.report(ctx, r))
+			if err := c.report(ctx, r); err != nil {
+				errs = append(errs, err)
+				c.going.add(r.Owner, r.Repo, r.Issue)
+			}
 		}
+	}
+	if c.Running != nil {
+		errs = append(errs, c.Running.Set(ctx, c.going))
 	}
 	repos, err := c.Repositories(ctx)
 	if err != nil {
@@ -223,6 +234,13 @@ func (c *Controller) consider(ctx context.Context, t *trigger.Trigger, is trigge
 	}
 	if why != "" {
 		return refuse(why)
+	}
+	// Said on the Repository first, so that it can't be removed under the run. If it just was, nothing starts. A claim that
+	// fails after this is forgotten at the next poll.
+	if c.Running != nil {
+		if err := c.Running.Add(ctx, o, r, c.going.add(o, r, n)); err != nil {
+			return false, err
+		}
 	}
 	// The claim: the label's removal is the lock (a 404: someone else has it).
 	removed, err := c.GitHub.RemoveLabel(ctx, o, r, n, t.Label)

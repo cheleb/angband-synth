@@ -1043,3 +1043,12 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **A read-only view is three rights:** list the Jobs, list the pods, get the log. The test asks Kubernetes what an admin can't do, not only what they can.
 - **A message shown to people goes stale too.** The issue's comment said "people with access to the cluster", true before there was a web UI. It now says who
   can follow the run, and where.
+
+## 63. Removing something its own work still needs (2026-12-17)
+
+- **Deleting a `Repository` took away the access its running work reports with.** The run went on, and its issue said "running" for ever. Ask of each delete:
+  who still needs this, and how long?
+- **There was a second way in:** taking the last trigger away drops the same access. Look for everything that causes the effect, not only for the button.
+- **Say it before doing it.** The controller writes "a run is going" on the object, then starts the run. The delete names the version it read. Whichever comes
+  first, the other is refused, with no lock.
+- **Believe the runs, not the label.** Someone can leave a label behind; a run ends.
