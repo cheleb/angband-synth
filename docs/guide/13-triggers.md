@@ -77,7 +77,8 @@ spec:
 ## Declaring a repository
 
 With `api.repositories.enabled`, a user declares a repository themselves, through angband-api ([page 15](15-api.md)),
-and writes its triggers:
+and writes its triggers. On the web UI, it's the *Repositories* page: saved first, then up or down ([page 16](16-web.md#your-repositories)). With the
+CLI:
 
 ```sh
 angband repositories                                   # the declared ones, whose they are, and whether they're watched

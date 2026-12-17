@@ -8,6 +8,7 @@ import dev.cheleb.angband.web.domain.registration.RegistrationPort
 import dev.cheleb.angband.web.domain.session.*
 import dev.cheleb.angband.web.fake.FakeAngbandApi
 import dev.cheleb.angband.web.fake.FakeAngbandApi.{alice, bob, carol, dan, erin}
+import dev.cheleb.angband.web.onboarding.*
 import dev.cheleb.angband.web.registration.*
 import dev.cheleb.angband.web.run as pageRuns
 import dev.cheleb.angband.web.session.*
@@ -633,18 +634,238 @@ object HttpApiSpec extends ZIOSpecDefault:
   ) @@ TestAspect.sequential @@ TestAspect.timeout(30.seconds)
 
   // One after the other: the agents' and the runs' count who is following.
+  private val implement =
+    Trigger("angband:implement", List("orca", "run", "{{.Task}}"), Some("orca"), RunAs.labeller)
+  private val settings = Settings(None, List(implement))
+
+  private def repositories(browser: Browser): Task[List[Repository]] =
+    browser.get("/api/repositories").flatMap(a => read[List[Repository]](a))
+
+  private def save(browser: Browser, name: String, wanted: Settings = settings): Task[Browser.Answer] =
+    browser.post("/api/repositories", NewRepository(name, wanted).toJson)
+
+  /**
+   * As the page shows it, with the path of what it can do.
+   */
+  private def one(browser: Browser, name: String): Task[(Repository, String)] =
+    repositories(browser)
+      .map(_.find(_.repository == name))
+      .someOrFail(RuntimeException(s"no $name"))
+      .map(r => (r, r.saved.fold("")(s => s"/api/repositories/${s.id}")))
+
+  private def signedIn(who: FakeAngbandApi.Account) =
+    for
+      api <- fake
+      b   <- browser
+      _   <- b.logIn(api, who)
+    yield b
+
+  private val onboarding = suite("repositories")(
+    test("saved, up, changed, applied, down, forgotten") {
+      for
+        api        <- fake
+        bobs       <- signedIn(bob)
+        added      <- save(bobs, "angband/journey")
+        (r, path)  <- one(bobs, "angband/journey")
+        before     <- api.repositories
+        up         <- bobs.post(s"$path/up")
+        (there, _) <- one(bobs, "angband/journey")
+        early      <- bobs.delete(path)
+        other       = settings.copy(triggers = List(implement.copy(label = "angband:other")))
+        changed    <- bobs.put(path, other.toJson)
+        (still, _) <- one(bobs, "angband/journey")
+        applied    <- bobs.post(s"$path/up")
+        (after, _) <- one(bobs, "angband/journey")
+        down       <- bobs.post(s"$path/down")
+        again      <- bobs.post(s"$path/down")
+        (kept, _)  <- one(bobs, "angband/journey")
+        left       <- api.repositories
+        forgotten  <- bobs.delete(path)
+        none       <- repositories(bobs)
+      yield assertTrue(
+        List(added, up, changed, applied, down, again, forgotten).forall(_.status == 200),
+        r.status == Status.Down,
+        r.mine,
+        !before.exists(_.repository == "angband/journey"),
+        there.status == Status.Up,
+        there.up.flatMap(_.declaredBy).contains("bob"),
+        early.status == 409,
+        still.status == Status.Changed,
+        still.up.map(_.settings).contains(settings),
+        after.status == Status.Up,
+        after.up.map(_.settings).contains(other),
+        kept.status == Status.Down,
+        kept.saved.map(_.settings).contains(other),
+        !left.exists(_.repository == "angband/journey"),
+        !none.exists(_.repository == "angband/journey")
+      )
+    },
+    test("not while a run is going, and the page knows which") {
+      for
+        api       <- fake
+        bobs      <- signedIn(bob)
+        _         <- save(bobs, "angband/busy")
+        (_, path) <- one(bobs, "angband/busy")
+        _         <- bobs.post(s"$path/up")
+        _         <- api.running("angband/busy", 16)
+        (r, _)    <- one(bobs, "angband/busy")
+        refused   <- bobs.post(s"$path/down")
+        _         <- api.running("angband/busy")
+        down      <- bobs.post(s"$path/down")
+      yield assertTrue(
+        r.up.map(_.running).contains(List(16)),
+        refused.status == 409,
+        refused.body.contains("#16"),
+        down.status == 200
+      )
+    },
+    test("the checks are at up, in angband-api's words, and nothing is lost") {
+      for
+        bobs     <- signedIn(bob)
+        organized = Settings(None, List(implement.copy(runAs = RunAs.federated)))
+        wanted    = List("angband/alices-own" -> settings, "nowhere/app" -> settings, "angband/org" -> organized)
+        answers  <- ZIO.foreach(wanted)((name, s) =>
+                     save(bobs, name, s) *> one(bobs, name).flatMap((_, path) => bobs.post(s"$path/up"))
+                   )
+        now <- repositories(bobs)
+      yield assertTrue(
+        answers.map(_.status) == List(403, 409, 403),
+        answers.head.body.contains("aren't an admin of"),
+        wanted.forall((name, _) => now.exists(r => r.repository == name && r.status == Status.Down))
+      )
+    },
+    test("each sees their own, an admin everyone's: to put down, not to put up or change") {
+      for
+        bobs      <- signedIn(bob)
+        alices    <- signedIn(alice)
+        _         <- save(bobs, "angband/bobs")
+        _         <- save(alices, "angband/alices-own")
+        (_, path) <- one(bobs, "angband/bobs")
+        _         <- bobs.post(s"$path/up")
+        (_, hers) <- one(alices, "angband/alices-own")
+        his       <- repositories(bobs)
+        (seen, _) <- one(alices, "angband/bobs")
+        peek      <- ZIO.foreach(List("/up", "/down"))(p => bobs.post(hers + p))
+        taken     <- bobs.put(hers, settings.toJson)
+        dropped   <- bobs.delete(hers)
+        notHers   <- alices.post(s"$path/up") <*> alices.put(path, settings.toJson)
+        down      <- alices.post(s"$path/down")
+        forgotten <- alices.delete(path)
+        strangers <- browser
+        nobody    <- strangers.get("/api/repositories")
+        unsaved   <- save(strangers, "angband/nobodys")
+      yield assertTrue(
+        his.forall(_.saved.forall(_.addedBy == "bob")),
+        !seen.mine,
+        seen.saved.map(_.addedBy).contains("bob"),
+        seen.status == Status.Up,
+        (taken :: dropped :: peek).forall(_.status == 404),
+        notHers._1.status == 404,
+        notHers._2.status == 404,
+        down.status == 200,
+        forgotten.status == 200,
+        nobody.status == 401,
+        unsaved.status == 401
+      )
+    },
+    test("one that is up already, by someone else or the configuration: told whose, and left alone") {
+      for
+        api        <- fake
+        _          <- api.declare(Some(alice), "angband/hers", RepositoryTrigger("a", List("b"), Some("orca"), Some("labeller")))
+        _          <- api.declare(None, "angband/configured", RepositoryTrigger("a", List("b"), Some("orca")))
+        bobs       <- signedIn(bob)
+        alices     <- signedIn(alice)
+        before     <- repositories(bobs)
+        _          <- save(bobs, "Angband/Hers") *> save(alices, "angband/configured")
+        (r, path)  <- one(bobs, "angband/hers")
+        up         <- bobs.post(s"$path/up")
+        down       <- bobs.post(s"$path/down")
+        (c, chart) <- one(alices, "angband/configured")
+        configured <- alices.post(s"$chart/up") <*> alices.post(s"$chart/down")
+        forgotten  <- bobs.delete(path)
+        still      <- api.repositories
+      yield assertTrue(
+        !before.exists(r => r.repository == "angband/hers" || r.repository == "angband/configured"),
+        r.status == Status.SomeoneElses,
+        up.status == 409,
+        up.body.contains("alice"),
+        down.status == 409,
+        c.status == Status.SomeoneElses,
+        configured._1.status == 409,
+        configured._1.body.contains("configuration"),
+        configured._2.status == 409,
+        forgotten.status == 200,
+        List("angband/hers", "angband/configured").forall(name => still.exists(_.repository == name))
+      )
+    },
+    test("declared without the web UI: shown to its owner, and saved as it is") {
+      for
+        api        <- fake
+        trigger     = RepositoryTrigger("a", List("b", "c d\ne"), Some("orca"), Some("labeller"))
+        _          <- api.declare(Some(bob), "angband/cli", trigger)
+        bobs       <- signedIn(bob)
+        (there, _) <- one(bobs, "angband/cli")
+        _          <- ZIO.foreachDiscard(there.up)(u => save(bobs, "angband/cli", u.settings))
+        (saved, _) <- one(bobs, "angband/cli")
+      yield assertTrue(there.status == Status.Unsaved, there.mine, saved.status == Status.Up)
+    },
+    test("what can't be right isn't saved, and one can't be saved twice") {
+      for
+        bobs  <- signedIn(bob)
+        of     = (t: Trigger) => Settings(None, List(t))
+        wrong <- ZIO.foreach(
+                   List(
+                     NewRepository("not-a-repository", settings),
+                     NewRepository("a/b?c=d", settings),
+                     NewRepository("a/b", of(implement.copy(label = " "))),
+                     NewRepository("a/b", of(implement.copy(label = "a,b"))),
+                     NewRepository("a/b", of(implement.copy(command = Nil))),
+                     NewRepository("a/b", of(implement.copy(profile = None))),
+                     NewRepository("a/b", of(implement.copy(runAs = "root"))),
+                     NewRepository("a/b", Settings(None, List(implement, implement)))
+                   )
+                 )(n => bobs.post("/api/repositories", n.toJson))
+        first  <- save(bobs, "angband/twice")
+        second <- save(bobs, "ANGBAND/Twice")
+      yield assertTrue(wrong.forall(_.status == 400), first.status == 200, second.status == 409)
+    },
+    test("angband-api doesn't answer, or they were suspended: said so, and nothing is saved") {
+      for
+        api       <- fake
+        bobs      <- signedIn(bob)
+        _         <- api.down(true)
+        down      <- bobs.get("/api/repositories") <*> save(bobs, "angband/never")
+        _         <- api.down(false)
+        _         <- api.setState(FakeAngbandApi.idOf(bob.githubId), UserState.suspended)
+        suspended <- save(bobs, "angband/never")
+        _         <- api.setState(FakeAngbandApi.idOf(bob.githubId), UserState.active)
+        now       <- signedIn(bob).flatMap(repositories)
+      yield assertTrue(
+        down._1.status == 503,
+        down._2.status == 503,
+        suspended.status == 401,
+        !now.exists(_.repository == "angband/never")
+      )
+    },
+    test("the profiles' names") {
+      signedIn(bob).flatMap(_.get("/api/profiles")).map(a => assertTrue(a.body == """["orca","repo-rw"]"""))
+    }
+  ) @@ TestAspect.sequential
+
   def spec = suite("the browser's API")(
     loggingIn,
     joining,
-    suite("live")(agents, runs) @@ TestAspect.sequential,
+    suite("live")(agents, runs, onboarding) @@ TestAspect.sequential,
     guards
   ).provide(
     FakeAngbandApi.layer(s"${Browser.origin}/login/callback"),
     AngbandClientLive.layer,
     RegistrationsInMemory.layer,
+    OnboardingsInMemory.layer,
     InMemorySessionStore.layer[Session],
     InMemorySessionStore.layer[LoginInProgress],
     SessionServiceLive.layer,
     RegistrationServiceLive.layer,
+    OnboardingServiceLive.layer,
     app
   ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(2.minutes)

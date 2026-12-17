@@ -17,7 +17,16 @@ final class Browser private (app: Routes[Any, Response], jar: Ref[Map[String, St
   def get(path: String): Task[Answer] = send(Request.get(url(path)))
 
   def post(path: String, body: String = "", origin: Option[String] = Some(Browser.origin)): Task[Answer] =
-    val request = Request.post(url(path), Body.fromString(body)).addHeader("Content-Type", "application/json")
+    change(Method.POST, path, body, origin)
+
+  def put(path: String, body: String): Task[Answer] = change(Method.PUT, path, body, Some(Browser.origin))
+
+  def delete(path: String): Task[Answer] = change(Method.DELETE, path, "", Some(Browser.origin))
+
+  private def change(method: Method, path: String, body: String, origin: Option[String]): Task[Answer] =
+    val request =
+      Request(method = method, url = url(path), body = Body.fromString(body))
+        .addHeader("Content-Type", "application/json")
     send(origin.fold(request)(request.addHeader("Origin", _)))
 
   /**

@@ -53,8 +53,9 @@ This changes nothing for agents: they keep trusting Angband's own CA, and only t
 
 ## The database
 
-The chart's PostgreSQL is one pod with no backup. It holds who asked to join and the answers, never who may do what: losing it loses that
-history, not the access. For more, use a managed one: [`web.database.external`](../../docs/guide/16-web.md#setting-it-up). Not tested against a
+The chart's PostgreSQL is one pod with no backup. It holds who asked to join, the answers, and the repositories people prepared, never who may do
+what: losing it stops nothing that is up. [Back it up and restore it](../../docs/guide/16-web.md#the-databases-backup) with two commands, on a schedule of
+your own. For more, use a managed one: [`web.database.external`](../../docs/guide/16-web.md#setting-it-up). Not tested against a
 real one.
 
 ## Angband's CA
