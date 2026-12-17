@@ -1,0 +1,229 @@
+# Onboarding an organization: Angband's GitHub App
+
+What to do so that Angband can work in a GitHub organization's repositories: clone them, push branches, open pull requests, and
+start runs from labels on their issues. All of it goes through **one GitHub App**, owned by the organization and installed on it.
+
+Once this is done, a repository is added in a few minutes: [onboard-new-repo.md](onboard-new-repo.md).
+
+## Before you start
+
+**One deployment, one organization.** The catalog names one App installation (`installationId`) for all its GitHub secrets.
+An installation belongs to one account, so every repository Angband reaches is in that account. For a second organization,
+install a second Angband; to change organizations, follow [moving repositories](onboard-new-repo.md#moving-repositories-to-another-account).
+
+**Two GitHub apps, with close names.** This page is about the first one:
+
+| | The **GitHub App** (this page) | The **OAuth app** ([page 16](guide/16-web.md#the-github-oauth-app-step-by-step)) |
+|---|---|---|
+| What it's for | the agents', the controller's and angband-api's access to repositories | saying who is logging in, to the CLI and the web UI |
+| Reaches repositories | yes, those of its installation | no |
+| Its secret | a private key, in the secret store's Transit engine | a client secret |
+
+**Who does what:**
+
+| Step | Who |
+|---|---|
+| Create the App, install it, generate its key | an **owner of the organization** on GitHub |
+| Import the key, write the catalog | whoever installs Angband: the cluster and the secret store's writer token |
+
+**Ready beforehand:** the secret store, set up for the environment ([install guide, step 2](../install-guides/helm/2-secrets.md)),
+with `secretStore.transit.enabled: true` in the values. Below, `<org>` is the organization's login and `<env>` the environment's name
+(`deploy/values/<env>.yaml`).
+
+## 1. What the App may do
+
+Decide this first: an App never gives more than its own permissions, and each new one must later be accepted by the organization.
+
+| Repository permission | Level | Needed by | For |
+|---|---|---|---|
+| **Contents** | Read and write | agents (`GITHUB_APP_RW`), runs | clone, push branches |
+| **Pull requests** | Read and write | agents (`GITHUB_APP_RW`); the controller reads them | open PRs; the end-of-run comment lists the run's PRs |
+| **Issues** | Read and write | the controller (`GITHUB_APP_TRIGGERS`) | read labelled issues, swap labels, comment |
+| **Metadata** | Read | everything; GitHub adds it by itself | list the repositories; angband-api checks who is a repository's admin (`GITHUB_APP_CHECK`) |
+
+**No organization or account permission,** and no event: Angband polls, it has no webhook.
+
+**Without triggers** (no `controller`, no *Repositories* page), *Issues* isn't needed. It can be added later
+([new permission](cheatsheet.md), "Give the GitHub App a new permission").
+
+## 2. Create the App
+
+On GitHub, as an owner of the organization:
+
+1. Open **`https://github.com/organizations/<org>/settings/apps/new`**. (Or: the organization's *Settings*, *Developer settings*,
+   *GitHub Apps*, *New GitHub App*.) Created there, the App belongs to the organization, not to you: it outlives your account
+   and other owners can manage it.
+2. Fill in the form:
+
+   | Field | Value |
+   |---|---|
+   | **GitHub App name** | for example `angband-<org>`. Its pull requests are signed `<app-name>[bot]` |
+   | **Homepage URL** | any address, required but unused: the web UI's, say |
+   | **Callback URL**, *Expire user authorization tokens*, *Request user authorization (OAuth) during installation*, *Enable Device Flow* | leave empty and unticked: nobody logs in through this App |
+   | **Setup URL** | empty |
+   | **Webhook: Active** | **untick it**. Otherwise the form asks for a webhook URL |
+   | **Repository permissions** | those of step 1. Leave the rest at *No access* |
+   | **Organization permissions**, **Account permissions** | *No access* |
+   | **Subscribe to events** | none |
+   | **Where can this GitHub App be installed?** | **Only on this account** |
+
+3. **Create GitHub App.** Its page opens.
+4. **Note its Client ID** (`Iv23…`), at the top. It's an identifier, not a secret; we keep it out of the public repository with the
+   other account IDs.
+
+## 3. Its private key
+
+On the App's page, under *Private keys*: **Generate a private key**. The browser downloads `<app-name>.<date>.private-key.pem`.
+
+```sh
+chmod 600 ~/Downloads/<app-name>.*.private-key.pem
+```
+
+**Whoever holds this file can act as the App** in every repository of the installation, until the key is deleted on GitHub. It
+goes into the store at step 5, then nowhere else.
+
+## 4. Install it on the organization
+
+1. On the App's page: **Install App**, then **Install** next to `<org>`.
+2. **Repository access: Only select repositories**, and choose those Angband may touch. *All repositories* works, but then every
+   new repository is in reach of the App: the catalog's ceilings (step 6) become the only limit.
+3. **Install.** GitHub opens the installation's page:
+   `https://github.com/organizations/<org>/settings/installations/<number>`.
+4. **Note that number: it is the installation ID.** Found later in the organization's *Settings*, *GitHub Apps*, *Configure* next to the App.
+
+**Check:** a chosen repository's *Settings*, *GitHub Apps*, lists the App.
+
+## 5. The key into the store
+
+```sh
+scripts/store.sh import-app-key --env <env> ~/Downloads/<app-name>.*.private-key.pem
+```
+
+- The key is wrapped on your machine for the store only, and lands in its **Transit** engine as `github-app-<env>`. It can't be
+  exported: the store signs the App's requests itself, and angband-authz never sees the key
+  ([details](../deploy/secret-store/README.md#the-github-apps-key-in-transit)).
+- **It prints the key's fingerprint.** Keep it for step 8.
+- **Then delete the `.pem`**, once an agent has reached GitHub (step 8). There is no backup of a key that can't be exported: if the
+  store is lost, generate another key on GitHub and import it. The App and its installation don't change.
+
+## 6. The catalog
+
+Four secrets, the same App and installation, each asking for the least it needs. Each one's `repositories` is its **ceiling**: an
+agent's grant narrows it to its own repository, which must be within it. Names, without `<org>/`.
+
+```yaml
+GITHUB_APP_RO:            # agents that only read
+  placeholder: ANGBAND_PH_GITHUB_APP_RO
+  hosts: [github.com, api.github.com]
+  surfaces: [authorization]
+  source:
+    type: github-app
+    clientId: Iv23xxxxxxxxxxxxxxxx           # step 2
+    installationId: "12345678"               # step 4: a number, in quotes
+    signer: {transit: {key: github-app-<env>}}
+    repositories: [repo-a, repo-b]
+    permissions: {contents: read}
+GITHUB_APP_RW:            # agents and runs: push, open PRs
+  # the same, with:
+    permissions: {contents: write, pull_requests: write}
+GITHUB_APP_TRIGGERS:      # angband-controller
+  # the same, hosts: [api.github.com] only, with:
+    permissions: {issues: write, pull_requests: read}
+GITHUB_APP_CHECK:         # angband-api, for declaring a repository
+  # the same, hosts: [api.github.com] only, with:
+    permissions: {metadata: read}
+```
+
+- **Keep `GITHUB_APP_TRIGGERS` and `GITHUB_APP_CHECK` on the same repositories.** One that can be declared but isn't in the
+  controller's ceiling stops the controller for all of them ([page 13](guide/13-triggers.md)).
+- **Without triggers,** leave those two out, with `controller.enabled` and `api.repositories.enabled` at `false`.
+
+**Where the catalog goes**, as your installation does it:
+
+| Installed with | The catalog is | Applied by |
+|---|---|---|
+| [the install guide](../install-guides/helm/README.md) | `catalog.secrets` in your private values (`values.example.yaml`) | `helm upgrade`, or ArgoCD |
+| this repository's environments (OrbStack) | [`deploy/catalog/grants.yaml`](../deploy/catalog/grants.yaml), the IDs in `~/.config/angband-catalog/<kube context>/github-app.env` | hand: `scripts/render-grants.sh <env> \| kubectl apply -f -` |
+
+For the second, `github-app.env` (mode 600, never in git):
+
+```sh
+GH_APP_CLIENT_ID=Iv23xxxxxxxxxxxxxxxx
+GH_APP_INSTALLATION_ID=12345678
+GH_APP_SIGNER=transit:github-app-<env>
+```
+
+angband-authz reloads the catalog by itself, with no restart.
+
+## 7. The rest of the values
+
+```yaml
+agents:
+  git: {name: angband-agent, email: angband-agent@users.noreply.github.com}   # the commits' author
+controller:                    # triggers, optional
+  enabled: true
+api:
+  repositories: {enabled: true}   # the web UI's Repositories page, and angband repositories
+```
+
+The commits' author is `agents.git`; the pull requests' is the App (`<app-name>[bot]`). Triggers need more than this:
+[page 13, setting it up](guide/13-triggers.md#setting-it-up).
+
+## 8. Check
+
+```sh
+angband up <org>/<repo>                                  # a repository of step 4, in the ceiling
+angband exec <agent> -- git ls-remote origin              # <agent>: the repository's name, lower-cased
+angband exec <agent> -- gh api repos/<org>/<repo> --jq .full_name
+kubectl -n angband-egress logs deploy/angband-authz | grep 'github app token minted' | tail -1
+```
+
+The last line shows:
+
+- **`key`**: the fingerprint `import-app-key` printed. Another one means another key signs.
+- **`permissions`** and **`repositories`**: what the token got. GitHub adds `metadata:read`.
+
+**Triggers:** on the web UI, *Repositories*, *Add a repository*, *Up* ([page 16](guide/16-web.md#your-repositories)). *Up* asks
+GitHub, with `GITHUB_APP_CHECK`, whether the App reaches it and whether you're its admin. Then a label on an issue starts a run,
+and the controller comments on the issue.
+
+Once it all works: delete the `.pem` (step 5).
+
+## In the organization's settings
+
+- **Who may declare a repository** for triggers: its **admins** on GitHub. Being an Angband admin isn't enough.
+- **Who may start a run with a label:** people with **write** on the repository. GitHub lets *triage* add labels too; the
+  controller refuses theirs.
+- **Branch protection and rulesets:** agents push branches and open pull requests; they don't merge. Protecting the default branch
+  doesn't get in their way, and shouldn't list the App among those allowed to bypass it.
+- **Rate limit:** the installation has its own, at least 5,000 requests an hour, shared by everything Angband does there. The
+  controller warns past half ([page 13](guide/13-triggers.md)).
+
+## Later
+
+| Change | How |
+|---|---|
+| Another repository | [onboard-new-repo.md](onboard-new-repo.md): the installation, then the ceilings |
+| Another permission | the [cheatsheet](cheatsheet.md), "Give the GitHub App a new permission": the App, then the installation accepts, then the catalog |
+| A new key (rotation, a leak) | [the store's README](../deploy/secret-store/README.md#the-github-apps-key-in-transit), *Rotating the key* |
+| Another organization | [moving repositories](onboard-new-repo.md#moving-repositories-to-another-account) |
+| Stop everything at once | the organization's *Settings*, *GitHub Apps*, *Configure*: **Suspend**. Every token is refused until *Unsuspend*; nothing to change in Angband |
+
+**The order always matters: GitHub first, the catalog after.** A catalog that asks for more than the App has, or for a repository
+the installation lacks, gets every token of that secret refused.
+
+## When it doesn't work
+
+angband-authz's log has GitHub's answer: `kubectl -n angband-egress logs deploy/angband-authz | grep '"deny"'`, its `detail`.
+
+| What you see | Why |
+|---|---|
+| `credential unavailable` for every GitHub secret, and the catalog still says `__GH_APP_…__` | `github-app.env` is missing, or the catalog wasn't applied after it (step 6) |
+| `Integration not found`, or `A JSON web token could not be decoded` | the client ID isn't this App's, or the key isn't its key (compare the fingerprints, step 8) |
+| GitHub refuses the App's JWT for its time (`exp`, `iat`) | the cluster's clock is off: the JWT is backdated 60 s, no more |
+| `404` when a token is minted | the installation ID isn't this App's installation, or it was uninstalled |
+| GitHub refuses the token for one repository | the repository isn't in the installation (step 4) |
+| `repository … is outside GITHUB_APP_RW's ceiling`, the grant not accepted | it isn't in the catalog's `repositories` (step 6) |
+| `Resource not accessible by integration` on one call | a permission is missing: the App's, its acceptance by the organization, or the catalog's |
+| *Up* says the App has no access | the repository isn't in the installation, or not in `GITHUB_APP_CHECK`'s ceiling |
+| The controller's grant isn't accepted (`GrantNotAccepted`) | a repository outside `GITHUB_APP_TRIGGERS`'s ceiling: it stops them all |

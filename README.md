@@ -38,6 +38,7 @@ On a Kubernetes cluster of your own: [install-guides/](install-guides/README.md)
 
 - **The guide**, one page per topic: [docs/guide/](docs/guide/README.md). It covers the architecture, the Istio egress gateway, angband-authz, credential sources, grants, agents and harnesses, network lockdown, testing method, and operations and production.
 - **The cheatsheet**, the everyday commands by topic (ArgoCD, tests, secrets, CA, agents, Istio, observability): [docs/cheatsheet.md](docs/cheatsheet.md).
+- **A GitHub organization, then its repositories:** [docs/onboard-organization.md](docs/onboard-organization.md) (its GitHub App, step by step), then [docs/onboard-new-repo.md](docs/onboard-new-repo.md).
 - **The raw log** of every lesson, with evidence: [docs/learnings.md](docs/learnings.md).
 
 ## License
