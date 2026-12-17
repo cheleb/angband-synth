@@ -54,6 +54,7 @@ object Dependencies {
     libraryDependencies ++= Seq(
       "io.scalaland"  %% "chimney"                  % Versions.chimney,
       "dev.cheleb"    %% "zio-magnum-opentelemetry" % Versions.zioMagnum,
+      "dev.zio"       %% "zio-json"                 % Versions.zioJson,
       "org.postgresql" % "postgresql"               % Versions.postgresql
     )
 

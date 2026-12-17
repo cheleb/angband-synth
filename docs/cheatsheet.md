@@ -205,6 +205,7 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Start a run from an issue (as someone with `write`) | put the trigger label on it (OrbStack: `angband:implement` on `angband-scala`) |
 | Run it again (after `angband:done`, `angband:failed`, or a refusal) | remove the outcome label, put the trigger label on again |
 | Have a repository's labelled issues start runs (you're its admin on GitHub), see the declared ones, remove one | `angband repositories declare <owner/repo>`, then `angband repositories trigger <owner/repo> <label> --profile <p> -- <command> '{{.Task}}'`; `angband repositories`; `angband repositories remove <owner/repo>` |
+| The same from the web UI: prepare one, put it up or down | the *Repositories* page ([page 16](guide/16-web.md#your-repositories)) |
 | What's watched, with which labels, or why not | `kubectl get repositories.angband.io` (the message: `kubectl describe repository.angband.io <name>`) |
 | Watch another repository, with its own triggers (an admin) | a `Repository` object ([page 13](guide/13-triggers.md#what-it-watches-repository-objects)), or `controller.repositories` in the values |
 | A trigger whose runs act as the label's author, in their namespace | `runAs: labeller` (or `labeller-or-federated`) on the trigger; their subscription only with `controller.allowPersonal: true` |

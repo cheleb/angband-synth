@@ -3,9 +3,10 @@ package dev.cheleb.angband.web.http
 import dev.cheleb.angband.web.{BuildInfo, Pages}
 import com.augustnagro.magnum.ziomagnum.Slf4jMagnumLogger
 import dev.cheleb.angband.web.angbandapi.AngbandClientLive
-import dev.cheleb.angband.web.backend.magnum.RegistrationMagnumAdapter
+import dev.cheleb.angband.web.backend.magnum.{OnboardingMagnumAdapter, RegistrationMagnumAdapter}
 import dev.cheleb.angband.web.config.{AngbandConfig, DatabaseConfig, ServerConfig}
 import dev.cheleb.angband.web.domain.session.*
+import dev.cheleb.angband.web.onboarding.OnboardingServiceLive
 import dev.cheleb.angband.web.registration.RegistrationServiceLive
 import dev.cheleb.angband.web.repository.dataSource
 import dev.cheleb.angband.web.session.SessionServiceLive
@@ -89,8 +90,10 @@ object Server:
         dataSource,
         Slf4jMagnumLogger.live(),
         RegistrationMagnumAdapter.layer,
+        OnboardingMagnumAdapter.layer,
         InMemorySessionStore.layer[Session],
         InMemorySessionStore.layer[LoginInProgress],
         SessionServiceLive.layer,
-        RegistrationServiceLive.layer
+        RegistrationServiceLive.layer,
+        OnboardingServiceLive.layer
       )

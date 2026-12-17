@@ -4,13 +4,13 @@ Angband's web UI, the `angband-web` module: ZIO and Tapir on the JVM, Scala.js i
 The plan: [`plans/phase-8-api-and-web.md`](../plans/phase-8-api-and-web.md), step 8.
 
 **Today**: logging in with GitHub, asking to join, the admins' page that answers who asked, and a user's agents, with their
-requests live, and their runs, with their output. Deploying it: [page 16 of the guide](../docs/guide/16-web.md).
+requests live, their runs, with their output, and their repositories, to onboard and put up or down. Deploying it: [page 16 of the guide](../docs/guide/16-web.md).
 
 ## How it fits
 
 - The browser talks only to this server, never to angband-api. It holds a session cookie that scripts can't read; the
   user's Angband token stays here, in the session.
-- angband-api decides who may do what. This module's database holds registrations, never an access right.
+- angband-api decides who may do what. This module's database holds registrations and prepared repositories, never an access right.
 - The browser's endpoints are declared once, in `shared`, and compiled into both sides.
 - The endpoints of angband-api are written by hand, and a test checks them against [`api/openapi.yaml`](../api/openapi.yaml).
 
@@ -29,6 +29,12 @@ memory: a restart signs everyone out, and there can be one replica only.
 
 A request that changes something must come from our own pages (its `Origin`), and the pages load nothing from elsewhere
 (`Content-Security-Policy`): see `http/Guard.scala`.
+
+### Repositories: saved, then up
+
+`/api/repositories` answers with two things side by side: what is saved here (`repositories`, in the database) and what is up, from
+angband-api. `Repository.status`, in `shared`, compares them. `up` declares the repository in angband-api as the person, or applies what is saved; `down`
+removes it there. The database is never asked whether something is up, and nothing copies one side to the other by itself.
 
 ### An agent's requests, live
 

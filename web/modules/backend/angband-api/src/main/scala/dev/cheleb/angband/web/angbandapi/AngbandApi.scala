@@ -1,7 +1,7 @@
 package dev.cheleb.angband.web.angbandapi
 
 import sttp.capabilities.zio.ZioStreams
-import sttp.model.MediaType
+import sttp.model.{MediaType, StatusCode}
 import sttp.tapir.*
 import sttp.tapir.json.zio.*
 import zio.json.JsonCodec
@@ -94,8 +94,46 @@ object AngbandApi:
       .in(query[Boolean]("follow"))
       .out(streamTextBody(ZioStreams)(CodecFormat.TextPlain(), Some(UTF_8)))
 
-  val all: List[AnyEndpoint] =
-    List(info, startWebLogin, finishWebLogin, me, users, addUser, agents, agent, decisions, runs, run, output)
+  val profiles: Endpoint[String, Unit, Problem, ProfileList, Any] =
+    secured.get.in("profiles").out(jsonBody[ProfileList])
+
+  val repositories: Endpoint[String, Unit, Problem, DeclaredRepositoryList, Any] =
+    secured.get.in("repositories").out(jsonBody[DeclaredRepositoryList])
+
+  val declareRepository: Endpoint[String, RepositoryDeclaration, Problem, DeclaredRepository, Any] =
+    secured.post
+      .in("repositories")
+      .in(jsonBody[RepositoryDeclaration])
+      .out(statusCode(StatusCode.Created))
+      .out(jsonBody[DeclaredRepository])
+
+  private val repository = "repositories" / path[String]("owner") / path[String]("repo")
+
+  val updateRepository: Endpoint[String, (String, String, RepositoryTriggers), Problem, DeclaredRepository, Any] =
+    secured.put.in(repository).in(jsonBody[RepositoryTriggers]).out(jsonBody[DeclaredRepository])
+
+  val removeRepository: Endpoint[String, (String, String), Problem, Unit, Any] =
+    secured.delete.in(repository).out(statusCode(StatusCode.NoContent))
+
+  val all: List[AnyEndpoint] = List(
+    info,
+    startWebLogin,
+    finishWebLogin,
+    me,
+    users,
+    addUser,
+    agents,
+    agent,
+    decisions,
+    runs,
+    run,
+    output,
+    profiles,
+    repositories,
+    declareRepository,
+    updateRepository,
+    removeRepository
+  )
 
 /**
  * Tapir documents every list as optional, though reading one fails when it's
@@ -201,6 +239,62 @@ final case class Run(
       Schema
 
 final case class RunTrigger(label: String, issue: Int) derives JsonCodec, Schema
+
+final case class ProfileList(profiles: List[Profile]) derives JsonCodec, Schema
+
+final case class Profile(name: String) derives JsonCodec, Schema
+
+/**
+ * As we read one: `runAs` stays text, like the states.
+ */
+final case class RepositoryTrigger(
+  label: String,
+  command: List[String],
+  profile: Option[String] = None,
+  runAs: Option[String] = None
+) derives JsonCodec,
+      Schema
+
+/**
+ * As we send one.
+ */
+final case class NewTrigger(label: String, command: List[String], profile: Option[String], runAs: TriggerRunAs)
+    derives JsonCodec,
+      Schema
+
+enum TriggerRunAs(val word: String):
+  case Labeller            extends TriggerRunAs("labeller")
+  case Federated           extends TriggerRunAs("federated")
+  case LabellerOrFederated extends TriggerRunAs("labeller-or-federated")
+
+object TriggerRunAs:
+  def of(word: String): Either[String, TriggerRunAs] = values.find(_.word == word).toRight(s"runAs $word")
+
+  given JsonCodec[TriggerRunAs] = JsonCodec.string.transformOrFail(of, _.word)
+  given Schema[TriggerRunAs]    = Schema.derivedEnumeration[TriggerRunAs](encode = Some(_.word))
+
+final case class RepositoryDeclaration(repository: String, profile: Option[String], triggers: List[NewTrigger])
+    derives JsonCodec,
+      Schema
+
+final case class RepositoryTriggers(profile: Option[String], triggers: List[NewTrigger]) derives JsonCodec, Schema
+
+/**
+ * `declaredBy` is a GitHub handle, or the id of someone who isn't a user any
+ * more; absent for a repository from Angband's configuration.
+ */
+final case class DeclaredRepository(
+  repository: String,
+  triggers: List[RepositoryTrigger],
+  state: String,
+  running: List[Int],
+  profile: Option[String] = None,
+  declaredBy: Option[String] = None,
+  detail: Option[String] = None
+) derives JsonCodec,
+      Schema
+
+final case class DeclaredRepositoryList(repositories: List[DeclaredRepository]) derives JsonCodec, Schema
 
 object DecisionEvent:
   val decision = "decision"

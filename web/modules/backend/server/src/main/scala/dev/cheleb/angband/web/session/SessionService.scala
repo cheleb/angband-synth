@@ -119,7 +119,7 @@ final class SessionServiceLive private (
   private def ofUser(sessionKey: String, user: Session.OfUser): Task[Option[Account]] =
     angband.me(user.token.value).either.flatMap {
       case Right(me) if me.state == UserState.active =>
-        isAdmin(user).map(admin => Some(Account(me.github, Standing.User, admin)))
+        Admins.users(angband, user).map(all => Some(Account(me.github, Standing.User, all.isDefined)))
       case Right(me) if me.state == UserState.pending => ZIO.some(Account(me.github, Standing.Waiting))
       case Right(me)                                  => ZIO.some(Account(me.github, Standing.Suspended))
       case Left(ApiFailure.Refused(problem))          =>
@@ -128,15 +128,6 @@ final class SessionServiceLive private (
           case "unauthenticated" | "not_a_user" => logout(sessionKey).as(None)
           case _                                => ZIO.fail(Failures.toBrowser(ApiFailure.Refused(problem)))
       case Left(failure) => ZIO.fail(Failures.toBrowser(failure))
-    }
-
-  /**
-   * The API has no other way to say it: the users' list is an admin's.
-   */
-  private def isAdmin(user: Session.OfUser): UIO[Boolean] =
-    angband.users(user.token.value).as(true).catchAll {
-      case ApiFailure.Refused(problem) if problem.status == 403 => ZIO.succeed(false)
-      case failure                                              => ZIO.logWarning(s"is it an admin? ${failure.getMessage}").as(false)
     }
 
 object SessionServiceLive:

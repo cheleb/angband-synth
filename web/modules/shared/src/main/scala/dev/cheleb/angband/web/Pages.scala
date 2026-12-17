@@ -25,7 +25,10 @@ object Pages:
    */
   val organizationRuns = "organization-runs"
 
-  val all: List[String] = List(login, register, profile, requests, agents, runs, organizationRuns)
+  val repositories = "repositories"
+
+  val all: List[String] =
+    List(login, register, profile, requests, agents, runs, organizationRuns, repositories)
 
   /**
    * Those with a page for each name under them.

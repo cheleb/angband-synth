@@ -1,6 +1,7 @@
 package dev.cheleb.angband.web.session
 
 import dev.cheleb.angband.web.account.*
+import dev.cheleb.angband.web.angbandapi.{AngbandClient, ApiFailure, User}
 import dev.cheleb.angband.web.domain.errors.{ForbiddenException, InvalidException}
 import dev.cheleb.angband.web.domain.registration.*
 import dev.cheleb.angband.web.domain.session.Session
@@ -25,6 +26,18 @@ object Accounts:
     session match
       case user: Session.OfUser  => ZIO.succeed(user)
       case _: Session.OfStranger => ZIO.fail(ForbiddenException("You aren't a user"))
+
+object Admins:
+
+  /**
+   * Everyone, for an admin; None for anyone else. angband-api has no other way
+   * to say who is one: the users' list is an admin's.
+   */
+  def users(angband: AngbandClient, who: Session.OfUser): UIO[Option[List[User]]] =
+    angband.users(who.token.value).asSome.catchAll {
+      case ApiFailure.Refused(problem) if problem.status == 403 => ZIO.none
+      case failure                                              => ZIO.logWarning(s"is it an admin? ${failure.getMessage}").as(None)
+    }
 
 object Messages:
 

@@ -1052,3 +1052,19 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Say it before doing it.** The controller writes "a run is going" on the object, then starts the run. The delete names the version it read. Whichever comes
   first, the other is refused, with no lock.
 - **Believe the runs, not the label.** Someone can leave a label behind; a run ends.
+
+## 64. "The past, then what's new" leaves a hole (2026-12-17)
+
+- **A decision made 70 ms after the page opened never showed.** The API read the log's past, then followed the log from its end, and the line fell between
+  the two. The test failed now and then for days, and looked like a slow machine.
+- **Overlap, then drop what was sent.** Following now starts a minute before the past was read. Reading twice is safe; reading with a gap isn't.
+- **Reproduce the timing, not the load.** A test that writes a line exactly between the two reads failed every time with the old code.
+
+## 65. What people want, and what runs (2026-12-17)
+
+- **Two stores are fine when each answers one question.** The database says what someone prepared; the cluster says what is up. Trouble starts when one copies
+  the other by itself. Here a person presses *Apply*, or *Keep what runs*.
+- **So don't store "is it up" in the database.** It would be wrong as soon as someone used the CLI. The page asks, each time.
+- **Put the checks where the effect is.** A row gives no right, so saving needs few checks, and changing one behind our back gains nothing: *Up* asks
+  GitHub and Kubernetes, as the person.
+- **A list read again every 5 seconds mustn't redraw the form someone is typing in.** Keep what they write apart from what the server says.

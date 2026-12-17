@@ -247,7 +247,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
         the workspace, or stop and delete it. No default, and not the browser's `confirm`.
       - **e2e, T133:** Alice starts an agent from the page, extends it, and stops it keeping the workspace, then not; Bob can't
         touch it; a name taken by another repository is refused with a message a person can read.
-    - **10b, repositories: onboarded, then up or down** (decided 2026-12-17). The same idea as registering (decision 29): the web
+    - **10b, repositories: onboarded, then up or down** (decided 2026-12-17; built, but for `angband-scala` leaving the values). The same idea as registering (decision 29): the web
       UI's database holds what a person wants, and the `Repository` object exists only while it's up.
 
       | | In the database | In the cluster |
@@ -265,7 +265,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
       - **The page shows both.** It reads the object through the API: one changed or declared elsewhere (`angband repositories`,
         `kubectl`) is shown as different, or offered to be saved.
       - **Without the database,** what is up keeps working. The CLI knows only what is up.
-      - **Each person sees what they onboarded;** an admin sees everyone's. A repository has one object, so a second person's *Up* is refused, and
+      - **Each person sees what they onboarded;** an admin sees everyone's. An admin may put them down, not up nor change them: they run in the name of who saved them. A repository has one object, so a second person's *Up* is refused, and
         they are told whose it is.
       - **No *Down* while a run is going.** The controller's access to the repository goes with the object: the run couldn't report
         its end, and its issue would keep `angband:running`. So the button is disabled, with the issues it waits for, and angband-api refuses

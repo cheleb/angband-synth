@@ -46,6 +46,9 @@ object Router:
             path(Pages.organizationRuns / segment) { name =>
               run.RunPage(RunOwner.Organization, name)
             },
+            path(Pages.repositories) {
+              repository.RepositoriesPage()
+            },
             path(Pages.requests) {
               admin.RequestsPage()
             }

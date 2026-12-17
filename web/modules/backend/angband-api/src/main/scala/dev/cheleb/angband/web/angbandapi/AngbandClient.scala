@@ -57,6 +57,21 @@ trait AngbandClient:
    */
   def followOutput(token: String, owner: RunOwner, run: String): ZStream[Any, ApiFailure, String]
 
+  def profiles(token: String): IO[ApiFailure, List[Profile]]
+
+  /**
+   * Everyone's.
+   */
+  def repositories(token: String): IO[ApiFailure, List[DeclaredRepository]]
+  def declareRepository(token: String, declaration: RepositoryDeclaration): IO[ApiFailure, DeclaredRepository]
+  def updateRepository(
+    token: String,
+    owner: String,
+    repo: String,
+    triggers: RepositoryTriggers
+  ): IO[ApiFailure, DeclaredRepository]
+  def removeRepository(token: String, owner: String, repo: String): IO[ApiFailure, Unit]
+
 final case class AngbandClientConfig(baseUrl: Uri, version: String)
 
 final class AngbandClientLive private (config: AngbandClientConfig, backend: Backend[Task]) extends AngbandClient:
@@ -89,6 +104,27 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   override def run(token: String, owner: RunOwner, name: String): IO[ApiFailure, Run] =
     secured(AngbandApi.run, token, (name, owner))
+
+  override def profiles(token: String): IO[ApiFailure, List[Profile]] =
+    secured(AngbandApi.profiles, token, ()).map(_.profiles)
+
+  override def repositories(token: String): IO[ApiFailure, List[DeclaredRepository]] =
+    secured(AngbandApi.repositories, token, ()).map(_.repositories)
+
+  override def declareRepository(
+    token: String,
+    declaration: RepositoryDeclaration
+  ): IO[ApiFailure, DeclaredRepository] = secured(AngbandApi.declareRepository, token, declaration)
+
+  override def updateRepository(
+    token: String,
+    owner: String,
+    repo: String,
+    triggers: RepositoryTriggers
+  ): IO[ApiFailure, DeclaredRepository] = secured(AngbandApi.updateRepository, token, (owner, repo, triggers))
+
+  override def removeRepository(token: String, owner: String, repo: String): IO[ApiFailure, Unit] =
+    secured(AngbandApi.removeRepository, token, (owner, repo))
 
   override def followDecisions(
     token: String,

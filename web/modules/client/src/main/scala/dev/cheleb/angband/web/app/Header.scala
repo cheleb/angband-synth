@@ -17,6 +17,7 @@ object Header:
             span(
               a(href := s"/${Pages.agents}", "Agents"),
               a(href := s"/${Pages.runs}", "Runs"),
+              a(href := s"/${Pages.repositories}", "Repositories"),
               Option.when(account.admin)(a(href := s"/${Pages.requests}", "Requests")),
               a(href := "/profile", account.github)
             )

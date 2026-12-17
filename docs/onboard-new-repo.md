@@ -65,6 +65,11 @@ angband logs <agent>                             # angband-authz's decisions: an
 | GitHub refuses the token for this repository (the error is in angband-authz's log) | step 2 (the installation) |
 | `Resource not accessible by integration` on one call (a PR, say) | a permission, not the repository: the cheatsheet's "Give the GitHub App a new permission" |
 
+## 5. Let its labels start runs (optional)
+
+On the web UI, *Repositories*, then *Add a repository*, then *Up* ([page 16](guide/16-web.md#your-repositories)). Triggers have secrets of their own, so add
+the repository to the ceiling of `GITHUB_APP_TRIGGERS` and `GITHUB_APP_CHECK` too, as in step 3.
+
 ## Moving repositories to another account
 
 The App's installation belongs to one account, and it doesn't follow a repository that is transferred. The catalog

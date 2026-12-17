@@ -1,8 +1,8 @@
 # 16. The web UI: signing in, and asking to join
 
 **angband-web** is Angband in a browser: pages, and the server they call. Today it signs people in with GitHub, lets
-someone who isn't a user **ask to join**, gives admins the page that answers them, and shows users **their agents and
-runs**. Starting and stopping from a page comes next (phase 8, step 10). Its code is in [`web/`](../../web/README.md).
+someone who isn't a user **ask to join**, gives admins the page that answers them, shows users **their agents and
+runs**, and lets them **onboard a repository**. Starting and stopping agents from a page comes next (phase 8, step 10). Its code is in [`web/`](../../web/README.md).
 
 The question behind it: **how do you put a web application in front of Angband without making it something worth
 breaking into?** It holds no right of its own. What it does for someone, it asks angband-api, with their token.
@@ -13,21 +13,22 @@ breaking into?** It holds no right of its own. What it does for someone, it asks
 browser ──HTTPS──▶ ingress gateway ──HTTP──▶ angband-web ──their token──▶ angband-api ──as the user──▶ Kubernetes
  (a cookie,        (angband-ingress,          (angband-web)
   no token)         web.host)                      │
-                                                   └──5432──▶ angband-web-db (who asked to join, what an admin said)
+                                                   └──5432──▶ angband-web-db (who asked to join, the repositories people prepared)
 ```
 
 | Piece | What it has | What it doesn't |
 |-------|-------------|-----------------|
 | **The browser** | a session cookie that scripts can't read | an Angband token: it never leaves the server |
 | **angband-web** | people's tokens, in memory, as long as their sessions; its database | a Kubernetes token or role, the internet, the store |
-| **angband-web-db** (PostgreSQL) | the registrations | anything that decides who may do what |
+| **angband-web-db** (PostgreSQL) | the registrations, and the repositories as people prepared them | anything that decides who may do what |
 
 All of it runs in the namespace `angband-web`, with Pod Security `restricted`. The NetworkPolicies let the ingress gateway into
 the server, the server to angband-api and to its database, and nothing else.
 
 **Who breaks into the server** gets the tokens of those signed in at that moment, so what they can do, and no more. **Who
 breaks into the database** can make up a registration; an admin still has to approve it, and angband-api asks GitHub
-whether the account's number and name go together (T129e).
+whether the account's number and name go together (T129e). They can change what someone prepared for a repository, too: nothing runs
+until that person puts it up, with their own rights and no more (T136b). Look at what the page shows before pressing *Up* or *Apply*.
 
 ## Joining
 
@@ -79,6 +80,32 @@ page adds **what it writes, live**, then *complete*.
 - **A dropped connection starts the output over,** from the beginning: nothing is missing, and nothing is there twice.
 - **The output goes with the run.** Kubernetes removes a finished run after an hour (`agents.runs.ttlAfterFinished`), and its page with it. The page shows
   the last million characters; `angband output <run>` has everything.
+
+## Your repositories
+
+**Repositories** is where a repository's labels get to start runs ([page 13](13-triggers.md)), in two steps: **save it, then put it up**.
+
+| | In the web UI's database | In the cluster |
+|---|---|---|
+| **Saved** | the repository, its profile and its triggers | nothing: its labels start none |
+| **Up** | the same | a `Repository` object: its labels start runs |
+| **Down** | the same, for next time | nothing |
+
+1. *Add a repository*: `owner/name`, a profile, and its triggers. A trigger is a label and a command, with **one argument on each line**: no
+   shell reads it, so there's nothing to quote.
+2. *Up*. angband-api checks it all now, as you: you're its admin on GitHub, the GitHub App reaches it, its profile is one triggers may use here. A
+   refusal says which, and what you saved stays.
+
+- **What runs changes when you say so.** Save a change to one that is up, and the page says *not applied yet*, with what runs beside what
+  is saved. *Apply* puts yours in place; *Keep what runs* does the reverse.
+- **No *Down* while a run is going:** the button is off, and the issues it waits for are named
+  ([why](13-triggers.md#declaring-a-repository)). *Forget* comes once it's down.
+- **Declared another way?** One you declared with `angband repositories` is there as *not saved here*: *Save it here* keeps a copy. The CLI and
+  the web UI change the same object.
+- **You see yours.** An admin sees everyone's, and may put them down. Only who saved one puts it up: it runs in their name.
+- **One repository, one object.** Two people may both save it; the second *Up* is refused, and says who was first.
+- **From the values to the page.** A repository in `controller.repositories` is the configuration's: the page can't change it. An admin presses *Save it here*,
+  takes it out of the values, and once that is deployed, puts it up. Between the two, its labels start nothing.
 
 ## Setting it up
 
@@ -179,9 +206,8 @@ bookmark.
 - **One replica, and `Recreate`.** The sessions are in memory. A restart signs everyone out, and they click once to come back.
 - **The server restarts a few times on a first install:** it stops when its database doesn't answer yet, and Kubernetes
   starts it again.
-- **The chart's PostgreSQL has no backup.** Losing it loses who is waiting and who was refused; no user, no agent. To
-  keep a copy: `kubectl -n angband-web exec deploy/angband-web-db -- pg_dump -U angband_web angband_web > web.sql`.
-- **A new major version of PostgreSQL starts empty:** each keeps its data in a directory of its own. Dump before, restore
+- **The chart's PostgreSQL has no backup:** [make one](#the-databases-backup).
+- **A new major version of PostgreSQL starts empty:** each keeps its data in a directory of its own. Back up before, restore
   after.
 - **Changing the database's password.** PostgreSQL reads it once, when its volume is empty. So change it there first,
   then in the store, then restart the server (not tried yet, unlike the rest of this page):
@@ -192,6 +218,23 @@ bookmark.
   kubectl -n angband-web annotate externalsecret angband-web-db force-sync="$(date +%s)" --overwrite   # or wait a minute
   kubectl -n angband-web rollout restart deploy/angband-web
   ```
+
+### The database's backup
+
+Losing the database loses who is waiting, who was refused, and the repositories people prepared. **What is up stays up,** with every user, agent
+and run: none of that is in it. The page then shows what is up as *not saved here*.
+
+```sh
+kubectl -n angband-web exec deploy/angband-web-db -- \
+  pg_dump -U angband_web --clean --if-exists angband_web > web.sql       # back up
+kubectl -n angband-web exec -i deploy/angband-web-db -- \
+  psql -U angband_web -d angband_web -v ON_ERROR_STOP=1 --single-transaction -q < web.sql     # restore: replaces what is there
+```
+
+- **Keep it private.** It has people's GitHub names, what they wrote when they asked to join, and their commands. No password, no token.
+- **Run it on a schedule of your own:** nothing here does. With `web.database.external`, use your provider's backups.
+- **On a rebuilt cluster:** install, let the web UI start once, restore, then each person puts their repositories up again. They need the
+  same Angband id as before: those in the values keep theirs, and who joined through the web UI gets the same one again.
 
 ## When it doesn't work
 
@@ -242,6 +285,16 @@ bookmark.
 | T132c | Once it's over, the page has all of it, once, and its exit code |
 | T138a, b | Alice, an admin, sees a run of the organization's, apart from her own, and its output |
 | T138c | Bob gets a 403 for all of it, from the web UI and from angband-api, and a stranger a 401. Alice can't stop it: Kubernetes lets her read, nothing more |
+
+**T136**, onboarding a repository:
+
+| Test | What it shows |
+|------|---------------|
+| T136a | Bob saves a repository: no object exists. An admin sees it, Carol doesn't, and neither can put it up |
+| T136b | Not its admin on GitHub, or the organization's access written straight into the database: refused at *Up*. A second person is told whose it is |
+| T136c | Changed, the old trigger still runs until *Apply*. *Down* is refused during the run, for an admin and the CLI too |
+| T136d | Down, its label starts nothing; up again, it does |
+| T136e | The database's rows lost, then restored with the commands above: the same repository, and it can go down |
 
 The chart's tests (`test/chart/web_test.go`) hold what it may reach and who may reach it. The module's own are in
 [`web/`](../../web/README.md).

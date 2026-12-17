@@ -95,6 +95,24 @@ final class FakeAngbandApi private (
 
   def down(is: Boolean): UIO[Unit] = state.update(_.copy(down = is))
 
+  /**
+   * As if declared without the web UI. `of` None: from Angband's configuration.
+   */
+  def declare(of: Option[Account], repository: String, triggers: RepositoryTrigger*): UIO[Unit] =
+    state.update(_.declaring(DeclaredRepository(repository, triggers.toList, "watched", Nil, None, of.map(_.github))))
+
+  def repositories: UIO[List[DeclaredRepository]] = state.get.map(_.repositories)
+
+  /**
+   * The issues whose run is going on this repository.
+   */
+  def running(repository: String, issues: Int*): UIO[Unit] =
+    state.update(s =>
+      s.copy(repositories =
+        s.repositories.map(r => if r.repository == repository then r.copy(running = issues.toList) else r)
+      )
+    )
+
   private val startWebLogin = AngbandApi.startWebLogin.serverLogic[Task](request =>
     self.flatMap(url =>
       answer(_ =>
@@ -228,6 +246,26 @@ final class FakeAngbandApi private (
         case None                                    => next(run, seen, cuts).delay(20.millis)
     }
 
+  private val profiles = AngbandApi.profiles
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(_ => _ => ZIO.succeed(ProfileList(List(Profile("orca"), Profile("repo-rw")))))
+
+  private val listRepositories = AngbandApi.repositories
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(_ => _ => state.get.map(s => DeclaredRepositoryList(s.repositories)))
+
+  private val declareRepository = AngbandApi.declareRepository
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user => d => state.modify(_.declare(user, d.repository, RepositoryTriggers(d.profile, d.triggers))))
+
+  private val updateRepository = AngbandApi.updateRepository
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user => (owner, repo, wanted) => state.modify(_.change(user, s"$owner/$repo", wanted)))
+
+  private val removeRepository = AngbandApi.removeRepository
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user => (owner, repo) => state.modify(_.remove(user, s"$owner/$repo")))
+
   private def answer[A](f: State => Either[Problem, A]): UIO[Either[Problem, A]] =
     state.get.map(s => if s.down then Left(problem(503, "unavailable", "try again")) else f(s))
 
@@ -279,7 +317,12 @@ final class FakeAngbandApi private (
         followDecisions,
         runs,
         run,
-        followOutput
+        followOutput,
+        profiles,
+        listRepositories,
+        declareRepository,
+        updateRepository,
+        removeRepository
       )
         .map(_.prependSecurityIn("v1")) ++ List[ServerEndpoint[ZioStreams, Task]](page, choose)
     )
@@ -311,8 +354,61 @@ object FakeAngbandApi:
     runs: Map[UUID, List[Run]] = Map.empty,
     organizationRuns: List[Run] = Nil,
     outputs: Map[String, Vector[String]] = Map.empty,
-    cuts: Int = 0
+    cuts: Int = 0,
+    repositories: List[DeclaredRepository] = Nil
   ):
+    def declaring(r: DeclaredRepository): State =
+      copy(repositories = repositories.filterNot(_.repository.equalsIgnoreCase(r.repository)) :+ r)
+
+    /**
+     * The GitHub App reaches the owner `angband`'s, and everyone is admin of
+     * them but of those named `alices-`.
+     */
+    def declare(user: User, name: String, wanted: RepositoryTriggers): (Either[Problem, DeclaredRepository], State) =
+      if !name.startsWith("angband/") then
+        (Left(problem(409, "conflict", s"Angband's GitHub App has no access to $name")), this)
+      else if name.startsWith("angband/alices-") && user.github != alice.github then
+        (Left(problem(403, "forbidden", s"you aren't an admin of $name on GitHub")), this)
+      else if repositories.exists(_.repository.equalsIgnoreCase(name)) then
+        (Left(problem(409, "conflict", s"$name is declared already")), this)
+      else written(user, DeclaredRepository(name, Nil, "", Nil, None, Some(user.github)), wanted)
+
+    def change(user: User, name: String, wanted: RepositoryTriggers): (Either[Problem, DeclaredRepository], State) =
+      changeable(user, name) match
+        case Left(refused)                                    => (Left(refused), this)
+        case Right(r) if wanted.triggers.isEmpty && r.isGoing => (Left(going(r)), this)
+        case Right(r)                                         => written(user, r, wanted)
+
+    def remove(user: User, name: String): (Either[Problem, Unit], State) =
+      changeable(user, name) match
+        case Left(refused)         => (Left(refused), this)
+        case Right(r) if r.isGoing => (Left(going(r)), this)
+        case Right(r)              => (Right(()), copy(repositories = repositories.filterNot(_ == r)))
+
+    private def written(user: User, r: DeclaredRepository, wanted: RepositoryTriggers) =
+      if user.github != alice.github && wanted.triggers.exists(_.runAs != TriggerRunAs.Labeller) then
+        (Left(problem(403, "forbidden", "only an Angband admin may declare the organization's access")), this)
+      else
+        val now = r.copy(
+          triggers = wanted.triggers.map(t => RepositoryTrigger(t.label, t.command, t.profile, Some(t.runAs.word))),
+          profile = wanted.profile,
+          state = if wanted.triggers.isEmpty then "idle" else "watched"
+        )
+        (Right(now), declaring(now))
+
+    private def changeable(user: User, name: String): Either[Problem, DeclaredRepository] =
+      repositories
+        .find(_.repository.equalsIgnoreCase(name))
+        .toRight(problem(404, "not_found", s"$name isn't declared"))
+        .filterOrElse(
+          r => user.github == alice.github || r.declaredBy.contains(user.github),
+          problem(403, "forbidden", s"$name isn't yours to change")
+        )
+        .filterOrElse(_.declaredBy.isDefined, problem(409, "conflict", s"$name comes from Angband's configuration"))
+
+    private def going(r: DeclaredRepository) =
+      problem(409, "conflict", s"${r.repository} has a run going (issue #${r.running.mkString(", #")})")
+
     def runsOf(user: User, owner: RunOwner): Either[Problem, List[Run]] = owner match
       case RunOwner.Me                                          => Right(runs.getOrElse(user.id, Nil))
       case RunOwner.Organization if user.github == alice.github => Right(organizationRuns)
@@ -347,6 +443,8 @@ object FakeAngbandApi:
 
     def admin(token: String): Either[Problem, User] =
       who(token).filterOrElse(_.github == alice.github, problem(403, "forbidden", "that's an admin's"))
+
+  extension (r: DeclaredRepository) private def isGoing: Boolean = r.running.nonEmpty
 
   /**
    * The `reason` of a run whose output isn't there any more.
@@ -423,7 +521,18 @@ object FakeAngbandApi:
  * Agents and requests to look at, for `serve`.
  */
 private def samples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
-  agentSamples(fake, now) *> runSamples(fake, now)
+  agentSamples(fake, now) *> runSamples(fake, now) *> repositorySamples(fake)
+
+/**
+ * One from the configuration, and Alice's, declared with the command line and
+ * busy.
+ */
+private def repositorySamples(fake: FakeAngbandApi): UIO[Unit] =
+  val implement =
+    RepositoryTrigger("angband:implement", List("orca", "run", "implement_tested", "{{.Task}}"), Some("orca"))
+  fake.declare(None, "angband/palantir", implement.copy(runAs = Some("federated"))) *>
+    fake.declare(Some(FakeAngbandApi.alice), "angband/orca", implement.copy(runAs = Some("labeller"))) *>
+    fake.running("angband/orca", 42)
 
 private def runSamples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
   val issue                                                    = Some(RunTrigger("angband:implement", 42))
