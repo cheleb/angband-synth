@@ -4,7 +4,7 @@ Angband's web UI, the `angband-web` module: ZIO and Tapir on the JVM, Scala.js i
 The plan: [`plans/phase-8-api-and-web.md`](../plans/phase-8-api-and-web.md), step 8.
 
 **Today**: logging in with GitHub, asking to join, the admins' page that answers who asked, and a user's agents, with their
-requests live. Runs come with the rest of step 9. Deploying it: [page 16 of the guide](../docs/guide/16-web.md).
+requests live, and their runs, with their output. Deploying it: [page 16 of the guide](../docs/guide/16-web.md).
 
 ## How it fits
 
@@ -35,6 +35,15 @@ A request that changes something must come from our own pages (its `Origin`), an
 `GET /api/agents/{name}/decisions` is a stream of Server-Sent Events, read by the page's `EventSource` with the session
 cookie. Behind it is one stream of angband-api's per open page, with an HTTP client of its own: shutting that down is the
 only sure way to close it. It ends when the page closes, or within 5 seconds of signing out.
+
+### A run's output, live
+
+`GET /api/runs/{name}/output` is the same kind of stream. angband-api answers nothing before the run's first byte, so there's no
+time limit on it. Its answer stops the same way when the run ends and when it's cut: the server then asks for the run's state,
+for up to 5 seconds as Kubernetes is a little
+late to say so, and sends `end` only if it's over. Without `end`, the browser opens the stream again, and gets it from the start.
+
+Both streams share `session/LiveEvents.scala` on the server, and `app/LiveStream.scala` in the page.
 
 ## Stack
 

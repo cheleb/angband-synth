@@ -57,8 +57,34 @@ final class FakeAngbandApi private (
     val happened = Happened(idOf(whose.githubId), agent, decision)
     state.update(s => s.copy(decisions = s.decisions :+ happened)) *> live.publish(happened).unit
 
+  def runs(of: Account, are: Run*): UIO[Unit] =
+    state.update(s => s.copy(runs = s.runs.updated(idOf(of.githubId), are.toList)))
+
   /**
-   * How many are following an agent now.
+   * Their run's command writes this. Runs' names are unique here.
+   */
+  def write(run: String, text: String): UIO[Unit] =
+    state.update(s => s.copy(outputs = s.outputs.updatedWith(run)(past => Some(past.getOrElse(Vector.empty) :+ text))))
+
+  /**
+   * Their run is over, or not any more.
+   */
+  def setRun(run: String, to: String, exitCode: Option[Int] = None): UIO[Unit] =
+    state.update(s =>
+      s.copy(runs =
+        s.runs.map((id, all) =>
+          id -> all.map(r => if r.name == run then r.copy(state = to, exitCode = exitCode) else r)
+        )
+      )
+    )
+
+  /**
+   * angband-api loses what it was sending, as when it restarts.
+   */
+  def cutOutputs: UIO[Unit] = state.update(s => s.copy(cuts = s.cuts + 1))
+
+  /**
+   * How many are following an agent, or a run's output, now.
    */
   def followers: UIO[Int] = state.get.map(_.followers)
 
@@ -159,6 +185,44 @@ final class FakeAngbandApi private (
         .merge(ZStream.succeed(ServerSentEvent(eventType = Some("ping"))).repeat(Schedule.spaced(1.second)))
     )
 
+  private val runs = AngbandApi.runs
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(user => _ => state.get.map(s => RunList(s.runsOf(user))))
+
+  private val run = AngbandApi.run
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user => name => state.get.map(_.runOf(user, name)))
+
+  /**
+   * As angband-api: no answer before the first byte, or the end.
+   */
+  private val followOutput = AngbandApi.followOutput
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      (name, _) =>
+        state.get.flatMap { s =>
+          s.runOf(user, name) match
+            case Left(refused)                       => ZIO.succeed(Left(refused))
+            case Right(r) if r.reason.contains(gone) =>
+              ZIO.succeed(Left(problem(504, "timeout", s"run $name has no pod")))
+            case Right(_) =>
+              next(name, 0, s.cuts).as(Right(written(name, s.cuts).via(zio.stream.ZPipeline.utf8Encode)))
+        }
+    )
+
+  private def written(run: String, cuts: Int): ZStream[Any, Nothing, String] =
+    ZStream
+      .acquireReleaseWith(state.update(_.following(1)))(_ => state.update(_.following(-1)))
+      .flatMap(_ => ZStream.unfoldZIO(0)(seen => next(run, seen, cuts).map(_.map(_ -> (seen + 1)))))
+
+  private def next(run: String, seen: Int, cuts: Int): UIO[Option[String]] =
+    state.get.flatMap { s =>
+      s.outputs.getOrElse(run, Vector.empty).lift(seen) match
+        case Some(text)                              => ZIO.some(text)
+        case None if s.isOver(run) || s.cuts != cuts => ZIO.none
+        case None                                    => next(run, seen, cuts).delay(20.millis)
+    }
+
   private def answer[A](f: State => Either[Problem, A]): UIO[Either[Problem, A]] =
     state.get.map(s => if s.down then Left(problem(503, "unavailable", "try again")) else f(s))
 
@@ -207,7 +271,10 @@ final class FakeAngbandApi private (
         addUser,
         agents,
         agent,
-        followDecisions
+        followDecisions,
+        runs,
+        run,
+        followOutput
       )
         .map(_.prependSecurityIn("v1")) ++ List[ServerEndpoint[ZioStreams, Task]](page, choose)
     )
@@ -235,8 +302,19 @@ object FakeAngbandApi:
     down: Boolean = false,
     agents: Map[UUID, List[Agent]] = Map.empty,
     decisions: List[Happened] = Nil,
-    followers: Int = 0
+    followers: Int = 0,
+    runs: Map[UUID, List[Run]] = Map.empty,
+    outputs: Map[String, Vector[String]] = Map.empty,
+    cuts: Int = 0
   ):
+    def runsOf(user: User): List[Run] = runs.getOrElse(user.id, Nil)
+
+    def runOf(user: User, name: String): Either[Problem, Run] =
+      runsOf(user).find(_.name == name).toRight(problem(404, "not_found", s"no run $name"))
+
+    def isOver(run: String): Boolean =
+      runs.values.flatten.find(_.name == run).forall(r => r.state != "running" && r.state != "pending")
+
     def agentsOf(user: User): List[Agent] = agents.getOrElse(user.id, Nil)
 
     def agentOf(user: User, name: String): Either[Problem, Agent] =
@@ -257,6 +335,11 @@ object FakeAngbandApi:
 
     def admin(token: String): Either[Problem, User] =
       who(token).filterOrElse(_.github == alice.github, problem(403, "forbidden", "that's an admin's"))
+
+  /**
+   * The `reason` of a run whose output isn't there any more.
+   */
+  val gone = "its pod is gone"
 
   private def problem(status: Int, code: String, detail: String) = Problem(code, status, code, Some(detail))
 
@@ -316,6 +399,11 @@ object FakeAngbandApi:
           )
           .forever
           .fork
+      _ <- ZIO
+             .foreachDiscard(LazyList.from(1))(n =>
+               fake.write("orca-x7k2p", s"step $n: \u001b[32mok\u001b[0m\n") *> ZIO.sleep(1.second)
+             )
+             .fork
       end <- Server.serve(fake.routes).provide(Server.defaultWith(_.binding("127.0.0.1", port)))
     yield end
 
@@ -323,6 +411,27 @@ object FakeAngbandApi:
  * Agents and requests to look at, for `serve`.
  */
 private def samples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
+  agentSamples(fake, now) *> runSamples(fake, now)
+
+private def runSamples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
+  val issue                                                    = Some(RunTrigger("angband:implement", 42))
+  def run(name: String, state: String, ago: Long, lasted: Int) =
+    Run(name, "angband/orca", state, Some(now.minusMinutes(ago)), Some(lasted))
+  fake.runs(
+    FakeAngbandApi.alice,
+    run("orca-9q4zd", "succeeded", 1500, 754).copy(exitCode = Some(0), trigger = issue),
+    run("orca-m2c8v", "failed", 90, 31).copy(exitCode = Some(1)),
+    run("orca-h5t0s", "deadlineExceeded", 80, 3600).copy(reason = Some(FakeAngbandApi.gone)),
+    run("orca-x7k2p", "running", 2, 120).copy(trigger = issue),
+    Run("silmaril-b3w6n", "angband/silmaril", "pending")
+  ) *>
+    fake.write(
+      "orca-9q4zd",
+      "Cloning angband/orca\nAll 41 tests pass.\nOpened https://github.com/angband/orca/pull/43\n"
+    ) *>
+    fake.write("orca-m2c8v", "Cloning angband/orca\n<b>error</b>: one test failed\n" + "a long line " * 40 + "\n")
+
+private def agentSamples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
   import FakeAngbandApi.*
   val orca = agentOf("orca", "angband/orca", expiresAt = Some(now.plusHours(7)))
   fake.agents(

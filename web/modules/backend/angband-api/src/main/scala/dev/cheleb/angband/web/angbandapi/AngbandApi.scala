@@ -69,8 +69,30 @@ object AngbandApi:
       .in(query[Boolean]("follow"))
       .out(streamTextBody(ZioStreams)(CodecFormat.TextEventStream(), Some(UTF_8)))
 
+  val runs: Endpoint[String, Unit, Problem, RunList, Any] =
+    secured.get.in("runs").out(jsonBody[RunList])
+
+  val run: Endpoint[String, String, Problem, Run, Any] =
+    secured.get.in("runs" / path[String]("run")).out(jsonBody[Run])
+
+  /**
+   * Not called, like `decisions`: here for the check.
+   */
+  val output: Endpoint[String, String, Problem, String, Any] =
+    secured.get.in("runs" / path[String]("run") / "output").out(stringBody)
+
+  /**
+   * The same operation with `follow`: all the run has written, then what it
+   * writes, until it ends. Nothing is answered before the run's first byte.
+   */
+  val followOutput: Endpoint[String, (String, Boolean), Problem, Stream[Throwable, Byte], ZioStreams] =
+    secured.get
+      .in("runs" / path[String]("run") / "output")
+      .in(query[Boolean]("follow"))
+      .out(streamTextBody(ZioStreams)(CodecFormat.TextPlain(), Some(UTF_8)))
+
   val all: List[AnyEndpoint] =
-    List(info, startWebLogin, finishWebLogin, me, users, addUser, agents, agent, decisions)
+    List(info, startWebLogin, finishWebLogin, me, users, addUser, agents, agent, decisions, runs, run, output)
 
 /**
  * Tapir documents every list as optional, though reading one fails when it's
@@ -147,6 +169,22 @@ final case class Decision(
   leak: Option[Boolean] = None
 ) derives JsonCodec,
       Schema
+
+final case class RunList(runs: List[Run]) derives JsonCodec, Schema
+
+final case class Run(
+  name: String,
+  repository: String,
+  state: String,
+  startedAt: Option[OffsetDateTime] = None,
+  durationSeconds: Option[Int] = None,
+  exitCode: Option[Int] = None,
+  reason: Option[String] = None,
+  trigger: Option[RunTrigger] = None
+) derives JsonCodec,
+      Schema
+
+final case class RunTrigger(label: String, issue: Int) derives JsonCodec, Schema
 
 object DecisionEvent:
   val decision = "decision"

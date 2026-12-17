@@ -21,7 +21,8 @@ object HomePage:
           case Some(account) if account.standing == Standing.User =>
             div(
               cls := "home-actions",
-              a(cls := "scene-button", href           := s"/${Pages.agents}", "Your agents"),
+              a(cls := "scene-button", href           := s"/${Pages.agents}", "Agents"),
+              a(cls := "scene-button secondary", href := s"/${Pages.runs}", "Runs"),
               a(cls := "scene-button secondary", href := s"/${Pages.profile}", "Profile")
             )
           case Some(_) => div(cls := "home-actions", a(cls := "scene-button", href := "/register", "Your request"))

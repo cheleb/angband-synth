@@ -229,6 +229,10 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
    that reopens misses nothing. One stream of angband-api's per open page, each with an HTTP client of its own
    (learnings, 59); it ends when the page closes, or within 5 seconds of signing out. The lists are read every 5 seconds,
    only while the tab is looked at. **e2e:** T131.
+
+   **Settled in 9b:** a run's output is a stream like the decisions'. It can't resume, so it starts over when it's opened again.
+   Its end is an event of its own, sent once the run's state says so. No time limit before the first byte: a run may be silent
+   for as long as it likes. **e2e:** T132.
 10. **`angband-web`, actions, the terminal, onboarding, repositories, and the admin module.** Up, extend, down, stop a
     run; `exec` in the browser with xterm.js; preferences and personal secrets; declaring a repository and its
     triggers. **The admin module:** the users, suspending one, the catalog of agent images (decision 30), for admins only.

@@ -1,8 +1,8 @@
 # 16. The web UI: signing in, and asking to join
 
 **angband-web** is Angband in a browser: pages, and the server they call. Today it signs people in with GitHub, lets
-someone who isn't a user **ask to join**, gives admins the page that answers them, and shows users **their agents**. Runs
-come next, then starting and stopping from a page (phase 8, steps 9 and 10). Its code is in [`web/`](../../web/README.md).
+someone who isn't a user **ask to join**, gives admins the page that answers them, and shows users **their agents and
+runs**. Starting and stopping from a page comes next (phase 8, step 10). Its code is in [`web/`](../../web/README.md).
 
 The question behind it: **how do you put a web application in front of Angband without making it something worth
 breaking into?** It holds no right of its own. What it does for someone, it asks angband-api, with their token.
@@ -64,6 +64,16 @@ angband-authz's log ──▶ angband-api ──▶ angband-web ──Server-Sen
   nothing between is missed.
 - **Signing out, in any tab, closes the stream** within 5 seconds.
 - **The page only looks.** Starting and stopping is still `angband up` and `angband down`.
+
+## Your runs
+
+**Runs** lists yours, the newest first: state, repository, the issue whose label started it, when, and for how long. A run's
+page adds **what it writes, live**, then *complete*.
+
+- **Silence is normal.** `claude -p` writes nothing until it's done: the page says *Nothing yet*, and waits.
+- **A dropped connection starts the output over,** from the beginning: nothing is missing, and nothing is there twice.
+- **The output goes with the run.** Kubernetes removes a finished run after an hour (`agents.runs.ttlAfterFinished`), and its page with it. The page shows
+  the last million characters; `angband output <run>` has everything.
 
 ## Setting it up
 
@@ -217,6 +227,14 @@ bookmark.
 | T131c | Opened again from the last decision seen, the stream has what happened meanwhile |
 | T131d | Signed out, an open stream ends |
 | T131e | No browser received an Angband token |
+
+**T132**, the runs' pages:
+
+| Test | What it shows |
+|------|---------------|
+| T132a | Alice sees her run; Bob gets a 404 for it, and a stranger a 401 |
+| T132b | Its output reaches the open page as it's written, after 35 seconds of silence too, then its end |
+| T132c | Once it's over, the page has all of it, once, and its exit code |
 
 The chart's tests (`test/chart/web_test.go`) hold what it may reach and who may reach it. The module's own are in
 [`web/`](../../web/README.md).
