@@ -206,6 +206,19 @@ Nothing to install: angband-web's image of step 10c (#196, its digest in #197). 
 **What we saw:** four terminals, all closed without a warning. In the first, claude tried to reach `platform.claude.ai`: the agent was an older one,
 probably still with an old API key. Closed by hand; the next ones worked.
 
+## K. The settings, on OrbStack
+
+Nothing to install: angband-web's image of step 10d (#202, its digest in #203).
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Log in again: angband-web restarted | the header has *Settings* | done 2026-12-18 |
+| 2 | Open *Settings* | the default credential for `anthropic`, and `CLAUDE_OAUTH` with its date if stored; angband-api logs `GET /v1/me/secrets` from `angband-web` | done 2026-12-18 |
+| 3 | Store, replace or delete a value; choose another default | angband-web logs `personal secret CLAUDE_OAUTH: stored by …` (never the value); the start form opens on the default | not yet |
+
+**What we saw:** the page, for three accounts. Nothing was stored or chosen through it yet: the logs have no `PUT` nor `DELETE`
+on `/v1/me/`.
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:
