@@ -557,12 +557,12 @@ func (c *Client) authzPods(ctx context.Context, cfg *Config) ([]string, error) {
 	return names, nil
 }
 
-// decisionFor parses a log line and keeps it if it is about the agent.
 // decisionFor reads a decision about the agent in namespace. A line with no namespace (angband-authz before 7g) is
-// taken as the agent's: there was one agents' namespace then.
+// taken as the agent's: there was one agents' namespace then. Only a request's verdict is a decision: angband-authz
+// names the agent in other lines too (its pod mapped, removed), which have no request, and no namespace.
 func decisionFor(line, namespace, agent string) (Decision, bool) {
 	var m map[string]any
-	if json.Unmarshal([]byte(strings.TrimSpace(line)), &m) != nil || m["agent"] != agent {
+	if json.Unmarshal([]byte(strings.TrimSpace(line)), &m) != nil || m["agent"] != agent || (m["msg"] != "allow" && m["msg"] != "deny") {
 		return Decision{}, false
 	}
 	if ns, ok := m["namespace"].(string); ok && ns != "" && ns != namespace {

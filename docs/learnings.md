@@ -1079,3 +1079,11 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **One pass says little about a race.** The test passed the first time. It was repeated because the code left a doubt, and that found it.
 - **What must outlive the page belongs to the server.** The API stops a start when its client goes away, so the client is our server, and the page only
   watches. Sending the whole state at each change, rather than what changed, makes a reload need nothing special.
+
+## 67. Fail closed, but on the right lines (2026-12-18)
+
+- **The agent's page showed requests "denied" with nothing in them.** angband-api took every line of angband-authz naming the agent as a decision, and
+  reported anything but an *allow* as a *deny*. Its pod being mapped became a refusal.
+- **Failing closed is for verdicts, not for everything in the log.** First choose the lines that are verdicts, by their kind; then be strict with them.
+- **Our tests looked for the line they caused,** so they never saw the others. The first real use did. A test now refuses a decision with no request.
+- **The same lines had no namespace,** so they reached anyone with an agent of that name. Choosing by kind closed that too.

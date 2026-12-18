@@ -128,6 +128,10 @@ func TestWebAgents(t *testing.T) {
 			if v, is := strings.CutPrefix(l, "id:"); is {
 				id = strings.TrimSpace(v)
 			}
+			// The agent's pod was mapped a moment ago: angband-authz's line about it isn't a request.
+			if strings.HasPrefix(l, "data:") && strings.Contains(l, `"host":""`) {
+				t.Errorf("a decision without a request: %s", l)
+			}
 			return has("t131-live")(l)
 		})
 		if !ok || !strings.Contains(data, `"deny"`) || !strings.Contains(data, "api.github.com") || !strings.Contains(data, `"leak":true`) {
