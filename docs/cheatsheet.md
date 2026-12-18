@@ -89,6 +89,8 @@ minted` with the new `key` fingerprint in angband-authz's log → delete the old
 | The cluster's signing key rotated: re-upload the JWKS to Anthropic | `spike/secret-injection/scripts/wif-rotate-jwks.sh` |
 | Stop federation entirely | delete the federation rule in Anthropic's Console |
 
+**A new organization: its GitHub App**, created, installed, its key in the store, the catalog: [onboard-organization.md](onboard-organization.md).
+
 **Give the GitHub App a new permission** (for example, Pull requests: write, so agents can open PRs). A token can
 never have more than the App itself has, so the order matters: GitHub first, the catalog after.
 

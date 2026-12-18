@@ -16,7 +16,7 @@ Their names are close, and they do different things.
 | In your values | `clientId` and `installationId` (the number ending the installation's URL), in the catalog | `api.github.clientId` |
 | In the store | the private key | the client secret |
 
-For an organization's apps, start from the organization's *Settings*. More: [the GitHub App](../../docs/guide/04-credential-sources.md),
+For an organization's apps, start from the organization's *Settings*. Step by step: [the GitHub App](../../docs/onboard-organization.md). More: [how its tokens are made](../../docs/guide/04-credential-sources.md),
 [the OAuth app](../../docs/guide/16-web.md#the-github-oauth-app-step-by-step).
 
 ## 2. OpenBao

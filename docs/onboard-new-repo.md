@@ -1,6 +1,7 @@
 # Onboarding a new repository
 
-What to do before an agent can work on a repository it has never seen. Agents reach GitHub with tokens of Angband's
+What to do before an agent can work on a repository it has never seen. The organization itself, its GitHub App first:
+[onboard-organization.md](onboard-organization.md). Agents reach GitHub with tokens of Angband's
 GitHub App, minted by angband-authz. A token can reach a repository only if both of these allow it:
 
 - **GitHub:** the App's installation includes the repository.
