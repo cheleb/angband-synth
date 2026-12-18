@@ -1114,3 +1114,16 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   `Origin` itself.
 - **A process started with `&` from my shell pauses between my turns:** an hour-long test ran four minutes in fifty. Long
   tests go in a background task of their own.
+
+## 70. A button's action is read when it's clicked, or never again (2026-12-18)
+
+Step 10d, the settings page.
+
+- **An action kept in a `val` reads the form once, when the page is built.** `val save =
+  PersonalEndpoint.choose(Defaults(chosen.map(_.now())))` would have saved the choices as they were on arrival, whatever
+  the person picked: the ZIO is lazy, its argument isn't. A `def`, passed by name to the button, reads them at each click.
+- **A field that sends a secret empties itself as it sends,** before the answer: whatever comes back, the page holds no
+  value. The page never gets one back either, so *Replace* stands in for *Show*.
+- **A secret's value is a type of its own whose `toString` hides it** (`SecretValue`, `PersonalSecretValue`), so that
+  nothing printing a request, an error or a log line can leak it. The test looks for the value in every log line the
+  server wrote, and finds none.

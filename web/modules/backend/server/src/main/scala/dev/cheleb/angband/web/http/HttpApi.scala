@@ -4,6 +4,7 @@ import dev.cheleb.angband.web.agent.{AgentController, StartService}
 import dev.cheleb.angband.web.angbandapi.AngbandClient
 import dev.cheleb.angband.web.health.HealthController
 import dev.cheleb.angband.web.onboarding.{OnboardingController, OnboardingService}
+import dev.cheleb.angband.web.personal.PersonalController
 import dev.cheleb.angband.web.registration.*
 import dev.cheleb.angband.web.run.RunController
 import dev.cheleb.angband.web.session.*
@@ -29,4 +30,5 @@ object HttpApi extends Routes[Deps]:
       agents       <- AgentController.makeZIO
       runs         <- RunController.makeZIO
       repositories <- OnboardingController.makeZIO
-    yield List(health, session, registration, agents, runs, repositories)
+      personal     <- PersonalController.makeZIO
+    yield List(health, session, registration, agents, runs, repositories, personal)

@@ -19,7 +19,8 @@ final class Browser private (app: Routes[Any, Response], jar: Ref[Map[String, St
   def post(path: String, body: String = "", origin: Option[String] = Some(Browser.origin)): Task[Answer] =
     change(Method.POST, path, body, origin)
 
-  def put(path: String, body: String): Task[Answer] = change(Method.PUT, path, body, Some(Browser.origin))
+  def put(path: String, body: String, origin: Option[String] = Some(Browser.origin)): Task[Answer] =
+    change(Method.PUT, path, body, origin)
 
   def delete(path: String): Task[Answer] = change(Method.DELETE, path, "", Some(Browser.origin))
 

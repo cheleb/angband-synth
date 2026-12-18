@@ -1,6 +1,7 @@
 package dev.cheleb.angband.web.app.auth
 
 import com.raquo.laminar.api.L.*
+import dev.cheleb.angband.web.Pages
 import dev.cheleb.angband.web.account.{Account, Standing}
 import dev.cheleb.angband.web.app.{ActionButton, ServerStatus, Session}
 
@@ -44,7 +45,8 @@ object ProfilePage:
       navTag(
         cls := "profile-nav",
         a(href := "/", "Home"),
-        a(href := "/profile", aria.current := "page", "Profile")
+        a(href := "/profile", aria.current := "page", "Profile"),
+        a(href := s"/${Pages.settings}", "Settings")
       ),
       div(
         cls := "profile-sheet",

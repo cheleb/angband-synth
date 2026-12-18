@@ -28,13 +28,18 @@ object Pages:
   val repositories = "repositories"
 
   /**
+   * The user's own: default credentials and personal secrets.
+   */
+  val settings = "settings"
+
+  /**
    * A command in an agent: `terminal/<agent>`, in a tab of its own. Not one of
    * the pages above: a document of its own, with its own policy.
    */
   val terminal = "terminal"
 
   val all: List[String] =
-    List(login, register, profile, requests, agents, runs, organizationRuns, repositories)
+    List(login, register, profile, requests, agents, runs, organizationRuns, repositories, settings)
 
   /**
    * Those with a page for each name under them.

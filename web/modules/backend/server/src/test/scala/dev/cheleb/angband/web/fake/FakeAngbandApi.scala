@@ -163,13 +163,54 @@ final class FakeAngbandApi private (
             now   <- Clock.currentDateTime
             token <- Secrets.make
             _     <- state.update(s => s.copy(tokens = s.tokens.updated(token, user.id)))
-          yield Right(Token(token, now.plusHours(12), meOf(user)))
+            s     <- state.get
+          yield Right(Token(token, now.plusHours(12), meOf(user, s)))
       }
   )
 
   private val me = AngbandApi.me
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
-    .serverLogicSuccess(user => _ => ZIO.succeed(meOf(user)))
+    .serverLogicSuccess(user => _ => state.get.map(meOf(user, _)))
+
+  private val putPreferences = AngbandApi.putPreferences
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      wanted =>
+        state.modify { s =>
+          val offered = providers.providers.map(p => p.name -> p.choices.map(_.name)).toMap
+          wanted.credentials.find((p, c) => !offered.get(p).exists(_.contains(c))) match
+            case Some((p, c)) => (Left(problem(400, "invalid", s"$p has no credential $c")), s)
+            case None         => (Right(wanted), s.copy(preferences = s.preferences.updated(user.id, wanted.credentials)))
+        }
+    )
+
+  private val personalSecrets = AngbandApi.personalSecrets
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(user => _ => state.get.map(s => PersonalSecretList(personal.map(s.personalSecretOf(user, _)))))
+
+  private val putSecret = AngbandApi.putSecret
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      (name, secret) =>
+        Clock.currentDateTime.flatMap(now =>
+          state.modify(s =>
+            if !personal.contains(name) then (Left(problem(404, "not_found", s"no personal secret $name")), s)
+            else
+              val stored = s.copy(secrets = s.secrets.updated((user.id, name), (secret.value, now)))
+              (Right(stored.personalSecretOf(user, name)), stored)
+          )
+        )
+    )
+
+  private val deleteSecret = AngbandApi.deleteSecret
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      name =>
+        state.modify(s =>
+          if !personal.contains(name) then (Left(problem(404, "not_found", s"no personal secret $name")), s)
+          else (Right(()), s.copy(secrets = s.secrets - ((user.id, name))))
+        )
+    )
 
   private val listUsers = AngbandApi.users
     .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
@@ -381,23 +422,7 @@ final class FakeAngbandApi private (
 
   private val credentials = AngbandApi.credentials
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
-    .serverLogicSuccess(_ =>
-      _ =>
-        ZIO.succeed(
-          CredentialProviderList(
-            List(
-              CredentialProvider(
-                "anthropic",
-                "federated",
-                List(
-                  CredentialChoice("federated", "ANTHROPIC_WIF", List("api.anthropic.com")),
-                  CredentialChoice("personal", "CLAUDE_OAUTH", List("api.anthropic.com"), Some(true))
-                )
-              )
-            )
-          )
-        )
-    )
+    .serverLogicSuccess(_ => _ => ZIO.succeed(providers))
 
   private val listRepositories = AngbandApi.repositories
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
@@ -457,6 +482,12 @@ final class FakeAngbandApi private (
    * The frames `flood` has sent: as many as were read, and a few buffers more.
    */
   def flooded: UIO[Long] = state.get.map(_.flooded)
+
+  /**
+   * The value angband-api has: a test reads it here, and nowhere else.
+   */
+  def secretOf(who: Account, name: String): UIO[Option[String]] =
+    state.get.map(_.secrets.get((idOf(who.githubId), name)).map(_._1))
 
   /**
    * `exec` (api/exec.md), with a pretend shell: it echoes what it's sent; a
@@ -533,6 +564,10 @@ final class FakeAngbandApi private (
         startWebLogin,
         finishWebLogin,
         me,
+        putPreferences,
+        personalSecrets,
+        putSecret,
+        deleteSecret,
         listUsers,
         addUser,
         agents,
@@ -589,8 +624,13 @@ object FakeAngbandApi:
     held: Boolean = false,
     pace: Duration = Duration.Zero,
     kept: Set[String] = Set.empty,
-    flooded: Long = 0
+    flooded: Long = 0,
+    preferences: Map[UUID, Map[String, String]] = Map.empty,
+    secrets: Map[(UUID, String), (String, OffsetDateTime)] = Map.empty
   ):
+    def personalSecretOf(user: User, name: String): PersonalSecret =
+      PersonalSecret(name, secrets.get((user.id, name)).map(_._2))
+
     def changing(user: User, agent: String)(f: Agent => Agent): State =
       copy(agents = agents.updated(user.id, agentsOf(user).map(a => if a.name == agent then f(a) else a)))
 
@@ -690,10 +730,28 @@ object FakeAngbandApi:
 
   private def problem(status: Int, code: String, detail: String) = Problem(code, status, code, Some(detail))
 
-  private def meOf(user: User) =
+  private def meOf(user: User, s: State) =
     // Alice has a choice of her own.
-    val preferences = if user.github == alice.github then Map("anthropic" -> "personal") else Map.empty
-    Me(user.id, user.github, user.state, Preferences(preferences))
+    val first = if user.github == alice.github then Map("anthropic" -> "personal") else Map.empty
+    Me(user.id, user.github, user.state, Preferences(s.preferences.getOrElse(user.id, first)))
+
+  private val providers = CredentialProviderList(
+    List(
+      CredentialProvider(
+        "anthropic",
+        "federated",
+        List(
+          CredentialChoice("federated", "ANTHROPIC_WIF", List("api.anthropic.com")),
+          CredentialChoice("personal", "CLAUDE_OAUTH", List("api.anthropic.com"), Some(true))
+        )
+      )
+    )
+  )
+
+  /**
+   * The secrets each user has their own value of.
+   */
+  val personal: List[String] = List("CLAUDE_OAUTH", "NPM_TOKEN")
 
   private def userOf(a: Account, state: String) = User(idOf(a.githubId), a.github, a.githubId, state)
 

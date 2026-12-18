@@ -100,6 +100,21 @@ command runs in the agent's clone, as `angband exec` does.
 - **A command that writes fast waits for the page.** The web UI reads from angband-api only as fast as the page reads
   from it, so a slow browser slows the command down instead of filling the server's memory.
 
+## Your settings
+
+**Settings**, in the header and on the profile page, holds what is yours, kept by angband-api for the web UI and the
+command line alike:
+
+- **Default credentials:** for each provider (`anthropic`), the credential your agents use unless you choose another when
+  starting one. The start form starts from it, as `angband up` does. *your own* marks a personal one; the page says so
+  when you haven't stored its secret yet.
+- **Your secrets:** your own values of the personal secrets (`CLAUDE_OAUTH`, your Claude subscription), by name, with
+  when you stored yours. *Store* or *Replace* sends a value, *Delete* removes it; agents see the change within about a
+  minute, as with `angband secrets set` ([page 14](14-users.md#personal-secrets)).
+- **A value goes one way.** The field is emptied as it is sent, no answer has it (not even to you: replace it instead),
+  and neither the web UI nor angband-api logs it. angband-web passes it on to angband-api, which writes it in the store,
+  and keeps nothing.
+
 ## Your runs
 
 **Runs** lists yours, the newest first: state, repository, the issue whose label started it, when, and for how long. A run's
@@ -344,6 +359,16 @@ kubectl -n angband-web exec -i deploy/angband-web-db -- \
 | T134b | Bob gets the problem as an `exit` frame and no output; a stranger a 401; Alice's cookie from another site's page, or no `Origin`, a 403 |
 | T134c | Only the terminal's page allows written styles |
 | T134d | Signed out, it closes within 10 seconds |
+
+**T135**, the settings, Carol's (she has no value of her own, before and after):
+
+| Test | What it shows |
+|------|---------------|
+| T135a | Stored from the page, her value reaches her secret in the cluster; the page learns only when |
+| T135b | The value is in no answer of the web UI, nor in angband-web's or angband-api's log |
+| T135c | A default credential chosen there is angband-api's (`/me`) and the start form's; one the cluster doesn't offer is refused |
+| T135d | Another site's page, or a stranger, can't store one |
+| T135e | Deleted from the page, it leaves the cluster |
 
 **T136**, onboarding a repository:
 

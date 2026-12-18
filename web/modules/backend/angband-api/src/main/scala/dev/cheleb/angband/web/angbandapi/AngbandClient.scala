@@ -39,6 +39,15 @@ trait AngbandClient:
   def finishWebLogin(request: WebTokenRequest): IO[ApiFailure, Token]
   def me(token: String): IO[ApiFailure, Me]
   def users(token: String): IO[ApiFailure, List[User]]
+
+  /**
+   * The user's own: their default credentials, and their personal secrets. A
+   * secret's value goes one way, to angband-api.
+   */
+  def putPreferences(token: String, preferences: Preferences): IO[ApiFailure, Preferences]
+  def personalSecrets(token: String): IO[ApiFailure, List[PersonalSecret]]
+  def storeSecret(token: String, name: String, value: String): IO[ApiFailure, PersonalSecret]
+  def deleteSecret(token: String, name: String): IO[ApiFailure, Unit]
   def addUser(token: String, addition: UserAddition): IO[ApiFailure, User]
   def agents(token: String): IO[ApiFailure, List[Agent]]
   def agent(token: String, name: String): IO[ApiFailure, Agent]
@@ -107,6 +116,18 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
   override def me(token: String): IO[ApiFailure, Me] = secured(AngbandApi.me, token, ())
 
   override def users(token: String): IO[ApiFailure, List[User]] = secured(AngbandApi.users, token, ()).map(_.users)
+
+  override def putPreferences(token: String, preferences: Preferences): IO[ApiFailure, Preferences] =
+    secured(AngbandApi.putPreferences, token, preferences)
+
+  override def personalSecrets(token: String): IO[ApiFailure, List[PersonalSecret]] =
+    secured(AngbandApi.personalSecrets, token, ()).map(_.secrets)
+
+  override def storeSecret(token: String, name: String, value: String): IO[ApiFailure, PersonalSecret] =
+    secured(AngbandApi.putSecret, token, (name, PersonalSecretValue(value)))
+
+  override def deleteSecret(token: String, name: String): IO[ApiFailure, Unit] =
+    secured(AngbandApi.deleteSecret, token, name)
 
   override def addUser(token: String, addition: UserAddition): IO[ApiFailure, User] =
     secured(AngbandApi.addUser, token, addition)

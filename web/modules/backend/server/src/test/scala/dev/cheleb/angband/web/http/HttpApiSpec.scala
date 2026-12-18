@@ -9,6 +9,7 @@ import dev.cheleb.angband.web.domain.session.*
 import dev.cheleb.angband.web.fake.FakeAngbandApi
 import dev.cheleb.angband.web.fake.FakeAngbandApi.{alice, bob, carol, dan, erin}
 import dev.cheleb.angband.web.onboarding.*
+import dev.cheleb.angband.web.personal.{Defaults, Personal, SecretValue}
 import dev.cheleb.angband.web.registration.*
 import dev.cheleb.angband.web.run as pageRuns
 import dev.cheleb.angband.web.session.*
@@ -1061,10 +1062,94 @@ object HttpApiSpec extends ZIOSpecDefault:
     }
   ) @@ TestAspect.sequential
 
+  private def settings(b: Browser): Task[Personal] = b.get("/api/settings").flatMap(a => read[Personal](a))
+
+  private def storeSecret(b: Browser, name: String, value: String): Task[Browser.Answer] =
+    b.put(s"/api/settings/secrets/$name", SecretValue(value).toJson)
+
+  private val personalSettings = suite("the user's own settings")(
+    test("the default credentials, and the secrets by name, with what needs them") {
+      for
+        alices <- signedIn(alice)
+        hers   <- settings(alices)
+        nobody <- browser.flatMap(_.get("/api/settings"))
+      yield assertTrue(
+        hers.providers.map(p => (p.name, p.chosen)) == List(("anthropic", "personal")),
+        hers.secrets.map(s => (s.name, s.storedAt.isDefined, s.usedBy)) ==
+          List(("CLAUDE_OAUTH", false, List("anthropic: personal")), ("NPM_TOKEN", false, Nil)),
+        nobody.status == 401
+      )
+    },
+    test("a value goes one way: to angband-api, and into no answer nor log") {
+      val value = "sk-ant-oat01-a-value-nobody-reads"
+      for
+        api     <- fake
+        bobs    <- signedIn(bob)
+        stored  <- storeSecret(bobs, "CLAUDE_OAUTH", value)
+        his     <- bobs.get("/api/settings")
+        kept    <- api.secretOf(bob, "CLAUDE_OAUTH")
+        alices  <- signedIn(alice).flatMap(settings)
+        logs    <- ZTestLogger.logOutput
+        deleted <- bobs.delete("/api/settings/secrets/CLAUDE_OAUTH")
+        gone    <- api.secretOf(bob, "CLAUDE_OAUTH")
+        after   <- settings(bobs)
+        printed  = logs.map(l => s"${l.message()} ${l.annotations} ${l.cause.prettyPrint}")
+      yield assertTrue(
+        stored.status == 200,
+        kept.contains(value),
+        his.body.fromJson[Personal].exists(_.secrets.exists(s => s.name == "CLAUDE_OAUTH" && s.storedAt.isDefined)),
+        !his.body.contains(value),
+        !stored.body.contains(value),
+        printed.exists(_.contains("personal secret CLAUDE_OAUTH: stored by")),
+        !printed.exists(_.contains(value)),
+        alices.secrets.forall(_.storedAt.isEmpty),
+        deleted.status == 200,
+        gone.isEmpty,
+        after.secrets.forall(_.storedAt.isEmpty)
+      )
+    },
+    test("what can't be stored isn't sent") {
+      for
+        api     <- fake
+        bobs    <- signedIn(bob)
+        name    <- storeSecret(bobs, "not-a-name", "x")
+        unknown <- storeSecret(bobs, "NOT_PERSONAL", "x")
+        empty   <- storeSecret(bobs, "NPM_TOKEN", "")
+        long    <- storeSecret(bobs, "NPM_TOKEN", "x" * (SecretValue.maxLength + 1))
+        other   <- bobs.put("/api/settings/secrets/NPM_TOKEN", SecretValue("x").toJson, Some("https://evil.example"))
+        kept    <- api.secretOf(bob, "NPM_TOKEN")
+      yield assertTrue(
+        name.status == 400,
+        unknown.status == 404,
+        empty.status == 400,
+        long.status == 400,
+        other.status == 403,
+        kept.isEmpty
+      )
+    },
+    test("a default credential chosen here is the start form's") {
+      for
+        bobs    <- signedIn(bob)
+        before  <- bobs.get("/api/agent-choices").flatMap(a => read[pages.StartChoices](a))
+        chosen  <- bobs.put("/api/settings/credentials", Defaults(Map("anthropic" -> "personal")).toJson)
+        after   <- bobs.get("/api/agent-choices").flatMap(a => read[pages.StartChoices](a))
+        refused <- bobs.put("/api/settings/credentials", Defaults(Map("anthropic" -> "borrowed")).toJson)
+        mine    <- settings(bobs)
+        _       <- bobs.put("/api/settings/credentials", Defaults(Map.empty).toJson)
+      yield assertTrue(
+        before.providers.map(_.chosen) == List("federated"),
+        chosen.status == 200,
+        after.providers.map(_.chosen) == List("personal"),
+        refused.status == 400,
+        mine.providers.map(_.chosen) == List("personal")
+      )
+    }
+  ) @@ TestAspect.sequential
+
   def spec = suite("the browser's API")(
     loggingIn,
     joining,
-    suite("live")(agents, starting, runs, onboarding) @@ TestAspect.sequential,
+    suite("live")(agents, starting, runs, onboarding, personalSettings) @@ TestAspect.sequential,
     guards
   ).provide(
     FakeAngbandApi.layer(s"${Browser.origin}/login/callback"),
