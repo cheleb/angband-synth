@@ -579,10 +579,17 @@ jobs:
           curl -fsSL "https://github.com/istio/istio/releases/download/$ISTIO/$f.sha256" | sha256sum -c -
           tar -xzf "$f" -C "$HOME/.local/bin" istioctl && rm "$f"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # The Go programs, compiled once with each Dockerfile's own go build line (test/e2e/programs.sh): six Dockerfiles
+      # each compiling every dependency, side by side on four CPUs, took 7 minutes.
+      - name: the Go programs, compiled once
+        run: test/e2e/programs.sh "$RUNNER_TEMP/programs"
       # The images, side by side (test/e2e/docker-bake.hcl), with a build cache kept between runs (GitHub's cache, one
-      # scope per image, which both halves share); setup.sh uses them. One after the other, they took 8 minutes.
+      # scope per image, which both halves share); setup.sh uses them. The Go ones take their programs from the step
+      # above, in place of their Dockerfile's build stage: their final stage is the release's.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          PROGRAMS: ${{ runner.temp }}/programs
         with:
           source: . # the checked-out tree, not a Git context
           files: test/e2e/docker-bake.hcl

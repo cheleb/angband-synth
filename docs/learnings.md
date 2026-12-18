@@ -1095,4 +1095,7 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **A half is defined by one list, run in one and skipped in the other.** No test is lost, and a new one lands somewhere without anyone choosing.
 - **But some tests are everyone's.** The NetworkPolicy probe must pass first on each cluster; the first half left it out, and its tests
   refused to run. A split's list is of the tests that may go to one half; what every half needs runs in both.
+- **Side by side isn't faster when the work is the same everywhere.** Six Dockerfiles each compiled every dependency: on four CPUs, together or one
+  after the other, 7 minutes. One `go build` shares it; each image's build stage is replaced by its program (a named build context takes the
+  place of the stage of that name), so the image is still the release's. The flags are read from the Dockerfiles, never copied.
 - **A make variable eats `$`:** `-run '^(TestA)$'` passed through `make` loses its anchor. The halves' patterns have none.

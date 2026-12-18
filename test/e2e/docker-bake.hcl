@@ -1,6 +1,13 @@
 # The end-to-end tests' images, built side by side in CI with a build cache kept between runs (GitHub's cache, one
 # scope per image), loaded into Docker for test/e2e/setup.sh (E2E_PREBUILT). Not angband-web's: its content is
 # compiled apart (make web-content). Locally, setup.sh builds them itself.
+#
+# PROGRAMS, when set, is a directory of the Go programs compiled once (test/e2e/programs.sh): it takes the place of
+# the six Go Dockerfiles' build stage (a named context replaces the stage of that name), so their final stage, the
+# release's, copies them from there. Unset, each Dockerfile compiles its own.
+variable "PROGRAMS" {
+  default = ""
+}
 group "default" {
   targets = ["authz", "cache", "controller", "users", "api", "fake-upstream", "agent", "agent-broken"]
 }
@@ -15,7 +22,8 @@ function "cache" {
 }
 
 target "go" {
-  context = "."
+  context  = "."
+  contexts = PROGRAMS == "" ? {} : { build = PROGRAMS }
 }
 
 target "authz" {
