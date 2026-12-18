@@ -193,6 +193,19 @@ Nothing to install: angband-web and angband-api's images of step 10a (#189, thei
 **What we saw:** the first start took the personal credential (the user's preference), the second the federated one, chosen in the form. The agent's
 page showed *denied* requests with no request in them: angband-authz's lines about the agent's pod, taken for decisions. Fixed in the next pull request.
 
+## J. A terminal in an agent, on OrbStack
+
+Nothing to install: angband-web's image of step 10c (#196, its digest in #197). Tried on the agent `angband-spike`.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Log in again: angband-web restarted | the agent's page has *Open claude* and *Open a shell* | done 2026-12-18 |
+| 2 | *Open a shell* | bash answers in its own tab; angband-web logs `terminal angband-spike: bash, opened by …`, then `closed` | done 2026-12-18 |
+| 3 | *Open claude* | claude answers; angband-api logs `exec` with status 101 | done 2026-12-18 |
+
+**What we saw:** four terminals, all closed without a warning. In the first, claude tried to reach `platform.claude.ai`: the agent was an older one,
+probably still with an old API key. Closed by hand; the next ones worked.
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:
