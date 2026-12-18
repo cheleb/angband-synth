@@ -27,6 +27,12 @@ object Pages:
 
   val repositories = "repositories"
 
+  /**
+   * A command in an agent: `terminal/<agent>`, in a tab of its own. Not one of
+   * the pages above: a document of its own, with its own policy.
+   */
+  val terminal = "terminal"
+
   val all: List[String] =
     List(login, register, profile, requests, agents, runs, organizationRuns, repositories)
 

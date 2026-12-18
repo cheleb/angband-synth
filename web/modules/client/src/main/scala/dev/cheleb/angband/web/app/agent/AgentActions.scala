@@ -10,7 +10,7 @@ import frontroute.BrowserNavigation
 import zio.*
 
 /**
- * Extending an agent's grant, and stopping it.
+ * A terminal in the agent, extending its grant, and stopping it.
  */
 object AgentActions:
 
@@ -18,10 +18,26 @@ object AgentActions:
     val error = Var(Option.empty[String])
     sectionTag(
       cls := "agent-actions",
+      terminals(name),
       extend(name, extended, error),
       stop(name, error),
       ActionButton.errorText(error.signal)
     )
+
+  /**
+   * In a tab of its own: closing it ends the command, as closing a terminal
+   * does.
+   */
+  private def terminals(name: String): HtmlElement =
+    def open(command: String, text: String) =
+      a(
+        cls    := "scene-button",
+        href   := s"/${Pages.terminal}/$name?command=$command",
+        target := "_blank",
+        rel    := "noopener",
+        text
+      )
+    div(cls := "agent-terminals", open("claude", "Open claude"), open("bash", "Open a shell"))
 
   private def extend(name: String, extended: Expiry => Unit, error: Var[Option[String]]): HtmlElement =
     val lasting = Var(Durations.usual)

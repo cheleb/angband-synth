@@ -76,6 +76,28 @@ object AngbandApi:
       .out(statusCode(StatusCode.NoContent))
 
   /**
+   * Not called with Tapir: `AngbandClient.exec` opens it with the JDK's
+   * WebSocket, which waits for its reader (api/exec.md). It's here for the
+   * check: the parameters' names.
+   */
+  val exec: Endpoint[
+    String,
+    (String, List[String], Option[Boolean], Option[Boolean], Option[Int], Option[Int]),
+    Problem,
+    Unit,
+    Any
+  ] =
+    secured.get
+      .in("agents" / path[String]("agent") / "exec")
+      // Required: Tapir takes a list for optional, as it may be empty.
+      .in(query[List[String]]("command").validate(Validator.minSize(1)).schema(_.copy(isOptional = false)))
+      .in(query[Option[Boolean]]("tty"))
+      .in(query[Option[Boolean]]("stdin"))
+      .in(query[Option[Int]]("cols"))
+      .in(query[Option[Int]]("rows"))
+      .out(statusCode(StatusCode.SwitchingProtocols))
+
+  /**
    * Not called: it's here for the check, which can't read a stream. The events
    * of `followDecisions` hold the same `Decision`.
    */
@@ -153,6 +175,7 @@ object AngbandApi:
     secured.delete.in(repository).out(statusCode(StatusCode.NoContent))
 
   val all: List[AnyEndpoint] = List(
+    exec,
     info,
     startWebLogin,
     finishWebLogin,

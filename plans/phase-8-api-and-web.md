@@ -283,7 +283,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
         *Down* is refused during the run, for the CLI too; then
         down, the label starts nothing, and up again, it does. One she doesn't administer on GitHub is refused at *Up*, in words she
         can read. Bob sees none of it.
-    - **10c, the terminal.** `claude` or a shell, in the browser, with xterm.js (MIT). The browser opens a WebSocket to our
+    - **10c, the terminal** (done 2026-12-18). `claude` or a shell, in the browser, with xterm.js (MIT). The browser opens a WebSocket to our
       server, which opens `angband.exec.v1` with the user's token and relays the frames. No protocol of our own: the browser
       speaks the same one (`api/exec.md`).
       - **It checks where it's opened from, by itself.** A WebSocket opens with a `GET`, and `Guard.sameOrigin` lets those
@@ -300,6 +300,19 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
         session through the ingress gateway after an idle hour.
       - **e2e, T134:** Alice types a command and reads its answer and exit code; the size follows the window; Bob, a stranger, and
         another site's page are refused; signed out, it closes.
+      - **Settled by the spike (2026-12-18), on zio-http 3.11.6:**
+        - **zio-http reads a WebSocket into a queue without bound;** its sends do wait for the socket. A writer sent 250 MB in
+          under a second to a reader that had taken 43 frames. So angband-web reads angband-api with **the JDK's WebSocket**,
+          which reads a frame when asked: the brake goes through the relay. With it, a page reading a frame every 50 ms held
+          the source to 63 frames of 64 KiB in 3 seconds.
+        - **zio-http upgrades without the subprotocol** when the client offers another, or none, and its client accepts a
+          server that answers none: we check both.
+        - **Its close frames:** left to zio-http, the page's close is answered after ours, and Chrome counts the session as
+          broken. They come to us (`forwardCloseFrames`), and one goes out.
+        - **The ingress gateway, idle:** two WebSockets through it on kind, one silent and one pinging every 30 seconds, were both still open after 65 minutes.
+          The pings stay, for the proxies in front of it.
+        - **What angband-api refuses before the command starts reaches the page as an `exit` frame** with the problem: a
+          browser can't read why a WebSocket was refused (`api/exec.md`).
     - **10d, the person's own.** On the profile page: the default credential for each provider, and the personal secrets, by
       name with their date: store, replace, delete. A value goes one way only: the field is emptied once it's sent, and
       nothing logs or stores it here. **e2e, T135:** a stored value isn't in any answer, nor in our log.

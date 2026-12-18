@@ -83,6 +83,12 @@ trait AngbandClient:
   ): IO[ApiFailure, DeclaredRepository]
   def removeRepository(token: String, owner: String, repo: String): IO[ApiFailure, Unit]
 
+  /**
+   * A command in an agent (api/exec.md), until the scope closes: then
+   * angband-api ends it, as a closed terminal does.
+   */
+  def exec(token: String, agent: String, request: ExecRequest): ZIO[Scope, ApiFailure, ExecSession]
+
 final case class AngbandClientConfig(baseUrl: Uri, version: String)
 
 final class AngbandClientLive private (config: AngbandClientConfig, backend: Backend[Task]) extends AngbandClient:
@@ -216,6 +222,45 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
       )
     )(http => ZIO.succeed(http.shutdownNow()))
 
+  override def exec(token: String, agent: String, request: ExecRequest): ZIO[Scope, ApiFailure, ExecSession] =
+    for
+      http    <- ownClient
+      waiting <- ZIO.acquireRelease(Queue.bounded[ExecEvent](Exec.waiting))(_.shutdown)
+      runtime <- ZIO.runtime[Any]
+      opening  = http
+                  .newWebSocketBuilder()
+                  .header("Authorization", s"Bearer $token")
+                  .header("Angband-Client", client)
+                  .subprotocols(Exec.protocol)
+                  .connectTimeout(java.time.Duration.ofSeconds(AngbandClientLive.patience.toSeconds))
+                  .buildAsync(execAddress(agent, request), ExecListener(waiting, runtime))
+      ws <- ZIO
+              .fromCompletionStage(opening)
+              .mapError(AngbandClientLive.refusedExec)
+              .timeoutFail(ApiFailure.NoAnswer(RuntimeException("no answer in time")))(
+                Duration.fromScala(AngbandClientLive.patience)
+              )
+      _ <- ZIO.addFinalizer(ZIO.succeed(ws.abort()))
+      _ <- ZIO
+             .fail(ApiFailure.NoAnswer(RuntimeException(s"angband-api didn't answer with ${Exec.protocol}")))
+             .when(ws.getSubprotocol != Exec.protocol)
+    yield new ExecSession:
+      val events: ZStream[Any, Nothing, ExecEvent] =
+        ZStream.fromQueue(waiting).takeUntil {
+          case _: ExecEvent.Frame => false
+          case _                  => true
+        }
+      def send(frame: Chunk[Byte]): Task[Unit] =
+        ZIO.fromCompletionStage(ws.sendBinary(java.nio.ByteBuffer.wrap(frame.toArray), true)).unit
+
+  private def execAddress(agent: String, request: ExecRequest): java.net.URI =
+    val params =
+      request.command.map("command" -> _) ++
+        List("tty" -> request.tty.toString, "stdin" -> request.stdin.toString) ++
+        request.cols.map("cols" -> _.toString) ++ request.rows.map("rows" -> _.toString)
+    val http = config.baseUrl.addPath("v1", "agents", agent, "exec").addParams(params*)
+    http.scheme(if http.scheme.contains("https") then "wss" else "ws").toJavaUri
+
   private def decisionsIn(events: Stream[ApiFailure, Byte]): ZStream[Any, ApiFailure, Decision] =
     eventsIn(events).filter(_.eventType.contains(DecisionEvent.decision)).mapZIO(readEvent[Decision])
 
@@ -274,6 +319,27 @@ object AngbandClientLive:
    * The API answers once the grant is gone, and waits a minute for that.
    */
   private val stopping = scala.concurrent.duration.DurationInt(90).seconds
+
+  /**
+   * The JDK says how a WebSocket's opening was refused by its status only: the
+   * problem's body is lost. The terminal asks for the agent first, which has
+   * it.
+   */
+  private def refusedExec(failure: Throwable): ApiFailure =
+    val cause = failure match
+      case e: java.util.concurrent.CompletionException if e.getCause != null => e.getCause
+      case e                                                                 => e
+    cause match
+      case refused: java.net.http.WebSocketHandshakeException =>
+        val status        = refused.getResponse.statusCode
+        val (code, title) = status match
+          case 400 => ("invalid", "angband-api refused the command")
+          case 401 => ("unauthenticated", "Your session with angband-api is over")
+          case 403 => ("forbidden", "angband-api refused the terminal")
+          case 404 => ("not_found", "No agent of that name")
+          case _   => ("unavailable", s"angband-api refused the terminal ($status)")
+        ApiFailure.Refused(Problem(title, status, code))
+      case other => ApiFailure.NoAnswer(other)
 
   val layer: RLayer[AngbandClientConfig, AngbandClient] =
     ZLayer.scoped {

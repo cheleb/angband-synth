@@ -1,0 +1,33 @@
+/* The terminal's page (terminal.html): the terminal, and one line above it. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #1e1e1e;
+  color: #ddd;
+  font-family: system-ui, sans-serif;
+}
+body {
+  display: flex;
+  flex-direction: column;
+}
+.terminal-bar {
+  display: flex;
+  gap: 1rem;
+  align-items: baseline;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.9rem;
+  border-bottom: 1px solid #333;
+}
+.terminal-bar a {
+  color: #8ab4f8;
+}
+#state {
+  margin-left: auto;
+  color: #aaa;
+}
+#terminal {
+  flex: 1;
+  min-height: 0;
+  padding: 0.25rem;
+}
