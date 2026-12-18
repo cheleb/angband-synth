@@ -159,7 +159,8 @@ handle is, and the `User` gets that account's number. An organization is refused
 know. Adding a user twice changes nothing.
 
 `angband users suspend <handle>` refuses someone from their next call; `approve` lets them back in. Their agents keep
-running meanwhile: stop them separately if they must stop too. Someone suspended can't sign up again.
+running meanwhile: stop them separately if they must stop too. Someone suspended can't sign up again. The web UI's
+*Admin*, *Users* does the same ([page 16](16-web.md#the-users-for-the-admins)).
 
 **Who may do what is Kubernetes' to enforce**, not the API's: the API acts as the admin, whose right comes from the
 ClusterRole `angband-api-admins`, and an admission policy (`angband-api-signup`) holds each side:

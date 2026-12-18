@@ -1,6 +1,7 @@
 package dev.cheleb.angband.web.app.admin
 
 import com.raquo.laminar.api.L.*
+import dev.cheleb.angband.web.Pages
 import dev.cheleb.angband.web.app.{ActionButton, Session}
 import dev.cheleb.angband.web.domain.registration.Registration
 import dev.cheleb.angband.web.http.endpoints.RegistrationEndpoint
@@ -19,6 +20,7 @@ object RequestsPage:
     div(
       cls := "requests-page",
       h1("Who asks to join"),
+      AdminNav(Pages.requests),
       child <-- Session.state.map {
         case Session.State.Checking                              => p("Asking the server who you are")
         case Session.State.Unreachable                           => p("Angband doesn't answer: try again later.")

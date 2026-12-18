@@ -19,7 +19,7 @@ object Header:
               a(href := s"/${Pages.runs}", "Runs"),
               a(href := s"/${Pages.repositories}", "Repositories"),
               a(href := s"/${Pages.settings}", "Settings"),
-              Option.when(account.admin)(a(href := s"/${Pages.requests}", "Requests")),
+              Option.when(account.admin)(a(href := s"/${Pages.users}", "Admin")),
               a(href := "/profile", account.github)
             )
           case Some(account) => span(a(href := "/register", account.github))

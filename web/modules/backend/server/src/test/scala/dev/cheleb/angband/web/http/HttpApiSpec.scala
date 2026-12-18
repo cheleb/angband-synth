@@ -1,6 +1,7 @@
 package dev.cheleb.angband.web.http
 
 import dev.cheleb.angband.web.account.*
+import dev.cheleb.angband.web.admin.{Member, MemberChange}
 import dev.cheleb.angband.web.angbandapi.*
 import dev.cheleb.angband.web.agent as pages
 import dev.cheleb.angband.web.config.ServerConfig
@@ -1146,10 +1147,75 @@ object HttpApiSpec extends ZIOSpecDefault:
     }
   ) @@ TestAspect.sequential
 
+  private def members(b: Browser): Task[List[Member]] = b.get("/api/users").flatMap(a => read[List[Member]](a))
+
+  private def makeOf(b: Browser, who: FakeAngbandApi.Account, state: String): Task[Browser.Answer] =
+    b.put(s"/api/users/${FakeAngbandApi.idOf(who.githubId)}", MemberChange(state).toJson)
+
+  private val users = suite("the users, for the admins")(
+    test("an admin sees everyone, and which one is them; nobody else does") {
+      for
+        alices <- signedIn(alice)
+        all    <- members(alices)
+        bobs   <- signedIn(bob).flatMap(_.get("/api/users"))
+        nobody <- browser.flatMap(_.get("/api/users"))
+      yield assertTrue(
+        all.map(m => (m.github, m.state, m.you)).take(3) ==
+          List(("alice", "active", true), ("bob", "active", false), ("carol", "suspended", false)),
+        bobs.status == 403,
+        nobody.status == 401
+      )
+    },
+    test("suspended from the page, their next call fails; let back in, they log in again") {
+      for
+        alices    <- signedIn(alice)
+        bobs      <- signedIn(bob)
+        before    <- bobs.get("/api/agents")
+        suspended <- makeOf(alices, bob, "suspended")
+        refused   <- bobs.get("/api/agents")
+        shown     <- members(alices)
+        back      <- makeOf(alices, bob, "active")
+        again     <- signedIn(bob).flatMap(_.get("/api/agents"))
+      yield assertTrue(
+        before.status == 200,
+        suspended.status == 200,
+        suspended.body.fromJson[Member].exists(_.state == "suspended"),
+        refused.status == 401,
+        shown.exists(m => m.github == "bob" && m.state == "suspended"),
+        back.status == 200,
+        again.status == 200
+      )
+    },
+    test("not their own state, not one that isn't, and not by a user") {
+      for
+        api     <- fake
+        alices  <- signedIn(alice)
+        bobs    <- signedIn(bob)
+        own     <- makeOf(alices, alice, "suspended")
+        pending <- makeOf(alices, bob, "pending")
+        byBob   <- makeOf(bobs, carol, "active")
+        other   <- alices.put(
+                   s"/api/users/${FakeAngbandApi.idOf(bob.githubId)}",
+                   MemberChange("suspended").toJson,
+                   Some("https://evil.example")
+                 )
+        after <- api.users
+      yield assertTrue(
+        own.status == 409,
+        pending.status == 400,
+        byBob.status == 403,
+        other.status == 403,
+        after.find(_.github == "carol").exists(_.state == UserState.suspended),
+        after.find(_.github == "bob").exists(_.state == UserState.active),
+        after.find(_.github == "alice").exists(_.state == UserState.active)
+      )
+    }
+  ) @@ TestAspect.sequential
+
   def spec = suite("the browser's API")(
     loggingIn,
     joining,
-    suite("live")(agents, starting, runs, onboarding, personalSettings) @@ TestAspect.sequential,
+    suite("live")(agents, starting, runs, onboarding, personalSettings, users) @@ TestAspect.sequential,
     guards
   ).provide(
     FakeAngbandApi.layer(s"${Browser.origin}/login/callback"),

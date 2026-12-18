@@ -11,6 +11,11 @@ object Pages:
   val requests = "requests"
 
   /**
+   * The admins': every user.
+   */
+  val users = "users"
+
+  /**
    * The list, and one agent's page under it: `agents/<name>`.
    */
   val agents = "agents"
@@ -39,7 +44,7 @@ object Pages:
   val terminal = "terminal"
 
   val all: List[String] =
-    List(login, register, profile, requests, agents, runs, organizationRuns, repositories, settings)
+    List(login, register, profile, requests, agents, runs, organizationRuns, repositories, settings, users)
 
   /**
    * Those with a page for each name under them.

@@ -49,6 +49,7 @@ trait AngbandClient:
   def storeSecret(token: String, name: String, value: String): IO[ApiFailure, PersonalSecret]
   def deleteSecret(token: String, name: String): IO[ApiFailure, Unit]
   def addUser(token: String, addition: UserAddition): IO[ApiFailure, User]
+  def updateUser(token: String, id: java.util.UUID, state: NewUserState): IO[ApiFailure, User]
   def agents(token: String): IO[ApiFailure, List[Agent]]
   def agent(token: String, name: String): IO[ApiFailure, Agent]
 
@@ -131,6 +132,9 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   override def addUser(token: String, addition: UserAddition): IO[ApiFailure, User] =
     secured(AngbandApi.addUser, token, addition)
+
+  override def updateUser(token: String, id: java.util.UUID, state: NewUserState): IO[ApiFailure, User] =
+    secured(AngbandApi.updateUser, token, (id, UserUpdate(state)))
 
   override def agents(token: String): IO[ApiFailure, List[Agent]] =
     secured(AngbandApi.agents, token, ()).map(_.agents)
