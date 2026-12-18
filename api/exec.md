@@ -23,7 +23,9 @@ Sec-WebSocket-Protocol: angband.exec.v1
 - The server answers with the same subprotocol. A server that answers with none, or another, doesn't speak this
   protocol: the client closes.
 - A browser can't set `Authorization` on a WebSocket. It doesn't need to: the browser talks only to `angband-web`'s
-  backend, which opens this WebSocket with the user's token (plan, decision 13).
+  backend, which opens this WebSocket with the user's token (plan, decision 13). The page speaks this same protocol to
+  `angband-web`, with one difference: a browser can't read why a WebSocket was refused, so what angband-api refuses
+  before the command starts reaches the page as an `exit` frame with the problem, after the upgrade.
 
 ## Frames
 

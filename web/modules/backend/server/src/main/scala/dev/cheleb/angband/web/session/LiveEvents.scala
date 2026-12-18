@@ -38,7 +38,7 @@ object LiveEvents:
   /**
    * Signing out, or the token's end, ends the streams opened before it too.
    */
-  private def isOver(sessions: SessionService, sessionKey: Option[String]): UIO[Unit] =
+  private[web] def isOver(sessions: SessionService, sessionKey: Option[String]): UIO[Unit] =
     ZIO
       .foreach(sessionKey)(sessions.find)
       .map(_.flatten.isEmpty)

@@ -83,6 +83,23 @@ The form says what each profile may use and reach. It does what `angband up` doe
 - **Stop asks what becomes of the workspace,** with the work nobody pushed. *Keep*: the next agent of that name starts on it. *Delete*: it's lost.
   There's no default, and the server refuses a stop that doesn't say. (`angband down` deletes it unless given `--keep-workspace`.)
 
+### A terminal in it
+
+*Open claude* and *Open a shell*, on the agent's page, open a terminal in a tab of its own (`/terminal/<agent>`): the
+command runs in the agent's clone, as `angband exec` does.
+
+- **Closing the tab ends the command,** as closing a terminal does: the page asks first while it runs. A lost connection,
+  a new version of the web UI, or signing out (within 5 seconds) ends it too. Nothing keeps it going without you.
+- **The page speaks `angband.exec.v1`** ([`api/exec.md`](../../api/exec.md)) to the web UI, which opens it on angband-api
+  with your token: the browser never has it. What angband-api refuses before the command starts (an agent that isn't
+  yours, for one) comes back as an `exit` frame with the problem: a browser can't read why a WebSocket was refused.
+- **It checks where it's opened from.** A WebSocket opens with a `GET`, which the other guards let through; another
+  site's page would otherwise open a terminal with your cookie.
+- **Only this page allows written styles** (`style-src 'unsafe-inline'`): xterm.js writes them. Its scripts still come from
+  our host only, and the other pages keep the strict policy.
+- **A command that writes fast waits for the page.** The web UI reads from angband-api only as fast as the page reads
+  from it, so a slow browser slows the command down instead of filling the server's memory.
+
 ## Your runs
 
 **Runs** lists yours, the newest first: state, repository, the issue whose label started it, when, and for how long. A run's
@@ -318,6 +335,15 @@ kubectl -n angband-web exec -i deploy/angband-web-db -- \
 | T133e | Extended by two hours |
 | T133f | A stop that doesn't say what becomes of the workspace is refused. Kept, and started again at once: the file nobody pushed is there. Deleted, and started again at once: it's gone, and there's a new clone |
 | T133g | Alice stops her run, and Bob can't |
+
+**T134**, the terminal, through the ingress gateway, in a real agent:
+
+| Test | What it shows |
+|------|---------------|
+| T134a | Alice types a command and reads its answer and exit code; `stty size` follows the window |
+| T134b | Bob gets the problem as an `exit` frame and no output; a stranger a 401; Alice's cookie from another site's page, or no `Origin`, a 403 |
+| T134c | Only the terminal's page allows written styles |
+| T134d | Signed out, it closes within 10 seconds |
 
 **T136**, onboarding a repository:
 

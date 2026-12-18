@@ -3,14 +3,14 @@ package dev.cheleb.angband.web.http
 import dev.cheleb.angband.web.{BuildInfo, Pages}
 import com.augustnagro.magnum.ziomagnum.Slf4jMagnumLogger
 import dev.cheleb.angband.web.agent.StartServiceLive
-import dev.cheleb.angband.web.angbandapi.AngbandClientLive
+import dev.cheleb.angband.web.angbandapi.{AngbandClient, AngbandClientLive}
 import dev.cheleb.angband.web.backend.magnum.{OnboardingMagnumAdapter, RegistrationMagnumAdapter}
 import dev.cheleb.angband.web.config.{AngbandConfig, DatabaseConfig, ServerConfig}
 import dev.cheleb.angband.web.domain.session.*
 import dev.cheleb.angband.web.onboarding.OnboardingServiceLive
 import dev.cheleb.angband.web.registration.RegistrationServiceLive
 import dev.cheleb.angband.web.repository.dataSource
-import dev.cheleb.angband.web.session.SessionServiceLive
+import dev.cheleb.angband.web.session.{SessionService, SessionServiceLive}
 import sttp.capabilities.zio.ZioStreams
 import sttp.tapir.server.ServerEndpoint
 import sttp.tapir.server.interceptor.metrics.MetricsRequestInterceptor
@@ -58,7 +58,8 @@ object Server:
   private[http] def routes(
     config: ServerConfig,
     api: List[ServerEndpoint[ZioStreams, Task]],
-    options: ZioHttpServerOptions[Any] = ZioHttpServerOptions.default
+    options: ZioHttpServerOptions[Any] = ZioHttpServerOptions.default,
+    terminal: Routes[Any, Response] = Routes.empty
   ): Routes[Any, Response] =
     val interpreter = ZioHttpInterpreter(options)
     val docs        =
@@ -67,16 +68,20 @@ object Server:
       else Nil
     (interpreter.toHttp(api) @@ Guard.neverStored @@ Guard.contentPolicy ++
       interpreter.toHttp(docs) ++ // its page has scripts of its own
-      interpreter.toHttp(staticEndpoints) @@ Guard.contentPolicy) @@
+      interpreter.toHttp(staticEndpoints) @@ Guard.contentPolicy ++
+      terminal) @@ // its page has its own policy; its WebSocket checks where it comes from
       Guard.sameOrigin(config.origin) @@ Guard.headers
 
   private def serve(options: ZioHttpServerOptions[Any]) =
     for
-      config <- ZIO.service[ServerConfig]
-      api    <- HttpApi.endpoints
-      _      <- ZIO.logInfo(s"Starting server on http://localhost:${config.port}")
-      _      <- zio.http.Server
-             .serve(routes(config, api, options))
+      config   <- ZIO.service[ServerConfig]
+      api      <- HttpApi.endpoints
+      sessions <- ZIO.service[SessionService]
+      angband  <- ZIO.service[AngbandClient]
+      terminal  = Terminal.routes(config.origin, sessions, angband)
+      _        <- ZIO.logInfo(s"Starting server on http://localhost:${config.port}")
+      _        <- zio.http.Server
+             .serve(routes(config, api, options, terminal))
              .provideSomeLayer(zio.http.Server.defaultWith(_.binding("0.0.0.0", config.port)))
     yield ()
 

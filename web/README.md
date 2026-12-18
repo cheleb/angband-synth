@@ -30,6 +30,19 @@ memory: a restart signs everyone out, and there can be one replica only.
 A request that changes something must come from our own pages (its `Origin`), and the pages load nothing from elsewhere
 (`Content-Security-Policy`): see `http/Guard.scala`.
 
+### The terminal
+
+`http/Terminal.scala`: a raw zio-http route beside Tapir's, `/api/agents/<agent>/terminal`, a WebSocket speaking
+`angband.exec.v1` (`api/exec.md`), which it opens on angband-api with the user's token (`AngbandClient.exec`) and relays,
+both ways. It checks the `Origin` itself (a WebSocket opens with a `GET`), the session, and the subprotocol, before the
+upgrade. Its page is a document of its own, `terminal.html` and `terminal.js` (xterm.js, in plain JavaScript), with its own
+policy: xterm.js writes styles.
+
+- **Reading angband-api goes through the JDK's WebSocket,** which reads a frame only when asked: zio-http's queues what it
+  reads without bound, so a slow page would fill our memory. Writing waits with zio-http too.
+- **zio-http upgrades without the subprotocol** when the client offers another, or none: we check what is offered, and
+  what angband-api answers.
+
 ### Repositories: saved, then up
 
 `/api/repositories` answers with two things side by side: what is saved here (`repositories`, in the database) and what is up, from
@@ -93,7 +106,7 @@ make -C .. web-db                    # PostgreSQL, on 127.0.0.1:5432
 ./scripts-managed/fastLink.sh        # recompiles the client on change
 ```
 
-Open http://localhost:5173: Vite forwards `/api` and `/login/callback` to the server. On the stand-in's page, choose who
+Open http://localhost:5173: Vite forwards `/api` (the terminal's WebSocket too) and `/login/callback` to the server. On the stand-in's page, choose who
 you are: alice (admin), bob (user), carol (suspended), dan or erin (nobody yet). Use Chrome or Firefox: Safari refuses
 our `Secure` cookies on `http://localhost`. The endpoints' documentation is at http://localhost:8080/docs.
 

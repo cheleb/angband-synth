@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import { fileURLToPath } from "node:url";
 import scalaJSPlugin from "@scala-js/vite-plugin-scalajs";
 
 // In development the page comes from Vite (:5173) and the API from the server (:8080). The browser only calls the
@@ -12,9 +13,25 @@ const sameHostApi = {
   ],
 };
 
+// The terminal is a document of its own (terminal.html), at /terminal/<agent> as our server serves it.
+const terminalPage = {
+  name: "terminal-page",
+  apply: "serve",
+  configureServer(server) {
+    server.middlewares.use((req, _res, next) => {
+      if (req.url.startsWith("/terminal/")) {
+        const at = req.url.indexOf("?");
+        req.url = "/terminal.html" + (at < 0 ? "" : req.url.slice(at));
+      }
+      next();
+    });
+  },
+};
+
 export default defineConfig({
   plugins: [
     sameHostApi,
+    terminalPage,
     scalaJSPlugin({
       // The sbt build lives two folders up (modules/client -> root).
       cwd: "../..",
@@ -24,9 +41,16 @@ export default defineConfig({
   ],
   server: {
     // And where GitHub sends the browser back.
-    proxy: { "/api": "http://localhost:8080", "/login/callback": "http://localhost:8080" },
+    // ws: the terminal's WebSocket.
+    proxy: { "/api": { target: "http://localhost:8080", ws: true }, "/login/callback": "http://localhost:8080" },
   },
   build: {
     sourcemap: true,
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL("index.html", import.meta.url)),
+        terminal: fileURLToPath(new URL("terminal.html", import.meta.url)),
+      },
+    },
   },
 });

@@ -10,7 +10,10 @@ import sttp.tapir.server.ServerEndpoint
 import sttp.tapir.server.ziohttp.ZioHttpInterpreter
 import sttp.tapir.ztapir.ZioServerSentEvents
 import zio.*
-import zio.http.{Response, Routes, Server}
+import zio.http.{Handler, Method, Request, Response, Routes, Server, WebSocketChannel, WebSocketConfig, WebSocketFrame}
+import zio.http.ChannelEvent.Read
+import zio.http.handler
+import zio.http.string
 import zio.json.*
 import zio.stream.ZStream
 
@@ -450,8 +453,82 @@ final class FakeAngbandApi private (
         case Some(a) => approve(a, loginState, challenge).map(Right(_))
     )
 
+  /**
+   * The frames `flood` has sent: as many as were read, and a few buffers more.
+   */
+  def flooded: UIO[Long] = state.get.map(_.flooded)
+
+  /**
+   * `exec` (api/exec.md), with a pretend shell: it echoes what it's sent; a
+   * line `size` says the terminal's size, `exit N` ends with N, and anything
+   * else is said back. `flood` writes as fast as it's read.
+   */
+  private val exec: Routes[Any, Response] =
+    Routes(
+      Method.GET / "v1" / "agents" / string("agent") / "exec" ->
+        handler((name: String, request: Request) => opening(name, request))
+    )
+
+  private def opening(name: String, request: Request): ZIO[Any, Response, Response] =
+    val token             = request.rawHeader("authorization").map(_.stripPrefix("Bearer "))
+    val query             = request.queryParameters
+    val offered           = request.rawHeader("sec-websocket-protocol").exists(_.split(',').map(_.trim).contains(Exec.protocol))
+    def size(key: String) = query.getAll(key).headOption.flatMap(_.toIntOption).getOrElse(80)
+    for
+      s <- state.get
+      _ <- ZIO
+             .fromEither(
+               token.toRight(problem(401, "unauthenticated", "log in")).flatMap(s.who).flatMap(s.agentOf(_, name))
+             )
+             .mapError(p => Response.text(p.toJson).status(zio.http.Status.fromInt(p.status)))
+      _      <- ZIO.fail(Response.badRequest(s"not ${Exec.protocol}")).unless(offered)
+      sizeOf <- Ref.make((size("cols"), size("rows")))
+      answer <- Handler
+                  .webSocket(ch =>
+                    if query.getAll("command").headOption.contains("flood") then flood(ch) else shell(ch, sizeOf)
+                  )
+                  .withConfig(WebSocketConfig.default.subProtocol(Some(Exec.protocol)))
+                  .toResponse
+    yield answer
+
+  private def flood(ch: WebSocketChannel): Task[Unit] =
+    val frame = Exec.Channel.stdout +: Chunk.fill(65535)('x'.toByte)
+    (ch.send(Read(WebSocketFrame.Binary(frame))) *> state.update(s => s.copy(flooded = s.flooded + 1))).forever
+
+  private def shell(ch: WebSocketChannel, sizeOf: Ref[(Int, Int)]): Task[Unit] =
+    def bytes(channel: Byte, text: String) = Read(
+      WebSocketFrame.Binary(channel +: Chunk.fromArray(text.getBytes(UTF_8)))
+    )
+    def say(text: String) = ch.send(bytes(Exec.Channel.stdout, text))
+    def exit(code: Int)   =
+      ch.send(bytes(Exec.Channel.exit, s"""{"code":$code}""")) *> ch.send(Read(WebSocketFrame.Close(1000, None)))
+    def run(line: String) =
+      line.trim match
+        case "size"                                 => sizeOf.get.flatMap((c, r) => say(s"size ${c}x$r\r\n"))
+        case exiting if exiting.startsWith("exit ") => exit(exiting.stripPrefix("exit ").trim.toIntOption.getOrElse(1))
+        case other                                  => say(s"you said: $other\r\n")
+    Ref.make("").flatMap { pending =>
+      ch.receiveAll {
+        case Read(WebSocketFrame.Binary(frame)) if frame.headOption.contains(Exec.Channel.resize) =>
+          ZIO.foreachDiscard(String(frame.drop(1).toArray, UTF_8).fromJson[Size].toOption)(s =>
+            sizeOf.set((s.cols, s.rows))
+          )
+        case Read(WebSocketFrame.Binary(frame)) if frame.headOption.contains(Exec.Channel.stdin) =>
+          val text = String(frame.drop(1).toArray, UTF_8)
+          say(text) *> pending
+            .modify { before =>
+              val all   = before + text
+              val lines = all.split("[\r\n]", -1).toList
+              (lines.init.filter(_.nonEmpty), lines.last)
+            }
+            .flatMap(ZIO.foreachDiscard(_)(run))
+        case Read(WebSocketFrame.Binary(frame)) if frame.headOption.contains(Exec.Channel.closeStdin) => exit(0)
+        case _                                                                                        => ZIO.unit
+      }
+    }
+
   private def routes: Routes[Any, Response] =
-    ZioHttpInterpreter().toHttp(
+    exec ++ ZioHttpInterpreter().toHttp(
       List[ServerEndpoint[ZioStreams, Task]](
         startWebLogin,
         finishWebLogin,
@@ -482,6 +559,8 @@ object FakeAngbandApi:
 
   final case class Account(github: String, githubId: Long, what: String)
 
+  private final case class Size(cols: Int, rows: Int) derives JsonDecoder
+
   val alice = Account("alice", 90001, "an admin")
   val bob   = Account("bob", 90002, "a user")
   val carol = Account("carol", 90003, "suspended")
@@ -509,7 +588,8 @@ object FakeAngbandApi:
     repositories: List[DeclaredRepository] = Nil,
     held: Boolean = false,
     pace: Duration = Duration.Zero,
-    kept: Set[String] = Set.empty
+    kept: Set[String] = Set.empty,
+    flooded: Long = 0
   ):
     def changing(user: User, agent: String)(f: Agent => Agent): State =
       copy(agents = agents.updated(user.id, agentsOf(user).map(a => if a.name == agent then f(a) else a)))

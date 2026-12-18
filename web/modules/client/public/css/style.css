@@ -1226,6 +1226,20 @@ body:has(.agents-page) header.app-header a {
   overflow-wrap: anywhere;
 }
 
+.agent-terminals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.agent-terminals .scene-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
 .agent-extend {
   display: flex;
   flex-wrap: wrap;

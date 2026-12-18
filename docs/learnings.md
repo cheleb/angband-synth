@@ -1099,3 +1099,18 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   after the other, 7 minutes. One `go build` shares it; each image's build stage is replaced by its program (a named build context takes the
   place of the stage of that name), so the image is still the release's. The flags are read from the Dockerfiles, never copied.
 - **A make variable eats `$`:** `-run '^(TestA)$'` passed through `make` loses its anchor. The halves' patterns have none.
+
+## 69. A relay is as bounded as what it reads with (2026-12-18)
+
+- **zio-http reads a WebSocket into a queue without bound.** Its own source says so. A writer sent 250 MB in under a second
+  to a reader that had taken 43 frames: everything waited in the reader's memory. Its sends do wait for the socket, so only
+  the reading side has no brake.
+- **The JDK's WebSocket reads a frame when asked** (`request(1)`). Asking only once the previous frame is passed on
+  carries the brake through the relay: in the test, a page reading a frame every 50 ms held the source to 63 frames in
+  3 seconds. A terminal's `yes` with a slow browser now slows the command, not our memory.
+- **zio-http upgrades whatever subprotocol the client offers,** without one if it doesn't match, and its client accepts a
+  server that answers none. A protocol's name is checked by us, on both sides.
+- **A WebSocket opens with a `GET`,** so a guard that lets reads through lets it through too: the terminal checks the
+  `Origin` itself.
+- **A process started with `&` from my shell pauses between my turns:** an hour-long test ran four minutes in fifty. Long
+  tests go in a background task of their own.
