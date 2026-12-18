@@ -157,6 +157,8 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | **An Orca agent** (angband-orca's image, built with its `make image`; the App needs `pull_requests: write`, below) | `angband up <owner/repo> --profile orca`, then `angband exec <agent> -- orca run quick_tested "<task>"` |
 | Orca with the project's tests as a gate (`test` in `.orca/settings.properties`; Orca's built-in flows never run it): the PR opens only if they pass | `orca run quick_tested "<task>"` or `orca run implement_tested "<task>"` |
 | A bigger workspace for a profile's agents (builds' caches; new agents only: `down`, then `up`) | `workspace: {size: 10Gi}` under `agents.profiles.<name>` in the values |
+| The profiles (`Profile` objects: the chart's, from `agents.profiles`, have no `declaredBy`) | `kubectl get profiles` |
+| What a profile may hold, beyond its schema (the admission policy's parameters) | `kubectl -n angband-agents get configmap angband-profiles -o yaml` |
 | Orca's worktrees (`orca run --worktree`; Orca never removes them) | `angband exec <agent> -- git worktree list`, then `git worktree remove .orca/worktrees/<key>` and `git branch -D <branch>` |
 
 `angband` picks the cluster as kubectl does (`--context`, `--kubeconfig`), and the namespace from `-n`, else the
@@ -254,6 +256,7 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Back up its database (restore: [page 16](guide/16-web.md#the-databases-backup)) | `kubectl -n angband-web exec deploy/angband-web-db -- pg_dump -U angband_web --clean --if-exists angband_web > web.sql` |
 | Sign everyone out | `kubectl -n angband-web rollout restart deploy/angband-web` |
 | Its image, built here and scanned (needs a JDK, sbt, bun, osv-scanner) | `make web-content web-image web-image-vuln` |
+| e2e: the profiles as objects (T139) | `make e2e E2E_ARGS="-run TestProfileObjects"` |
 | e2e: the web UI's tests only | `make e2e E2E_ARGS="-run TestWeb"` (T129, T131, T132, T133, T134, T135, T136, T137, T138) |
 
 ## When something is denied

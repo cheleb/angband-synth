@@ -75,7 +75,7 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	if o.Profile == "" {
 		o.Profile = DefaultProfile
 	}
-	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
+	cfg, err := LoadConfig(ctx, c.KC, c.Dyn, c.Namespace)
 	if err != nil {
 		return err
 	}

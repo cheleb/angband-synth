@@ -9,7 +9,7 @@ import (
 // admin's way (the kubeconfig's). A user reads their agents' decisions through angband-api, which reads them for the
 // user's namespace only (plans/phase-8-api-and-web.md, decision 10).
 func (c *Client) Logs(ctx context.Context, name string, since time.Time) (*Past, error) {
-	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
+	cfg, err := LoadConfig(ctx, c.KC, c.Dyn, c.Namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -18,7 +18,7 @@ func (c *Client) Logs(ctx context.Context, name string, since time.Time) (*Past,
 
 // Follow streams angband-authz's records for the agent after past, until ctx ends (as Logs).
 func (c *Client) Follow(ctx context.Context, name string, past *Past, emit func(Decision)) error {
-	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
+	cfg, err := LoadConfig(ctx, c.KC, c.Dyn, c.Namespace)
 	if err != nil {
 		return err
 	}

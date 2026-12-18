@@ -334,7 +334,11 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
     environment's values (`agents.profiles`, `controller.profiles`) moves out of the chart, as repositories did in 7 and
     10b: what's left there is the installation's settings. **Three pull requests**, each usable by itself.
 
-    - **12a, the `Profile` object, read everywhere.**
+    - **12a, the `Profile` object, read everywhere** (done 2026-12-18). As planned, but: `env` is a list of
+      `{name, placeholder}` (a map checked by CEL over keys and values cost more than the API server allows, learning
+      §71); the policy's parameters are a ConfigMap of their own, `angband-profiles`, and it checks the catalog only when
+      the chart writes it (`catalog.create`), else angband-authz refuses a grant of an unknown secret as before; and
+      everyone reads the profiles through `system:authenticated`, the services included.
       - **The CRD**, cluster-scoped, named after the profile: `image` (optional: the cluster's default otherwise),
         `secrets`, `repoScoped`, `hosts`, `env` (a variable → a placeholder, never a value), `workspace.size`,
         `triggers` (whether a trigger may use it: today's `controller.profiles`), `declaredBy` (a user's id; empty when

@@ -154,7 +154,7 @@ func (s *Server) PutPreferences(ctx context.Context, req gen.PutPreferencesReque
 		return nil, invalid("a body is required")
 	}
 	ac := sessionOf(ctx).agents
-	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Namespace)
+	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
 	if err != nil {
 		return nil, err
 	}

@@ -2,10 +2,11 @@
 {{- $hosts := list -}}
 {{- range .Values.providers }}{{ $hosts = append $hosts .host }}{{ end -}}
 # The agents' defaults, read by the CLI (angband up) from the agents' namespace: internal/agent.Config. version is
-# the format (2: a profile may set its workspace size; 3: the runs' defaults; 4: the credentials): the CLI refuses one
-# it doesn't know. In the shared namespace; angband-users copies it into each user's.
+# the format (2: a profile may set its workspace size; 3: the runs' defaults; 4: the credentials; 5: no profiles, which
+# are Profile objects, below): the CLI refuses one it doesn't know. In the shared namespace; angband-users copies it
+# into each user's.
 {{- $config := dict
-      "version" 4
+      "version" 5
       "image" .Values.agents.image
       "imagePullPolicy" .Values.agents.imagePullPolicy
       "caBundle" "angband-ca"
@@ -15,7 +16,6 @@
       "forge" .Values.agents.forge
       "git" .Values.agents.git
       "workspace" .Values.agents.workspace
-      "profiles" .Values.agents.profiles
       "runs" .Values.agents.runs
       "credentials" .Values.agents.credentials
       | toYaml }}
@@ -29,3 +29,108 @@ metadata:
 data:
   config.yaml: |
     {{- $config | nindent 4 }}
+{{- /* The configuration's profiles (plans/phase-8-api-and-web.md, decision 32): one Profile each, with no declaredBy.
+Others are declared through angband-api, and ArgoCD leaves them alone: it prunes only what it made. */ -}}
+{{- $triggers := include "angband.triggerProfiles" . | fromJsonArray }}
+{{- range $name, $p := .Values.agents.profiles }}
+---
+apiVersion: angband.io/v1alpha1
+kind: Profile
+metadata:
+  name: {{ $name }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  {{- with $p.image }}
+  image: {{ . | quote }}
+  {{- end }}
+  {{- with $p.secrets }}
+  secrets: {{- toYaml . | nindent 2 }}
+  {{- end }}
+  {{- with $p.repoScoped }}
+  repoScoped: {{- toYaml . | nindent 2 }}
+  {{- end }}
+  hosts: {{- toYaml $p.hosts | nindent 2 }}
+  {{- with $p.env }}
+  env:
+  {{- range $k := keys . | sortAlpha }}
+  - {name: {{ $k }}, placeholder: {{ index $p.env $k }}}
+  {{- end }}
+  {{- end }}
+  {{- with $p.workspace }}
+  workspace: {size: {{ .size | quote }}}
+  {{- end }}
+  {{- if has $name $triggers }}
+  triggers: true
+  {{- end }}
+{{- end }}
+{{- /* What a Profile may hold beyond its own schema: hosts among the providers', secrets among the catalog's when the
+chart writes it (else angband-authz refuses a grant of one it hasn't), and no person's secret in one that triggers use.
+The admission policy angband-profiles reads this ConfigMap; it holds for whoever writes a Profile, kubectl included. */}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: angband-profiles
+  namespace: {{ .Values.namespaces.agents }}
+  labels: {{- $labels | nindent 4 }}
+data:
+  hosts: {{ $hosts | sortAlpha | join "," | quote }}
+  catalog: {{ ternary (keys .Values.catalog.secrets | sortAlpha | join ",") "" .Values.catalog.create | quote }}
+  personal: {{ append (include "angband.personalKeys" . | fromJsonArray) "CLAUDE_OAUTH" | uniq | sortAlpha | join "," | quote }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: angband-profiles
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [angband.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [profiles]}
+  variables:
+  - {name: hosts, expression: "params.data.hosts.split(',')"}
+  - {name: personal, expression: "params.data.personal.split(',')"}
+  validations:
+  - expression: "object.spec.hosts.all(h, h in variables.hosts)"
+    messageExpression: "'hosts: only those of the providers (' + params.data.hosts + '): ' + object.spec.hosts.filter(h, !(h in variables.hosts)).join(', ') + ' is none'"
+    reason: Invalid
+  - expression: "params.data.catalog == '' || !has(object.spec.secrets) || object.spec.secrets.all(s, s in params.data.catalog.split(','))"
+    messageExpression: "'secrets: only those of the catalog (' + params.data.catalog + '): ' + object.spec.secrets.filter(s, !(s in params.data.catalog.split(','))).join(', ') + ' is none'"
+    reason: Invalid
+  - expression: "!has(object.spec.triggers) || !object.spec.triggers || !has(object.spec.secrets) || !object.spec.secrets.exists(s, s in variables.personal)"
+    message: "a profile triggers may use holds no person's secret: not for unattended runs"
+    reason: Invalid
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: angband-profiles
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: angband-profiles
+  validationActions: [Deny]
+  paramRef:
+    name: angband-profiles
+    namespace: {{ .Values.namespaces.agents }}
+    parameterNotFoundAction: Deny
+---
+# Everyone may read the profiles (decision 32): they name secrets, hosts and an image, as GET /v1/profiles does. angband-api
+# reads them as the user it acts for; nobody but a cluster admin writes them yet.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: angband-profiles-readers
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [angband.io], resources: [profiles], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: angband-profiles-readers
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: angband-profiles-readers}
+subjects:
+- {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}

@@ -334,6 +334,8 @@ agents:
   # catalog's ceilings, checked by angband-authz.
   # A profile may also set its workspace size (workspace: {size: 10Gi}), for builds whose caches need room. It applies
   # to agents created after: a StatefulSet's volume template can't change.
+  # Each one is rendered as a Profile object (kubectl get profiles), with no declaredBy: the configuration's. The
+  # admission policy angband-profiles holds them, and any other, to the providers' hosts.
   profiles:
     repo-rw:
       secrets: [GITHUB_APP_RW]
@@ -363,7 +365,7 @@ controller:
   # with all the triggers here; others can be made apart, with their own.
   repositories: []
   triggers: []                          # [{label, profile, command: [argument templates: {{.Task}}, {{.Number}}, …], runAs}]
-  profiles: []                          # more of agents.profiles that Repositories' triggers may use (those of triggers above always)
+  profiles: []                          # more of agents.profiles that Repositories' triggers may use (those of triggers above always): their Profile says triggers: true
   # A trigger's runAs (plans/phase-7g-users.md, decision 10): federated (the default: the organization's
   # credentials below, in the shared namespace), labeller (the label's author, who must be one of users: in their
   # namespace, with their own default credentials), or labeller-or-federated (the author if a user, else federated).

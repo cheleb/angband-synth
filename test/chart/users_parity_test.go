@@ -134,6 +134,9 @@ func TestUsersParity(t *testing.T) {
 				}
 			default:
 				for _, f := range []string{"spec", "data"} {
+					if kind == "ConfigMap" && strings.HasSuffix(k, "/angband-agents") && f == "data" {
+						ov, nv = map[string]any{f: withoutProfiles(ov[f])}, map[string]any{f: withoutProfiles(nv[f])}
+					}
 					if !reflect.DeepEqual(norm(parsed(ov[f])), norm(parsed(nv[f]))) {
 						t.Errorf("%s %s: %s differs:\n7g:  %v\nnow: %v", kind, k, f, ov[f], nv[f])
 					}
@@ -141,6 +144,22 @@ func TestUsersParity(t *testing.T) {
 			}
 		}
 	}
+}
+
+// withoutProfiles is the agents' ConfigMap's data but its profiles, and their format version: since phase 8, step 12a,
+// they're Profile objects (format version 5), which no namespace holds. Everything else must still be 7g's.
+func withoutProfiles(data any) any {
+	c, _ := parsed(data).(map[string]any)
+	if cfg, ok := c["config.yaml"].(map[string]any); ok {
+		out := map[string]any{}
+		for k, v := range cfg {
+			if k != "profiles" && k != "version" {
+				out[k] = v
+			}
+		}
+		return map[string]any{"config.yaml": out}
+	}
+	return data
 }
 
 func readFixture(t *testing.T, f string) []map[string]any {

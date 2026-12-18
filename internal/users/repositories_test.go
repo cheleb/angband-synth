@@ -93,7 +93,7 @@ func TestRepositories(t *testing.T) {
 	const ns = "angband-agents"
 	must(t, c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}))
 	must(t, c.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: agent.ConfigMapName}, Data: map[string]string{agent.ConfigKey: `
-version: 1
+version: 5
 image: example.org/agent:1
 caBundle: angband-ca
 gateway: {namespace: angband-egress, name: angband-egress}
@@ -101,10 +101,16 @@ hosts: [github.com]
 authz: {namespace: angband-egress, labels: {app: angband-authz}}
 forge: https://github.com
 workspace: {size: 1Gi}
-profiles:
-  orca: {secrets: [GITHUB_APP_RW], hosts: [github.com], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
 `}}))
-	policy := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "angband-controller-policy"}, Data: map[string]string{"profiles": "orca"}}
+	// The profiles are objects (format version 5): triggers may use those that say so, whatever the policy's older
+	// list holds.
+	profile := func(name string, triggers bool) *v1alpha1.Profile {
+		return &v1alpha1.Profile{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1alpha1.ProfileSpec{Secrets: []string{"GITHUB_APP_RW"},
+			Hosts: []string{"github.com"}, Env: []v1alpha1.ProfileEnv{{Name: "GITHUB_TOKEN", Placeholder: "ANGBAND_PH_GITHUB_APP_RW"}}, Triggers: triggers}}
+	}
+	must(t, c.Create(ctx, profile("orca", true)))
+	must(t, c.Create(ctx, profile("mirror", false)))
+	policy := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "angband-controller-policy"}, Data: map[string]string{"profiles": "mirror"}}
 	must(t, c.Create(ctx, policy))
 	mgr, err := ctrl.NewManager(rc, ctrl.Options{Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}})
 	if err != nil {
@@ -177,10 +183,21 @@ profiles:
 	answer(metav1.ConditionTrue, "")
 	reads("org.one", v1alpha1.ReasonWatched)
 
-	// One that isn't valid here gets no access, until it is.
+	// One that isn't valid here gets no access, until it is: its profile now says triggers may use it.
 	must(t, c.Create(ctx, repository("org/two", on("go", "mirror"))))
 	reads("org.two", v1alpha1.ReasonInvalid)
 	scoped("One")
+	var mirror v1alpha1.Profile
+	must(t, c.Get(ctx, types.NamespacedName{Name: "mirror"}, &mirror))
+	mirror.Spec.Triggers = true
+	must(t, c.Update(ctx, &mirror))
+	scoped("One", "two")
+	answer(metav1.ConditionTrue, "")
+	reads("org.two", v1alpha1.ReasonWatched)
+	must(t, c.Delete(ctx, repository("org/two")))
+	scoped("One")
+	answer(metav1.ConditionTrue, "")
+	reads("org.one", v1alpha1.ReasonWatched)
 
 	// The grant widened or deleted by hand: put back.
 	for _, widen := range []func(*v1alpha1.AgentGrantSpec){

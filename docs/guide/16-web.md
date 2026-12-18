@@ -169,7 +169,7 @@ page adds **what it writes, live**, then *complete*.
 - **One repository, one object.** Two people may both save it; the second *Up* is refused, and says who was first.
 - **From the values to the page.** A repository in `controller.repositories` is the configuration's: the page can't change it. An admin presses *Save it here*,
   takes it out of the values, and once that is deployed, puts it up. Between the two, its labels start nothing.
-  - **Keep its profile in `controller.profiles`:** the triggers in the values allowed theirs by being there. Without it, *Up* is refused.
+  - **Keep its profile in `controller.profiles`** (its `Profile` then says `triggers: true`): the triggers in the values allowed theirs by being there. Without it, *Up* is refused.
   - **Not during one of its runs.** ArgoCD removes the object without asking, so the run couldn't report its end.
 
 ## Setting it up

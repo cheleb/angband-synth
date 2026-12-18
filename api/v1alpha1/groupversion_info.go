@@ -20,10 +20,13 @@ var UserResource = GroupVersion.WithResource("users")
 // RepositoryResource is the (cluster-scoped) Repository resource.
 var RepositoryResource = GroupVersion.WithResource("repositories")
 
+// ProfileResource is the (cluster-scoped) Profile resource.
+var ProfileResource = GroupVersion.WithResource("profiles")
+
 // AddToScheme registers the types with a scheme.
 func AddToScheme(s *runtime.Scheme) error {
 	s.AddKnownTypes(GroupVersion, &AgentGrant{}, &AgentGrantList{}, &User{}, &UserList{},
-		&Repository{}, &RepositoryList{})
+		&Repository{}, &RepositoryList{}, &Profile{}, &ProfileList{})
 	metav1AddToGroupVersion(s)
 	return nil
 }

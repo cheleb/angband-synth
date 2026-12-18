@@ -266,7 +266,7 @@ func (s *Server) me(ctx context.Context, u userdir.User, ac *agent.Client) (gen.
 	if me.State != gen.UserStateActive || u.Preparing {
 		return me, nil
 	}
-	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Namespace)
+	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
 	if err != nil {
 		return gen.Me{}, err
 	}
@@ -293,7 +293,7 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 // ListProfiles is the profiles of the user's namespace's configuration.
 func (s *Server) ListProfiles(ctx context.Context, _ gen.ListProfilesRequestObject) (gen.ListProfilesResponseObject, error) {
 	ac := sessionOf(ctx).agents
-	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Namespace)
+	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +324,7 @@ func (s *Server) ListProfiles(ctx context.Context, _ gen.ListProfilesRequestObje
 // ListCredentials is the credentials of the user's namespace's configuration.
 func (s *Server) ListCredentials(ctx context.Context, _ gen.ListCredentialsRequestObject) (gen.ListCredentialsResponseObject, error) {
 	ac := sessionOf(ctx).agents
-	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Namespace)
+	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -459,7 +459,7 @@ func (s *Server) ListDecisions(ctx context.Context, req gen.ListDecisionsRequest
 		return nil, err
 	}
 	ac := sessionOf(ctx).agents
-	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Namespace)
+	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
 	if err != nil {
 		return nil, err
 	}

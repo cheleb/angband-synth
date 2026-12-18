@@ -56,7 +56,7 @@ func (k *KubeRuns) Start(ctx context.Context, s Start) (string, error) {
 
 // Preferences are a user's own choices, in their namespace (the controller's Role there reads angband-user).
 func (k *KubeRuns) Preferences(ctx context.Context, namespace string) (map[string]string, error) {
-	cfg, err := agent.LoadConfig(ctx, k.Agents.KC, namespace)
+	cfg, err := agent.LoadConfig(ctx, k.Agents.KC, k.Agents.Dyn, namespace)
 	if err != nil {
 		return nil, err
 	}

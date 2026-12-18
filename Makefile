@@ -46,7 +46,7 @@ verify: generate
 CHART := deploy/charts/angband
 KUBE_VERSION ?= 1.36.0
 KUBECONFORM := $(TOOL) kubeconform -strict -summary -kubernetes-version $(KUBE_VERSION) \
-	-skip AgentGrant,User,Repository -schema-location default \
+	-skip AgentGrant,User,Repository,Profile -schema-location default \
 	-schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
 chart:

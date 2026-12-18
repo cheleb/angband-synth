@@ -81,7 +81,7 @@ func (r *RepositoryReconciler) Reconcile(ctx context.Context, _ reconcile.Reques
 }
 
 // cluster is what triggers are checked against: the agents' profiles, and which of them triggers may use. An error is
-// tried again; both ConfigMaps are the chart's, and watched.
+// tried again; both ConfigMaps are the chart's, and watched, and so are the Profile objects (format version 5).
 func (r *RepositoryReconciler) cluster(ctx context.Context) (*agent.Config, []string, error) {
 	var ac, pc corev1.ConfigMap
 	if err := r.Client.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: agent.ConfigMapName}, &ac); err != nil {
@@ -91,10 +91,19 @@ func (r *RepositoryReconciler) cluster(ctx context.Context) (*agent.Config, []st
 	if err != nil {
 		return nil, nil, err
 	}
+	if agents.Version >= 5 {
+		var pl v1alpha1.ProfileList
+		if err := r.Client.List(ctx, &pl); err != nil {
+			return nil, nil, err
+		}
+		if agents, err = agents.WithProfiles(pl.Items); err != nil {
+			return nil, nil, err
+		}
+	}
 	if err := r.Client.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: r.PolicyConfigMap()}, &pc); err != nil {
 		return nil, nil, err
 	}
-	return agents, strings.Split(pc.Data["profiles"], ","), nil
+	return agents, agents.TriggerProfiles(strings.Split(pc.Data["profiles"], ",")), nil
 }
 
 // Judge checks each Repository, and says which repositories the controller gets access to (their short names, sorted:
@@ -230,6 +239,7 @@ func (r *RepositoryReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	return ctrl.NewControllerManagedBy(mgr).Named(Manager+"-repositories").
 		Watches(&v1alpha1.Repository{}, all).
+		Watches(&v1alpha1.Profile{}, all).
 		Watches(&corev1.ConfigMap{}, all, named(agent.ConfigMapName, r.PolicyConfigMap(), r.RepositoriesConfigMap())).
 		Watches(&v1alpha1.AgentGrant{}, all, named(r.Controller)).
 		Complete(r)

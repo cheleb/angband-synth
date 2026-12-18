@@ -60,7 +60,7 @@ func main() {
 
 	// The runs' credentials against the cluster's: none is a person's subscription. (The triggers are the Repository
 	// objects', which angband-users checks.)
-	agents, err := agent.LoadConfig(ctx, kc, ns)
+	agents, err := agent.LoadConfig(ctx, kc, dyn, ns)
 	if err != nil {
 		fatal("the agents' defaults", err)
 	}
