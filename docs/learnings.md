@@ -1148,3 +1148,7 @@ Step 12a, the `Profile` object.
 - **Moving data from a ConfigMap to objects keeps the readers' code** when one function (`agent.LoadConfig`) fills the
   same structure from both, by format version: the older format still reads as before, so an older cluster and a newer
   CLI still agree.
+- **Deleting the kind cluster orphans its store's keys.** OpenBao's data lives in the cluster, its unseal key and root
+  token in `~/.config/angband-store/kind-angband-e2e`: `kind delete` alone leaves a key for a store that's gone, and the
+  next setup unseals a fresh, uninitialised one (`400`). Set the folder aside (`.old-<date>`) with the cluster, or keep
+  the cluster and let `make e2e-cluster` upgrade it.
