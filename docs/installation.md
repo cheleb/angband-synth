@@ -179,6 +179,20 @@ do it, with a fake GitHub).
 **What we saw:** its label started nothing for three minutes, between the merge and *Up*. Three minutes after *Up*, a label on an issue had its run; it took
 two minutes, and its end was on the issue. The command was changed on the page and applied, with no commit and no deployment.
 
+## I. Agents from the web UI, on OrbStack
+
+Nothing to install: angband-web and angband-api's images of step 10a (#189, their digests in #191). Tried with `AngbandSpikeOrg/angband-scala`.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Log in again: angband-web restarted | the *Agents* page has *Start an agent* | done 2026-12-18 |
+| 2 | *Start an agent*, profile `orca` | its page shows the steps, then *done*; angband-authz mints its GitHub token | done 2026-12-18 |
+| 3 | *Stop*, *keep the workspace*, then start it again | it starts on the same workspace | done 2026-12-18 |
+| 4 | *Stop*, *delete the workspace* | no volume of `angband-scala` is left (`kubectl get pvc -A`) | done 2026-12-18 |
+
+**What we saw:** the first start took the personal credential (the user's preference), the second the federated one, chosen in the form. The agent's
+page showed *denied* requests with no request in them: angband-authz's lines about the agent's pod, taken for decisions. Fixed in the next pull request.
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:
