@@ -313,9 +313,12 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
           The pings stay, for the proxies in front of it.
         - **What angband-api refuses before the command starts reaches the page as an `exit` frame** with the problem: a
           browser can't read why a WebSocket was refused (`api/exec.md`).
-    - **10d, the person's own.** On the profile page: the default credential for each provider, and the personal secrets, by
+    - **10d, the person's own** (done 2026-12-18). The default credential for each provider, and the personal secrets, by
       name with their date: store, replace, delete. A value goes one way only: the field is emptied once it's sent, and
       nothing logs or stores it here. **e2e, T135:** a stored value isn't in any answer, nor in our log.
+      - **A page of its own, `/settings`** (decided 2026-12-18), linked from the header and the profile page: the profile
+        page is a painted scene, with no room for forms.
+      - **angband-api had it all already** (`PUT /me/preferences`, `/me/secrets`): angband-web only passes it on.
     - **10e, the admin module.** Users: the list, suspending one, letting them back. It joins *Requests* under *Admin*, for admins
       only; the API decides, not the page. **e2e, T137:** suspended from the page, a user's next call fails.
 

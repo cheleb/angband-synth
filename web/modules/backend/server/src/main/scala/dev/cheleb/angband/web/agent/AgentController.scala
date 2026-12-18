@@ -1,6 +1,6 @@
 package dev.cheleb.angband.web.agent
 
-import dev.cheleb.angband.web.angbandapi.AngbandClient
+import dev.cheleb.angband.web.angbandapi.{AngbandClient, CredentialProvider, Me}
 import dev.cheleb.angband.web.http.*
 import dev.cheleb.angband.web.http.endpoints.AgentEndpoint
 import dev.cheleb.angband.web.session.{Accounts, Failures, LiveEvents, SessionService}
@@ -60,13 +60,7 @@ class AgentController private (sessions: SessionService, starts: StartService, a
         yield StartChoices(
           profiles.default,
           profiles.profiles.map(_.transformInto[Profile]),
-          providers.map(p =>
-            Provider(
-              p.name,
-              me.preferences.credentials.get(p.name).filter(c => p.choices.exists(_.name == c)).getOrElse(p.default),
-              p.choices.map(c => Choice(c.name, c.secret, c.hosts, c.personal.contains(true)))
-            )
-          )
+          AgentController.providers(providers, me)
         )).logged("what an agent may be started with")
     )
 
@@ -162,6 +156,18 @@ class AgentController private (sessions: SessionService, starts: StartService, a
   override val streamRoutes: List[ServerEndpoint[ZioStreams, Task]] = List(decisions, followStart)
 
 object AgentController:
+
+  /**
+   * Each with what the user chose, or else the cluster's default.
+   */
+  def providers(all: List[CredentialProvider], me: Me): List[Provider] =
+    all.map(p =>
+      Provider(
+        p.name,
+        me.preferences.credentials.get(p.name).filter(c => p.choices.exists(_.name == c)).getOrElse(p.default),
+        p.choices.map(c => Choice(c.name, c.secret, c.hosts, c.personal.contains(true)))
+      )
+    )
 
   private def event(d: dev.cheleb.angband.web.angbandapi.Decision): ServerSentEvent =
     ServerSentEvent(

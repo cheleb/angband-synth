@@ -108,7 +108,8 @@ angband secrets                       # which personal secrets there are, and wh
 angband secrets delete CLAUDE_OAUTH   # all its versions
 ```
 
-Agents can use a new value within about a minute, the time External Secrets takes to look again.
+Agents can use a new value within about a minute, the time External Secrets takes to look again. The web UI's **Settings** page does the same
+([page 16](16-web.md#your-settings)).
 
 **A value goes in and never comes out.** angband-api keeps none, logs none and has no operation that shows one. The
 store holds it to that: its role `angband-<env>-api` may

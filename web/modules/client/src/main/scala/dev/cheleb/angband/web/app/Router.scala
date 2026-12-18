@@ -49,6 +49,9 @@ object Router:
             path(Pages.repositories) {
               repository.RepositoriesPage()
             },
+            path(Pages.settings) {
+              personal.SettingsPage()
+            },
             path(Pages.requests) {
               admin.RequestsPage()
             }

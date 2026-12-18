@@ -150,6 +150,20 @@ object AngbandApi:
       .in(query[Boolean]("follow"))
       .out(streamTextBody(ZioStreams)(CodecFormat.TextPlain(), Some(UTF_8)))
 
+  val putPreferences: Endpoint[String, Preferences, Problem, Preferences, Any] =
+    secured.put.in("me" / "preferences").in(jsonBody[Preferences]).out(jsonBody[Preferences])
+
+  val personalSecrets: Endpoint[String, Unit, Problem, PersonalSecretList, Any] =
+    secured.get.in("me" / "secrets").out(jsonBody[PersonalSecretList])
+
+  private val personalSecret = "me" / "secrets" / path[String]("secret")
+
+  val putSecret: Endpoint[String, (String, PersonalSecretValue), Problem, PersonalSecret, Any] =
+    secured.put.in(personalSecret).in(jsonBody[PersonalSecretValue]).out(jsonBody[PersonalSecret])
+
+  val deleteSecret: Endpoint[String, String, Problem, Unit, Any] =
+    secured.delete.in(personalSecret).out(statusCode(StatusCode.NoContent))
+
   val profiles: Endpoint[String, Unit, Problem, ProfileList, Any] =
     secured.get.in("profiles").out(jsonBody[ProfileList])
 
@@ -180,6 +194,10 @@ object AngbandApi:
     startWebLogin,
     finishWebLogin,
     me,
+    putPreferences,
+    personalSecrets,
+    putSecret,
+    deleteSecret,
     users,
     addUser,
     agents,
@@ -234,6 +252,20 @@ final case class Me(id: UUID, github: String, state: String, preferences: Prefer
  * cluster's.
  */
 final case class Preferences(credentials: Map[String, String]) derives JsonCodec, Schema
+
+/**
+ * A personal secret, by name: angband-api never gives a value back.
+ * `updatedAt`: when the user stored theirs, if they did.
+ */
+final case class PersonalSecret(name: String, updatedAt: Option[OffsetDateTime]) derives JsonCodec, Schema
+
+final case class PersonalSecretList(secrets: List[PersonalSecret]) derives JsonCodec, Schema
+
+/**
+ * On its way to angband-api only: nothing prints it.
+ */
+final case class PersonalSecretValue(value: String) derives JsonCodec, Schema:
+  override def toString: String = "PersonalSecretValue(<hidden>)"
 
 final case class User(id: UUID, github: String, githubId: Long, state: String) derives JsonCodec, Schema
 
