@@ -199,6 +199,10 @@ curl -s -X POST $API/login/device/token -d '{"loginId":"…"}' -H 'Content-Type:
 curl -s $API/agents -H "Authorization: Bearer $TOKEN"
 curl -s $API/me/secrets -H "Authorization: Bearer $TOKEN"                             # names and dates, never a value
 curl -s $API/repositories -H "Authorization: Bearer $TOKEN"                           # the declared ones, their triggers
+curl -s $API/profiles -H "Authorization: Bearer $TOKEN"                               # each one, and who declared it
+curl -s $API/providers -H "Authorization: Bearer $TOKEN"                              # what a profile may choose from
+curl -s -X PUT $API/profiles/docs -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"secrets":["GITHUB_APP_RO"],"hosts":["github.com","api.github.com"],"env":[{"name":"GH_TOKEN","placeholder":"ANGBAND_PH_GITHUB_APP_RO"}]}'   # an admin only
 curl -sN "$API/agents/orca/decisions?follow=true" -H "Authorization: Bearer $TOKEN"   # live
 curl -sN -X PUT $API/agents/orca -H "Authorization: Bearer $TOKEN" -H 'Accept: text/event-stream' \
   -H 'Content-Type: application/json' -d '{"repository":"cheleb/angband-orca"}'          # each step, then done
@@ -209,6 +213,21 @@ curl -s -X DELETE $API/agents/orca -H "Authorization: Bearer $TOKEN"            
 ```
 
 curl doesn't speak `angband.exec.v1`; the CLI does (`angband exec`, once logged in).
+
+## Profiles, declared by an admin (step 12b)
+
+`PUT /v1/profiles/{name}` declares one, or replaces one that was declared, and `DELETE` removes it: **admins only**, as
+for users, and Kubernetes decides (the ClusterRole `angband-api-admins` gets `profiles`, and the admission policy
+`angband-api-profiles` holds that what the API writes names the admin asking, and never touches a profile from
+Angband's configuration). A profile chooses within the boundary: its hosts among the providers' (`GET /v1/providers`),
+its secrets among the catalog's (angband-api reads their names, only, from angband-authz's catalog ConfigMap), and one
+triggers may use holds no person's secret. Refused with `409`: replacing or removing a configuration profile, removing
+one a repository's trigger names, or making it no longer usable by triggers while one does (the answer names the
+repositories). Agents already running keep the grant they were given.
+
+**A profile triggers may use widens what runs may hold.** angband-users writes the controller's admission policies'
+parameters, the ConfigMap `angband-controller-limits`: the chart's floor (`angband-controller-policy`: its
+credentials' secrets, its own triggers' profiles, the deadline) and each such Profile's secrets and image.
 
 ## Tested
 

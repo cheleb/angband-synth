@@ -85,8 +85,9 @@ data:
     {{- if $c.allowPersonal }}{{ $_ := set $cfg "allowPersonal" true }}{{ end }}
     {{- toYaml $cfg | nindent 4 }}
 ---
-# The admission policies' parameters: what the trigger profiles may hold, from the values. angband-users reads profiles:
-# a Repository whose trigger has another isn't watched. The watched repositories are its {{ $c.name }}-repositories.
+# What the values say the runs may hold: the floor of the admission policies' parameters. angband-users adds the secrets
+# and image of each Profile triggers may use (step 12b, one an admin declared too) and writes the policies' parameters,
+# {{ $c.name }}-limits; the watched repositories are its {{ $c.name }}-repositories.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -274,7 +275,7 @@ metadata:
 spec:
   policyName: {{ $c.name }}-grants
   validationActions: [Deny]
-  paramRef: {name: {{ $c.name }}-policy, namespace: {{ $ns }}, parameterNotFoundAction: Deny}
+  paramRef: {name: {{ $c.name }}-limits, namespace: {{ $ns }}, parameterNotFoundAction: Deny}   # angband-users': -policy and the trigger Profiles
   matchResources: {namespaceSelector: {matchLabels: {angband.io/agents: "true"}}}  # every agents' namespace
 ---
 # One watched repository: the list is angband-users', from the Repository objects. A policy of its own: a policy has one
@@ -348,6 +349,6 @@ metadata:
 spec:
   policyName: {{ $c.name }}-jobs
   validationActions: [Deny]
-  paramRef: {name: {{ $c.name }}-policy, namespace: {{ $ns }}, parameterNotFoundAction: Deny}
+  paramRef: {name: {{ $c.name }}-limits, namespace: {{ $ns }}, parameterNotFoundAction: Deny}   # angband-users': -policy and the trigger Profiles
   matchResources: {namespaceSelector: {matchLabels: {angband.io/agents: "true"}}}  # every agents' namespace
 {{- end }}

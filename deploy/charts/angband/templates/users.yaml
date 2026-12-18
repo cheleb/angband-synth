@@ -264,7 +264,7 @@ spec:
   - {name: o, expression: "request.operation == 'DELETE' ? oldObject : object"}
   - {name: ns, expression: "request.resource.resource == 'namespaces'"}
   - {name: inUsers, expression: "(variables.ns ? variables.o.metadata.name : request.namespace).startsWith('angband-u-')"}
-  - {name: watched, expression: "{{ if $c.enabled }}request.namespace == '{{ $shared }}' && request.resource.resource == 'configmaps' && variables.o.metadata.name == '{{ $c.name }}-repositories'{{ else }}false{{ end }}"}
+  - {name: watched, expression: "{{ if $c.enabled }}request.namespace == '{{ $shared }}' && request.resource.resource == 'configmaps' && variables.o.metadata.name in ['{{ $c.name }}-repositories', '{{ $c.name }}-limits']{{ else }}false{{ end }}"}
   - {name: user, expression: "variables.inUsers ? (variables.ns ? variables.o.metadata.name : request.namespace).substring(10) : ''"}
   validations:
   - expression: >-

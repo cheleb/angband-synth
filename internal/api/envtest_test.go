@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
+	"github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/api/gen"
 )
@@ -37,7 +39,7 @@ const (
 
 // agentsConfig is a user namespace's angband-agents configuration, as the chart renders it (format 4).
 const agentsConfig = `
-version: 4
+version: 5
 credentials:
   anthropic:
     default: federated
@@ -53,12 +55,6 @@ authz: {namespace: angband-egress, labels: {app: angband-authz}}
 forge: https://github.com
 git: {name: angband-agent, email: angband-agent@users.noreply.github.com}
 workspace: {size: 1Gi}
-profiles:
-  repo-rw:
-    secrets: [GITHUB_APP_RW]
-    hosts: [github.com, api.github.com]
-    repoScoped: [GITHUB_APP_RW]
-    env: {GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}
 `
 
 func startKube(t *testing.T) *rest.Config {
@@ -96,6 +92,17 @@ func must[T any](t *testing.T) func(T, error) T {
 // (a reader's rights, bound to each user only), an agent of Alice's and a triggered run of Bob's.
 func seed(t *testing.T, ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interface) {
 	alice, bob := agent.UserNamespace(aliceID), agent.UserNamespace(bobID)
+	// The profiles (format version 5): the configuration's, which everyone reads.
+	must[*unstructured.Unstructured](t)(dyn.Resource(v1alpha1.ProfileResource).Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "angband.io/v1alpha1", "kind": "Profile", "metadata": map[string]any{"name": "repo-rw"},
+		"spec": map[string]any{"secrets": []any{"GITHUB_APP_RW"}, "hosts": []any{"github.com", "api.github.com"}, "repoScoped": []any{"GITHUB_APP_RW"},
+			"env": []any{map[string]any{"name": "GH_TOKEN", "placeholder": "ANGBAND_PH_GITHUB_APP_RW"}}, "triggers": true},
+	}}, metav1.CreateOptions{}))
+	must[*rbacv1.ClusterRole](t)(kc.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "profiles"},
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{"angband.io"}, Resources: []string{"profiles"}, Verbs: []string{"get", "list", "watch"}}}}, metav1.CreateOptions{}))
+	must[*rbacv1.ClusterRoleBinding](t)(kc.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "profiles"},
+		Subjects: []rbacv1.Subject{{Kind: "Group", Name: "system:authenticated", APIGroup: rbacv1.GroupName}},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "profiles"}}, metav1.CreateOptions{}))
 	must[*rbacv1.ClusterRole](t)(kc.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{
 		ObjectMeta: metav1.ObjectMeta{Name: "angband-reader"},
 		Rules: []rbacv1.PolicyRule{
@@ -255,6 +262,83 @@ func TestAsTheUser(t *testing.T) {
 		s.AgentsNamespace = ""
 		st, h, b = do(t, hs, call{method: "GET", path: "/v1/runs?owner=organization", token: alice})
 		problem(t, "where nothing says their namespace", st, h, b, 501, gen.NotImplemented)
+	})
+
+	// Alice is an admin: the chart's angband-api-admins lets her write Profiles. Bob isn't.
+	t.Run("profiles, declared by an admin", func(t *testing.T) {
+		s.OwnDyn = dyn
+		must[*rbacv1.ClusterRole](t)(kc.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "profile-admins"},
+			Rules: []rbacv1.PolicyRule{{APIGroups: []string{"angband.io"}, Resources: []string{"profiles"}, Verbs: []string{"get", "create", "update", "delete"}}}}, metav1.CreateOptions{}))
+		must[*rbacv1.ClusterRoleBinding](t)(kc.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "profile-admins"},
+			Subjects: []rbacv1.Subject{{Kind: "User", Name: "angband:user:" + aliceID, APIGroup: rbacv1.GroupName}},
+			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "profile-admins"}}, metav1.CreateOptions{}))
+		put := func(name, body, tok string) (int, http.Header, []byte) {
+			t.Helper()
+			return do(t, hs, call{method: "PUT", path: "/v1/profiles/" + name, body: body, token: tok})
+		}
+		const mine = `{"secrets": ["GITHUB_APP_RO"], "hosts": ["github.com"], "env": [{"name": "GH_TOKEN", "placeholder": "ANGBAND_PH_GITHUB_APP_RO"}], "triggers": true}`
+		var st int
+		var b []byte
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) { // RBAC takes a moment
+			if st, _, b = put("mine", mine, alice); st == 200 {
+				break
+			}
+		}
+		var p gen.Profile
+		if st != 200 || json.Unmarshal(b, &p) != nil || p.DeclaredBy == nil || *p.DeclaredBy != "alice" || p.Triggers == nil || !*p.Triggers ||
+			p.Image != "example.org/agent:1" || p.Env == nil || (*p.Env)[0].Name != "GH_TOKEN" {
+			t.Fatalf("Alice declares one: %d %s", st, b)
+		}
+		var pl gen.ProfileList
+		if get("/v1/profiles", bob, &pl); len(pl.Profiles) != 2 || pl.Profiles[0].Name != "mine" || pl.Profiles[1].DeclaredBy != nil {
+			t.Errorf("Bob sees it, and the configuration's as such: %+v", pl)
+		}
+		var pv gen.Providers
+		if st := get("/v1/providers", bob, &pv); st != 200 || !slices.Equal(pv.Hosts, []string{"api.anthropic.com", "api.github.com", "github.com"}) || pv.Secrets != nil {
+			t.Errorf("the providers: %d %+v", st, pv)
+		}
+
+		st, h, b := put("bobs", mine, bob)
+		problem(t, "Bob declares one", st, h, b, 403, gen.Forbidden)
+		st, h, b = do(t, hs, call{method: "DELETE", path: "/v1/profiles/mine", token: bob})
+		problem(t, "Bob removes Alice's", st, h, b, 403, gen.Forbidden)
+		for what, c := range map[string]struct{ name, body, word string }{
+			"a host no provider has":          {"mine", `{"hosts": ["github.com", "exfiltrate.example.com"]}`, "exfiltrate.example.com is no provider's"},
+			"a person's secret, for triggers": {"mine", `{"secrets": ["CLAUDE_OAUTH"], "hosts": ["api.anthropic.com"], "triggers": true}`, "a person's secret"},
+			"a value in env":                  {"mine", `{"hosts": ["github.com"], "env": [{"name": "X", "placeholder": "ghp_value"}]}`, ""},
+		} {
+			st, h, b := put(c.name, c.body, alice)
+			problem(t, what, st, h, b, 400, gen.Invalid)
+			if !strings.Contains(string(b), c.word) {
+				t.Errorf("%s: %s, want %q", what, b, c.word)
+			}
+		}
+		st, h, b = put("repo-rw", mine, alice)
+		problem(t, "the configuration's, replaced", st, h, b, 409, gen.Conflict)
+		st, h, b = do(t, hs, call{method: "DELETE", path: "/v1/profiles/repo-rw", token: alice})
+		problem(t, "the configuration's, removed", st, h, b, 409, gen.Conflict)
+
+		// One a repository's trigger names stays usable by triggers, and stays.
+		must[*unstructured.Unstructured](t)(dyn.Resource(v1alpha1.RepositoryResource).Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "angband.io/v1alpha1", "kind": "Repository", "metadata": map[string]any{"name": "o.r"},
+			"spec": map[string]any{"repository": "o/r", "profile": "mine", "triggers": []any{map[string]any{"label": "go", "command": []any{"true"}}}},
+		}}, metav1.CreateOptions{}))
+		st, h, b = do(t, hs, call{method: "DELETE", path: "/v1/profiles/mine", token: alice})
+		problem(t, "removing one a trigger uses", st, h, b, 409, gen.Conflict)
+		if !strings.Contains(string(b), "o/r") {
+			t.Errorf("which repository: %s", b)
+		}
+		st, h, b = put("mine", `{"secrets": ["GITHUB_APP_RO"], "hosts": ["github.com"]}`, alice)
+		problem(t, "no longer usable by triggers", st, h, b, 409, gen.Conflict)
+		if err := dyn.Resource(v1alpha1.RepositoryResource).Delete(ctx, "o.r", metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if st, _, b := do(t, hs, call{method: "DELETE", path: "/v1/profiles/mine", token: alice}); st != 204 {
+			t.Errorf("Alice removes hers: %d %s", st, b)
+		}
+		if st, _, _ := do(t, hs, call{method: "DELETE", path: "/v1/profiles/mine", token: alice}); st != 404 {
+			t.Errorf("twice: %d", st)
+		}
 	})
 
 	t.Run("me, profiles and credentials", func(t *testing.T) {
