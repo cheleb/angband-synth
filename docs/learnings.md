@@ -1087,3 +1087,12 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **Failing closed is for verdicts, not for everything in the log.** First choose the lines that are verdicts, by their kind; then be strict with them.
 - **Our tests looked for the line they caused,** so they never saw the others. The first real use did. A test now refuses a decision with no request.
 - **The same lines had no namespace,** so they reached anyone with an agent of that name. Choosing by kind closed that too.
+
+## 68. Splitting a suite: what every half needs (2026-12-18)
+
+- **The e2e job took 44 minutes; two halves side by side take 21.** The images, built one after the other, took 8 of them; built side by side
+  with `docker buildx bake` and a warm cache, under a minute. The tests split by their length: the six longest are one half.
+- **A half is defined by one list, run in one and skipped in the other.** No test is lost, and a new one lands somewhere without anyone choosing.
+- **But some tests are everyone's.** The NetworkPolicy probe must pass first on each cluster; the first half left it out, and its tests
+  refused to run. A split's list is of the tests that may go to one half; what every half needs runs in both.
+- **A make variable eats `$`:** `-run '^(TestA)$'` passed through `make` loses its anchor. The halves' patterns have none.
