@@ -219,6 +219,23 @@ Nothing to install: angband-web's image of step 10d (#202, its digest in #203).
 **What we saw:** the page, for three accounts. Nothing was stored or chosen through it yet: the logs have no `PUT` nor `DELETE`
 on `/v1/me/`.
 
+## L. The profiles as objects, on OrbStack
+
+Step 12a (#208, its digests in #209): the chart renders `agents.profiles` as `Profile` objects, and the `angband-agents`
+ConfigMap goes to format 5, with no profiles. ArgoCD doesn't manage its own AppProject: a new kind of object the chart
+renders needs it applied by hand, **before** the merge on a new installation.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | `kubectl apply -f deploy/argocd/project.yaml` | `kubectl -n argocd get appproject angband -o yaml` allows `angband.io/Profile`; ArgoCD no longer says "resource angband.io:Profile is not permitted in project angband" | done 2026-12-18 |
+| 2 | Merge the digests pull request (#209) right after the code's: an older image refuses a format 5 ConfigMap | angband-api, angband-controller, angband-users restarted, no error in their logs | done 2026-12-18 |
+| 3 | Check the profiles | `kubectl get profiles` lists `orca` (`TRIGGERS true`) and `repo-rw`; the ConfigMap says `version: 5`; `kubectl get repositories.angband.io` still says `Watched` | done 2026-12-18 |
+| 4 | Rebuild the `angband` CLI (`go install ./cmd/angband` in the repository): an older one says "upgrade angband" | `angband up` works | not yet |
+
+**What we saw:** the merge came first, so ArgoCD refused to sync until step 1: meanwhile it applied nothing, and the old
+release kept running. A minute after step 1 everything was synced, the profiles were there, angband-users watched them,
+and `angband-scala` stayed `Watched`.
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:
