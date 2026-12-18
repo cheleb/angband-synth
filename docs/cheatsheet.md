@@ -50,6 +50,7 @@ only CI.
 | e2e stage 1: build the kind cluster `angband-e2e` (~3 min) | `make e2e-cluster` |
 | e2e stage 1: the suite (~10 min) | `make e2e` |
 | e2e stage 1: some tests only | `make e2e E2E_ARGS='-run TestPhase7'` |
+| e2e stage 1: one half of the suite, as CI runs it (1, 2, or web) | `make e2e E2E_ARGS="$(test/e2e/shard.sh 1)"` |
 | e2e stage 1: delete the cluster | `test/e2e/setup.sh delete` |
 | e2e stage 1: dump state and logs after a failure | `test/e2e/dump-logs.sh <dir>` |
 | e2e stage 2, real GitHub and Anthropic on OrbStack (pause auto-sync first, resume after; it refuses to start otherwise) | `make e2e-real` |
