@@ -76,6 +76,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
 | 29 | **Registering: the database first, the `User` at the approval** (2026-12-13) | **Register (database) → an admin approves → the `User` is created, `active`.** Someone who asks to join isn't a user, so Angband doesn't know them. Better than 6a's `pending` `User`: no stranger writes to the cluster, angband-api loses its own right to create a `User`, someone waiting holds no Angband token (only a session on the web UI), and a registration can hold what a `User` has no room for (a message, who refused and why). **Four rules:** (1) **approving goes through angband-api, as the admin**, impersonated: the web backend can't create a user by itself, so neither can who breaks into it or its database. (2) **Kubernetes wins:** each login asks the API first; the database only says whether someone who isn't a user is waiting or refused. An approval is two writes, so it can be done again safely: the id comes from the GitHub account's number, as in 6a. Suspending stays on the `User`. (3) **The API asks GitHub, at the approval, whether the account's number and handle go together**: what the database says isn't trusted. (4) An admin can also add someone without the web UI: `angband users add <handle>`. **`angband signup` is switched off** (`api.signup.enabled: false`, which takes the API's right away too) once the web UI registers people, and kept in the code: whether the CLI gets a signup back, on the web UI's registrations, is open. |
 | 30 | **The web UI's database** (2026-12-13) | **PostgreSQL, through Magnum, the web backend's own.** It holds registrations first; later what belongs to the web UI (display preferences, an activity history). **It never decides who may do what, nor what runs:** losing it may cost registrations and display data, never an access or an agent. What every client needs (the catalog of agent images, say) goes through angband-api, as Angband's own objects (decision 19), for the CLI and the triggers to see it. Only the web backend reaches it; its password comes from OpenBao. It can also become the sessions' store, for several replicas (decision 28). **The chart runs one small instance** on OrbStack and kind, and takes an external database elsewhere. |
 | 31 | **Who sees the organization's runs** (2026-12-17) | Those a trigger starts as no one (`runAs: federated`) belong to no user, so no page showed them. **Angband's admins read them, and nobody else**: `owner=organization` on the API's runs, `--organization` in the CLI, a second list on the web UI. **Kubernetes decides** (decision 9): the chart gives `api.admins` a Role in the shared agents' namespace, to read runs and their output. Reading only: stopping one stays a cluster admin's. Not the person who put the label on: the run isn't theirs, and its output may show what the organization's access reached. |
+| 32 | **Profiles: declared in the web UI's database, applied as objects** (2026-12-18) | **The same pattern as repositories (10b):** an admin prepares a profile in the web UI, which keeps it in its database; **Apply** makes a cluster-scoped **`Profile`** object through angband-api, as that admin; **Remove** deletes the object and keeps the declaration. Everything that reads profiles reads the objects. **A profile chooses within the boundary, never widens it:** its hosts must be among the chart's `providers`, its secrets in the catalog; **providers stay in the chart**, a reviewed change (2026-12-18), shown read-only to whoever writes a profile. The chart may still make `Profile`s from `agents.profiles` (an empty `declaredBy`, like a repository from the configuration): the installation's defaults and the tests'; those are changed in the configuration, not from the page. |
 
 ## Steps
 
@@ -325,9 +326,66 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
         (`angband signup`) gets *Approve*: the same `PATCH /users/{id}`. angband-api had it all already.
 
     **Left out: the catalog of agent images** (decision 30). Images are in Angband's configuration today, in each profile. An
-    admin changing them from a page needs a new object and API operations first (decision 18): a step of its own.
+    admin changing them from a page needs a new object and API operations first (decision 18): step 12.
 
 11. **Maybe: a Zig CLI** (decision 15).
+
+12. **Profiles as objects, declared from the web UI** (decision 32; planned 2026-12-18). The last live data in an
+    environment's values (`agents.profiles`, `controller.profiles`) moves out of the chart, as repositories did in 7 and
+    10b: what's left there is the installation's settings. **Three pull requests**, each usable by itself.
+
+    - **12a, the `Profile` object, read everywhere.**
+      - **The CRD**, cluster-scoped, named after the profile: `image` (optional: the cluster's default otherwise),
+        `secrets`, `repoScoped`, `hosts`, `env` (a variable → a placeholder, never a value), `workspace.size`,
+        `triggers` (whether a trigger may use it: today's `controller.profiles`), `declaredBy` (a user's id; empty when
+        it comes from the configuration). Its schema holds what `internal/agent`'s checks hold today: names, placeholders
+        only in `env`, `repoScoped` within `secrets`, and a trigger's profile without a person's secret (`CLAUDE_OAUTH`,
+        today a `fail` in the chart).
+      - **What the schema can't know is held by an admission policy** that reads the chart's agents' config
+        (`paramRef`): **hosts among the providers'**, secrets among the catalog's. It holds for `kubectl` too, so the API's
+        own checks are for clear messages, not for safety.
+      - **The chart renders `agents.profiles` as `Profile` objects** (empty `declaredBy`) instead of putting them in the
+        `angband-agents` ConfigMap, whose format goes to version 5 (no `profiles`). `controller.profiles` becomes their
+        `triggers: true`. kind's and e2e's profiles stay in their values, and the chart's default `repo-rw` too: a fresh
+        install still has one.
+      - **The readers:** `internal/agent`'s `LoadConfig` lists the `Profile`s besides the ConfigMap, so `angband up` through
+        angband-api, the triggers (`internal/trigger`), angband-api's `GET /v1/profiles` and repositories' checks keep
+        their code. Everyone may read them: users' ClusterRole gets `get`, `list` and `watch`; nobody else writes them.
+      - **No change seen by anyone:** e2e passes as it is, with a check that the ConfigMap has no profile any more and
+        that a profile written with `kubectl`, with a host no provider has, is refused (**T139**).
+    - **12b, the API: declaring, changing and removing one.** `PUT /v1/profiles/{name}` (create or replace) and `DELETE`,
+      **admins only**: Kubernetes decides (the ClusterRole `angband-api-admins` gets them, decision 9), as for users.
+      - **Refused, in words:** a profile from the configuration (`409`: "change it in Angband's configuration"), a host no
+        provider has, a secret the catalog hasn't, and **removing one a repository's trigger names** (`409`, which ones),
+        as 10b refuses a repository with a run going. Agents running on a removed profile keep their grant until it ends.
+      - **`GET /v1/profiles` says where each comes from** (configuration or who declared it), and **`GET /v1/providers`**
+        gives the hosts a profile may use, for the page.
+      - **The CLI:** `angband profiles` lists them, as today; declaring stays the web UI's (decision 18 asks the API
+        first, not every client).
+      - **e2e, T140:** Alice declares a profile, Bob starts an agent with it, and it reaches its hosts and no other; Bob
+        can't declare one; a host no provider has, a configuration profile, and removing one a trigger uses are refused.
+    - **12c, the web UI: Admin → Profiles.** The same two phases as repositories (10b), in its database:
+
+      | | In the database | In the cluster |
+      |---|---|---|
+      | **Declared** | the profile, who wrote it, when | nothing |
+      | **Applied** | the same | the `Profile`: the start form, `angband up` and triggers offer it |
+      | **Removed** | the same, for next time | nothing |
+
+      - **The form** picks hosts from the providers' list and secrets from the catalog's, and shows what changes when an
+        applied profile is changed: *Apply* again replaces the object; agents already running keep their grant.
+      - **Configuration profiles are listed, read-only**, with where they come from. **Admins only**, like *Users*: the
+        page hides itself from others, angband-api decides.
+      - **e2e, T141:** Alice declares a profile on the page (nothing in the cluster), applies it (the start form offers it),
+        removes it (it's gone, the declaration stays), and applies it again; Bob gets `403` on every one of these.
+
+    **On OrbStack, by hand** (recorded in `docs/installation.md` as it's done): after 12c, `orca` is declared on the page
+    and saved; the pull request that takes `orca` out of `deploy/values/orbstack.yaml` is merged, and ArgoCD deletes its
+    configuration `Profile`; *Apply* makes it again, declared. Between the two, minutes, `orca` can't be started; running
+    agents keep theirs. `controller.profiles: [orca]` becomes the profile's *usable by triggers*.
+
+    **Left as they are:** `providers` (decision 32), the default agent image, and the first admin's `users` entry, which
+    lets someone log in before anyone can approve.
 
 **Later: several replicas of the web backend**, with the sessions in PostgreSQL, Redis or Apache Geode (decision 28).
 
