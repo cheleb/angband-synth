@@ -1130,3 +1130,25 @@ Step 10d, the settings page.
 - **A secret's value is a type of its own whose `toString` hides it** (`SecretValue`, `PersonalSecretValue`), so that
   nothing printing a request, an error or a log line can leak it. The test looks for the value in every log line the
   server wrote, and finds none.
+
+## 71. A CRD's rules have a cost budget, and YAML has its own escapes (2026-12-18)
+
+Step 12a, the `Profile` object.
+
+- **The API server refuses a CRD whose CEL rules may cost too much,** estimated from the worst case: `env` as a map,
+  with one rule over its keys and one over its values (`self.all(k, self[k].matches(...))`), went 1.4 times over the
+  budget, even with `MaxProperties`. A list of `{name, placeholder}` (`listType=map`) with a `Pattern` on each field
+  says the same with no CEL at all: patterns are free. Try a CRD on a real API server (`kubectl apply --dry-run=server`)
+  before writing the code around it; `controller-gen` doesn't estimate.
+- **What the chart can't put in the schema goes in an admission policy with parameters** (`paramKind: ConfigMap`): the
+  providers' hosts and the catalog's secrets are the installation's, not the CRD's. `parameterNotFoundAction: Deny`
+  refuses everything if the ConfigMap is missing, rather than letting anything through.
+- **`\'` is not an escape in a double-quoted YAML string.** A CEL message with an apostrophe inside `"..."` either breaks the
+  document or needs `\\'`; rewording it is simpler.
+- **Moving data from a ConfigMap to objects keeps the readers' code** when one function (`agent.LoadConfig`) fills the
+  same structure from both, by format version: the older format still reads as before, so an older cluster and a newer
+  CLI still agree.
+- **Deleting the kind cluster orphans its store's keys.** OpenBao's data lives in the cluster, its unseal key and root
+  token in `~/.config/angband-store/kind-angband-e2e`: `kind delete` alone leaves a key for a store that's gone, and the
+  next setup unseals a fresh, uninitialised one (`400`). Set the folder aside (`.old-<date>`) with the cluster, or keep
+  the cluster and let `make e2e-cluster` upgrade it.

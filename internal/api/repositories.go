@@ -41,7 +41,8 @@ type RepositoryGitHub interface {
 // Repositories is the setting of these operations; nil where repositories can't be declared through the API.
 type Repositories struct {
 	GitHub RepositoryGitHub
-	// Profiles are those triggers may use here (the chart's: controller.profiles and its own triggers').
+	// Profiles are those triggers may use here (the chart's: controller.profiles and its own triggers'), for a
+	// configuration before format version 5; from it, the Profiles that say so (agent.Config.TriggerProfiles).
 	Profiles []string
 }
 
@@ -127,6 +128,12 @@ func (s *Server) ownFailure(what string, err error) error {
 // with the organization's access: anyone who may label issues would spend it.
 func (s *Server) triggersOf(ctx context.Context, profile *string, ts []gen.RepositoryTrigger, admin bool) (v1alpha1.RepositorySpec, error) {
 	var spec v1alpha1.RepositorySpec
+	ac := sessionOf(ctx).agents
+	agents, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
+	if err != nil {
+		return spec, err
+	}
+	allowed := agents.TriggerProfiles(s.Repositories.Profiles)
 	if profile != nil {
 		spec.Profile = *profile
 	}
@@ -150,21 +157,16 @@ func (s *Server) triggersOf(ctx context.Context, profile *string, ts []gen.Repos
 		case len(t.Command) == 0:
 			return spec, bad("trigger %s: a command is required", t.Label)
 		case x.Profile == "" && spec.Profile == "":
-			return spec, bad("trigger %s: a profile is required: %s", t.Label, strings.Join(s.Repositories.Profiles, ", "))
+			return spec, bad("trigger %s: a profile is required: %s", t.Label, strings.Join(allowed, ", "))
 		case x.RunAs != v1alpha1.RunAsLabeller && !admin:
 			return spec, forbidden("trigger %s: %s runs with the organization's access: only an Angband admin may declare it (yours run as the labeller)", t.Label, x.RunAs)
 		}
 		seen[t.Label] = true
 		spec.Triggers = append(spec.Triggers, x)
 	}
-	ac := sessionOf(ctx).agents
-	agents, err := agent.LoadConfig(ctx, ac.KC, ac.Namespace)
-	if err != nil {
-		return spec, err
-	}
 	parsed, err := trigger.Of(&spec)
 	if err == nil {
-		err = trigger.Check(parsed, agents, s.Repositories.Profiles)
+		err = trigger.Check(parsed, agents, allowed)
 	}
 	if err != nil {
 		return spec, bad("%s", err)

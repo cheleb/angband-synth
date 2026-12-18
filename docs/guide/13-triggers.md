@@ -56,7 +56,7 @@ spec:
 
   | Reason | What to do |
   |--------|------------|
-  | `Invalid` | The message names the trigger: an unknown profile, one that triggers may not use here (`controller.profiles`), a broken template |
+  | `Invalid` | The message names the trigger: an unknown profile, one that triggers may not use here (its `Profile` hasn't `triggers: true`), a broken template |
   | `WaitingForGrant` | Nothing: angband-authz answers within a second or two |
   | `GrantNotAccepted` | The controller has **one** grant for all its repositories, so one it can't have stops them all. The message names it: outside `GITHUB_APP_TRIGGERS`'s ceiling in the catalog. Widen the ceiling, or remove that `Repository` |
   | `TooMany` | At most 32 are watched: the oldest ones |
@@ -202,7 +202,8 @@ control (the same request as an admin) in T113. CEL has no clock: the policy bou
        command: [orca, run, implement_tested, "{{.Task}}"]
    ```
 
-   `controller.profiles` adds profiles that other `Repository` objects' triggers may use. The chart refuses to
+   `controller.profiles` adds profiles that other `Repository` objects' triggers may use: their `Profile` objects get
+   `triggers: true`, and angband-users and angband-api read that. The chart refuses to
    render an interval under 15 s, `maxRuns` under 1, an unknown profile, federated runs whose
    Anthropic credential (`controller.credentials`, else the default) is `CLAUDE_OAUTH`, or an unknown `runAs`.
    `api.repositories.enabled: true` lets users [declare theirs](#declaring-a-repository).

@@ -77,7 +77,7 @@ func contractVersion(code int, content string) Result {
 
 // Check runs the contract's rules in a running agent: the declared version, then the probes. One result per rule.
 func (c *Client) Check(ctx context.Context, name string) ([]Result, error) {
-	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
+	cfg, err := LoadConfig(ctx, c.KC, c.Dyn, c.Namespace)
 	if err != nil {
 		return nil, err
 	}

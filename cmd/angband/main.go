@@ -517,7 +517,7 @@ func (c *cli) cache(ctx context.Context, ac *agent.Client, pos []string, egressN
 		arg = pos[1]
 	}
 	if egressNS == "" {
-		cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Namespace)
+		cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
 		if err != nil {
 			return c.fail(fmt.Errorf("%w (or say where angband-cache runs: --egress-namespace)", err))
 		}

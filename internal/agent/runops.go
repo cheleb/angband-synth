@@ -41,7 +41,7 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 	if o.Profile == "" {
 		o.Profile = DefaultProfile
 	}
-	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
+	cfg, err := LoadConfig(ctx, c.KC, c.Dyn, c.Namespace)
 	if err != nil {
 		return "", err
 	}
