@@ -41,6 +41,12 @@ object AngbandApi:
   val addUser: Endpoint[String, UserAddition, Problem, User, Any] =
     secured.post.in("users").in(jsonBody[UserAddition]).out(jsonBody[User])
 
+  /**
+   * `active` or `suspended`, the API's `UserUpdate`.
+   */
+  val updateUser: Endpoint[String, (UUID, UserUpdate), Problem, User, Any] =
+    secured.patch.in("users" / path[UUID]("user")).in(jsonBody[UserUpdate]).out(jsonBody[User])
+
   val agents: Endpoint[String, Unit, Problem, AgentList, Any] =
     secured.get.in("agents").out(jsonBody[AgentList])
 
@@ -200,6 +206,7 @@ object AngbandApi:
     deleteSecret,
     users,
     addUser,
+    updateUser,
     agents,
     agent,
     startAgent,
@@ -270,6 +277,21 @@ final case class PersonalSecretValue(value: String) derives JsonCodec, Schema:
 final case class User(id: UUID, github: String, githubId: Long, state: String) derives JsonCodec, Schema
 
 final case class UserList(users: List[User]) derives JsonCodec, Schema
+
+/**
+ * What an admin makes of a user: the API's `UserUpdate` takes only these.
+ */
+final case class UserUpdate(state: NewUserState) derives JsonCodec, Schema
+
+enum NewUserState(val word: String):
+  case Active    extends NewUserState("active")
+  case Suspended extends NewUserState("suspended")
+
+object NewUserState:
+  def of(word: String): Either[String, NewUserState] = values.find(_.word == word).toRight(s"state $word")
+
+  given JsonCodec[NewUserState] = JsonCodec.string.transformOrFail(of, _.word)
+  given Schema[NewUserState]    = Schema.derivedEnumeration[NewUserState](encode = Some(_.word))
 
 final case class UserAddition(github: String, githubId: Option[Long]) derives JsonCodec, Schema
 

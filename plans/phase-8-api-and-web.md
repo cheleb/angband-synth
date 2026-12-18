@@ -319,8 +319,10 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
       - **A page of its own, `/settings`** (decided 2026-12-18), linked from the header and the profile page: the profile
         page is a painted scene, with no room for forms.
       - **angband-api had it all already** (`PUT /me/preferences`, `/me/secrets`): angband-web only passes it on.
-    - **10e, the admin module.** Users: the list, suspending one, letting them back. It joins *Requests* under *Admin*, for admins
+    - **10e, the admin module** (done 2026-12-18). Users: the list, suspending one, letting them back. It joins *Requests* under *Admin*, for admins
       only; the API decides, not the page. **e2e, T137:** suspended from the page, a user's next call fails.
+      - **`/users`, beside `/requests`** (now *Who asks to join*), with *Admin* in the header leading to it. A pending user
+        (`angband signup`) gets *Approve*: the same `PATCH /users/{id}`. angband-api had it all already.
 
     **Left out: the catalog of agent images** (decision 30). Images are in Angband's configuration today, in each profile. An
     admin changing them from a page needs a new object and API operations first (decision 18): a step of its own.

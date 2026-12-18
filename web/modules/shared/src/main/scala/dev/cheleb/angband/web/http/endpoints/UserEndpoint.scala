@@ -1,0 +1,33 @@
+package dev.cheleb.angband.web.http.endpoints
+
+import dev.cheleb.angband.web.{BaseEndpoint, Pages}
+import dev.cheleb.angband.web.admin.*
+import sttp.tapir.*
+import sttp.tapir.json.zio.*
+
+import java.util.UUID
+
+/**
+ * Angband's users, for its admins: angband-api refuses anyone else.
+ */
+object UserEndpoint extends BaseEndpoint:
+
+  private val users = baseEndpoint.tag("users").in(Pages.users)
+
+  val list: PublicEndpoint[Unit, Throwable, List[Member], Any] = users
+    .name("users")
+    .get
+    .out(jsonBody[List[Member]])
+    .description("Every user, the pending ones first (an admin's)")
+
+  val change: PublicEndpoint[(UUID, MemberChange), Throwable, Member, Any] = users
+    .name("change a user")
+    .put
+    .in(path[UUID]("id"))
+    .in(
+      jsonBody[MemberChange].validate(
+        Validator.custom(c => ValidationResult.validWhen(MemberChange.states(c.state)), Some("active or suspended"))
+      )
+    )
+    .out(jsonBody[Member])
+    .description("Approve a user, suspend one, or let one back in (an admin's)")

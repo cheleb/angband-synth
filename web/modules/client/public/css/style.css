@@ -1395,3 +1395,24 @@ body:has(.agents-page) header.app-header a {
   max-width: 32rem;
   box-sizing: border-box;
 }
+
+/* The admins' pages, side by side. */
+.admin-nav {
+  display: flex;
+  gap: 1.25rem;
+  margin: -0.5rem 0 1.25rem;
+}
+
+.admin-nav a {
+  color: #f0c48a;
+}
+
+.admin-nav a[aria-current] {
+  color: #f0a23a;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.users-page .user-item .agent-head h2 {
+  margin: 0;
+}

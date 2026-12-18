@@ -1112,6 +1112,9 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   server that answers none. A protocol's name is checked by us, on both sides.
 - **A WebSocket opens with a `GET`,** so a guard that lets reads through lets it through too: the terminal checks the
   `Origin` itself.
+- **A listener that hands frames on must wait for each hand-over before asking for the next one,** or two frames in a
+  row can swap places. The relay did; the tests' pretend page didn't, and in CI (#205) it once read the close before the
+  `exit` frame that came just ahead of it.
 - **A process started with `&` from my shell pauses between my turns:** an hour-long test ran four minutes in fifty. Long
   tests go in a background task of their own.
 

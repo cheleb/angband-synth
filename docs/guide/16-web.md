@@ -34,12 +34,24 @@ until that person puts it up, with their own rights and no more (T136b). Look at
 
 1. Someone logs in with GitHub and says why they want in. That is a line in the database: **no `User` yet**, nothing in the
    cluster.
-2. An admin (`api.admins`) sees them on the *Requests* page, and approves, or refuses with a reason.
+2. An admin (`api.admins`) sees them under *Admin*, *Who asks to join*, and approves, or refuses with a reason.
 3. Approving goes through angband-api **as that admin**: Kubernetes decides whether they may. The `User` is made,
    `active`, and the person logs in once more.
 
-A refusal stays: asking again doesn't change it. `angband users add <handle>` is the way round it. Suspending
-someone is done on their `User` ([page 14](14-users.md#signing-up)); the web UI tells them so.
+A refusal stays: asking again doesn't change it. `angband users add <handle>` is the way round it.
+
+### The users, for the admins
+
+*Admin*, in the header of an admin, leads to **Users**: everyone who has a `User`, with their state.
+
+- **Suspend** (asked first) refuses someone from their next call, in the web UI and on the command line alike, as
+  `angband users suspend` does ([page 14](14-users.md#signing-up)); their session here ends. **Their agents keep running:**
+  stop them separately if they must stop too.
+- **Let back in** makes a suspended user active again; **Approve** does the same for one who signed up with
+  `angband signup` and waits. They log in again.
+- **Not your own state:** another admin changes it.
+- **angband-api decides,** at each call, as the admin: the page doesn't check who is one, it only hides itself from
+  others. A user who calls it anyway is refused by Kubernetes.
 
 With the web UI on, `angband signup` isn't needed. **Switch it off** (`api.signup.enabled: false`): angband-api then loses
 its own right to create a `User`.
@@ -369,6 +381,14 @@ kubectl -n angband-web exec -i deploy/angband-web-db -- \
 | T135c | A default credential chosen there is angband-api's (`/me`) and the start form's; one the cluster doesn't offer is refused |
 | T135d | Another site's page, or a stranger, can't store one |
 | T135e | Deleted from the page, it leaves the cluster |
+
+**T137**, the users, Alice an admin, Bob suspended and let back in:
+
+| Test | What it shows |
+|------|---------------|
+| T137a | Alice sees every user, and which one is her; Bob is refused the list |
+| T137b | Suspended from the page, Bob's next call to angband-api fails, and so does his page; let back in, he gets answers again |
+| T137c | Not her own state, not from another site's page, and not by Bob |
 
 **T136**, onboarding a repository:
 

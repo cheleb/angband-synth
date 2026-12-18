@@ -60,8 +60,9 @@ object TerminalSpec extends ZIOSpecDefault:
   private def listener(got: Queue[Got], runtime: Runtime[Any], slow: Option[Duration]) = new WebSocket.Listener:
     private val parts                  = java.io.ByteArrayOutputStream()
     override def onOpen(ws: WebSocket) = ws.request(1)
-    private def offer(g: Got)          =
-      Unsafe.unsafe(implicit u => runtime.unsafe.runToFuture(got.offer(g).unit))
+    // Before asking for the next frame, or two in a row could swap: an exit frame, then the close (CI did).
+    private def offer(g: Got): Unit =
+      Unsafe.unsafe(implicit u => runtime.unsafe.run(got.offer(g).unit).getOrThrowFiberFailure())
     override def onBinary(ws: WebSocket, data: ByteBuffer, last: Boolean): CompletionStage[?] =
       val bytes = new Array[Byte](data.remaining)
       data.get(bytes)
