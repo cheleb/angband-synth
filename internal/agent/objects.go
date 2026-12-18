@@ -51,7 +51,7 @@ var (
 func ParseRepo(s string) (owner, repo string, err error) {
 	owner, repo, ok := strings.Cut(s, "/")
 	if !ok || !ghName.MatchString(owner) || !ghName.MatchString(repo) || strings.HasPrefix(repo, ".") || strings.HasPrefix(owner, "-") {
-		return "", "", fmt.Errorf("%q: want owner/repo", s)
+		return "", "", refuse(Invalid, "%q: want owner/repo", s)
 	}
 	return owner, repo, nil
 }
@@ -69,7 +69,7 @@ func Name(repo string) (string, error) {
 // CheckName checks an agent name.
 func CheckName(n string) error {
 	if len(n) > 50 || !dnsLabel.MatchString(n) {
-		return fmt.Errorf("%q is not a lower-case DNS label of at most 50 characters", n)
+		return refuse(Invalid, "%q is not a lower-case DNS label of at most 50 characters", n)
 	}
 	return nil
 }
@@ -92,7 +92,7 @@ func (s Spec) check(c *Config) (Profile, error) {
 	}
 	p, ok := c.Profiles[s.Profile]
 	if !ok {
-		return Profile{}, fmt.Errorf("no profile %q (the cluster has %s)", s.Profile, strings.Join(slices.Sorted(maps.Keys(c.Profiles)), ", "))
+		return Profile{}, refuse(Invalid, "no profile %q (the cluster has %s)", s.Profile, strings.Join(slices.Sorted(maps.Keys(c.Profiles)), ", "))
 	}
 	// The profile plus one credential per provider: the grant and the environment are built from both.
 	return c.Credentials.with(p, s.Credentials)

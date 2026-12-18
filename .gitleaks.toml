@@ -14,3 +14,24 @@ condition = "AND"
 paths = ['''^test/e2e/check_test\.go$''']
 regexTarget = "match"
 regexes = ['''PRIVATE KEY-----\\n" \+ strings\.Repeat\(''']
+
+[[allowlists]]
+description = "Not a secret: the e2e API tests' host name, as first committed (then renamed apiName), in history"
+condition = "AND"
+paths = ['''^test/e2e/api_test\.go$''']
+regexTarget = "line"
+regexes = ['''apiHost\s+= "api\.angband-e2e\.test"''']
+
+[[allowlists]]
+description = "Not a secret: RFC 6455's sample WebSocket nonce, in a unit test as first committed (now computed), in history"
+condition = "AND"
+paths = ['''^internal/api/http_test\.go$''']
+regexTarget = "line"
+regexes = ['''"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="''']
+
+[[allowlists]]
+description = "Not a secret: the API's description, compressed and embedded by oapi-codegen (from api/openapi.yaml, which is scanned; make verify checks it)"
+condition = "AND"
+paths = ['''^internal/api/gen/api\.gen\.go$''']
+regexTarget = "match"
+regexes = ['''^[A-Za-z0-9+/=]+",\n\t"[A-Za-z0-9+/=]+"?$''']

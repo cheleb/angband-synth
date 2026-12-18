@@ -1,0 +1,64 @@
+package dev.cheleb.angband.web.app.repository
+
+import com.raquo.laminar.api.L.*
+import dev.cheleb.angband.web.app.UserPages.{chip, outside}
+import dev.cheleb.angband.web.onboarding.*
+
+object RepositoryParts:
+
+  def runAs(word: String): String = word match
+    case RunAs.labeller            => "whoever puts the label on"
+    case RunAs.federated           => "the organization"
+    case RunAs.labellerOrFederated => "whoever puts the label on if they are a user, else the organization"
+    case other                     => other
+
+  def chips(repository: Repository): List[HtmlElement] =
+    val cluster = repository.up.fold(chip("", "down"))(_.state match
+      case "watched" => chip("good", "up")
+      case "idle"    => chip("busy", "up, without a trigger")
+      case "refused" => chip("bad", "refused")
+      case other     => chip("busy", other))
+    val saved = repository.status match
+      case Status.Changed      => Some(chip("busy", "not applied yet"))
+      case Status.Unsaved      => Some(chip("busy", "not saved here"))
+      case Status.SomeoneElses => Some(chip("busy", "someone else's"))
+      case _                   => None
+    cluster :: saved.toList
+
+  def declaredBy(up: Declared): String = up.declaredBy.fold("from Angband's configuration")(by => s"declared by $by")
+
+  /**
+   * Why it can't go down now.
+   */
+  def waiting(repository: String, issues: List[Int]): HtmlElement =
+    p(
+      cls := "agent-detail",
+      "It can't go down while a run is going: ",
+      issues.zipWithIndex.flatMap((n, i) =>
+        List[Modifier[HtmlElement]](
+          if i == 0 then "" else ", ",
+          outside(s"https://github.com/$repository/issues/$n", s"issue $n")
+        )
+      ),
+      "."
+    )
+
+  def settings(title: Option[String], settings: Settings): HtmlElement =
+    div(
+      cls := "repository-settings",
+      title.map(h3(_)),
+      Option.when(settings.triggers.isEmpty)(p(cls := "agent-facts", "No trigger: no label starts a run.")),
+      settings.triggers.map(t =>
+        dl(
+          cls := "repository-trigger",
+          dt("Label"),
+          dd(t.label),
+          dt("Command"),
+          dd(pre(CommandText.show(t.command))),
+          dt("Profile"),
+          dd(t.profile.orElse(settings.profile).getOrElse("none")),
+          dt("Runs as"),
+          dd(runAs(t.runAs))
+        )
+      )
+    )

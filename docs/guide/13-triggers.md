@@ -18,16 +18,102 @@ angband-controller ── poll (every pollInterval) ──▶ gateway ──▶ 
 ```
 
 - **Polling, not webhooks.** The controller asks GitHub for open issues carrying a trigger label, on the repositories
-  it watches, every `controller.pollInterval` (60 s by default, at least 15 s). Nothing accepts inbound traffic, so
-  it works the same on a laptop, a private cluster and a cloud one. That's one API call per repository and trigger
-  per interval; the controller logs the hourly count at start-up, and warns past half the installation's limit.
+  it watches (the cluster's [`Repository` objects](#what-it-watches-repository-objects)), every
+  `controller.pollInterval` (60 s by default, at least 15 s). Nothing accepts inbound traffic, so it works the same
+  on a laptop, a private cluster and a cloud one. That's one API call per repository and trigger per interval; the
+  controller logs what it watches and the hourly count when they change, and warns past half the installation's limit.
   Webhooks come with a public address (phase 7e).
 - **A run** is a Kubernetes Job built from the agent's own pod spec ([page 6](06-agents.md#runs)). Its grant is the
   trigger profile's, narrowed to the repository, and it expires five minutes after the run's deadline. The Job owns
   it, so it goes with the Job.
 - **The controller is an agent too:** angband-authz knows it by its pod label, and its GitHub access is its own
-  AgentGrant (`GITHUB_APP_TRIGGERS`: `issues: write`, `pull_requests: read`, the watched repositories). It never
-  holds a token or the App's key.
+  AgentGrant (`GITHUB_APP_TRIGGERS`: `issues: write`, `pull_requests: read`, the watched repositories), which
+  angband-users writes, not itself. It never holds a token or the App's key.
+
+## What it watches: Repository objects
+
+Since phase 8 (step 7a), what the controller watches is the cluster's **`Repository`** objects, one per GitHub
+repository, each with its own triggers:
+
+```yaml
+apiVersion: angband.io/v1alpha1
+kind: Repository
+metadata:
+  name: angbandspikeorg.angband-scala     # from owner/repo: lower case, / as a dot, _ as two dashes
+spec:
+  repository: AngbandSpikeOrg/angband-scala
+  profile: orca                           # for the triggers that name none
+  triggers:
+  - label: "angband:implement"
+    command: [orca, run, implement_tested, "{{.Task}}"]
+    runAs: labeller                       # federated by default
+```
+
+- **The chart makes one for each entry of `controller.repositories`**, with all of `controller.triggers`. Those are
+  changed in the values: ArgoCD puts back any other change. A cluster admin can make others with `kubectl`, with
+  their own triggers. They're in use at the next poll: nothing restarts.
+- **`kubectl get repositories.angband.io`** says whether each is watched. `Ready` is `Watched`, or `False` with why:
+
+  | Reason | What to do |
+  |--------|------------|
+  | `Invalid` | The message names the trigger: an unknown profile, one that triggers may not use here (`controller.profiles`), a broken template |
+  | `WaitingForGrant` | Nothing: angband-authz answers within a second or two |
+  | `GrantNotAccepted` | The controller has **one** grant for all its repositories, so one it can't have stops them all. The message names it: outside `GITHUB_APP_TRIGGERS`'s ceiling in the catalog. Widen the ceiling, or remove that `Repository` |
+  | `TooMany` | At most 32 are watched: the oldest ones |
+  | `NoTriggers` (`True`) | Nothing: it has no trigger, so it isn't watched |
+
+- **A repository the App can't reach stops the others too.** GitHub refuses the whole token when one of its
+  repositories was deleted, renamed, or taken off the App's installation. `Ready` can't say so: the controller's log
+  does (`poll`, for every repository). Remove that `Repository`. For one moved to another account, see
+  [Moving repositories to another account](../onboard-new-repo.md#moving-repositories-to-another-account).
+- **An agent doesn't need one:** `angband up` works on any repository the App covers. A `Repository` is for triggers
+  only.
+- **Which profiles a trigger may use is an admin's choice:** those of `controller.triggers`, plus
+  `controller.profiles`. A profile made for people at a terminal isn't open to anyone who can put a label on.
+- **angband-users gives the access, the controller uses it.** From the valid `Repository` objects, angband-users
+  writes the controller's AgentGrant and the list its admission policy reads (the ConfigMap
+  `angband-controller-repositories`). The controller can write neither, so it can't choose what it watches.
+
+## Declaring a repository
+
+With `api.repositories.enabled`, a user declares a repository themselves, through angband-api ([page 15](15-api.md)),
+and writes its triggers. On the web UI, it's the *Repositories* page: saved first, then up or down ([page 16](16-web.md#your-repositories)). With the
+CLI:
+
+```sh
+angband repositories                                   # the declared ones, whose they are, and whether they're watched
+angband repositories declare owner/repo
+angband repositories trigger owner/repo angband:implement --profile orca -- orca run implement_tested '{{.Task}}'
+angband repositories untrigger owner/repo angband:implement
+angband repositories remove owner/repo
+```
+
+| Who | May |
+|-----|-----|
+| **An admin of the repository on GitHub** | Declare it, if Angband's GitHub App reaches it. Being an Angband admin doesn't replace that |
+| **Who declared it** | Change its triggers, while still its admin on GitHub; remove it, always |
+| **An Angband admin** (`api.admins`) | Change or remove any declared one, and use `--run-as federated` or `labeller-or-federated` |
+| **Any other user** | See the list; put a label on (with `write`), which starts a run as them |
+
+- **On a personal account's repository, only its owner is an admin on GitHub:** collaborators get `write` at most, so
+  they can't declare it. In an organization, its owners are admins of every repository, and others can be made admins.
+- **A user's triggers run as the labeller.** This is the API's default, and the only choice for a user: with
+  `federated`, they would let everyone who has `write` on their repository spend the organization's access.
+- **The command is the declarer's, the credentials are the labeller's.** Putting a label on runs, with your access,
+  a command that the repository's admin wrote. Read it first: `GET /v1/repositories` shows it.
+- **How the API asks GitHub.** It calls through the gateway with a placeholder, as an agent does, and one AgentGrant of
+  its own: `GITHUB_APP_CHECK`, an App token with `metadata: read`. It lists the repositories this token reaches, then
+  reads the permission of the user's account, found by its number, not its handle.
+- **What can be declared is that secret's ceiling** in the catalog. Keep it equal to `GITHUB_APP_TRIGGERS`'s: one
+  grant holds all the watched repositories, so one outside the controller's ceiling stops them all. A test compares
+  the two lists.
+- **Those from the values** (`controller.repositories`) have no declarer. The API refuses to change them, even for
+  an Angband admin: ArgoCD would put them back.
+- **Not removed while a run is going.** The controller's access goes with the `Repository`, so the run couldn't report its end and its
+  issue would stay on `angband:running`. `remove`, and taking the last trigger away, are refused until then, and name the issues: they're in the object's
+  `status.running`, which the controller writes before it starts a run. Runs have a deadline, so it doesn't last. `kubectl delete` isn't stopped.
+- **Suspending a user leaves their repositories.** Their triggers still run as whoever puts the label on. Remove them
+  with `angband repositories remove`.
 
 ## Who may start a run, on what
 
@@ -46,8 +132,8 @@ A trigger's **`runAs`** says whose identity its runs act with ([plan 7g](../../p
 
 | `runAs` | Where the run goes, and its credentials |
 |---------|------------------------------------------|
-| **`federated`** (the default) | The shared agents' namespace, as no one, with `controller.credentials` (the organization's): the runs above |
-| **`labeller`** | The label's author, who must be one of the chart's `users` ([page 14](14-users.md)) (their GitHub handle, ignoring case): **in their namespace** ([page 6](06-agents.md)), with **their own default credentials** (their `angband-user` preference, else the cluster's default). Anyone else's label is refused, with a comment |
+| **`federated`** (the default in the values and in a `Repository`; an admin's only through the API) | The shared agents' namespace, as no one, with `controller.credentials` (the organization's): the runs above. **Only Angband's admins see them**, apart from their own, whoever put the label on: on [the web UI](16-web.md#your-runs), or with `angband runs --organization` |
+| **`labeller`** | The label's author, who must be an active `User` ([page 14](14-users.md)) (their GitHub handle, ignoring case): **in their namespace** ([page 6](06-agents.md)), with **their own default credentials** (their `angband-user` preference, else the cluster's default). Anyone else's label is refused, with a comment |
 | **`labeller-or-federated`** | The author's, as `labeller`, if they're a user; anyone else's (still with `write`), federated |
 
 - **A personal subscription is refused unless allowed.** If the author's preference is their subscription
@@ -81,9 +167,13 @@ argument: `{{.Task}}` (the title, a blank line, the body), `{{.Number}}`, `{{.Ti
 | Layer | What it allows |
 |-------|----------------|
 | **RBAC** (Role in the agents' namespace) | AgentGrants, Jobs, pods (read), the agents' ConfigMap, its Lease; and the gateway Service in the egress namespace. No Secrets |
-| **RBAC in each user's namespace** (only when a trigger runs as its labeller) | The same AgentGrants, Jobs and pods, and two ConfigMaps by name: the agents' and `angband-user` (the user's preferences, read only) |
-| **ValidatingAdmissionPolicy** `angband-controller-grants`, bound to its ServiceAccount in every agents' namespace (`angband.io/agents`) | A grant it creates holds only the trigger profiles' secrets (with a labeller trigger, also the credentials a user may choose: not `CLAUDE_OAUTH` unless `allowPersonal`), the user label of its namespace (none in the shared one), a scope of one watched repository, an expiry within the runs' deadline (plus 6 minutes), its `created-by` label and a run's name. It may only add the Job of the same name as owner, and only delete grants it created. Ownership is read from the object as it was, so an update can't adopt someone else's grant |
-| **ValidatingAdmissionPolicy** `angband-controller-jobs` | A Job it creates runs a trigger profile's image, with no host namespaces, no `hostPath`, no privileged container, the issue's label, and its namespace's user label. Pod Security `restricted` on the namespace covers the rest |
+| **RBAC, cluster-wide** | Read the `User` and `Repository` objects |
+| **RBAC in each user's namespace** (for triggers that run as their labeller) | The same AgentGrants, Jobs and pods, and two ConfigMaps by name: the agents' and `angband-user` (the user's preferences, read only) |
+| **ValidatingAdmissionPolicy** `angband-controller-grants`, bound to its ServiceAccount in every agents' namespace (`angband.io/agents`) | A grant it creates holds only the trigger profiles' secrets (and the credentials a user may choose: not `CLAUDE_OAUTH` unless `allowPersonal`), the user label of its namespace (none in the shared one), a scope of one repository, an expiry within the runs' deadline (plus 6 minutes), its `created-by` label and a run's name. It may only add the Job of the same name as owner, and only delete grants it created. Ownership is read from the object as it was, so an update can't adopt someone else's grant |
+| **ValidatingAdmissionPolicy** `angband-controller-repositories` | That repository is a watched one: in the list angband-users writes |
+| **ValidatingAdmissionPolicy** `angband-users-repositories`, bound to angband-users | The controller's own grant holds `GITHUB_APP_TRIGGERS` only, scoped to named repositories, on `api.github.com`: angband-users can give it nothing more, nor write another agent's grant |
+| **ValidatingAdmissionPolicy** `angband-api-repositories`, bound to angband-api and the users it acts as | angband-api declares a repository only in a user's name, changes or removes only those, never whose or which one it is, and gives the organization's access only to one an Angband admin declared. An Angband admin changes or removes a user's, as themselves |
+| **ValidatingAdmissionPolicy** `angband-controller-jobs` | A Job it creates runs a trigger profile's image, with no host namespaces, no `hostPath`, no privileged container, the issue's label, and its namespace's user label. It has no identity in the cluster: the namespace's `default` ServiceAccount (no other, by either field), its token neither mounted nor projected. The Job controller creates the pods, so the Job is the one place to check this. Pod Security `restricted` on the namespace covers the rest |
 | **NetworkPolicy** | Like every agent, the gateway and DNS; and the API server |
 
 RBAC can't look inside an object; the policies can. Each refusal is tested with the controller's own token, with a
@@ -95,24 +185,27 @@ control (the same request as an admin) in T113. CEL has no clock: the policy bou
 1. **The GitHub App:** add `issues: write` to its permissions and **accept it on the installation**. Then the catalog
    may ask for it: the other way round, GitHub refuses every token of the secret.
 2. **The catalog** (`deploy/catalog/grants.yaml`, applied with `scripts/render-grants.sh <env>`): `GITHUB_APP_TRIGGERS`,
-   a github-app secret with `issues: write` and `pull_requests: read`, its ceiling covering the repositories.
-3. **ArgoCD's AppProject** allows the two policy kinds and AgentGrant (`scripts/render-argocd.sh <env> | kubectl apply -f -`).
+   a github-app secret with `issues: write` and `pull_requests: read`, its ceiling covering the repositories, or
+   none: every repository of the App's installation. For `api.repositories`, `GITHUB_APP_CHECK` too: `metadata: read`,
+   with the same repositories.
+3. **ArgoCD's AppProject** allows the policy kinds and `Repository` (`scripts/render-argocd.sh <env> | kubectl apply -f -`).
 4. **The values:**
 
    ```yaml
    controller:
      enabled: true
      image: {pullPolicy: Always}
-     repositories: [AngbandSpike/angband-scala]
+     repositories: [AngbandSpikeOrg/angband-scala]
      triggers:
      - label: "angband:implement"
        profile: orca
        command: [orca, run, implement_tested, "{{.Task}}"]
    ```
 
-   The chart refuses to render an interval under 15 s, `maxRuns` under 1, an unknown profile, federated runs whose
-   Anthropic credential (`controller.credentials`, else the default) is `CLAUDE_OAUTH`, an unknown `runAs`, or
-   `runAs: labeller` with no `users`.
+   `controller.profiles` adds profiles that other `Repository` objects' triggers may use. The chart refuses to
+   render an interval under 15 s, `maxRuns` under 1, an unknown profile, federated runs whose
+   Anthropic credential (`controller.credentials`, else the default) is `CLAUDE_OAUTH`, or an unknown `runAs`.
+   `api.repositories.enabled: true` lets users [declare theirs](#declaring-a-repository).
 5. **The label** exists on the repository. Then put it on an issue, as someone with `write`.
 
 **A new controller image under the same tag** (`master`) isn't picked up by a sync: the Deployment's spec doesn't
@@ -138,7 +231,14 @@ has no portable signal for that, and `ping` can't stand in (a Service ClusterIP 
 | T109 | A triager's label: refused, the label removed, and why |
 | T110 | An edit after the label (body, or in the same second): refused |
 | T111, T112, T114 | `maxRuns: 1`: the second issue waits (told once), the controller restarted mid-run (no second run, the end still reported), then the second issue's failure (exit 7) on it |
-| T113 | The controller's token: every refusal of the policies, each with its admin control; no Secrets |
+| T113 | The controller's token: every refusal of the policies (a ServiceAccount or its token in a Job included), each with its admin control; no Secrets |
+| T126a–d | The chart's `Repository` is watched, and only it; another made while everything runs: not watched with a profile triggers may not use, then its label starts its own trigger and no other repository's; removed, the controller's access goes |
+| T126e | angband-users' identity: the controller's grant with another secret or host, or another agent's grant, is refused |
+| T127a | Declaring: refused for someone with only `write` on GitHub, an Angband admin included, and where the App isn't; its GitHub admin declares it |
+| T127b | Its label starts its own trigger, as the labeller, in their namespace; while it runs, the repository can't be removed, nor lose its last trigger |
+| T127c | Nobody else changes or removes it; only an Angband admin gives it `federated`; the values' own can't be changed |
+| T127d | angband-api's identity and an admin's: every refusal of the policy, each with its control; its one grant holds `GITHUB_APP_CHECK` only |
+| T127e | Removed by who declared it |
 | T115 | No ArgoCD marker on a triggered run |
 | T118a | `runAs: labeller`: a user's label runs in their namespace, with their user label; the comment names their handle, never their id |
 | T118b | A writer who isn't a user: refused, with a comment |

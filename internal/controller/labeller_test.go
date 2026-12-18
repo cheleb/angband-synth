@@ -11,6 +11,7 @@ import (
 
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/fakeupstream"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 // Runs as the labeller (plans/phase-7g-users.md, step 4, decisions 10–12).
@@ -26,17 +27,16 @@ func labellerWorld(t *testing.T, allowPersonal bool) *world {
 	w := newWorldWith(t, fmt.Sprintf(`
 pollInterval: 60s
 maxRuns: 5
-repositories: [%s/%s]
 allowPersonal: %v
-users: [{id: %s, github: e2e-alice}]
-triggers:
+`, allowPersonal), `
 - {label: "angband:fed", profile: orca, command: [orca, "{{.Task}}"]}
 - {label: "angband:me", profile: orca, command: [orca, "{{.Task}}"], runAs: labeller}
 - {label: "angband:me-or-fed", profile: orca, command: [orca, "{{.Task}}"], runAs: labeller-or-federated}
-`, owner, repo, allowPersonal, aliceID), map[string]fakeupstream.User{
+`, map[string]fakeupstream.User{
 		"ghp_alice": {Login: "E2E-Alice", Permission: "write"},
 		"ghp_dan":   {Login: "dan", Permission: "write"},
 	})
+	w.c.Users = userdir.Static(userdir.User{ID: aliceID, GitHub: "e2e-alice", GitHubID: 1001})
 	w.c.Credentials = agent.Credentials{"anthropic": {Default: "federated", Choices: map[string]agent.Credential{
 		"federated": {Secret: "ANTHROPIC_FEDERATED"}, "personal": {Secret: SubscriptionSecret}}}}
 	return w
@@ -143,47 +143,12 @@ func TestLabellerRefused(t *testing.T) {
 // A run that can't start in a user's namespace (angband-authz's refusal names the user's id): the comment hides it.
 func TestLabellerStartFailsHidesID(t *testing.T) {
 	w := labellerWorld(t, false)
-	w.runs.fail = fmt.Errorf("grant not accepted: no CLAUDE_OAUTH for user %s: store it with scripts/store.sh put --env e2e --user %s CLAUDE_OAUTH -", aliceID, aliceID)
+	w.runs.fail = fmt.Errorf("grant not accepted: no CLAUDE_OAUTH for user %s: store it with angband secrets set CLAUDE_OAUTH (an admin: scripts/store.sh put --env <env> --user %s CLAUDE_OAUTH -)", aliceID, aliceID)
 	n := w.issue("Add a test", "")
 	w.label("ghp_alice", n, "angband:me")
 	_ = w.c.Poll(context.Background())
 	cm := w.comments(n)
 	if len(cm) != 1 || strings.Contains(cm[0], aliceID) || !strings.Contains(cm[0], "--user <id>") {
 		t.Errorf("comments %q", cm)
-	}
-}
-
-func TestLabellerConfig(t *testing.T) {
-	base := `
-pollInterval: 60s
-maxRuns: 2
-repositories: [o/r]
-users: [{id: ` + aliceID + `, github: Alice}]
-triggers: [{label: "angband:me", profile: orca, command: [orca], runAs: labeller}]
-`
-	cfg, err := ParseConfig([]byte(base))
-	if err != nil {
-		t.Fatalf("the control: %v", err)
-	}
-	if u, ok := cfg.UserOf("aLiCe"); !ok || u.ID != aliceID {
-		t.Errorf("UserOf ignoring case: %v %v", u, ok)
-	}
-	if ns := cfg.Namespaces("angband-agents"); !slices.Equal(ns, []string{"angband-agents", aliceNS}) {
-		t.Errorf("namespaces %v", ns)
-	}
-	fed, _ := ParseConfig([]byte(strings.Replace(base, "runAs: labeller", "runAs: federated", 1)))
-	if fed == nil || fed.Labeller() || len(fed.Namespaces("angband-agents")) != 1 {
-		t.Error("federated only: the users' namespaces aren't the controller's")
-	}
-	for name, c := range map[string][2]string{
-		"an unknown policy":       {"runAs: labeller", "runAs: anyone"},
-		"labeller with no users":  {"users: [{id: " + aliceID + ", github: Alice}]", "users: []"},
-		"an id that isn't a UUID": {"id: " + aliceID, "id: alice"},
-		"a handle twice":          {"github: Alice}]", "github: Alice}, {id: b0b00000-0000-4000-8000-000000000002, github: ALICE}]"},
-		"no handle":               {"github: Alice", "github: \"\""},
-	} {
-		if _, err := ParseConfig([]byte(strings.Replace(base, c[0], c[1], 1))); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
 	}
 }

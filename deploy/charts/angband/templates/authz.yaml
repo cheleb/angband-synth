@@ -59,6 +59,9 @@ spec:
         - {name: ANGBAND_GRANTS_CONFIGMAP, value: {{ .Values.authz.catalogConfigMap }}}
         - name: ANGBAND_GRANTS_NAMESPACE
           valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+        {{- if include "angband.personalKeys" . | fromJsonArray }}
+        - {name: ANGBAND_PERSONAL_NAMESPACE, value: {{ .Values.namespaces.userSecrets }}}   # each user's own values
+        {{- end }}
         - name: ANGBAND_SELF_SERVICE_ACCOUNT   # TokenRequest for this ServiceAccount (federation)
           valueFrom: {fieldRef: {fieldPath: spec.serviceAccountName}}
         - name: ANGBAND_TOKEN_EGRESS           # token traffic through the gateway (no direct internet)
@@ -98,22 +101,11 @@ spec:
         - {name: test-upstream-ca, mountPath: /var/run/angband/test-upstream-ca, readOnly: true}
         {{- end }}
       volumes:
-      # The environment's values at the top, each user's personal values under users/<id>/<KEY> (decision 5 of 7g). A
-      # user without a value has no file: optional. Adding a user changes this list, so angband-authz rolls once.
+      # The environment's values. The users' personal ones are watched in their own namespace (ANGBAND_PERSONAL_NAMESPACE).
       - name: secrets
-        projected:
+        secret:
+          secretName: {{ .Values.authz.realSecrets }}
           defaultMode: 0440                # group-readable; the group is fsGroup
-          sources:
-          - secret: {name: {{ .Values.authz.realSecrets }}}
-          {{- $personal := include "angband.personalKeys" . | fromJsonArray }}
-          {{- range $u := include "angband.users" . | fromJsonArray }}
-          {{- range $k := $personal }}
-          - secret:
-              name: {{ include "angband.userSecret" (list $u.id $k) }}
-              optional: true
-              items: [{key: {{ $k }}, path: users/{{ $u.id }}/{{ $k }}}]
-          {{- end }}
-          {{- end }}
       {{- if include "angband.transit" . }}
       - name: store-ca                     # the store CA (trust-manager's Bundle angband-store-ca)
         configMap: {name: angband-store-ca}

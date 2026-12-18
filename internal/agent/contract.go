@@ -37,7 +37,7 @@ func (c *Client) Contract(ctx context.Context, name string) (int, error) {
 		return 0, err
 	}
 	if !r.OK {
-		return 0, fmt.Errorf("agent %s: its image %s: run `angband check %s` for every rule, `angband down %s` to remove it",
+		return 0, refuse(Refused, "agent %s: its image %s: run `angband check %s` for every rule, `angband down %s` to remove it",
 			name, r.Detail, name, name)
 	}
 	v, _ := strconv.Atoi(r.Detail[len("version "):])

@@ -21,26 +21,46 @@ users:
 |-------|----------------|
 | **`id`** | A lowercase UUID (`uuidgen \| tr A-F a-f`), generated once. It names everything durable: the namespace, the store paths, the Secrets. A handle or a Kubernetes name can change without renaming anything |
 | **`github`** | Maps a label's author to the user (triggered runs, [page 13](13-triggers.md)), ignoring case |
-| **`kube`** | Who Kubernetes authenticates: exactly one of `user` and `group`, the RoleBindings' subject |
+| **`kube`** | Optional, for a user who also uses `kubectl`: who Kubernetes authenticates, exactly one of `user` and `group`. Through the API they need none: there, every user is `angband:user:<id>` ([page 15](15-api.md#acting-as-the-user-impersonation)) |
+| **`githubId`** | The GitHub account's number (`gh api users/<handle> --jq .id`): what angband-api matches a login on ([page 15](15-api.md)). Required |
 
 The chart refuses an id that isn't a UUID, an id or a handle twice (handles compared ignoring case), and a `kube` with
-neither or both. **What a user chooses for themselves isn't in this list** (below): their preferences, and their
+both or an unknown field. **Each entry becomes a `User` object** (cluster-scoped, named by the id, active by default): what
+follows from a user is rendered from that object, not from the list (phase 8, decision 20). `kubectl get users` lists
+them, with whether everything is in place (`Ready`). **What a user chooses for themselves isn't in this list** (below): their preferences, and their
 secrets' values.
 
 ## A namespace of their own
 
-Each user gets **`angband-u-<id>`**, rendered by the chart from the list:
+Each user gets **`angband-u-<id>`**, rendered from their `User` by **angband-users**, a small service in the egress
+namespace:
 
 - the namespace, labelled `angband.io/agents: "true"` (angband-authz trusts pods there) and `angband.io/user: <id>`
   (whose it is), with Pod Security `restricted`, outside the mesh;
-- its default-deny NetworkPolicy, and the one letting agents reach the gateway and DNS ([page 7](07-network-lockdown.md));
-- the `angband-agents` ConfigMap (the CLI's defaults, [page 6](06-agents.md));
-- the Roles `angband-agent-operator` (agents and runs) and `angband-user` (their preferences), **bound to that user
-  only**, and in the egress namespace `angband-agent-logs` (angband-logs and the gateway's address).
+- copies of the shared namespace's default-deny NetworkPolicy and the one letting agents reach the gateway and DNS
+  ([page 7](07-network-lockdown.md)), its `angband-agents` ConfigMap (the CLI's defaults, [page 6](06-agents.md)) and
+  its CA bundle `angband-ca`; a change there is copied at once;
+- RoleBindings, **to that user only** (as `angband:user:<id>`, and their `kube` subject if any), of the ClusterRoles `angband-u-agents` (agents and runs) and
+  `angband-u-preferences` (their preferences), and in the egress namespace of the Role `angband-agent-logs` (the
+  gateway's address); when angband-controller is on, `angband-u-controller` bound to it, for runs as the labeller;
+- their personal ExternalSecrets, in `angband-user-secrets`;
+- their name in the ClusterRole `angband-api-users`: whom angband-api may act as.
+
+**angband-users writes no Role but that list.** The chart defines the rules once, as those ClusterRoles, and
+angband-users may only bind them (`bind`, on those names). An admission policy holds its writes to users' namespaces,
+labelled as theirs and `restricted`, to its bindings in the egress namespace, and to its ExternalSecrets in
+`angband-user-secrets`; it can't delete a namespace. Another holds the list to impersonating users named
+`angband:user:<uuid>`: never an admin, a group, or everyone. It runs
+in the egress namespace, never in an agents' one, whose users can name any ServiceAccount there in a pod.
+
+**A `User` that isn't `active`** (`pending`, `suspended`) loses its bindings and personal secrets, and the API refuses them at
+their next call; its namespace and agents stay. **A deleted `User`** takes with it everything it owned (garbage collection), but not the namespace.
 
 Only a cluster admin can label a namespace, so a user can't make one of theirs into someone else's. **angband-authz
 follows the label, not a list:** it watches pods and grants in every namespace labelled `angband.io/agents`, so a
-new user needs no restart. The user's kubeconfig names their namespace in its context, and the CLI follows it.
+new user needs no restart. Through the API (`angband login`, [page 15](15-api.md)), the namespace is the one their
+GitHub account maps to, with nothing to configure; through a kubeconfig, its context names their namespace, and the
+CLI follows it.
 
 **Removing a user from the list keeps their namespace** (ArgoCD's `Delete=false,Prune=false`, as for the shared
 one): their workspaces aren't lost by an edit. Deleting it is a cluster admin's act. `angband-agents` stays too, for
@@ -52,7 +72,7 @@ the controller and for runs that act as no one.
 |---------------|----------------|
 | list, `exec` into or read the logs of Alice's agents | Kubernetes RBAC: his RoleBindings are in his namespace only |
 | use Alice's subscription | angband-authz gives a grant **its namespace's user's** value, whatever the grant says |
-| read Alice's decisions with `angband logs` | angband-logs answers only for namespaces where the caller may read pods (SubjectAccessReview) |
+| read Alice's decisions with `angband logs` | angband-api answers only with his own namespace's; his kubeconfig can't read angband-authz's logs |
 | change Alice's preferences | the `angband-user` Role is bound in her namespace, to her |
 | put his label on a run in Alice's namespace | nothing he can do: the controller's policies hold a run's user label to its namespace's |
 
@@ -74,16 +94,42 @@ A preference isn't a secret, and isn't the admin's either: it isn't in the list,
 ## Personal secrets
 
 A catalog secret marked **`scope: user`**, such as `CLAUDE_OAUTH`, has **a value per user**: `angband/<env>/users/<id>/<KEY>`
-in the store, synced into a Secret in the egress namespace (never the user's), which angband-authz mounts. An agent
+in the store, synced into a Secret in **`angband-user-secrets`** (never the user's namespace). angband-authz watches that
+namespace, so a new or changed value takes effect within seconds of its sync, with no restart. An agent
 in `angband-u-<id>` gets that user's value; with no user (the shared namespace) or no value, its grant isn't accepted
-and `up` says what to store. The admin hands each user a store token that writes their own values only
-(`scripts/store.sh setup-user`). Details: [page 12](12-claude-subscription.md#each-users-own-phase-7g).
+and `up` says what to store. Details: [page 12](12-claude-subscription.md#each-users-own-phase-7g).
+
+**Users store their own** (phase 8, step 6b), with nothing handed to them by an admin:
+
+```sh
+claude setup-token                    # prints the token: copy it
+angband secrets set CLAUDE_OAUTH      # paste it: it isn't shown, nor in the shell's history
+angband secrets                       # which personal secrets there are, and when you stored yours
+angband secrets delete CLAUDE_OAUTH   # all its versions
+```
+
+Agents can use a new value within about a minute, the time External Secrets takes to look again.
+
+**A value goes in and never comes out.** angband-api keeps none, logs none and has no operation that shows one. The
+store holds it to that: its role `angband-<env>-api` may
+
+| May | May not |
+|-----|---------|
+| write and delete `users/<id>/<KEY>` | read any value, a user's or the environment's |
+| read **when** one was written | write the environment's values, list the users, sign with the GitHub App's key |
+
+**Whose value it is** is angband-api's to get right: the store lets it write any user's, and the API takes the id from
+the caller's token, never from the request. So an attacker who took over angband-api could replace users' values, not
+learn them.
+
+**Without the API,** an admin does it: `scripts/store.sh put --env <env> --user <id> <KEY> -`, or hands the user a
+store token that writes their own values only (`scripts/store.sh setup-user`).
 
 ## Decisions: each user sees their own
 
-`angband logs` goes through **angband-logs**, which asks Kubernetes who the caller is and whether they may read pods
-in the namespace asked about, and answers with that namespace's decisions only. Users don't read angband-authz's
-pod logs themselves any more. Details: [page 6](06-agents.md).
+`angband logs` goes through **angband-api**, which answers with the caller's namespace's decisions only (phase 8;
+angband-logs did it in 7g, and is retired). Users don't read angband-authz's pod logs themselves. Details:
+[page 6](06-agents.md).
 
 ## Triggered runs, as the label's author
 
@@ -93,31 +139,69 @@ else; `federated` (the default) is the shared namespace, as before. Their subscr
 `controller.allowPersonal: true`: **whether its terms allow it is for you to check.** Details:
 [page 13](13-triggers.md#whose-run-it-is).
 
+## Signing up
+
+**With the web UI, people ask to join there** ([page 16](16-web.md#joining)), and the rest of this section isn't needed: only
+`angband users`, to suspend someone or add them directly.
+
+Without it, with `api.signup.enabled`, anyone with a GitHub account who can reach the API may **ask** to join, and an **admin**
+decides (phase 8, decision 21). The admins are users, listed by id in `api.admins`.
+
+1. They run `angband signup --api https://<api.host>` and approve the code on GitHub. Their `User` is made, `pending`:
+   no namespace, no rights.
+2. An admin runs `angband users` (those waiting come first), checks the GitHub account, then `angband users approve
+   <handle>`, or `reject`.
+3. Once approved, angband-users makes their namespace and the same login works, within seconds.
+
+**Someone who hasn't asked:** `angband users add <handle>` makes them a user at once. The API asks GitHub whose the
+handle is, and the `User` gets that account's number. An organization is refused, and so is a handle that GitHub doesn't
+know. Adding a user twice changes nothing.
+
+`angband users suspend <handle>` refuses someone from their next call; `approve` lets them back in. Their agents keep
+running meanwhile: stop them separately if they must stop too. Someone suspended can't sign up again.
+
+**Who may do what is Kubernetes' to enforce**, not the API's: the API acts as the admin, whose right comes from the
+ClusterRole `angband-api-admins`, and an admission policy (`angband-api-signup`) holds each side:
+
+| Who | May |
+|-----|-----|
+| angband-api itself | create a `pending` `User` with no `kube` subject; never make one active |
+| An admin, through the API | create an `active` `User` with no `kube` subject; make one `active` or `suspended`, or delete a `pending` one; change nothing else, nor their own state |
+| A cluster admin, ArgoCD | anything: the policy doesn't concern them |
+
+**Good to know:**
+- **The id comes from the GitHub account's number**, so the same account always gets the same one: asking twice makes one
+  `User`, and one who was deleted and comes back finds their namespace.
+- **A user in the values' list** can be suspended this way too: the chart leaves the state out, so ArgoCD doesn't put it
+  back. Adding someone who signed up to the list must keep their id; two active `User`s for one account are refused.
+- **At most `api.signup.maxPending`** (50) wait at once.
+
 ## Adding a user
+
+By hand, for a user of the list. One who signs up needs none of it: they store their own values once approved.
 
 In this order: each step needs the one before it. It is how the first user was added on OrbStack (#108).
 
-1. **Their values first, if any** (a personal key, such as their subscription): `scripts/store.sh setup-user --env
-   <env> --user <id>` makes a store token that writes their values only, a file to hand to them. They run `claude
-   setup-token`, then `scripts/store.sh put --env <env> --user <id> CLAUDE_OAUTH -` (paste it, then Ctrl-D). An admin
-   can `put --user` too. Stored before the sync, their ExternalSecret syncs at once.
+1. **Their values, if any** (a personal key, such as their subscription): with the API on, nothing here: they run
+   `angband secrets set CLAUDE_OAUTH` after their first login. Without it, `scripts/store.sh setup-user --env <env>
+   --user <id>` makes a store token that writes their values only, a file to hand to them, for `scripts/store.sh put
+   --env <env> --user <id> CLAUDE_OAUTH -`. An admin can `put --user` too.
 2. **The list:** an entry in the values' `users`, with a new id (`uuidgen | tr A-F a-f`); merge it.
-3. **Sync** (ArgoCD, or `helm upgrade`): their namespace, its Roles and NetworkPolicies, and their Secret per personal
-   key. angband-authz rolls once if the environment has personal keys (a new projected Secret to mount); two
-   replicas and a disruption budget keep it serving.
-4. **trust-manager**, now that the namespace exists: add `angband-u-<id>` to its `app.targetNamespaces` (a `helm
-   upgrade`, [the cert-manager README](../../deploy/cert-manager/README.md#adding-an-agents-namespace)). Then
-   `scripts/check-prereqs.sh --agents-namespaces <all of them>`: the CA bundle (`angband-ca`) must be in the new
-   namespace before an agent starts there.
-5. **Their kubeconfig:** a context naming `angband-u-<id>`, for their `kube` identity. For a ServiceAccount identity
+3. **Sync** (ArgoCD, or `helm upgrade`): their `User`, from which angband-users makes the namespace, its copies and
+   bindings, and their Secret per personal key (`kubectl get user <id>` says `Ready`). Nothing restarts: angband-api,
+   angband-controller and angband-authz all follow the cluster's objects.
+4. **Nothing for trust-manager** any more: the CA bundle reaches the namespace as a copy (phase 8, step 5a).
+5. **Their kubeconfig, only if they use `kubectl`:** a context naming `angband-u-<id>`, for their `kube` identity. For a ServiceAccount identity
    (`kube: {user: "system:serviceaccount:angband-users:<name>"}`), `scripts/user-context.sh <name> <id>` makes it:
    the ServiceAccount in `angband-users` and a kubeconfig holding only its token, `~/.kube/angband-<name>` (run it
    again to renew the token). It lives in `angband-users`, not an agents' namespace: there, anyone who can create pods
    or Jobs (the controller included) could run a pod as it, and act as the user. Check it with `kubectl auth can-i
    create pods --subresource exec` (`can-i create pods/exec` always says no: a subresource is asked with `--subresource`).
-6. **Their first agent**, from their context: `export KUBECONFIG=~/.kube/angband-<name>`, `angband up <owner/repo>`
-   (with `--anthropic personal` for their subscription). Their preference, if any, is theirs to create: `angband-user`
-   in their namespace.
+6. **Their first agent.** With the API on: `angband login --api https://<api.host>` (with `--ca` when its CA isn't a
+   public one), then `angband up <owner/repo>` (with `--anthropic personal` for their subscription); their
+   `githubId` in the list is what lets them in. Without it, from their context: `export
+   KUBECONFIG=~/.kube/angband-<name>`, then the same commands. Their preference, if any, is theirs to set:
+   `angband-user` in their namespace (`PUT /v1/me/preferences` through the API).
 
 **Once per environment, the first time a key becomes personal** (OrbStack's `CLAUDE_OAUTH`, #108): move it from
 `secretStore.keys` to `secretStore.personalKeys` in the values, mark it `scope: user` in the catalog, and after the
@@ -128,11 +212,10 @@ context. Then the environment's old value can go: `scripts/store.sh delete --env
 
 ## Not yet
 
-- **Onboarding:** the list is written by hand. A sign-up flow would write the same entry (or a CRD), and the user
-  would log in to the store themselves (OIDC) instead of receiving a token file. Nothing else changes.
+- **Approval by GitHub organization:** admins approve everyone.
 - **Quotas per user** (CPU, memory, number of agents): with phase 7e.
 - **Kubernetes groups** are a RoleBinding subject only: no group sync.
-- **A log store with tenants** (Loki), behind angband-logs: the CLI and the RBAC wouldn't change.
+- **A log store with tenants** (Loki), behind angband-api: the CLI and the RBAC wouldn't change.
 
 ## Tests
 
@@ -147,6 +230,27 @@ context. Then the environment's old value can go: `scripts/store.sh delete --env
 | T117c | `personal` in the shared namespace: refused (no one's value) |
 | T117d | A user's store token writes their own values only |
 | T118a–d | Triggered runs as the labeller ([page 13](13-triggers.md#tests)) |
+| T122a | A `User` made while Angband runs: its namespace, the shared defaults and CA copied in, its rights there and nowhere else |
+| T122b | Suspended: no rights left, the namespace stays; active again, they're back |
+| T122c | angband-users can't write outside users' namespaces, make a namespace that isn't a user's or isn't `restricted`, or delete one |
+| T122d | The `User` deleted: its bindings go (garbage collection), its namespace stays |
+| T123a | A `User` with no `kube`, made while Angband runs: they log in and start an agent with their own credential, and neither angband-authz nor angband-api restarted |
+| T123b | angband-api may act as the active users, and as no one else |
+| T123c | angband-users can't put anyone else in that list, nor write another ClusterRole |
+| T123d | Suspended: refused, and off the list |
+| T124a | `angband signup`: pending, with no namespace, and refused everything but who they are |
+| T124b | Another user neither sees nor approves them; an admin does |
+| T124c | The API can't make a user active by itself; an admin can add an active one, and can't give a `kube` subject, change the account or themselves, or delete an active user |
+| T124d | Rejected, they may ask again; approved, their login works and they start an agent |
+| T124e | Suspended: refused, and signing up isn't a way back in |
+| T125a | `angband secrets set`: a user stores their own value, and their agent works with it |
+| T125b | The API never gives it back, nor logs it |
+| T125c | The store refuses the API any value, the environment's secrets, the list of users and the App's key |
+| T125d | Deleted: the next agent is refused, with what to do |
 
 Stage 1, on kind, with three users (Alice and Bob with values, Carol without) and the fake upstream. The chart's
-own tests (`test/chart`) render each user's objects and check the refusals.
+own tests (`test/chart`) check the `User`s and the refusals, and **TestUsersParity** that angband-users renders, in
+effect, what 7g's chart rendered per user (a fixture of it): each subject's rules in each namespace, the namespace's
+labels, the NetworkPolicies, the defaults and the personal ExternalSecrets. `internal/users` runs the reconciler
+against a real API server (envtest): copies follow their source and come back when deleted, suspension, a pending
+user, a namespace and CA bundle made before step 5a taken over, and the CRD's refusals.

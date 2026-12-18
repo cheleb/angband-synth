@@ -1,0 +1,36 @@
+package dev.cheleb.angband.web
+
+/**
+ * The pages besides the home page: the client's routes. The server answers each
+ * with the same index.html, so that a link to one, or a reload, works.
+ */
+object Pages:
+  val login    = "login"
+  val register = "register"
+  val profile  = "profile"
+  val requests = "requests"
+
+  /**
+   * The list, and one agent's page under it: `agents/<name>`.
+   */
+  val agents = "agents"
+
+  /**
+   * The same: the list, and `runs/<name>`.
+   */
+  val runs = "runs"
+
+  /**
+   * The same again, for the admins: the runs that belong to no user.
+   */
+  val organizationRuns = "organization-runs"
+
+  val repositories = "repositories"
+
+  val all: List[String] =
+    List(login, register, profile, requests, agents, runs, organizationRuns, repositories)
+
+  /**
+   * Those with a page for each name under them.
+   */
+  val lists: List[String] = List(agents, runs, organizationRuns)

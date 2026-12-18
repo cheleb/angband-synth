@@ -1,0 +1,764 @@
+package dev.cheleb.angband.web.fake
+
+import dev.cheleb.angband.web.angbandapi.*
+import dev.cheleb.angband.web.session.Secrets
+import sttp.capabilities.zio.ZioStreams
+import sttp.model.sse.ServerSentEvent
+import sttp.model.{HeaderNames, StatusCode}
+import sttp.tapir.*
+import sttp.tapir.server.ServerEndpoint
+import sttp.tapir.server.ziohttp.ZioHttpInterpreter
+import sttp.tapir.ztapir.ZioServerSentEvents
+import zio.*
+import zio.http.{Response, Routes, Server}
+import zio.json.*
+import zio.stream.ZStream
+
+import java.nio.charset.StandardCharsets.UTF_8
+import java.time.OffsetDateTime
+import java.util.UUID
+
+/**
+ * A stand-in for angband-api and for GitHub's page, for the tests and for
+ * working on the pages. It serves `AngbandApi`'s own endpoints, so it answers
+ * what the contract says. Nothing here is secret, or real.
+ */
+final class FakeAngbandApi private (
+  self: UIO[String],
+  callback: String,
+  state: Ref.Synchronized[FakeAngbandApi.State],
+  live: Hub[FakeAngbandApi.Happened]
+):
+
+  import FakeAngbandApi.*
+
+  /**
+   * What GitHub's page does when `who` says yes: where it sends the browser.
+   */
+  def approve(who: Account, loginState: String, challenge: String): UIO[String] =
+    for
+      code <- Secrets.make
+      _    <- state.update(s => s.copy(codes = s.codes.updated(code, (who, challenge))))
+    yield s"$callback?code=$code&state=$loginState"
+
+  def setState(id: UUID, to: String): UIO[Unit] =
+    state.update(s => s.copy(users = s.users.map(u => if u.id == id then u.copy(state = to) else u)))
+
+  def remove(githubId: Long): UIO[Unit]           = state.update(s => s.copy(users = s.users.filterNot(_.githubId == githubId)))
+  def add(who: Account): UIO[Unit]                = state.update(s => s.copy(users = s.users :+ userOf(who, UserState.active)))
+  def users: UIO[List[User]]                      = state.get.map(_.users)
+  def agents(of: Account, are: Agent*): UIO[Unit] =
+    state.update(s => s.copy(agents = s.agents.updated(idOf(of.githubId), are.toList)))
+
+  /**
+   * The gateway decides on a request of their agent.
+   */
+  def decide(whose: Account, agent: String, decision: Decision): UIO[Unit] =
+    val happened = Happened(idOf(whose.githubId), agent, decision)
+    state.update(s => s.copy(decisions = s.decisions :+ happened)) *> live.publish(happened).unit
+
+  /**
+   * The agents being started wait there, or go on.
+   */
+  def holdStarts(is: Boolean): UIO[Unit] = state.update(_.copy(held = is))
+
+  /**
+   * Between two steps of a start.
+   */
+  def pace(is: Duration): UIO[Unit] = state.update(_.copy(pace = is))
+
+  /**
+   * The workspaces kept when their agent was stopped.
+   */
+  def keptWorkspaces: UIO[Set[String]] = state.get.map(_.kept)
+
+  def runs(of: Account, are: Run*): UIO[Unit] =
+    state.update(s => s.copy(runs = s.runs.updated(idOf(of.githubId), are.toList)))
+
+  /**
+   * Those a label starts for the organization.
+   */
+  def organizationRuns(are: Run*): UIO[Unit] = state.update(_.copy(organizationRuns = are.toList))
+
+  /**
+   * Their run's command writes this. Runs' names are unique here.
+   */
+  def write(run: String, text: String): UIO[Unit] =
+    state.update(s => s.copy(outputs = s.outputs.updatedWith(run)(past => Some(past.getOrElse(Vector.empty) :+ text))))
+
+  /**
+   * Their run is over, or not any more.
+   */
+  def setRun(run: String, to: String, exitCode: Option[Int] = None): UIO[Unit] =
+    state.update(s =>
+      s.copy(runs =
+        s.runs.map((id, all) =>
+          id -> all.map(r => if r.name == run then r.copy(state = to, exitCode = exitCode) else r)
+        )
+      )
+    )
+
+  /**
+   * angband-api loses what it was sending, as when it restarts.
+   */
+  def cutOutputs: UIO[Unit] = state.update(s => s.copy(cuts = s.cuts + 1))
+
+  /**
+   * How many are following an agent, or a run's output, now.
+   */
+  def followers: UIO[Int] = state.get.map(_.followers)
+
+  def down(is: Boolean): UIO[Unit] = state.update(_.copy(down = is))
+
+  /**
+   * As if declared without the web UI. `of` None: from Angband's configuration.
+   */
+  def declare(of: Option[Account], repository: String, triggers: RepositoryTrigger*): UIO[Unit] =
+    state.update(_.declaring(DeclaredRepository(repository, triggers.toList, "watched", Nil, None, of.map(_.github))))
+
+  def repositories: UIO[List[DeclaredRepository]] = state.get.map(_.repositories)
+
+  /**
+   * The issues whose run is going on this repository.
+   */
+  def running(repository: String, issues: Int*): UIO[Unit] =
+    state.update(s =>
+      s.copy(repositories =
+        s.repositories.map(r => if r.repository == repository then r.copy(running = issues.toList) else r)
+      )
+    )
+
+  private val startWebLogin = AngbandApi.startWebLogin.serverLogic[Task](request =>
+    self.flatMap(url =>
+      answer(_ =>
+        Right(WebLogin(s"$url/login/oauth/authorize?state=${request.state}&code_challenge=${request.codeChallenge}"))
+      )
+    )
+  )
+
+  private val finishWebLogin = AngbandApi.finishWebLogin.serverLogic[Task](request =>
+    state
+      .modify { s =>
+        val used   = s.copy(codes = s.codes - request.code)
+        val result = s.codes.get(request.code) match
+          case Some((who, challenge)) if Secrets.challenge(request.codeVerifier) == challenge =>
+            s.users.find(_.githubId == who.githubId) match
+              case None =>
+                Left(
+                  problem(403, "not_a_user", "not a user").copy(account = Some(GitHubAccount(who.github, who.githubId)))
+                )
+              case Some(user) if user.state == UserState.suspended =>
+                Left(problem(403, "user_suspended", "an admin has suspended you"))
+              case Some(user) => Right(user)
+          case _ => Left(problem(400, "login_expired", "this login is over, or was used already: start again"))
+        (result, used)
+      }
+      .flatMap {
+        case Left(refused) => ZIO.succeed(Left(refused))
+        case Right(user)   =>
+          for
+            now   <- Clock.currentDateTime
+            token <- Secrets.make
+            _     <- state.update(s => s.copy(tokens = s.tokens.updated(token, user.id)))
+          yield Right(Token(token, now.plusHours(12), meOf(user)))
+      }
+  )
+
+  private val me = AngbandApi.me
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(user => _ => ZIO.succeed(meOf(user)))
+
+  private val listUsers = AngbandApi.users
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogicSuccess(_ => _ => state.get.map(s => UserList(s.users)))
+
+  private val addUser = AngbandApi.addUser
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ =>
+      addition =>
+        state.modify { s =>
+          accounts.find(_.github == addition.github) match
+            case None                                                 => (Left(problem(404, "not_found", s"GitHub has no ${addition.github}")), s)
+            case Some(a) if addition.githubId.exists(_ != a.githubId) =>
+              (Left(problem(409, "conflict", s"${addition.github} is someone else's now")), s)
+            case Some(a) =>
+              s.users.find(_.githubId == a.githubId) match
+                case Some(user) if user.state == UserState.active => (Right(user), s)
+                case Some(user)                                   => (Left(problem(409, "conflict", s"${a.github} is ${user.state}")), s)
+                case None                                         =>
+                  val user = User(idOf(a.githubId), a.github, a.githubId, UserState.active)
+                  (Right(user), s.copy(users = s.users :+ user))
+        }
+    )
+
+  private val agents = AngbandApi.agents
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(user => _ => state.get.map(s => AgentList(s.agentsOf(user))))
+
+  private val agent = AngbandApi.agent
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user => name => state.get.map(_.agentOf(user, name)))
+
+  private val followStart = AngbandApi.followStart
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(user =>
+      (name, wanted) => ZIO.succeed(ZioServerSentEvents.serialiseSSEToBytes(steps(user, name, wanted)))
+    )
+
+  /**
+   * As angband-api's: what it refuses comes as an event too, and leaving the
+   * stream stops the start.
+   */
+  private def steps(user: User, name: String, wanted: AgentStart): ZStream[Any, Nothing, ServerSentEvent] =
+    val say                              = (step: String) => ServerSentEvent(Some(Progress(step).toJson), Some(StartEvent.progress))
+    def change(f: Agent => Agent)        = state.update(_.changing(user, name)(f))
+    def next(does: UIO[ServerSentEvent]) =
+      ZStream.fromZIO(
+        state.get
+          .map(_.pace)
+          .flatMap(ZIO.sleep(_)) *> state.get.map(_.held).delay(10.millis).repeatWhile(identity) *> does
+      )
+    val goesOn = ZStream.unwrapScoped(
+      for
+        _    <- ZIO.acquireRelease(state.update(_.following(1)))(_ => state.update(_.following(-1)))
+        now  <- Clock.currentDateTime
+        until = now.plusSeconds(wanted.ttlSeconds.getOrElse(28800).toLong)
+        _    <- state.update(s =>
+               if s.agentOf(user, name).isRight then s
+               else
+                 s.copy(agents =
+                   s.agents.updated(user.id, s.agentsOf(user) :+ agentOf(name, wanted.repository, "starting"))
+                 )
+             )
+      yield ZStream.succeed(say(s"grant $name: until $until")) ++
+        next(
+          change(_.copy(grant = Grant("accepted", None, Some(until))))
+            .as(say(s"agent $name: created (pod agent-$name-0)"))
+        ) ++
+        next(ZIO.succeed(say(s"agent $name: image follows contract version 1"))) ++
+        next(ZIO.succeed(say(s"agent $name up: ${wanted.repository} at 1a2b3c4 A first commit"))) ++
+        next(
+          change(_.copy(state = "ready")) *> state.get.map(s =>
+            s.agentOf(user, name).fold(stopped, up => ServerSentEvent(Some(up.toJson), Some(StartEvent.done)))
+          )
+        )
+    )
+    ZStream.fromZIO(state.get).flatMap { s =>
+      if s.agentOf(user, name).exists(_.repository != wanted.repository) then
+        ZStream.succeed(stopped(problem(409, "name_taken", s"agent $name already exists, for another")))
+      else if !wanted.repository.startsWith("angband/") then
+        ZStream(
+          say(s"grant $name"),
+          stopped(
+            problem(403, "refused", s"grant $name not accepted: ${wanted.repository} isn't one of the GitHub App's")
+          )
+        )
+      else goesOn
+    }
+
+  private def stopped(why: Problem) = ServerSentEvent(Some(why.toJson), Some(StartEvent.error))
+
+  private val extendAgent = AngbandApi.extendAgent
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      (name, extension) =>
+        for
+          now <- Clock.currentDateTime
+          at   = now.plusSeconds(extension.ttlSeconds.toLong)
+          is  <-
+            state.modify(s =>
+              (s.agentOf(user, name), s.changing(user, name)(a => a.copy(grant = a.grant.copy(expiresAt = Some(at)))))
+            )
+        yield is.map(_ => Expiry(at))
+    )
+
+  private val stopAgent = AngbandApi.stopAgent
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      (name, keep) =>
+        state.modify(s =>
+          (
+            s.agentOf(user, name).map(_ => ()),
+            s.copy(
+              agents = s.agents.updated(user.id, s.agentsOf(user).filterNot(_.name == name)),
+              kept = if keep && s.agentOf(user, name).isRight then s.kept + name else s.kept - name
+            )
+          )
+        )
+    )
+
+  private val followDecisions = AngbandApi.followDecisions
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      (name, since, _) =>
+        state.get
+          .map(_.agentOf(user, name))
+          .map(_.map(_ => ZioServerSentEvents.serialiseSSEToBytes(follow(user, name, since))))
+    )
+
+  private def follow(user: User, agent: String, since: Option[OffsetDateTime]) =
+    val one = (d: Decision) => ServerSentEvent(data = Some(d.toJson), eventType = Some(DecisionEvent.decision))
+    ZStream.unwrapScoped(
+      for
+        queue <- live.subscribe
+        _     <- ZIO.acquireRelease(state.update(_.following(1)))(_ => state.update(_.following(-1)))
+        now   <- Clock.currentDateTime
+        from   = since.getOrElse(now.minusMinutes(10))
+        past  <- state.get.map(_.decisions)
+      yield (ZStream.fromIterable(past) ++ ZStream.fromQueue(queue))
+        .filter(h => h.user == user.id && h.agent == agent && !h.decision.time.isBefore(from))
+        .map(h => one(h.decision))
+        .merge(ZStream.succeed(ServerSentEvent(eventType = Some("ping"))).repeat(Schedule.spaced(1.second)))
+    )
+
+  private val runs = AngbandApi.runs
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user => owner => state.get.map(_.runsOf(user, owner).map(RunList(_))))
+
+  private val run = AngbandApi.run
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user => (name, owner) => state.get.map(_.runOf(user, owner, name)))
+
+  private val stopRun = AngbandApi.stopRun
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      name =>
+        state.modify(s =>
+          (
+            s.runOf(user, RunOwner.Me, name).map(_ => ()),
+            s.copy(runs = s.runs.updated(user.id, s.runs.getOrElse(user.id, Nil).filterNot(_.name == name)))
+          )
+        )
+    )
+
+  /**
+   * As angband-api: no answer before the first byte, or the end.
+   */
+  private val followOutput = AngbandApi.followOutput
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      (name, owner, _) =>
+        state.get.flatMap { s =>
+          s.runOf(user, owner, name) match
+            case Left(refused)                       => ZIO.succeed(Left(refused))
+            case Right(r) if r.reason.contains(gone) =>
+              ZIO.succeed(Left(problem(504, "timeout", s"run $name has no pod")))
+            case Right(_) =>
+              next(name, 0, s.cuts).as(Right(written(name, s.cuts).via(zio.stream.ZPipeline.utf8Encode)))
+        }
+    )
+
+  private def written(run: String, cuts: Int): ZStream[Any, Nothing, String] =
+    ZStream
+      .acquireReleaseWith(state.update(_.following(1)))(_ => state.update(_.following(-1)))
+      .flatMap(_ => ZStream.unfoldZIO(0)(seen => next(run, seen, cuts).map(_.map(_ -> (seen + 1)))))
+
+  private def next(run: String, seen: Int, cuts: Int): UIO[Option[String]] =
+    state.get.flatMap { s =>
+      s.outputs.getOrElse(run, Vector.empty).lift(seen) match
+        case Some(text)                              => ZIO.some(text)
+        case None if s.isOver(run) || s.cuts != cuts => ZIO.none
+        case None                                    => next(run, seen, cuts).delay(20.millis)
+    }
+
+  private val profiles = AngbandApi.profiles
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(_ =>
+      _ =>
+        ZIO.succeed(
+          ProfileList(
+            "repo-rw",
+            List(
+              Profile("orca", List("GITHUB_APP_RW", "MAVEN"), List("github.com", "api.github.com", "repo1.maven.org")),
+              Profile("repo-rw", List("GITHUB_APP_RW"), List("github.com", "api.github.com"))
+            )
+          )
+        )
+    )
+
+  private val credentials = AngbandApi.credentials
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(_ =>
+      _ =>
+        ZIO.succeed(
+          CredentialProviderList(
+            List(
+              CredentialProvider(
+                "anthropic",
+                "federated",
+                List(
+                  CredentialChoice("federated", "ANTHROPIC_WIF", List("api.anthropic.com")),
+                  CredentialChoice("personal", "CLAUDE_OAUTH", List("api.anthropic.com"), Some(true))
+                )
+              )
+            )
+          )
+        )
+    )
+
+  private val listRepositories = AngbandApi.repositories
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(_ => _ => state.get.map(s => DeclaredRepositoryList(s.repositories)))
+
+  private val declareRepository = AngbandApi.declareRepository
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user => d => state.modify(_.declare(user, d.repository, RepositoryTriggers(d.profile, d.triggers))))
+
+  private val updateRepository = AngbandApi.updateRepository
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user => (owner, repo, wanted) => state.modify(_.change(user, s"$owner/$repo", wanted)))
+
+  private val removeRepository = AngbandApi.removeRepository
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user => (owner, repo) => state.modify(_.remove(user, s"$owner/$repo")))
+
+  private def answer[A](f: State => Either[Problem, A]): UIO[Either[Problem, A]] =
+    state.get.map(s => if s.down then Left(problem(503, "unavailable", "try again")) else f(s))
+
+  /**
+   * GitHub's page: choose who you are.
+   */
+  private val page = endpoint.get
+    .in("login" / "oauth" / "authorize")
+    .in(query[String]("state"))
+    .in(query[String]("code_challenge"))
+    .out(htmlBodyUtf8)
+    .serverLogicSuccess[Task]((loginState, challenge) =>
+      ZIO.succeed(
+        accounts
+          .map(a =>
+            s"""<p><a href="/as/${a.github}?state=$loginState&code_challenge=$challenge">${a.github}: ${a.what}</a>"""
+          )
+          .mkString(
+            "<!DOCTYPE html><title>Not GitHub</title><h1>Not GitHub: who are you?</h1>",
+            "\n",
+            s"""<p><a href="$callback?error=access_denied&state=$loginState">Refuse</a>"""
+          )
+      )
+    )
+
+  private val choose = endpoint.get
+    .in("as" / path[String]("who"))
+    .in(query[String]("state"))
+    .in(query[String]("code_challenge"))
+    .out(statusCode(StatusCode.Found))
+    .out(header[String](HeaderNames.Location))
+    .errorOut(stringBody)
+    .serverLogic[Task]((who, loginState, challenge) =>
+      accounts.find(_.github == who) match
+        case None    => ZIO.succeed(Left("who?"))
+        case Some(a) => approve(a, loginState, challenge).map(Right(_))
+    )
+
+  private def routes: Routes[Any, Response] =
+    ZioHttpInterpreter().toHttp(
+      List[ServerEndpoint[ZioStreams, Task]](
+        startWebLogin,
+        finishWebLogin,
+        me,
+        listUsers,
+        addUser,
+        agents,
+        agent,
+        followStart,
+        extendAgent,
+        stopAgent,
+        followDecisions,
+        runs,
+        run,
+        stopRun,
+        followOutput,
+        profiles,
+        credentials,
+        listRepositories,
+        declareRepository,
+        updateRepository,
+        removeRepository
+      )
+        .map(_.prependSecurityIn("v1")) ++ List[ServerEndpoint[ZioStreams, Task]](page, choose)
+    )
+
+object FakeAngbandApi:
+
+  final case class Account(github: String, githubId: Long, what: String)
+
+  val alice = Account("alice", 90001, "an admin")
+  val bob   = Account("bob", 90002, "a user")
+  val carol = Account("carol", 90003, "suspended")
+  val dan   = Account("dan", 90004, "nobody yet")
+  val erin  = Account("erin", 90005, "nobody yet")
+
+  private val accounts = List(alice, bob, carol, dan, erin)
+
+  def idOf(githubId: Long): UUID = UUID.nameUUIDFromBytes(githubId.toString.getBytes(UTF_8))
+
+  final case class Happened(user: UUID, agent: String, decision: Decision)
+
+  final case class State(
+    users: List[User],
+    tokens: Map[String, UUID] = Map.empty,
+    codes: Map[String, (Account, String)] = Map.empty,
+    down: Boolean = false,
+    agents: Map[UUID, List[Agent]] = Map.empty,
+    decisions: List[Happened] = Nil,
+    followers: Int = 0,
+    runs: Map[UUID, List[Run]] = Map.empty,
+    organizationRuns: List[Run] = Nil,
+    outputs: Map[String, Vector[String]] = Map.empty,
+    cuts: Int = 0,
+    repositories: List[DeclaredRepository] = Nil,
+    held: Boolean = false,
+    pace: Duration = Duration.Zero,
+    kept: Set[String] = Set.empty
+  ):
+    def changing(user: User, agent: String)(f: Agent => Agent): State =
+      copy(agents = agents.updated(user.id, agentsOf(user).map(a => if a.name == agent then f(a) else a)))
+
+    def declaring(r: DeclaredRepository): State =
+      copy(repositories = repositories.filterNot(_.repository.equalsIgnoreCase(r.repository)) :+ r)
+
+    /**
+     * The GitHub App reaches the owner `angband`'s, and everyone is admin of
+     * them but of those named `alices-`.
+     */
+    def declare(user: User, name: String, wanted: RepositoryTriggers): (Either[Problem, DeclaredRepository], State) =
+      if !name.startsWith("angband/") then
+        (Left(problem(409, "conflict", s"Angband's GitHub App has no access to $name")), this)
+      else if name.startsWith("angband/alices-") && user.github != alice.github then
+        (Left(problem(403, "forbidden", s"you aren't an admin of $name on GitHub")), this)
+      else if repositories.exists(_.repository.equalsIgnoreCase(name)) then
+        (Left(problem(409, "conflict", s"$name is declared already")), this)
+      else written(user, DeclaredRepository(name, Nil, "", Nil, None, Some(user.github)), wanted)
+
+    def change(user: User, name: String, wanted: RepositoryTriggers): (Either[Problem, DeclaredRepository], State) =
+      changeable(user, name) match
+        case Left(refused)                                    => (Left(refused), this)
+        case Right(r) if wanted.triggers.isEmpty && r.isGoing => (Left(going(r)), this)
+        case Right(r)                                         => written(user, r, wanted)
+
+    def remove(user: User, name: String): (Either[Problem, Unit], State) =
+      changeable(user, name) match
+        case Left(refused)         => (Left(refused), this)
+        case Right(r) if r.isGoing => (Left(going(r)), this)
+        case Right(r)              => (Right(()), copy(repositories = repositories.filterNot(_ == r)))
+
+    private def written(user: User, r: DeclaredRepository, wanted: RepositoryTriggers) =
+      if user.github != alice.github && wanted.triggers.exists(_.runAs != TriggerRunAs.Labeller) then
+        (Left(problem(403, "forbidden", "only an Angband admin may declare the organization's access")), this)
+      else
+        val now = r.copy(
+          triggers = wanted.triggers.map(t => RepositoryTrigger(t.label, t.command, t.profile, Some(t.runAs.word))),
+          profile = wanted.profile,
+          state = if wanted.triggers.isEmpty then "idle" else "watched"
+        )
+        (Right(now), declaring(now))
+
+    private def changeable(user: User, name: String): Either[Problem, DeclaredRepository] =
+      repositories
+        .find(_.repository.equalsIgnoreCase(name))
+        .toRight(problem(404, "not_found", s"$name isn't declared"))
+        .filterOrElse(
+          r => user.github == alice.github || r.declaredBy.contains(user.github),
+          problem(403, "forbidden", s"$name isn't yours to change")
+        )
+        .filterOrElse(_.declaredBy.isDefined, problem(409, "conflict", s"$name comes from Angband's configuration"))
+
+    private def going(r: DeclaredRepository) =
+      problem(409, "conflict", s"${r.repository} has a run going (issue #${r.running.mkString(", #")})")
+
+    def runsOf(user: User, owner: RunOwner): Either[Problem, List[Run]] = owner match
+      case RunOwner.Me                                          => Right(runs.getOrElse(user.id, Nil))
+      case RunOwner.Organization if user.github == alice.github => Right(organizationRuns)
+      case RunOwner.Organization                                =>
+        Left(problem(403, "forbidden", "the organization's runs are for Angband's admins"))
+
+    def runOf(user: User, owner: RunOwner, name: String): Either[Problem, Run] =
+      runsOf(user, owner).flatMap(_.find(_.name == name).toRight(problem(404, "not_found", s"no run $name")))
+
+    def isOver(run: String): Boolean =
+      (organizationRuns ++ runs.values.flatten)
+        .find(_.name == run)
+        .forall(r => r.state != "running" && r.state != "pending")
+
+    def agentsOf(user: User): List[Agent] = agents.getOrElse(user.id, Nil)
+
+    def agentOf(user: User, name: String): Either[Problem, Agent] =
+      agentsOf(user).find(_.name == name).toRight(problem(404, "not_found", s"you have no agent $name"))
+
+    def following(more: Int): State = copy(followers = followers + more)
+
+    /**
+     * As angband-api: a token is worth nothing once its user is suspended or
+     * removed, and only a login says which.
+     */
+    def who(token: String): Either[Problem, User] =
+      tokens
+        .get(token)
+        .flatMap(id => users.find(_.id == id))
+        .filterNot(_.state == UserState.suspended)
+        .toRight(problem(401, "unauthenticated", "log in"))
+
+    def admin(token: String): Either[Problem, User] =
+      who(token).filterOrElse(_.github == alice.github, problem(403, "forbidden", "that's an admin's"))
+
+  extension (r: DeclaredRepository) private def isGoing: Boolean = r.running.nonEmpty
+
+  /**
+   * The `reason` of a run whose output isn't there any more.
+   */
+  val gone = "its pod is gone"
+
+  private def problem(status: Int, code: String, detail: String) = Problem(code, status, code, Some(detail))
+
+  private def meOf(user: User) =
+    // Alice has a choice of her own.
+    val preferences = if user.github == alice.github then Map("anthropic" -> "personal") else Map.empty
+    Me(user.id, user.github, user.state, Preferences(preferences))
+
+  private def userOf(a: Account, state: String) = User(idOf(a.githubId), a.github, a.githubId, state)
+
+  def agentOf(
+    name: String,
+    repository: String,
+    state: String = "ready",
+    expiresAt: Option[OffsetDateTime] = None
+  ): Agent =
+    Agent(name, repository, state, None, Grant("accepted", None, expiresAt), Workspace("ready"))
+
+  private def make(self: UIO[String], callback: String): UIO[FakeAngbandApi] =
+    Hub
+      .unbounded[Happened]
+      .flatMap(live =>
+        Ref.Synchronized
+          .make(
+            State(
+              List(userOf(alice, UserState.active), userOf(bob, UserState.active), userOf(carol, UserState.suspended))
+            )
+          )
+          .map(FakeAngbandApi(self, callback, _, live))
+      )
+
+  private def address(port: Int) = s"http://127.0.0.1:$port"
+
+  /**
+   * On a port of its own, with the client's configuration for it.
+   */
+  def layer(callback: String): TaskLayer[FakeAngbandApi & AngbandClientConfig] =
+    Server.defaultWith(_.binding("127.0.0.1", 0)) >>> ZLayer.fromZIOEnvironment {
+      for
+        server <- ZIO.service[Server]
+        fake   <- make(server.port.map(address), callback)
+        _      <- server.install(fake.routes)
+        port   <- server.port // once it listens, which installing the routes starts
+      yield ZEnvironment(fake, AngbandClientConfig(sttp.model.Uri.unsafeParse(address(port)), "test"))
+    }
+
+  /**
+   * For the development server: `scripts/fake-api.sh`.
+   */
+  def serve(port: Int, callback: String): Task[Nothing] =
+    for
+      fake <- make(ZIO.succeed(s"http://localhost:$port"), callback)
+      _    <- Console.printLine(s"Not angband-api, not GitHub: http://localhost:$port, back to $callback")
+      now  <- Clock.currentDateTime
+      _    <- samples(fake, now) *> fake.pace(2.seconds)
+      _    <-
+        ZIO
+          .foreachDiscard(requests)(d =>
+            ZIO.sleep(2.seconds) *> Clock.currentDateTime.flatMap(at => fake.decide(alice, "orca", d.copy(time = at)))
+          )
+          .forever
+          .fork
+      _ <- ZIO
+             .foreachDiscard(LazyList.from(1))(n =>
+               fake.write("orca-x7k2p", s"step $n: \u001b[32mok\u001b[0m\n") *> ZIO.sleep(1.second)
+             )
+             .fork
+      end <- Server.serve(fake.routes).provide(Server.defaultWith(_.binding("127.0.0.1", port)))
+    yield end
+
+/**
+ * Agents and requests to look at, for `serve`.
+ */
+private def samples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
+  agentSamples(fake, now) *> runSamples(fake, now) *> repositorySamples(fake)
+
+/**
+ * One from the configuration, and Alice's, declared with the command line and
+ * busy.
+ */
+private def repositorySamples(fake: FakeAngbandApi): UIO[Unit] =
+  val implement =
+    RepositoryTrigger("angband:implement", List("orca", "run", "implement_tested", "{{.Task}}"), Some("orca"))
+  fake.declare(None, "angband/palantir", implement.copy(runAs = Some("federated"))) *>
+    fake.declare(Some(FakeAngbandApi.alice), "angband/orca", implement.copy(runAs = Some("labeller"))) *>
+    fake.running("angband/orca", 42)
+
+private def runSamples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
+  val issue                                                    = Some(RunTrigger("angband:implement", 42))
+  def run(name: String, state: String, ago: Long, lasted: Int) =
+    Run(name, "angband/orca", state, Some(now.minusMinutes(ago)), Some(lasted))
+  fake.runs(
+    FakeAngbandApi.alice,
+    run("orca-9q4zd", "succeeded", 1500, 754).copy(exitCode = Some(0), trigger = issue),
+    run("orca-m2c8v", "failed", 90, 31).copy(exitCode = Some(1)),
+    run("orca-h5t0s", "deadlineExceeded", 80, 3600).copy(reason = Some(FakeAngbandApi.gone)),
+    run("orca-x7k2p", "running", 2, 120).copy(trigger = issue),
+    Run("silmaril-b3w6n", "angband/silmaril", "pending")
+  ) *>
+    fake.organizationRuns(
+      run("palantir-58c2k", "succeeded", 300, 412).copy(exitCode = Some(0), trigger = issue),
+      run("palantir-t6r1w", "running", 4, 240).copy(trigger = issue)
+    ) *>
+    fake.write("palantir-58c2k", "Cloning angband/orca\nAll 41 tests pass.\n") *>
+    fake.write("palantir-t6r1w", "Cloning angband/orca\n") *>
+    fake.write(
+      "orca-9q4zd",
+      "Cloning angband/orca\nAll 41 tests pass.\nOpened https://github.com/angband/orca/pull/43\n"
+    ) *>
+    fake.write("orca-m2c8v", "Cloning angband/orca\n<b>error</b>: one test failed\n" + "a long line " * 40 + "\n")
+
+private def agentSamples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
+  import FakeAngbandApi.*
+  val orca = agentOf("orca", "angband/orca", expiresAt = Some(now.plusHours(7)))
+  fake.agents(
+    alice,
+    orca,
+    agentOf("silmaril", "angband/silmaril", "starting").copy(detail = Some("pulling its image")),
+    agentOf("palantir", "angband/palantir", expiresAt = Some(now.minusMinutes(20))),
+    agentOf("grond", "angband/grond", "failing").copy(
+      detail = Some("its image doesn't exist"),
+      grant = Grant("refused", Some("angband/grond isn't one of the GitHub App's repositories"), None)
+    )
+  )
+
+private val requests: List[Decision] =
+  val at = OffsetDateTime.parse("2026-01-01T00:00:00Z")
+  List(
+    Decision(at, "allow", "GET", "github.com", "/angband/orca.git/info/refs", secrets = Some(List("GITHUB_TOKEN"))),
+    Decision(at, "allow", "POST", "api.anthropic.com", "/v1/messages", secrets = Some(List("ANTHROPIC_API_KEY"))),
+    Decision(at, "allow", "GET", "repo1.maven.org", "/maven2/dev/zio/zio_3/maven-metadata.xml"),
+    Decision(
+      at,
+      "deny",
+      "GET",
+      "repo1.maven.org",
+      "/maven2/",
+      reason = Some("host_not_allowed"),
+      detail = Some("host repo1.maven.org not allowed for agent orca")
+    ),
+    Decision(
+      at,
+      "deny",
+      "POST",
+      "repo1.maven.org",
+      "/collect",
+      reason = Some("secret_wrong_host"),
+      detail = Some("secret GITHUB_TOKEN not allowed for host repo1.maven.org"),
+      leak = Some(true)
+    )
+  )
+
+object FakeAngbandApiMain extends ZIOAppDefault:
+  def run =
+    FakeAngbandApi.serve(8081, sys.env.getOrElse("ANGBAND_WEB_CALLBACK", "http://localhost:5173/login/callback"))

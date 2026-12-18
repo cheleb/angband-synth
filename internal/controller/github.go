@@ -14,6 +14,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/cheleb/angband-synth/internal/trigger"
 )
 
 // GitHub is the controller's GitHub client: the REST calls and the one GraphQL query plans/phase-7d-triggers.md
@@ -79,7 +81,7 @@ func repoPath(owner, repo string) string {
 }
 
 // LabelledIssues are the open issues carrying a label (pull requests left out: GitHub lists them as issues too).
-func (g *GitHub) LabelledIssues(ctx context.Context, owner, repo, label string) ([]Issue, error) {
+func (g *GitHub) LabelledIssues(ctx context.Context, owner, repo, label string) ([]trigger.Issue, error) {
 	var raw []struct {
 		Number      int
 		Title, Body string
@@ -90,10 +92,10 @@ func (g *GitHub) LabelledIssues(ctx context.Context, owner, repo, label string) 
 	if err := g.do(ctx, http.MethodGet, repoPath(owner, repo)+"/issues?"+q.Encode(), nil, &raw); err != nil {
 		return nil, err
 	}
-	var out []Issue
+	var out []trigger.Issue
 	for _, r := range raw {
 		if r.PullRequest == nil {
-			out = append(out, Issue{Owner: owner, Repo: repo, Number: r.Number, Title: r.Title, Body: r.Body, URL: r.HTMLURL})
+			out = append(out, trigger.Issue{Owner: owner, Repo: repo, Number: r.Number, Title: r.Title, Body: r.Body, URL: r.HTMLURL})
 		}
 	}
 	return out, nil
@@ -165,6 +167,55 @@ func (g *GitHub) Permission(ctx context.Context, owner, repo, user string) (stri
 		return "none", nil
 	}
 	return out.Permission, err
+}
+
+// Installed finds a repository, ignoring case, among those this token reaches: the App is installed on it, and the
+// catalog's ceiling includes it. It returns owner/repo as GitHub spells it. Asking about the repository itself wouldn't
+// do: a public one answers whether the App is installed or not.
+func (g *GitHub) Installed(ctx context.Context, repository string) (string, bool, error) {
+	const perPage = 100
+	for page := 1; ; page++ {
+		var out struct {
+			Repositories []struct {
+				FullName string `json:"full_name"`
+			}
+		}
+		if err := g.do(ctx, http.MethodGet, fmt.Sprintf("/installation/repositories?per_page=%d&page=%d", perPage, page), nil, &out); err != nil {
+			return "", false, err
+		}
+		for _, r := range out.Repositories {
+			if strings.EqualFold(r.FullName, repository) {
+				return r.FullName, true, nil
+			}
+		}
+		if len(out.Repositories) < perPage {
+			return "", false, nil
+		}
+	}
+}
+
+// PermissionOf is an account's permission on the repository, like Permission, by the account's number: a handle can be
+// renamed, then taken by someone else.
+func (g *GitHub) PermissionOf(ctx context.Context, owner, repo string, id int64) (string, error) {
+	var u struct{ Login string }
+	if err := g.do(ctx, http.MethodGet, fmt.Sprintf("/user/%d", id), nil, &u); err != nil {
+		return "", err
+	}
+	var out struct {
+		Permission string
+		User       struct{ ID int64 }
+	}
+	err := g.do(ctx, http.MethodGet, repoPath(owner, repo)+"/collaborators/"+url.PathEscape(u.Login)+"/permission", nil, &out)
+	if e, ok := err.(*apiError); ok && e.Status == http.StatusNotFound {
+		return "none", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if out.User.ID != id { // renamed between the two calls
+		return "none", nil
+	}
+	return out.Permission, nil
 }
 
 // RemoveLabel takes a label off; it says whether this call removed it (false: it wasn't there, someone else took it).

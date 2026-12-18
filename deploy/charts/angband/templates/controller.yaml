@@ -1,34 +1,33 @@
 {{- if .Values.controller.enabled }}
 {{- /*
 angband-controller (plans/phase-7d-triggers.md): GitHub issues labelled by someone with write permission start runs.
-It runs in the agents' namespace as an agent; a trigger may run as the label's author, in their namespace (7g): its GitHub calls go through the egress gateway with a placeholder (its
-AgentGrant below). Its Kubernetes rights are its Roles, narrowed by two ValidatingAdmissionPolicies: RBAC can't look
-inside a grant or a Job (the policies were tested case by case in step 1: plans/phase-7d/policy-sketch.yaml).
+It runs in the agents' namespace as an agent: its GitHub calls go through the egress gateway with a placeholder. A
+trigger may run as the label's author, in their namespace (7g). What it watches is the Repository objects (phase 8,
+step 7a); its AgentGrant, scoped to them, is angband-users' to write (users.yaml). Its Kubernetes rights are its Roles,
+narrowed by ValidatingAdmissionPolicies: RBAC can't look inside a grant or a Job (the policies were tested case by case in step 1: plans/phase-7d/policy-sketch.yaml).
 */ -}}
 {{- $c := .Values.controller -}}
 {{- $ns := .Values.namespaces.agents -}}
 {{- $egress := .Values.namespaces.egress -}}
 {{- $labels := include "angband.labels" . -}}
 {{- $user := printf "system:serviceaccount:%s:%s" $ns $c.name -}}
-{{- if not $c.repositories }}{{ fail "controller.repositories: at least one owner/repo to watch" }}{{ end }}
-{{- if not $c.triggers }}{{ fail "controller.triggers: at least one (there is no default)" }}{{ end }}
+{{- if and $c.repositories (not $c.triggers) }}{{ fail "controller.triggers: at least one for controller.repositories (there is no default)" }}{{ end }}
+{{- if and $c.triggers (not $c.repositories) }}{{ fail "controller.repositories: none, so nothing uses controller.triggers" }}{{ end }}
 {{- if lt (int $c.maxRuns) 1 }}{{ fail (printf "controller.maxRuns %v: at least 1" $c.maxRuns) }}{{ end }}
 {{- $pi := toString $c.pollInterval -}}
 {{- if not (regexMatch "^[0-9]+(s|m|h)$" $pi) }}{{ fail (printf "controller.pollInterval %q: a duration such as 60s or 2m" $pi) }}{{ end }}
 {{- if and (hasSuffix "s" $pi) (lt (int (trimSuffix "s" $pi)) 15) }}{{ fail (printf "controller.pollInterval %s: at least 15s" $pi) }}{{ end }}
+{{- range $c.triggers }}
+{{- /* Whose identity its runs act with (plans/phase-7g-users.md, decision 10). */ -}}
+{{- if not (has (.runAs | default "federated") (list "federated" "labeller" "labeller-or-federated")) }}{{ fail (printf "controller.triggers: label %s: runAs %s: want federated, labeller or labeller-or-federated" .label .runAs) }}{{ end }}
+{{- end }}
+{{- $profiles := include "angband.triggerProfiles" . | fromJsonArray -}}
 {{- $secrets := list -}}
 {{- $images := list -}}
-{{- /* Whose identity a trigger's runs act with (plans/phase-7g-users.md, decision 10). */ -}}
-{{- $users := include "angband.users" . | fromJsonArray -}}
-{{- $labeller := false -}}
-{{- range $c.triggers }}
-{{- $runAs := .runAs | default "federated" }}
-{{- if not (has $runAs (list "federated" "labeller" "labeller-or-federated")) }}{{ fail (printf "controller.triggers: label %s: runAs %s: want federated, labeller or labeller-or-federated" .label $runAs) }}{{ end }}
-{{- if ne $runAs "federated" }}{{ $labeller = true }}{{ end }}
-{{- if and (eq $runAs "labeller") (not $users) }}{{ fail (printf "controller.triggers: label %s: runAs labeller, but there are no users" .label) }}{{ end }}
-{{- if not (hasKey $.Values.agents.profiles .profile) }}{{ fail (printf "controller.triggers: label %s: no profile %s in agents.profiles" .label .profile) }}{{ end }}
-{{- $p := index $.Values.agents.profiles .profile }}
-{{- if has "CLAUDE_OAUTH" $p.secrets }}{{ fail (printf "controller.triggers: label %s: profile %s holds CLAUDE_OAUTH, a person's subscription: not for unattended runs" .label .profile) }}{{ end }}
+{{- range $profiles }}
+{{- if not (hasKey $.Values.agents.profiles .) }}{{ fail (printf "controller.profiles, or a trigger's: no profile %s in agents.profiles" .) }}{{ end }}
+{{- $p := index $.Values.agents.profiles . }}
+{{- if has "CLAUDE_OAUTH" $p.secrets }}{{ fail (printf "controller.profiles, or a trigger's: %s holds CLAUDE_OAUTH, a person's subscription: not for unattended runs" .) }}{{ end }}
 {{- $secrets = concat $secrets $p.secrets }}
 {{- $images = append $images (default $.Values.agents.image $p.image) }}
 {{- end }}
@@ -41,20 +40,31 @@ inside a grant or a Job (the policies were tested case by case in step 1: plans/
 {{- $secrets = append $secrets $cr.secret }}
 {{- end }}
 {{- /* A labeller's run resolves its author's own choices: any of the cluster's, a subscription only if allowed. */ -}}
-{{- if $labeller }}
 {{- range $prov, $pr := .Values.agents.credentials }}
 {{- range $name, $cr := $pr.choices }}
 {{- if or (ne $cr.secret "CLAUDE_OAUTH") $c.allowPersonal }}{{ $secrets = append $secrets $cr.secret }}{{ end }}
 {{- end }}
 {{- end }}
-{{- end }}
-{{- $ctlUsers := list -}}
-{{- range $users }}{{ $ctlUsers = append $ctlUsers (dict "id" .id "github" .github) }}{{ end -}}
-{{- $runNamespaces := list $ns -}}
-{{- if $labeller }}{{ range $users }}{{ $runNamespaces = append $runNamespaces .namespace }}{{ end }}{{ end -}}
-{{- $repos := list -}}
-{{- range $c.repositories }}{{ $repos = append $repos (splitList "/" . | last) }}{{ end }}
 {{- $deadline := default .Values.agents.runs.deadline $c.deadline }}
+{{- /* An admin's repositories: each with all of controller.triggers (phase 8, decision 23). No declaredBy: only an admin
+changes them, here. */ -}}
+{{- range $c.repositories }}
+apiVersion: angband.io/v1alpha1
+kind: Repository
+metadata:
+  name: {{ . | lower | replace "/" "." | replace "_" "--" }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  repository: {{ . | quote }}
+  triggers:
+  {{- range $c.triggers }}
+  - label: {{ .label | quote }}
+    profile: {{ .profile }}
+    command: {{ toJson .command }}
+    runAs: {{ .runAs | default "federated" }}
+  {{- end }}
+---
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -70,13 +80,13 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 data:
   config.yaml: |
-    {{- $cfg := dict "pollInterval" $pi "maxRuns" (int $c.maxRuns) "repositories" $c.repositories "triggers" $c.triggers "credentials" $c.credentials }}
+    {{- $cfg := dict "pollInterval" $pi "maxRuns" (int $c.maxRuns) "credentials" $c.credentials }}
     {{- if $c.deadline }}{{ $_ := set $cfg "deadline" $c.deadline }}{{ end }}
-    {{- if $ctlUsers }}{{ $_ := set $cfg "users" $ctlUsers }}{{ end }}
     {{- if $c.allowPersonal }}{{ $_ := set $cfg "allowPersonal" true }}{{ end }}
     {{- toYaml $cfg | nindent 4 }}
 ---
-# The admission policies' parameters: what the trigger profiles may hold, from the values.
+# The admission policies' parameters: what the trigger profiles may hold, from the values. angband-users reads profiles:
+# a Repository whose trigger has another isn't watched. The watched repositories are its {{ $c.name }}-repositories.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -85,39 +95,66 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 data:
   secrets: {{ $secrets | uniq | sortAlpha | join "," | quote }}
-  repos: {{ $repos | uniq | sortAlpha | join "," | quote }}
+  profiles: {{ $profiles | join "," | quote }}
   images: {{ $images | uniq | sortAlpha | join "," | quote }}
   deadline: {{ $deadline | quote }}
-{{- /* Its runs' namespaces: the shared one, and each user's when a trigger runs as its labeller (decision 12). */ -}}
-{{- range $runNamespaces }}
+{{- /* Its runs' namespaces: the shared one, and each user's, where a trigger that runs as its labeller goes (decision 12). */}}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ $c.name }}
-  namespace: {{ . }}
+  namespace: {{ $ns }}
   labels: {{- $labels | nindent 4 }}
 rules:
 - {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
 - {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, patch, delete]}
 - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
-{{- if eq . $ns }}
 - {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents], verbs: [get]}
 - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create]}
 - {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [{{ $c.name }}], verbs: [get, update]}
-{{- else }}
-- {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents, angband-user], verbs: [get]}  # the user's preferences
-{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ $c.name }}
-  namespace: {{ . }}
+  namespace: {{ $ns }}
   labels: {{- $labels | nindent 4 }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $c.name }}}
 subjects: [{kind: ServiceAccount, name: {{ $c.name }}, namespace: {{ $ns }}}]
-{{- end }}
+---
+# In each user's namespace: bound by angband-users (plans/phase-8-api-and-web.md, step 5a) to this ServiceAccount.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: angband-u-controller
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
+- {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, patch, delete]}
+- {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+- {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents, angband-user], verbs: [get]}  # the user's preferences
+---
+# Who a label's author is: the User objects (a handle, an account's number, a state: nothing secret). What to watch: the
+# Repository objects.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $c.name }}-users
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [angband.io], resources: [users, repositories], verbs: [get, list, watch]}
+# Which issues have a run going, so that none is removed under its run. The rest of a status is angband-users': changing it
+# would give the controller nothing, as its access is in its grant.
+- {apiGroups: [angband.io], resources: [repositories/status], verbs: [patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $c.name }}-users
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $c.name }}-users}
+subjects: [{kind: ServiceAccount, name: {{ $c.name }}, namespace: {{ $ns }}}]
 ---
 # The gateway Service's address goes in a run's hostAliases.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -138,20 +175,6 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $c.name }}}
 subjects: [{kind: ServiceAccount, name: {{ $c.name }}, namespace: {{ $ns }}}]
 ---
-# The controller is an agent to angband-authz: this grant, its catalog secret (issues: write, pull_requests: read),
-# scoped to the repositories it watches. No expiry: it lives with the chart.
-apiVersion: angband.io/v1alpha1
-kind: AgentGrant
-metadata:
-  name: {{ $c.name }}
-  namespace: {{ $ns }}
-  labels: {{- $labels | nindent 4 }}
-spec:
-  secrets: [{{ $c.secret }}]
-  hosts: [api.github.com]
-  scopes:
-    {{ $c.secret }}: {repositories: {{ toJson ($repos | uniq | sortAlpha) }}}
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -165,7 +188,7 @@ spec:
     metadata:
       labels:
         app: {{ $c.name }}
-        angband.io/agent: {{ $c.name }}   # angband-authz's caller identity: the grant above
+        angband.io/agent: {{ $c.name }}   # angband-authz's caller identity: its AgentGrant (angband-users writes it)
     spec:
       serviceAccountName: {{ $c.name }}
       enableServiceLinks: false
@@ -208,8 +231,7 @@ spec:
   podSelector: {matchLabels: {app: {{ $c.name }}}}
   policyTypes: [Egress]
   egress:
-  - to:
-    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+  - to: {{ include "angband.apiServerPeers" . }}
     ports: [{protocol: TCP, port: {{ .Values.cluster.apiServer.port }}}]
 {{- end }}
 ---
@@ -240,7 +262,7 @@ spec:
   - {expression: "!variables.write || object.metadata.name.matches('^[a-z0-9-]+-[a-z0-9]{5}$')", message: "not a run's name"}
   - {expression: "!variables.write || object.metadata.?labels[?'angband.io/user'].orValue('') == namespaceObject.metadata.?labels[?'angband.io/user'].orValue('')", message: "the user label is the namespace's (none in the shared one)"}
   - {expression: "!variables.write || object.spec.secrets.all(s, !s.startsWith('GITHUB_APP_') || (has(object.spec.scopes) && s in object.spec.scopes))", message: "a GitHub App secret without a scope"}
-  - {expression: "!variables.write || !has(object.spec.scopes) || object.spec.scopes.all(k, size(object.spec.scopes[k].repositories) == 1 && object.spec.scopes[k].repositories.all(r, r in params.data.repos.split(',')))", message: "a scope other than one watched repository"}
+  - {expression: "!variables.write || !has(object.spec.scopes) || object.spec.scopes.all(k, size(object.spec.scopes[k].repositories) == 1)", message: "a scope other than one watched repository"}
   - {expression: "request.operation != 'UPDATE' || object.spec == oldObject.spec", message: "a grant's spec can't change"}
   - {expression: "request.operation != 'UPDATE' || object.metadata.?ownerReferences.orValue([]).all(o, o.kind == 'Job' && o.apiVersion == 'batch/v1' && o.name == object.metadata.name)", message: "owned by its Job only"}
 ---
@@ -253,6 +275,35 @@ spec:
   policyName: {{ $c.name }}-grants
   validationActions: [Deny]
   paramRef: {name: {{ $c.name }}-policy, namespace: {{ $ns }}, parameterNotFoundAction: Deny}
+  matchResources: {namespaceSelector: {matchLabels: {angband.io/agents: "true"}}}  # every agents' namespace
+---
+# One watched repository: the list is angband-users', from the Repository objects. A policy of its own: a policy has one
+# parameter object, and the one above is the chart's.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $c.name }}-repositories
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [angband.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [agentgrants]}
+  matchConditions:
+  - {name: controller, expression: "request.userInfo.username == '{{ $user }}'"}
+  validations:
+  - {expression: "!has(object.spec.scopes) || object.spec.scopes.all(k, object.spec.scopes[k].repositories.all(r, r in params.data.repos.split(',')))", message: "a scope other than one watched repository"}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $c.name }}-repositories
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $c.name }}-repositories
+  validationActions: [Deny]
+  paramRef: {name: {{ $c.name }}-repositories, namespace: {{ $ns }}, parameterNotFoundAction: Deny}
   matchResources: {namespaceSelector: {matchLabels: {angband.io/agents: "true"}}}  # every agents' namespace
 ---
 # What the controller's Jobs may run: a trigger profile's image, no host access, no privileged container, the issue's
@@ -282,6 +333,12 @@ spec:
   - {expression: "!variables.create || !variables.pod.?hostNetwork.orValue(false) && !variables.pod.?hostPID.orValue(false) && !variables.pod.?hostIPC.orValue(false)", message: "host namespaces"}
   - {expression: "!variables.create || variables.pod.?volumes.orValue([]).all(v, !has(v.hostPath))", message: "a hostPath volume"}
   - {expression: "!variables.create || (variables.pod.containers + variables.pod.?initContainers.orValue([])).all(c, !c.?securityContext.?privileged.orValue(false))", message: "a privileged container"}
+  # No identity in the cluster: a pod may name any ServiceAccount of its namespace, and the Job controller, not
+  # angband-controller, creates the pods, so this is the one place to stop a run borrowing one. The namespace's default
+  # account, with no token: neither mounted nor projected.
+  - {expression: "!variables.create || variables.pod.?serviceAccountName.orValue('') in ['', 'default'] && variables.pod.?serviceAccount.orValue('') in ['', 'default']", message: "a ServiceAccount other than default"}
+  - {expression: "!variables.create || variables.pod.?automountServiceAccountToken.orValue(true) == false", message: "a mounted ServiceAccount token"}
+  - {expression: "!variables.create || variables.pod.?volumes.orValue([]).all(v, v.?projected.?sources.orValue([]).all(s, !has(s.serviceAccountToken)))", message: "a projected ServiceAccount token"}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

@@ -1,0 +1,208 @@
+{{- if .Values.api.enabled }}
+{{- /*
+The ingress gateway (plans/phase-8-api-and-web.md, decision 11): the one way in from outside the cluster, to
+angband-api and the web UI only, each by its name. Istio's own Gateway and VirtualService (stable), on a gateway Deployment injected by istiod, as the
+egress gateway is (gateway.yaml): no Gateway API CRDs to install first. TLS ends here; what is behind it is outside
+the mesh, reached over plain HTTP inside the cluster.
+*/ -}}
+{{- $a := .Values.api -}}
+{{- $i := .Values.api.ingress -}}
+{{- $ns := .Values.namespaces.ingress -}}
+{{- $labels := include "angband.labels" . -}}
+{{- $public := or .Values.web.enabled (not $a.internal) -}}{{/* something to publish */}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $i.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+---
+# istiod serves a Gateway's credentialName only if the gateway's service account may read Secrets in its namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $i.name }}-sds
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [secrets], verbs: [get, watch, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $i.name }}-sds
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $i.name }}-sds}
+subjects:
+- {kind: ServiceAccount, name: {{ $i.name }}, namespace: {{ $ns }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $i.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: {{ $i.replicas }}
+  selector:
+    matchLabels:
+      app: {{ $i.name }}
+      istio: {{ $i.selector }}
+  template:
+    metadata:
+      annotations:
+        inject.istio.io/templates: gateway
+      labels:
+        app: {{ $i.name }}
+        istio: {{ $i.selector }}
+        sidecar.istio.io/inject: "true"
+        app.kubernetes.io/part-of: angband
+    spec:
+      serviceAccountName: {{ $i.name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1337
+        runAsGroup: 1337
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: istio-proxy
+        image: auto                    # replaced by the injector
+        ports:
+        - {containerPort: 8443, protocol: TCP}
+        {{- if $a.internal }}
+        - {containerPort: 8444, protocol: TCP}
+        {{- end }}
+        resources: {{- toYaml $i.resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+{{- if $public }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $i.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+  {{- with $i.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $i.serviceType }}
+  selector:
+    istio: {{ $i.selector }}
+  ports:
+  - {name: https, port: 443, protocol: TCP, targetPort: 8443}
+{{- end }}
+{{- if $a.internal }}
+---
+# angband-api's way in, from inside the cluster only. Always a ClusterIP, and on a port the Service above doesn't have:
+# a name missing from the DNS hides nothing, since whoever knows it can send it to the public address.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $i.name }}-internal
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    istio: {{ $i.selector }}
+  ports:
+  - {name: https-internal, port: 8444, protocol: TCP, targetPort: 8444}
+{{- end }}
+---
+# Only angband-api's name, and the web UI's: any other SNI finds no listener. A certificate each, so a browser never
+# sends one's requests on the other's connection.
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: {{ $i.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector:
+    istio: {{ $i.selector }}
+  servers:
+  - port: {{ if $a.internal }}{number: 8444, name: https-internal, protocol: HTTPS}{{ else }}{number: 443, name: https, protocol: HTTPS}{{ end }}
+    hosts: [{{ $a.host | quote }}]
+    tls:
+      mode: SIMPLE
+      credentialName: {{ $i.tlsSecret }}
+  {{- if .Values.web.enabled }}
+  - port: {number: 443, name: https-web, protocol: HTTPS}
+    hosts: [{{ .Values.web.host | quote }}]
+    tls:
+      mode: SIMPLE
+      credentialName: {{ .Values.web.tlsSecret }}
+  {{- end }}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ $a.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  hosts: [{{ $a.host | quote }}]
+  gateways: [{{ $i.name }}]
+  exportTo: ["."]
+  http:
+  - route:
+    - destination: {host: {{ $a.name }}.{{ .Values.namespaces.api }}.svc.cluster.local, port: {number: 8080}}
+{{- if .Values.web.enabled }}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ .Values.web.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  hosts: [{{ .Values.web.host | quote }}]
+  gateways: [{{ $i.name }}]
+  exportTo: ["."]
+  http:
+  - route:
+    - destination: {host: {{ .Values.web.name }}.{{ .Values.namespaces.web }}.svc.cluster.local, port: {number: 8080}}
+{{- end }}
+{{- if .Values.pki.enabled }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $i.tlsSecret }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  secretName: {{ $i.tlsSecret }}
+  dnsNames: [{{ $a.host | quote }}]
+  duration: {{ .Values.pki.duration }}
+  renewBefore: {{ .Values.pki.renewBefore }}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [server auth, digital signature]
+  {{- /* Internal: never a public CA's, which couldn't check the name, and would list it publicly. */}}
+  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: {{ if $a.internal }}{{ .Values.pki.issuer }}{{ else }}{{ $i.issuer | default .Values.pki.issuer }}{{ end }}}
+  revisionHistoryLimit: 3
+{{- if .Values.web.enabled }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.web.tlsSecret }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  secretName: {{ .Values.web.tlsSecret }}
+  dnsNames: [{{ .Values.web.host | quote }}]
+  duration: {{ .Values.pki.duration }}
+  renewBefore: {{ .Values.pki.renewBefore }}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [server auth, digital signature]
+  issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: {{ $i.issuer | default .Values.pki.issuer }}}
+  revisionHistoryLimit: 3
+{{- end }}
+{{- end }}
+{{- end }}

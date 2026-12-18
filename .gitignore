@@ -1,3 +1,9 @@
+# sbt
+.bloop/
+.metals/
+.bsp/
+.kilo/
+.vscode/
 # Editor swap and backup files: they copy the content of files that are ignored (e.g. wif.env)
 *.swp
 *.swo
@@ -14,3 +20,7 @@
 
 # Local working files (logs, test output)
 /.scratch/
+
+# go build ./cmd/<name> from the root leaves the binary here
+/angband
+/angband-*

@@ -22,7 +22,8 @@ import (
 type object struct {
 	Kind     string `json:"kind"`
 	Metadata struct {
-		Name string `json:"name"`
+		Name      string `json:"name"`
+		Namespace string `json:"namespace"`
 	} `json:"metadata"`
 	Spec struct {
 		DNSNames []string `json:"dnsNames"`
@@ -101,14 +102,15 @@ func TestCertificateCoversDecryptedHosts(t *testing.T) {
 			var https, dns []string
 			certs := 0
 			for _, o := range render(t, f) {
-				switch o.Kind {
-				case "Gateway":
+				// The egress gateway's (the ingress gateway, angband-api's, has its own name and certificate).
+				switch {
+				case o.Kind == "Gateway" && o.Metadata.Name == "angband-egress":
 					for _, s := range o.Spec.Servers {
 						if s.Port.Protocol == "HTTPS" {
 							https = append(https, s.Hosts...)
 						}
 					}
-				case "Certificate":
+				case o.Kind == "Certificate" && o.Metadata.Name == "angband-mitm":
 					certs++
 					dns = append(dns, o.Spec.DNSNames...)
 				}
@@ -132,8 +134,8 @@ func TestCertificateCoversDecryptedHosts(t *testing.T) {
 }
 
 // The ExternalSecret writes the Secret angband-authz mounts, one entry per key, each from angband/<env>/<KEY>.
-// A different name would leave angband-authz on a Secret nobody updates. Since 7g step 3 the mount is projected: the
-// environment's Secret first and required, then each user's optional personal values (TestPersonalSecrets).
+// A different name would leave angband-authz on a Secret nobody updates. The users' personal values aren't mounted: they're
+// watched (TestPersonalSecrets).
 func TestExternalSecretFeedsAuthz(t *testing.T) {
 	if os.Getenv("CHART_TEST") == "" {
 		t.Skip("CHART_TEST not set (run through make chart)")
@@ -158,7 +160,7 @@ func TestExternalSecretFeedsAuthz(t *testing.T) {
 							}
 						}
 					}
-				case o.Kind == "ExternalSecret" && !strings.HasPrefix(o.Metadata.Name, "angband-user-"):
+				case o.Kind == "ExternalSecret" && o.Metadata.Namespace == "angband-egress": // the web UI has its own
 					es = append(es, o)
 				}
 			}
@@ -440,7 +442,8 @@ func TestAccessLogOTLP(t *testing.T) {
 				switch {
 				case o["kind"] == "Telemetry":
 					tel = o
-				case o["kind"] == "NetworkPolicy" && dig(o, "metadata", "name") == "gateway":
+				// The egress gateway's (the ingress gateway's policy, angband-api's, has the same name in its namespace).
+				case o["kind"] == "NetworkPolicy" && dig(o, "metadata", "name") == "gateway" && dig(o, "metadata", "namespace") == "angband-egress":
 					gwPolicy = o
 				}
 			}

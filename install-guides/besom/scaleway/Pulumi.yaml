@@ -1,0 +1,6 @@
+name: angband-scaleway-test
+runtime:
+  name: scala
+  options:
+    use-executor: scala-cli   # otherwise refused where both `scala` and `scala-cli` are installed
+description: A small Kapsule cluster to try Angband's installation guide on, made to be destroyed

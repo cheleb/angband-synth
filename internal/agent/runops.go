@@ -228,9 +228,9 @@ func (c *Client) Output(ctx context.Context, name string, follow bool, w io.Writ
 	})
 	if err != nil {
 		if pod != nil {
-			return fmt.Errorf("run %s: its pod hasn't started: %s", name, podState(pod))
+			return refuse(TooSlow, "run %s: its pod hasn't started: %s", name, podState(pod))
 		}
-		return fmt.Errorf("run %s has no pod after a minute", name)
+		return refuse(TooSlow, "run %s has no pod after a minute", name)
 	}
 	rc, err := c.KC.CoreV1().Pods(c.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{Container: Container, Follow: follow}).Stream(ctx)
 	if err != nil {

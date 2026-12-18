@@ -14,8 +14,7 @@ data:
       GITHUB_TOKEN: {placeholder: ANGBAND_PH_GITHUB_TOKEN, hosts: [github.com, api.github.com], surfaces: [authorization]}
       ANTHROPIC_API_KEY: {placeholder: ANGBAND_PH_ANTHROPIC_API_KEY, hosts: [api.anthropic.com], surfaces: [x-api-key], source: {type: file}}
       # A person's Claude subscription (plans/claude-subscription.md): the token of `claude setup-token`. Personal
-      # (scope user, plans/phase-7g-users.md): each user puts their own, `scripts/store.sh put --env E --user <id>
-      # CLAUDE_OAUTH -`, and an agent gets its namespace's user's, as CLAUDE_CODE_OAUTH_TOKEN with
+      # (scope user, plans/phase-7g-users.md): each user stores their own, `angband secrets set CLAUDE_OAUTH`, and an agent gets its namespace's user's, as CLAUDE_CODE_OAUTH_TOKEN with
       # `angband up --anthropic personal`. Needs secretStore.personalKeys to list it.
       CLAUDE_OAUTH: {placeholder: ANGBAND_PH_CLAUDE_OAUTH, hosts: [api.anthropic.com], surfaces: [authorization], source: {type: file}, scope: user}
       ANTHROPIC_FEDERATED:
@@ -63,3 +62,17 @@ data:
           privateKey: GITHUB_APP_PRIVATE_KEY
           repositories: [angband-spike, angband-spike-other, angband-scala]   # ceiling: the controller's grant scopes it
           permissions: {issues: write, pull_requests: read}
+      # angband-api's own (phase 8, step 7b, docs/guide/13-triggers.md): whether the App reaches a repository someone
+      # declares, and whether they're its admin. The same repositories as GITHUB_APP_TRIGGERS: one the controller's
+      # secret doesn't have would stop it watching them all.
+      GITHUB_APP_CHECK:
+        placeholder: ANGBAND_PH_GITHUB_APP_CHECK
+        hosts: [api.github.com]
+        surfaces: [authorization]
+        source:
+          type: github-app
+          clientId: __GH_APP_CLIENT_ID__
+          installationId: "__GH_APP_INSTALLATION_ID__"
+          privateKey: GITHUB_APP_PRIVATE_KEY
+          repositories: [angband-spike, angband-spike-other, angband-scala]   # ceiling: those that can be declared
+          permissions: {metadata: read}

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -106,6 +107,19 @@ func TestWIFRefreshUsesFreshAssertion(t *testing.T) {
 	v2, err := s.Value(context.Background())
 	if err != nil || v2 == v1 || f.exchanges.Load() != 2 || calls.Load() != 2 {
 		t.Fatalf("refresh: v2=%q err=%v exchanges=%d mints=%d", v2, err, f.exchanges.Load(), calls.Load())
+	}
+}
+
+// The monotonic clock stops while the machine sleeps: renewAt must be compared by the wall clock, or a token outlives
+// its expiry. Time.String shows a monotonic reading as "m=".
+func TestRenewAtIsWallClock(t *testing.T) {
+	c := &tokenCache{name: "S", kind: "github-app", msg: "minted", log: quiet(), now: time.Now,
+		fetch: func(context.Context) (string, time.Duration, []any, error) { return "tok", time.Hour, nil, nil }}
+	if _, err := c.Value(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if at := c.renewAt.String(); strings.Contains(at, "m=") {
+		t.Fatalf("renewAt has a monotonic reading: %s", at)
 	}
 }
 

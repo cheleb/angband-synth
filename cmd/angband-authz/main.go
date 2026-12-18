@@ -28,6 +28,7 @@ func main() {
 
 	c := authz.Config{
 		SecretsDir:             env("ANGBAND_SECRETS_DIR", "/var/run/angband/secrets"),
+		PersonalNamespace:      os.Getenv("ANGBAND_PERSONAL_NAMESPACE"), // "": no personal secrets
 		AgentNamespaceSelector: env("ANGBAND_AGENT_NAMESPACE_SELECTOR", authz.DefaultAgentNamespaceSelector),
 		GrantsNamespace:        env("ANGBAND_GRANTS_NAMESPACE", "angband-egress"),
 		GrantsConfigMap:        env("ANGBAND_GRANTS_CONFIGMAP", "angband-grants"),

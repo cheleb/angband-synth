@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -113,7 +114,7 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	switch {
 	case err == nil:
 		if r := existing.Annotations[AnnotationRepo]; r != o.Owner+"/"+o.Repo {
-			return fmt.Errorf("agent %s already exists, for %s: choose another name with --name", o.Name, r)
+			return refuse(Taken, "agent %s already exists, for %s: choose another name with --name", o.Name, r)
 		}
 	case apierrors.IsNotFound(err):
 		existing = nil
@@ -142,7 +143,7 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	if _, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Patch(ctx, o.Name, types.MergePatchType, []byte(owner), metav1.PatchOptions{}); err != nil {
 		return fmt.Errorf("grant %s: owner: %w", o.Name, err)
 	}
-	if err := c.waitReady(ctx, o.Name, 3*time.Minute); err != nil {
+	if err := c.waitReady(ctx, o.Name, existing, 3*time.Minute); err != nil {
 		return err
 	}
 	// 4. The image follows a contract version this package supports (docs/guide/10-agent-images.md), or nothing is
@@ -163,7 +164,7 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("clone %s: exit %d: %s", CloneURL(cfg, spec), code, strings.TrimSpace(errb.String()))
+		return refuse(Refused, "clone %s: exit %d: %s", CloneURL(cfg, spec), code, strings.TrimSpace(errb.String()))
 	}
 	c.say("agent %s up: %s at %s", o.Name, o.Owner+"/"+o.Repo, strings.TrimSpace(out.String()))
 	return nil
@@ -228,18 +229,24 @@ func (c *Client) waitAccepted(ctx context.Context, name string, d time.Duration)
 	case s == "True":
 		return nil
 	case s == "False":
-		return fmt.Errorf("grant %s not accepted by angband-authz: %s: %s", name, r, m)
+		return refuse(Refused, "grant %s not accepted by angband-authz: %s: %s", name, r, m)
 	default:
-		return fmt.Errorf("grant %s: no verdict from angband-authz within %s (is it running?): %v", name, d, err)
+		return refuse(Unavailable, "grant %s: no verdict from angband-authz within %s (is it running?): %v", name, d, err)
 	}
 }
 
-func (c *Client) waitReady(ctx context.Context, name string, d time.Duration) error {
+// waitReady waits for set's pod. Right after a down, the pod of that name is still the old agent's: ready, on a
+// workspace that may be going away with it.
+func (c *Client) waitReady(ctx context.Context, name string, set *appsv1.StatefulSet, d time.Duration) error {
 	var last string
 	err := wait.PollUntilContextTimeout(ctx, time.Second, d, true, func(ctx context.Context) (bool, error) {
 		p, err := c.KC.CoreV1().Pods(c.Namespace).Get(ctx, PodName(name), metav1.GetOptions{})
 		if err != nil {
 			last = err.Error()
+			return false, nil
+		}
+		if !metav1.IsControlledBy(p, set) {
+			last = "the previous agent of that name is still stopping"
 			return false, nil
 		}
 		last = podState(p)
@@ -248,7 +255,7 @@ func (c *Client) waitReady(ctx context.Context, name string, d time.Duration) er
 		}), nil
 	})
 	if err != nil {
-		return fmt.Errorf("agent %s not ready within %s: %s", name, d, last)
+		return refuse(TooSlow, "agent %s not ready within %s: %s", name, d, last)
 	}
 	return nil
 }
@@ -279,6 +286,8 @@ type Status struct {
 	Grant      string // Accepted, or why not
 	ExpiresAt  time.Time
 	Workspace  string // the volume's phase
+	// Secrets and Hosts are the grant's: what the agent may use and reach.
+	Secrets, Hosts []string
 }
 
 // List is the state of every agent in the namespace (name == "") or of one.
@@ -305,6 +314,8 @@ func (c *Client) List(ctx context.Context, name string) ([]Status, error) {
 			if e, ok, _ := unstructured.NestedString(g.Object, "spec", "expiresAt"); ok {
 				st.ExpiresAt, _ = time.Parse(time.RFC3339, e)
 			}
+			st.Secrets, _, _ = unstructured.NestedStringSlice(g.Object, "spec", "secrets")
+			st.Hosts, _, _ = unstructured.NestedStringSlice(g.Object, "spec", "hosts")
 			s, r, m, _ := c.accepted(ctx, n)
 			switch s {
 			case "True":
@@ -414,9 +425,39 @@ type Decision struct {
 	Record map[string]any
 }
 
+// Past is what was read of an agent's decisions: where following them starts, so that none is missed in between.
+type Past struct {
+	Decisions []Decision
+	since     time.Time
+	read      time.Time // when the reading started
+}
+
+// overlap is how much of the past following reads again: for a decision made while it was read, and for a node's clock
+// that isn't ours.
+const overlap = time.Minute
+
+// key tells a record from another.
+func (d Decision) key() string {
+	b, _ := json.Marshal(d.Record)
+	return string(b)
+}
+
+// DirectLogs and DirectFollow read angband-authz's records for an agent of c's namespace straight from its pods'
+// logs, with c's own rights: for angband-api, which reads them as itself (pods/log in angband-authz's namespace)
+// for the namespace of the user it has authenticated (plans/phase-8-api-and-web.md, decision 10). cfg is the
+// agents' configuration of that namespace (LoadConfig), read as the user.
+func (c *Client) DirectLogs(ctx context.Context, cfg *Config, name string, since time.Time) (*Past, error) {
+	return c.directLogs(ctx, cfg, name, since)
+}
+
+func (c *Client) DirectFollow(ctx context.Context, cfg *Config, name string, past *Past, emit func(Decision)) error {
+	return c.directFollow(ctx, cfg, name, past, emit)
+}
+
 // directLogs reads angband-authz's records for the agent since a time from its pods' logs, from every replica, in
-// time order: for whoever may read them (an admin); users go through angband-logs (logs.go).
-func (c *Client) directLogs(ctx context.Context, cfg *Config, name string, since time.Time) ([]Decision, error) {
+// time order: for whoever may read them (an admin, or angband-api for a user's namespace).
+func (c *Client) directLogs(ctx context.Context, cfg *Config, name string, since time.Time) (*Past, error) {
+	read := time.Now()
 	pods, err := c.authzPods(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -435,19 +476,31 @@ func (c *Client) directLogs(ctx context.Context, cfg *Config, name string, since
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Decision) int { return a.Time.Compare(b.Time) })
-	return out, nil
+	return &Past{Decisions: out, since: since, read: read}, nil
 }
 
-// directFollow streams angband-authz's new records for the agent from its pods' logs, until ctx ends (directLogs).
-func (c *Client) directFollow(ctx context.Context, cfg *Config, name string, emit func(Decision)) error {
+// directFollow streams angband-authz's records for the agent from its pods' logs, until ctx ends: those that aren't in
+// past, which directLogs read. Its end is read again, without what it has: a decision made between the two isn't lost.
+func (c *Client) directFollow(ctx context.Context, cfg *Config, name string, past *Past, emit func(Decision)) error {
 	pods, err := c.authzPods(ctx, cfg)
 	if err != nil {
 		return err
 	}
+	from := past.read.Add(-overlap)
+	if from.Before(past.since) {
+		from = past.since
+	}
+	seen := map[string]bool{}
+	for _, d := range past.Decisions {
+		if !d.Time.Before(from.Truncate(time.Second)) { // the log's start is to the second
+			seen[d.key()] = true
+		}
+	}
+	st := metav1.NewTime(from)
 	ch, errs := make(chan Decision), make(chan error, len(pods))
 	for _, p := range pods {
 		go func() {
-			r, err := c.KC.CoreV1().Pods(cfg.Authz.Namespace).GetLogs(p, &corev1.PodLogOptions{Follow: true, TailLines: ptr.To[int64](0)}).Stream(ctx)
+			r, err := c.KC.CoreV1().Pods(cfg.Authz.Namespace).GetLogs(p, &corev1.PodLogOptions{Follow: true, SinceTime: &st}).Stream(ctx)
 			if err != nil {
 				errs <- fmt.Errorf("angband-authz's log (%s): %w", p, err)
 				return
@@ -473,7 +526,9 @@ func (c *Client) directFollow(ctx context.Context, cfg *Config, name string, emi
 	for done := 0; done < len(pods); {
 		select {
 		case d := <-ch:
-			emit(d)
+			if !d.Time.Before(past.since) && !seen[d.key()] {
+				emit(d)
+			}
 		case err := <-errs:
 			if err != nil {
 				return err
@@ -502,12 +557,12 @@ func (c *Client) authzPods(ctx context.Context, cfg *Config) ([]string, error) {
 	return names, nil
 }
 
-// decisionFor parses a log line and keeps it if it is about the agent.
 // decisionFor reads a decision about the agent in namespace. A line with no namespace (angband-authz before 7g) is
-// taken as the agent's: there was one agents' namespace then.
+// taken as the agent's: there was one agents' namespace then. Only a request's verdict is a decision: angband-authz
+// names the agent in other lines too (its pod mapped, removed), which have no request, and no namespace.
 func decisionFor(line, namespace, agent string) (Decision, bool) {
 	var m map[string]any
-	if json.Unmarshal([]byte(strings.TrimSpace(line)), &m) != nil || m["agent"] != agent {
+	if json.Unmarshal([]byte(strings.TrimSpace(line)), &m) != nil || m["agent"] != agent || (m["msg"] != "allow" && m["msg"] != "deny") {
 		return Decision{}, false
 	}
 	if ns, ok := m["namespace"].(string); ok && ns != "" && ns != namespace {
@@ -524,7 +579,11 @@ func decisionFor(line, namespace, agent string) (Decision, bool) {
 // Line is a decision on one line: time, decision, method host path, and the reason of a deny.
 func (d Decision) Line() string {
 	str := func(k string) string { s, _ := d.Record[k].(string); return s }
-	line := fmt.Sprintf("%s %-5s %s %s%s", d.Time.Local().Format("15:04:05.000"), str("msg"), str("method"), str("host"), str("path"))
+	verdict := str("msg") // angband-authz's record
+	if verdict == "" {
+		verdict = str("verdict") // angband-api's decision
+	}
+	line := fmt.Sprintf("%s %-5s %s %s%s", d.Time.Local().Format("15:04:05.000"), verdict, str("method"), str("host"), str("path"))
 	if r := str("reason"); r != "" {
 		line += "  (" + r + ")"
 	}

@@ -1,5 +1,4 @@
 {{- if .Values.networkPolicies.enabled }}
-{{- if not .Values.cluster.apiServer.ip }}{{ fail "cluster.apiServer.ip is required (the kubernetes EndpointSlice address)" }}{{ end }}
 {{- $labels := include "angband.labels" . -}}
 {{- $gw := .Values.gateway.selector -}}
 {{- $authz := .Values.authz.name -}}
@@ -8,14 +7,14 @@
 # Policies are checked after a Service address is translated to the pod (or, for the API server, to its
 # endpoint), so rules name pod labels and pod ports, not Service ports.
 {{- $egress := .Values.namespaces.egress -}}
-# --- Agents' namespaces (the shared one, each user's): default deny; only the gateway's 8443 and DNS.
-{{- range include "angband.agentNamespaces" . | fromJsonArray }}
+# --- The shared agents' namespace: default deny; only the gateway's 8443 and DNS. angband-users copies both
+# policies into each user's namespace.
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny-all
-  namespace: {{ .name }}
+  namespace: {{ .Values.namespaces.agents }}
   labels: {{- $labels | nindent 4 }}
 spec:
   podSelector: {}
@@ -25,7 +24,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: agent-egress-gateway-and-dns
-  namespace: {{ .name }}
+  namespace: {{ .Values.namespaces.agents }}
   labels: {{- $labels | nindent 4 }}
 spec:
   podSelector: {}
@@ -42,7 +41,6 @@ spec:
     ports:
     - {protocol: UDP, port: 53}
     - {protocol: TCP, port: 53}
-{{- end }}
 ---
 # --- Egress namespace: default deny, then one allow policy per pod.
 apiVersion: networking.k8s.io/v1
@@ -55,7 +53,7 @@ spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
 ---
-# Gateway: agents in (8443), angband-authz and angband-cache in (8444); DNS, istiod, angband-authz, angband-cache,
+# Gateway: agents in (8443), angband-authz, angband-cache and angband-api in (8444); DNS, istiod, angband-authz, angband-cache,
 # (if set) the access-log receiver and public HTTPS out.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -74,6 +72,10 @@ spec:
     - podSelector: {matchLabels: {app: {{ $authz }}}}
     {{- if $cache }}
     - podSelector: {matchLabels: {app: {{ $cache }}}}
+    {{- end }}
+    {{- if .Values.api.enabled }}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.api }}}}
+      podSelector: {matchLabels: {app: {{ .Values.api.name }}}}
     {{- end }}
     ports: [{protocol: TCP, port: 8444}]
   egress:
@@ -153,8 +155,7 @@ spec:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
       podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
     ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
-  - to:
-    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+  - to: {{ include "angband.apiServerPeers" . }}
     ports: [{protocol: TCP, port: {{ .Values.cluster.apiServer.port }}}]
   - to:
     - podSelector: {matchLabels: {istio: {{ $gw }}}}
@@ -194,8 +195,7 @@ spec:
   - from:
     - podSelector: {matchLabels: {istio: {{ $gw }}}}
     ports: [{protocol: TCP, port: 8080}]
-  - from:
-    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+  - from: {{ include "angband.apiServerPeers" . }}
     ports: [{protocol: TCP, port: 8081}]
   egress:
   - to:
@@ -214,23 +214,171 @@ spec:
   {{- end }}
   {{- end }}
 {{- end }}
+{{- if .Values.api.enabled }}
+{{- $api := .Values.api }}
 ---
-# angband-logs: the API server in (8080, its service proxy), the API server out (reviews, angband-authz's logs).
+# --- angband-api's namespace: default deny; the ingress gateway, and the web UI's server, in; DNS, the API server and the egress gateway out: its
+# pass-through listener (GitHub's login) and, to declare repositories, the agents' one.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ .Values.logs.name }}
-  namespace: {{ .Values.namespaces.egress }}
+  name: default-deny-all
+  namespace: {{ .Values.namespaces.api }}
   labels: {{- $labels | nindent 4 }}
 spec:
-  podSelector: {matchLabels: {app: {{ .Values.logs.name }}}}
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $api.name }}
+  namespace: {{ .Values.namespaces.api }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app: {{ $api.name }}}}
   policyTypes: [Ingress, Egress]
   ingress:
   - from:
-    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.ingress }}}}
+      podSelector: {matchLabels: {istio: {{ $api.ingress.selector }}}}
+    {{- if .Values.web.enabled }}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.web }}}}
+      podSelector: {matchLabels: {app: {{ .Values.web.name }}}}
+    {{- end }}
     ports: [{protocol: TCP, port: 8080}]
   egress:
   - to:
-    - ipBlock: {cidr: {{ .Values.cluster.apiServer.ip }}/32}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
+      podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to: {{ include "angband.apiServerPeers" . }}
     ports: [{protocol: TCP, port: {{ .Values.cluster.apiServer.port }}}]
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $egress }}}}
+      podSelector: {matchLabels: {istio: {{ $gw }}}}
+    ports: [{protocol: TCP, port: 8444}{{ if $api.repositories.enabled }}, {protocol: TCP, port: 8443}{{ end }}]
+  {{- if include "angband.apiSecrets" . }}
+  {{- with .Values.secretStore.transit }}
+  # The secret store: where it puts the users' personal secrets, and reads its OAuth app's.
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .namespace }}}}
+      podSelector: {matchLabels: {{ toJson .podLabels }}}
+    ports: [{protocol: TCP, port: {{ .port }}}]
+  {{- end }}
+  {{- end }}
+---
+# --- The ingress gateway's namespace: default deny; anyone in (8443: the outside world, through its Service), istiod,
+# angband-api and the web UI out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{ .Values.namespaces.ingress }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway
+  namespace: {{ .Values.namespaces.ingress }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {istio: {{ $api.ingress.selector }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - ports: [{protocol: TCP, port: 8443}]
+  {{- if $api.internal }}
+  # angband-api's own port: the cluster's pods only.
+  - from: [{namespaceSelector: {}}]
+    ports: [{protocol: TCP, port: 8444}]
+  {{- end }}
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
+      podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.cluster.istiod.namespace }}}}
+      podSelector: {matchLabels: {{ toJson .Values.cluster.istiod.podLabels }}}
+    ports: [{protocol: TCP, port: 15012}]
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.api }}}}
+      podSelector: {matchLabels: {app: {{ $api.name }}}}
+    {{- if .Values.web.enabled }}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.web }}}}
+      podSelector: {matchLabels: {app: {{ .Values.web.name }}}}
+    {{- end }}
+    ports: [{protocol: TCP, port: 8080}]
+{{- end }}
+{{- if .Values.web.enabled }}
+{{- $web := .Values.web }}
+{{- $db := $web.database }}
+---
+# --- The web UI's namespace: default deny; the ingress gateway in; DNS, angband-api and its database out. No internet,
+# no API server, no store: GitHub is angband-api's to reach.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{ .Values.namespaces.web }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $web.name }}
+  namespace: {{ .Values.namespaces.web }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app: {{ $web.name }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.ingress }}}}
+      podSelector: {matchLabels: {istio: {{ .Values.api.ingress.selector }}}}
+    ports: [{protocol: TCP, port: 8080}]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $dns.namespace }}}}
+      podSelector: {matchLabels: {{ toJson $dns.podLabels }}}
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.namespaces.api }}}}
+      podSelector: {matchLabels: {app: {{ .Values.api.name }}}}
+    ports: [{protocol: TCP, port: 8080}]
+  {{- if $db.external.url }}
+  # Its database, outside (web.database.external).
+  - to:
+    {{- range $db.external.cidrs }}
+    - ipBlock: {cidr: {{ . }}}
+    {{- end }}
+    ports: [{protocol: TCP, port: {{ $db.external.port }}}]
+  {{- else }}
+  - to:
+    - podSelector: {matchLabels: {app: {{ $db.name }}}}
+    ports: [{protocol: TCP, port: 5432}]
+---
+# The database: the web UI's server in, nothing out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $db.name }}
+  namespace: {{ .Values.namespaces.web }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app: {{ $db.name }}}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app: {{ $web.name }}}}
+    ports: [{protocol: TCP, port: 5432}]
+  {{- end }}
+{{- end }}
 {{- end }}

@@ -17,6 +17,8 @@ spec:
   - {group: "", kind: Namespace}
   - {group: apiextensions.k8s.io, kind: CustomResourceDefinition}
   - {group: trust.cert-manager.io, kind: Bundle}     # writes only where trust-manager may (its targetNamespaces)
+  - {group: angband.io, kind: User}                  # phase 8: one per entry of users[] (angband-users renders the rest)
+  - {group: angband.io, kind: Repository}            # phase 8, step 7: one per entry of controller.repositories
   # angband-controller (phase 7d): what its grants and Jobs may hold, bound to its ServiceAccount only. Cluster-scoped
   # by Kubernetes' design: whoever can change this repository can change them, as for the CRD.
   - {group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicy}
@@ -45,4 +47,4 @@ spec:
   - {group: external-secrets.io, kind: ExternalSecret}
   - {group: monitoring.coreos.com, kind: PrometheusRule}   # angband-authz's alerts (deploy/monitoring/)
   - {group: telemetry.istio.io, kind: Telemetry}           # the gateway's access logs over OTLP (phase 4b)
-  - {group: angband.io, kind: AgentGrant}                   # angband-controller's own (its GitHub access); runs' are not ArgoCD's
+  - {group: angband.io, kind: AgentGrant}                   # angband-controller's own until phase 8's step 7a (angband-users writes it now): kept so ArgoCD prunes it

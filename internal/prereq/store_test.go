@@ -8,6 +8,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -133,5 +134,72 @@ func TestCheckStore(t *testing.T) {
 				t.Fatalf("want a problem containing %q, got %q", c.want, got)
 			}
 		})
+	}
+}
+
+// The users' personal secrets, and the web UI's password, have an External Secrets of their own: each release reads and
+// writes one namespace.
+func TestCheckStorePersonal(t *testing.T) {
+	personal, web := storeExpect, storeExpect
+	personal.PersonalNamespace, web.WebNamespace = "personal", "personal"
+	t.Run("the users'", func(t *testing.T) { checkOwnESO(t, personal, "external-secrets-users") })
+	t.Run("the web UI's", func(t *testing.T) { checkOwnESO(t, web, "external-secrets-web") })
+}
+
+func checkOwnESO(t *testing.T, e StoreExpect, release string) {
+	users := func(scope string) *appsv1.Deployment {
+		return inNS(deploy(release, "x:v2.15.0", 1, "--namespace="+scope), "external-secrets")
+	}
+	for name, c := range map[string]struct {
+		eso     *appsv1.Deployment
+		targets string
+		want    string
+	}{
+		"healthy":                      {users("personal"), "agents,egress,personal", ""},
+		"not installed":                {nil, "agents,egress,personal", release + ": "},
+		"scoped elsewhere":             {users("egress"), "agents,egress,personal", release + " is scoped to egress, want personal"},
+		"trust-manager can't reach it": {users("personal"), "agents,egress", "can't write in personal"},
+	} {
+		w := healthyStore()
+		w.kube[3] = deploy("trust-manager", "x:v0.26.0", 1, "--target-namespaces="+c.targets)
+		if c.eso != nil {
+			w.kube = append(w.kube, c.eso)
+		}
+		r := CheckStore(context.Background(), fake.NewSimpleClientset(w.kube...), dynClient(w.dyn...), e)
+		if got := strings.Join(r.Problems, "\n"); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: problems %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// angband-api stores the personal secrets: the store must let it in, and the store CA reach it.
+func TestCheckStoreAPI(t *testing.T) {
+	e := storeExpect
+	e.APINamespace = "api"
+	np := func(ns, app string) *networkingv1.NetworkPolicy {
+		return &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "openbao", Namespace: e.StoreNamespace}, Spec: networkingv1.NetworkPolicySpec{
+			Ingress: []networkingv1.NetworkPolicyIngressRule{{From: []networkingv1.NetworkPolicyPeer{{
+				NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": ns}},
+				PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"app": app}}}}}}}}
+	}
+	for name, c := range map[string]struct {
+		np      *networkingv1.NetworkPolicy
+		targets string
+		want    string
+	}{
+		"healthy":                      {np("api", "angband-api"), "agents,egress,api", ""},
+		"no policy: everyone's in":     {nil, "agents,egress,api", ""},
+		"the store refuses it":         {np("egress", "angband-authz"), "agents,egress,api", "doesn't let angband-api in from api"},
+		"trust-manager can't reach it": {np("api", "angband-api"), "agents,egress", "can't write in api"},
+	} {
+		w := healthyStore()
+		w.kube[3] = deploy("trust-manager", "x:v0.26.0", 1, "--target-namespaces="+c.targets)
+		if c.np != nil {
+			w.kube = append(w.kube, c.np)
+		}
+		r := CheckStore(context.Background(), fake.NewSimpleClientset(w.kube...), dynClient(w.dyn...), e)
+		if got := strings.Join(r.Problems, "\n"); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: problems %q, want %q", name, got, c.want)
+		}
 	}
 }

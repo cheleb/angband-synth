@@ -1,0 +1,209 @@
+# Installation record
+
+What was done by hand to install Angband, in order, with the check that says each step worked. It is the raw material of
+the full installation guide, now [`install-guides/helm`](../install-guides/helm/README.md): a command is marked done only once it ran on a real cluster and its check passed. What ArgoCD
+deploys from git isn't here.
+
+**For each step:** what it's for, the command, the check, and what surprised us. Write it while doing it. Never a secret, a
+token or a private ID: this repository is public.
+
+## The whole order
+
+Parts A to F were installed on OrbStack before this record began. Their pages have the commands; the guide will have to run them
+again on an empty cluster, in this order.
+
+| Part | What | Where it's written | Recorded here |
+|------|------|--------------------|---------------|
+| A | Istio | [`deploy/istio`](../deploy/istio/README.md) | no |
+| B | cert-manager, trust-manager, the CA and its rotation | [`deploy/cert-manager`](../deploy/cert-manager/README.md) | no |
+| C | ArgoCD, the monitoring, then Angband's Applications | [page 9](guide/09-operations.md#setup-order), [`deploy/monitoring`](../deploy/monitoring/README.md) | no |
+| D | The secret store, External Secrets, the values, the GitHub App's key | [`deploy/secret-store`](../deploy/secret-store/README.md), [page 4](guide/04-credential-sources.md) | no |
+| E | The catalog, the users, the triggers | [page 9](guide/09-operations.md#setup-order), [page 14](guide/14-users.md), [page 13](guide/13-triggers.md#setting-it-up) | no |
+| F | The API and its GitHub OAuth app | [page 15](guide/15-api.md#setting-it-up) | no |
+| G | The web UI | [page 16](guide/16-web.md#setting-it-up) | **yes, below** |
+| H | The repositories whose labels start runs | [page 16](guide/16-web.md#your-repositories) | **yes, below** |
+
+## G. The web UI, on OrbStack
+
+Started 2026-12-14. From the repository's root, on an up-to-date `master`, with `orbstack` as the kubectl context
+(`kubectl config current-context`). Steps 1 to 8 come **before** the merge that turns the web UI on: ArgoCD deploys on merge.
+
+| # | Step | State |
+|---|------|-------|
+| 1 | GitHub: the OAuth app's redirect URI | done 2026-12-14 |
+| 2 | GitHub: a client secret, generated and stored | done 2026-12-14 |
+| 3 | The namespace | done 2026-12-14 |
+| 4 | trust-manager covers the namespace | done 2026-12-14 |
+| 5 | The store's role for the web UI | done 2026-12-14 |
+| 6 | The third External Secrets | done 2026-12-14 |
+| 7 | The database's password | done 2026-12-14 |
+| 8 | The prerequisites, checked together | done 2026-12-14 |
+| 9 | Merge the pull request that turns it on (#160) | done 2026-12-14 |
+| 10 | The deployment, checked | done 2026-12-14 |
+| 11 | The first login | done 2026-12-14 |
+
+### 1 and 2. The GitHub OAuth app
+
+[Step by step in page 16](guide/16-web.md#the-github-oauth-app-step-by-step). The redirect URI is
+`https://angband-web.k8s.orb.local/login/callback`; the secret goes into the store only.
+
+Check: `scripts/store.sh status --env orbstack --api` lists `GITHUB_OAUTH_CLIENT_SECRET`. A wrong redirect URI or secret shows only
+at the first login (step 11).
+
+### 3. The namespace
+
+By hand, because steps 4 and 6 need it before ArgoCD makes it. The chart adopts it, with its labels.
+
+```sh
+kubectl create namespace angband-web
+```
+
+Check: `kubectl get namespace angband-web` says `Active`.
+
+### 4. trust-manager covers the namespace
+
+The web UI's namespace needs the store's CA certificate, and trust-manager writes only in the namespaces it's given. The
+list **replaces** the old one: a namespace left out stops being updated.
+
+```sh
+helm upgrade trust-manager oci://quay.io/jetstack/charts/trust-manager --version v0.26.0 \
+  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml \
+  --set 'app.targetNamespaces={angband-agents,angband-egress,angband-user-secrets,angband-api,angband-web}'
+```
+
+Check: the rollout ends, and the five namespaces are listed.
+
+```sh
+kubectl -n cert-manager rollout status deploy/trust-manager
+helm -n cert-manager get values trust-manager
+```
+
+### 5. The store's role for the web UI
+
+Adds a role that reads `angband/orbstack/web/` and nothing else, for step 6's External Secrets. Safe to run again.
+
+```sh
+scripts/store.sh setup --env orbstack --egress-namespace angband-egress
+```
+
+Check: it ends without an error. Step 10 proves the role works.
+
+### 6. The third External Secrets
+
+One release has rights on Secrets in one namespace only, so the web UI gets its own.
+
+```sh
+helm install external-secrets-web external-secrets/external-secrets --version 2.15.0 \
+  --namespace external-secrets -f deploy/secret-store/external-secrets-web.values.yaml
+```
+
+Check: `kubectl -n external-secrets get pods` shows an `external-secrets-web` pod `Running` and ready.
+
+### 7. The database's password
+
+Random, and nobody needs to know it. Once only: PostgreSQL reads it when its volume is empty, so another `put` after step 9
+locks the web UI out ([page 16](guide/16-web.md#running-it)).
+
+```sh
+openssl rand -hex 24 | scripts/store.sh put --env orbstack --web DATABASE_PASSWORD -
+```
+
+Check: `scripts/store.sh status --env orbstack --web` lists `DATABASE_PASSWORD`.
+
+### 8. The prerequisites, checked together
+
+```sh
+scripts/check-prereqs.sh --egress-namespace angband-egress --agents-namespaces angband-agents
+```
+
+Check: no failure, and `external-secrets-web` is scoped to `angband-web`.
+
+### 9. Merge the pull request that turns it on
+
+`deploy/values/orbstack.yaml`: `web.enabled`, its host, its image's digest, `api.webLogin.callbackUrl`, and `api.signup` off.
+
+Check: `kubectl -n argocd get application angband` says `Synced` and `Healthy`, at the merge's commit.
+
+### 10. The deployment, checked
+
+```sh
+kubectl -n angband-web get externalsecret,pods
+kubectl -n angband-ingress get certificate angband-web-tls
+kubectl -n angband-agents get configmap angband-ca -o jsonpath='{.data.ca\.crt}' > angband-ca.crt
+curl https://angband-web.k8s.orb.local/api/health
+
+# the gateway's own certificate, past OrbStack's proxy
+GATEWAY=$(kubectl -n angband-ingress get svc angband-ingress -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+openssl s_client -connect $GATEWAY:443 -servername angband-web.k8s.orb.local -CAfile angband-ca.crt \
+  -verify_return_error </dev/null 2>/dev/null | grep 'Verify return code'
+```
+
+Check: `SecretSynced`; both pods ready (the server may restart a few times while the database starts); the certificate `True`;
+`OK`; `Verify return code: 0 (ok)`.
+
+**Corrected 2026-12-16:** this step used `curl --cacert angband-ca.crt` to check the certificate. It proved nothing: macOS's `curl`
+also accepts the CAs the Mac trusts, and what answers is
+[OrbStack's proxy](guide/16-web.md#on-orbstack-two-addresses), with its own certificate.
+
+**What we saw:** nine minutes from the merge to a server that answers, nearly all of it spent downloading the two images (about
+330 and 310 MB). The database's first download was cancelled (`ErrImagePull`); Kubernetes tried again by itself. The server
+restarted three times, then stayed up. Nothing to do but wait.
+
+### 11. The first login
+
+In a browser, `https://angband-web.k8s.orb.local`. On OrbStack there is no warning: its proxy answers with a certificate from
+OrbStack's CA, which the Mac trusts.
+
+**On another cluster**, the certificate comes from Angband's own CA, so the browser warns: accept it **for this site
+only**. Adding that CA to the laptop's trusted roots also removes the warning, but nothing limits the CA to our names:
+whoever got its key from the cluster could then pass for any site on that laptop.
+
+Check: signed in with the GitHub account of a user. If not, [page 16](guide/16-web.md#when-it-doesnt-work) has the causes.
+
+**What we saw:** it worked the first time, against the real GitHub, which the tests never call. angband-api's log has a `login` line
+with the GitHub account. Not tried here yet: a second person asking to join, and an admin approving them (the e2e tests
+do it, with a fake GitHub).
+
+## H. The repositories, on OrbStack
+
+`AngbandSpikeOrg/angband-scala` moves from `deploy/values/orbstack.yaml` to the web UI's database. On a new installation, only
+*Add a repository* and *Up* are needed, with the profiles in `controller.profiles`.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | On *Repositories*, *Save it here* on `angband-scala` | it says *someone else's*, from Angband's configuration | done 2026-12-17 |
+| 2 | Merge the pull request that takes it out of the values, while none of its runs is going | `kubectl get repositories.angband.io` no longer lists it | done 2026-12-17 |
+| 3 | *Up* | the same command lists it again, `Watched` | done 2026-12-17 |
+| 4 | Put `angband:implement` on an issue | a run starts, and is on *Runs* | done 2026-12-17 |
+
+**What we saw:** its label started nothing for three minutes, between the merge and *Up*. Three minutes after *Up*, a label on an issue had its run; it took
+two minutes, and its end was on the issue. The command was changed on the page and applied, with no commit and no deployment.
+
+## I. Agents from the web UI, on OrbStack
+
+Nothing to install: angband-web and angband-api's images of step 10a (#189, their digests in #191). Tried with `AngbandSpikeOrg/angband-scala`.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Log in again: angband-web restarted | the *Agents* page has *Start an agent* | done 2026-12-18 |
+| 2 | *Start an agent*, profile `orca` | its page shows the steps, then *done*; angband-authz mints its GitHub token | done 2026-12-18 |
+| 3 | *Stop*, *keep the workspace*, then start it again | it starts on the same workspace | done 2026-12-18 |
+| 4 | *Stop*, *delete the workspace* | no volume of `angband-scala` is left (`kubectl get pvc -A`) | done 2026-12-18 |
+
+**What we saw:** the first start took the personal credential (the user's preference), the second the federated one, chosen in the form. The agent's
+page showed *denied* requests with no request in them: angband-authz's lines about the agent's pod, taken for decisions. Fixed in the next pull request.
+
+## What the full guide settled
+
+[`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:
+
+| Question | Answer |
+|----------|--------|
+| **An empty cluster** | Parts A to G ran in one go, with made-up accounts |
+| **The namespaces' chicken and egg** | All five are made first; the chart adopts them (`--take-ownership` with Helm; ArgoCD needs nothing) |
+| **trust-manager's list**, typed by hand | A file in the environment's own repository |
+| **Three External Secrets releases** | Still three, installed by a loop |
+| **The images' size** | Between 1.5 and 2 GB in all, and a node downloads one at a time |
+| **The browser and the private CA** | A public issuer, with DNS-01. Not tested yet |
+
+Still open: a cloud provider's cluster, and what [its production page](../install-guides/helm/production.md) lists.

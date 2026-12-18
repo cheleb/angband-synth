@@ -1,0 +1,224 @@
+{{- if .Values.web.enabled }}
+{{- /*
+angband-web (plans/phase-8-api-and-web.md, step 8): the web UI's pages and the server they call, with its database. It
+has no right in Kubernetes, not even a token: what it does for someone, it asks angband-api, with their token. So who
+breaks into it, or its database, can't make a user. People reach it through the ingress gateway (ingress.yaml).
+*/ -}}
+{{- $w := .Values.web -}}
+{{- $db := $w.database -}}
+{{- $ns := .Values.namespaces.web -}}
+{{- $s := .Values.secretStore -}}
+{{- $labels := include "angband.labels" . -}}
+{{- if not .Values.api.enabled }}{{ fail "web.enabled: the web UI needs angband-api (api.enabled)" }}{{ end }}
+{{- if not $w.host }}{{ fail "web.host: the name browsers reach the web UI at is required with web.enabled" }}{{ end }}
+{{- if eq $w.host .Values.api.host }}{{ fail "web.host: want a name of its own, not api.host" }}{{ end }}
+{{- $callback := printf "https://%s/login/callback" $w.host }}
+{{- if ne .Values.api.webLogin.callbackUrl $callback }}{{ fail (printf "api.webLogin.callbackUrl: %q: want %s, the web UI's (the GitHub OAuth app's callback URL too)" .Values.api.webLogin.callbackUrl $callback) }}{{ end }}
+{{- if not (regexMatch "^[A-Z][A-Z0-9_]*$" $db.passwordKey) }}{{ fail (printf "web.database.passwordKey: %q is not a key (upper case, digits and _)" $db.passwordKey) }}{{ end }}
+{{- $external := $db.external.url }}
+{{- if $external }}
+{{- if not (hasPrefix "jdbc:postgresql://" $external) }}{{ fail (printf "web.database.external.url: %q: want jdbc:postgresql://<host>[:port]/<database>" $external) }}{{ end }}
+{{- if contains "password=" $external }}{{ fail "web.database.external.url: without the password, which comes from the store" }}{{ end }}
+{{- if not $db.external.cidrs }}{{ fail "web.database.external.cidrs: where the database is, the only place the web UI may reach it" }}{{ end }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $w.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+automountServiceAccountToken: false   # it never calls the Kubernetes API
+---
+# The database's password, from the store (angband/{{ $s.env }}/web/{{ $db.passwordKey }}): an External Secrets of its own, scoped to this
+# namespace, with a role that reads angband/{{ $s.env }}/web/ only (deploy/secret-store/README.md).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $s.serviceAccount }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: angband-store
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  provider:
+    vault:
+      server: {{ $s.server }}
+      path: {{ $s.mount }}
+      version: v2
+      caProvider: {type: ConfigMap, name: angband-store-ca, key: ca.crt}
+      auth:
+        kubernetes:
+          mountPath: kubernetes
+          role: angband-{{ $s.env }}-web
+          serviceAccountRef:
+            name: {{ $s.serviceAccount }}
+            audiences: [{{ $s.audience }}]
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $db.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  refreshInterval: {{ $s.refreshInterval }}
+  secretStoreRef: {kind: SecretStore, name: angband-store}
+  target: {name: {{ $db.name }}, creationPolicy: Orphan, deletionPolicy: Retain}   # as angband-authz's (secret-store.yaml)
+  data:
+  - {secretKey: password, remoteRef: {key: {{ $s.env }}/web/{{ $db.passwordKey }}, property: value}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $w.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: 1                                 # the sessions are in its memory (decision 28)
+  strategy: {type: Recreate}                  # never two: a browser would change server, and lose its session
+  selector: {matchLabels: {app: {{ $w.name }}}}
+  template:
+    metadata:
+      labels:
+        app: {{ $w.name }}
+        app.kubernetes.io/part-of: angband
+    spec:
+      serviceAccountName: {{ $w.name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: web
+        image: {{ include "angband.webImage" . }}
+        imagePullPolicy: {{ $w.image.pullPolicy }}
+        ports:
+        - {name: http, containerPort: 8080}
+        env:
+        - {name: SERVER_ORIGIN, value: "https://{{ $w.host }}"}
+        - {name: ANGBAND_API_URL, value: "http://{{ .Values.api.name }}.{{ .Values.namespaces.api }}.svc.cluster.local:8080"}
+        - {name: DATABASE_JDBC_URL, value: {{ $external | default (printf "jdbc:postgresql://%s.%s.svc.cluster.local:5432/angband_web" $db.name $ns) | quote }}}
+        - {name: DATABASE_USER, value: {{ $db.user | quote }}}
+        - name: DATABASE_PASSWORD
+          valueFrom: {secretKeyRef: {name: {{ $db.name }}, key: password}}
+        - {name: OTEL_SDK_DISABLED, value: "true"}   # nothing exported yet
+        # It makes its tables before it listens, and stops if the database isn't there yet: Kubernetes starts it again.
+        readinessProbe:
+          httpGet: {path: /api/health, port: http}
+          periodSeconds: 5
+        resources: {{- toYaml $w.resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+      volumes:
+      - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $w.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: {app: {{ $w.name }}}
+  ports:
+  - {name: http, port: 8080, targetPort: http, appProtocol: http}
+{{- if not $external }}
+---
+# Its PostgreSQL (decision 30): small, one pod, no backup. Losing it loses who is waiting and who was refused, never a
+# user, an access or an agent. Elsewhere, web.database.external.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $db.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep             # an uninstall leaves it
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false   # nor deleted by ArgoCD: the app's, or a prune
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $db.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $db.size }}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $db.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}                  # the old pod releases the volume before the new one mounts it
+  selector: {matchLabels: {app: {{ $db.name }}}}
+  template:
+    metadata:
+      labels:
+        app: {{ $db.name }}
+        app.kubernetes.io/part-of: angband
+    spec:
+      serviceAccountName: {{ $w.name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70                         # the image's postgres
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: postgres
+        image: {{ $db.image.repository }}:{{ $db.image.tag }}
+        imagePullPolicy: {{ $db.image.pullPolicy }}
+        ports:
+        - {name: postgres, containerPort: 5432}
+        env:
+        - {name: POSTGRES_DB, value: angband_web}
+        - {name: POSTGRES_USER, value: {{ $db.user | quote }}}
+        # Read once, when the volume is empty: changing it later is by hand (docs/guide/16-web.md).
+        - {name: POSTGRES_PASSWORD_FILE, value: /run/secrets/angband-web-db/password}
+        readinessProbe:                       # over TCP: the image's first start listens on its socket only, for a while
+          exec: {command: [pg_isready, -q, -h, 127.0.0.1, -U, {{ $db.user | quote }}, -d, angband_web]}
+          periodSeconds: 5
+        resources: {{- toYaml $db.resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        volumeMounts:
+        - {name: data, mountPath: /var/lib/postgresql}        # since 18, the image keeps its data in <major>/docker below
+        - {name: run, mountPath: /var/run/postgresql}
+        - {name: tmp, mountPath: /tmp}
+        - {name: password, mountPath: /run/secrets/angband-web-db, readOnly: true}
+      volumes:
+      - {name: data, persistentVolumeClaim: {claimName: {{ $db.name }}}}
+      - {name: run, emptyDir: {}}
+      - {name: tmp, emptyDir: {}}
+      - {name: password, secret: {secretName: {{ $db.name }}, items: [{key: password, path: password}]}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $db.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  selector: {app: {{ $db.name }}}
+  ports:
+  - {name: postgres, port: 5432, targetPort: postgres, appProtocol: tcp}
+{{- end }}
+{{- end }}

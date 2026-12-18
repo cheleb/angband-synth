@@ -11,7 +11,10 @@ import (
 	"strings"
 	"time"
 
+	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/trigger"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 // The labels and annotations on a run the controller started (its Job, pod and grant).
@@ -63,7 +66,12 @@ type Runs interface {
 
 // Controller is one poll after another.
 type Controller struct {
-	Cfg      *Config
+	Cfg *Config
+	// Repositories are what it watches, asked at each poll (KubeRepositories). With an error, those it could read.
+	Repositories func(ctx context.Context) ([]Repository, error)
+	// Running says on each repository which issues have a run going; nil: nowhere (some tests).
+	Running  Running
+	Users    *userdir.Dir // the active Users: who a label's author is
 	GitHub   *GitHub
 	Runs     Runs
 	Log      *slog.Logger
@@ -72,6 +80,8 @@ type Controller struct {
 	Credentials agent.Credentials
 	Now         func() time.Time
 	waiting     map[string]bool // issues told they wait for a free run (once each, per process)
+	watched     []string        // the repositories last logged
+	going       Going           // as of this poll
 }
 
 // Poll reports the runs that ended, then starts runs for the labelled issues, within MaxRuns.
@@ -86,20 +96,35 @@ func (c *Controller) Poll(ctx context.Context) error {
 	var errs []error
 	active := 0
 	busy := map[string]bool{}
+	c.going = Going{}
 	for _, r := range runs {
 		if !r.Ended {
 			active++
 			busy[key(r.Owner, r.Repo, r.Issue)] = true
+			c.going.add(r.Owner, r.Repo, r.Issue)
 			continue
 		}
 		if !r.Reported {
-			errs = append(errs, c.report(ctx, r))
+			if err := c.report(ctx, r); err != nil {
+				errs = append(errs, err)
+				c.going.add(r.Owner, r.Repo, r.Issue)
+			}
 		}
 	}
-	for _, full := range c.Cfg.Repositories {
-		owner, repo, _ := strings.Cut(full, "/")
-		for i := range c.Cfg.Triggers {
-			t := &c.Cfg.Triggers[i]
+	if c.Running != nil {
+		errs = append(errs, c.Running.Set(ctx, c.going))
+	}
+	repos, err := c.Repositories(ctx)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if err == nil || len(repos) > 0 {
+		c.logWatched(repos)
+	}
+	for _, rp := range repos {
+		owner, repo, full := rp.Owner, rp.Repo, rp.Owner+"/"+rp.Repo
+		for i := range rp.Triggers {
+			t := &rp.Triggers[i]
 			issues, err := c.GitHub.LabelledIssues(ctx, owner, repo, t.Label)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s, label %s: %w", full, t.Label, err))
@@ -154,7 +179,7 @@ func (c *Controller) tellWaiting(ctx context.Context, owner, repo string, n int)
 }
 
 // consider checks a labelled issue, claims it and starts its run; it says whether a run started.
-func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, error) {
+func (c *Controller) consider(ctx context.Context, t *trigger.Trigger, is trigger.Issue) (bool, error) {
 	o, r, n := is.Owner, is.Repo, is.Number
 	refuse := func(why string) (bool, error) {
 		c.Log.Info("refused", "repo", o+"/"+r, "issue", n, "label", t.Label, "why", why)
@@ -210,6 +235,13 @@ func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, 
 	if why != "" {
 		return refuse(why)
 	}
+	// Said on the Repository first, so that it can't be removed under the run. If it just was, nothing starts. A claim that
+	// fails after this is forgotten at the next poll.
+	if c.Running != nil {
+		if err := c.Running.Add(ctx, o, r, c.going.add(o, r, n)); err != nil {
+			return false, err
+		}
+	}
 	// The claim: the label's removal is the lock (a 404: someone else has it).
 	removed, err := c.GitHub.RemoveLabel(ctx, o, r, n, t.Label)
 	if err != nil || !removed {
@@ -230,13 +262,13 @@ func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, 
 		if err == nil {
 			c.Log.Info("run started", "run", name, "repo", o+"/"+r, "issue", n, "label", t.Label, "by", labelled.Actor,
 				"runAs", t.RunAs, "user", as.user.ID, "namespace", as.namespace)
-			where := ""
+			where, who, whose := ", for the organization", "Angband's admins", " --organization"
 			if as.user.ID != "" {
-				where = fmt.Sprintf(", as @%s, in their namespace", labelled.Actor)
+				where, who, whose = fmt.Sprintf(", as @%s, in their namespace", labelled.Actor), "@"+labelled.Actor, ""
 			}
 			return true, c.GitHub.Comment(ctx, o, r, n, fmt.Sprintf(
-				"Started run `%s` (label `%s`, put on by @%s%s). People with access to the cluster: `angband output %s -f`.",
-				name, t.Label, labelled.Actor, where, name))
+				"Started run `%s` (label `%s`, put on by @%s%s). %s can follow it on Angband's web UI, or with `angband output %s -f%s`.",
+				name, t.Label, labelled.Actor, where, who, name, whose))
 		}
 	}
 	c.Log.Warn("run not started", "repo", o+"/"+r, "issue", n, "user", as.user.ID, "err", err)
@@ -248,19 +280,19 @@ func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, 
 // target is where a run goes and what it acts as.
 type target struct {
 	namespace   string            // "": the shared one
-	user        User              // zero: no one
+	user        userdir.User      // zero: no one
 	credentials map[string]string // nil: the controller's
 }
 
 // runAs is a trigger's policy applied to the label's author: the run's target, or why it is refused (a comment on the
 // issue). An error is the cluster's (tried again at the next poll).
-func (c *Controller) runAs(ctx context.Context, t *Trigger, actor string) (target, string, error) {
-	if t.RunAs == RunAsFederated {
+func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor string) (target, string, error) {
+	if t.RunAs == v1alpha1.RunAsFederated {
 		return target{}, "", nil
 	}
-	u, ok := c.Cfg.UserOf(actor)
+	u, ok := c.Users.ByHandle(actor)
 	if !ok {
-		if t.RunAs == RunAsLabellerOrFederated {
+		if t.RunAs == v1alpha1.RunAsLabellerOrFederated {
 			return target{}, "", nil
 		}
 		return target{}, fmt.Sprintf("the label `%s` runs as the person who put it on, and @%s is not one of this cluster's users", t.Label, actor), nil

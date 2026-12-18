@@ -1,0 +1,856 @@
+# What the 7g chart rendered per user (master at 9fbd503), for deploy/values/e2e.yaml with two users: test/chart
+# TestUsersParity. The chart's own labels and the annotations are dropped.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: angband-u-a11ce000-0000-4000-8000-000000000001
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    istio-injection: disabled
+    angband.io/agents: 'true'
+    angband.io/user: a11ce000-0000-4000-8000-000000000001
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: angband-u-b0b00000-0000-4000-8000-000000000002
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    istio-injection: disabled
+    angband.io/agents: 'true'
+    angband.io/user: b0b00000-0000-4000-8000-000000000002
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: angband-u-a11ce000-0000-4000-8000-000000000001
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-egress-gateway-and-dns
+  namespace: angband-u-a11ce000-0000-4000-8000-000000000001
+spec:
+  podSelector: {}
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: angband-egress
+      podSelector:
+        matchLabels:
+          istio: angband-egress
+    ports:
+    - protocol: TCP
+      port: 8443
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: angband-u-b0b00000-0000-4000-8000-000000000002
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-egress-gateway-and-dns
+  namespace: angband-u-b0b00000-0000-4000-8000-000000000002
+spec:
+  podSelector: {}
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: angband-egress
+      podSelector:
+        matchLabels:
+          istio: angband-egress
+    ports:
+    - protocol: TCP
+      port: 8443
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: angband-agents
+  namespace: angband-u-a11ce000-0000-4000-8000-000000000001
+data:
+  config.yaml: |
+    authz:
+      labels:
+        app: angband-authz
+      namespace: angband-egress
+    caBundle: angband-ca
+    credentials:
+      anthropic:
+        choices:
+          federated:
+            env:
+              ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED
+            hosts:
+            - api.anthropic.com
+            secret: ANTHROPIC_FEDERATED
+          personal:
+            env:
+              CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH
+            hosts:
+            - api.anthropic.com
+            secret: CLAUDE_OAUTH
+        default: federated
+    forge: https://github.com
+    gateway:
+      name: angband-egress
+      namespace: angband-egress
+    git:
+      email: angband-e2e@users.noreply.github.com
+      name: angband-e2e
+    hosts:
+    - github.com
+    - api.github.com
+    - httpbin.org
+    - expired.badssl.com
+    - api.anthropic.com
+    - repo1.maven.org
+    - repo.maven.apache.org
+    - repo.scala-sbt.org
+    - mirror.angband-e2e.test
+    image: angband-e2e-agent:e2e
+    imagePullPolicy: Never
+    profiles:
+      broken-contract:
+        env:
+          GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+          GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        hosts:
+        - github.com
+        - api.github.com
+        image: angband-e2e-agent-broken-contract:e2e
+        repoScoped:
+        - GITHUB_APP_RW
+        secrets:
+        - GITHUB_APP_RW
+      broken-trust:
+        env:
+          GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+          GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        hosts:
+        - github.com
+        - api.github.com
+        image: angband-e2e-agent-broken-trust:e2e
+        repoScoped:
+        - GITHUB_APP_RW
+        secrets:
+        - GITHUB_APP_RW
+      broken-version:
+        env:
+          GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+          GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        hosts:
+        - github.com
+        - api.github.com
+        image: angband-e2e-agent-broken-version:e2e
+        repoScoped:
+        - GITHUB_APP_RW
+        secrets:
+        - GITHUB_APP_RW
+      mirror:
+        env:
+          GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+          GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        hosts:
+        - github.com
+        - api.github.com
+        - mirror.angband-e2e.test
+        repoScoped:
+        - GITHUB_APP_RW
+        secrets:
+        - GITHUB_APP_RW
+        - E2E_MIRROR_READ
+      repo-rw:
+        env:
+          GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+          GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        hosts:
+        - github.com
+        - api.github.com
+        - repo1.maven.org
+        - repo.maven.apache.org
+        - repo.scala-sbt.org
+        repoScoped:
+        - GITHUB_APP_RW
+        secrets:
+        - GITHUB_APP_RW
+    runs:
+      deadline: 2h
+      ttlAfterFinished: 1h
+    version: 4
+    workspace:
+      size: 1Gi
+      storageClass: ""
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: angband-agents
+  namespace: angband-u-b0b00000-0000-4000-8000-000000000002
+data:
+  config.yaml: |
+    authz:
+      labels:
+        app: angband-authz
+      namespace: angband-egress
+    caBundle: angband-ca
+    credentials:
+      anthropic:
+        choices:
+          federated:
+            env:
+              ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED
+            hosts:
+            - api.anthropic.com
+            secret: ANTHROPIC_FEDERATED
+          personal:
+            env:
+              CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH
+            hosts:
+            - api.anthropic.com
+            secret: CLAUDE_OAUTH
+        default: federated
+    forge: https://github.com
+    gateway:
+      name: angband-egress
+      namespace: angband-egress
+    git:
+      email: angband-e2e@users.noreply.github.com
+      name: angband-e2e
+    hosts:
+    - github.com
+    - api.github.com
+    - httpbin.org
+    - expired.badssl.com
+    - api.anthropic.com
+    - repo1.maven.org
+    - repo.maven.apache.org
+    - repo.scala-sbt.org
+    - mirror.angband-e2e.test
+    image: angband-e2e-agent:e2e
+    imagePullPolicy: Never
+    profiles:
+      broken-contract:
+        env:
+          GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+          GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        hosts:
+        - github.com
+        - api.github.com
+        image: angband-e2e-agent-broken-contract:e2e
+        repoScoped:
+        - GITHUB_APP_RW
+        secrets:
+        - GITHUB_APP_RW
+      broken-trust:
+        env:
+          GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+          GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        hosts:
+        - github.com
+        - api.github.com
+        image: angband-e2e-agent-broken-trust:e2e
+        repoScoped:
+        - GITHUB_APP_RW
+        secrets:
+        - GITHUB_APP_RW
+      broken-version:
+        env:
+          GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+          GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        hosts:
+        - github.com
+        - api.github.com
+        image: angband-e2e-agent-broken-version:e2e
+        repoScoped:
+        - GITHUB_APP_RW
+        secrets:
+        - GITHUB_APP_RW
+      mirror:
+        env:
+          GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+          GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        hosts:
+        - github.com
+        - api.github.com
+        - mirror.angband-e2e.test
+        repoScoped:
+        - GITHUB_APP_RW
+        secrets:
+        - GITHUB_APP_RW
+        - E2E_MIRROR_READ
+      repo-rw:
+        env:
+          GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+          GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+        hosts:
+        - github.com
+        - api.github.com
+        - repo1.maven.org
+        - repo.maven.apache.org
+        - repo.scala-sbt.org
+        repoScoped:
+        - GITHUB_APP_RW
+        secrets:
+        - GITHUB_APP_RW
+    runs:
+      deadline: 2h
+      ttlAfterFinished: 1h
+    version: 4
+    workspace:
+      size: 1Gi
+      storageClass: ""
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-controller
+  namespace: angband-u-a11ce000-0000-4000-8000-000000000001
+rules:
+- apiGroups:
+  - angband.io
+  resources:
+  - agentgrants
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - patch
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  resourceNames:
+  - angband-agents
+  - angband-user
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-controller
+  namespace: angband-u-b0b00000-0000-4000-8000-000000000002
+rules:
+- apiGroups:
+  - angband.io
+  resources:
+  - agentgrants
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - patch
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  resourceNames:
+  - angband-agents
+  - angband-user
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agentgrant-admin
+  namespace: angband-u-a11ce000-0000-4000-8000-000000000001
+rules:
+- apiGroups:
+  - angband.io
+  resources:
+  - agentgrants
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-agent-operator
+  namespace: angband-u-a11ce000-0000-4000-8000-000000000001
+rules:
+- apiGroups:
+  - angband.io
+  resources:
+  - agentgrants
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - apps
+  resources:
+  - statefulsets
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ''
+  resources:
+  - pods/exec
+  verbs:
+  - create
+  - get
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - pods/log
+  verbs:
+  - get
+- apiGroups:
+  - ''
+  resources:
+  - persistentvolumeclaims
+  verbs:
+  - get
+  - list
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  resourceNames:
+  - angband-agents
+  - angband-user
+  verbs:
+  - get
+- apiGroups:
+  - ''
+  resources:
+  - events
+  verbs:
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agentgrant-admin
+  namespace: angband-u-b0b00000-0000-4000-8000-000000000002
+rules:
+- apiGroups:
+  - angband.io
+  resources:
+  - agentgrants
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-agent-operator
+  namespace: angband-u-b0b00000-0000-4000-8000-000000000002
+rules:
+- apiGroups:
+  - angband.io
+  resources:
+  - agentgrants
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - apps
+  resources:
+  - statefulsets
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ''
+  resources:
+  - pods/exec
+  verbs:
+  - create
+  - get
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - pods/log
+  verbs:
+  - get
+- apiGroups:
+  - ''
+  resources:
+  - persistentvolumeclaims
+  verbs:
+  - get
+  - list
+  - delete
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  resourceNames:
+  - angband-agents
+  - angband-user
+  verbs:
+  - get
+- apiGroups:
+  - ''
+  resources:
+  - events
+  verbs:
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-user
+  namespace: angband-u-a11ce000-0000-4000-8000-000000000001
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  verbs:
+  - create
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  resourceNames:
+  - angband-user
+  verbs:
+  - get
+  - update
+  - patch
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: angband-user
+  namespace: angband-u-b0b00000-0000-4000-8000-000000000002
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  verbs:
+  - create
+- apiGroups:
+  - ''
+  resources:
+  - configmaps
+  resourceNames:
+  - angband-user
+  verbs:
+  - get
+  - update
+  - patch
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-controller
+  namespace: angband-u-a11ce000-0000-4000-8000-000000000001
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: angband-controller
+subjects:
+- kind: ServiceAccount
+  name: angband-controller
+  namespace: angband-agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-controller
+  namespace: angband-u-b0b00000-0000-4000-8000-000000000002
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: angband-controller
+subjects:
+- kind: ServiceAccount
+  name: angband-controller
+  namespace: angband-agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-agent-operator
+  namespace: angband-u-a11ce000-0000-4000-8000-000000000001
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: angband-agent-operator
+subjects:
+- kind: User
+  apiGroup: rbac.authorization.k8s.io
+  name: alice
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-user
+  namespace: angband-u-a11ce000-0000-4000-8000-000000000001
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: angband-user
+subjects:
+- kind: User
+  apiGroup: rbac.authorization.k8s.io
+  name: alice
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-agent-logs-a11ce000-0000-4000-8000-000000000001
+  namespace: angband-egress
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: angband-agent-logs
+subjects:
+- kind: User
+  apiGroup: rbac.authorization.k8s.io
+  name: alice
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-agent-operator
+  namespace: angband-u-b0b00000-0000-4000-8000-000000000002
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: angband-agent-operator
+subjects:
+- kind: Group
+  apiGroup: rbac.authorization.k8s.io
+  name: bobs
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-user
+  namespace: angband-u-b0b00000-0000-4000-8000-000000000002
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: angband-user
+subjects:
+- kind: Group
+  apiGroup: rbac.authorization.k8s.io
+  name: bobs
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: angband-agent-logs-b0b00000-0000-4000-8000-000000000002
+  namespace: angband-egress
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: angband-agent-logs
+subjects:
+- kind: Group
+  apiGroup: rbac.authorization.k8s.io
+  name: bobs
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: angband-user-a11ce000-0000-4000-8000-000000000001-claude-oauth
+  namespace: angband-egress
+  labels:
+    angband.io/user: a11ce000-0000-4000-8000-000000000001
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: SecretStore
+    name: angband-store
+  target:
+    name: angband-user-a11ce000-0000-4000-8000-000000000001-claude-oauth
+    creationPolicy: Owner
+    deletionPolicy: Delete
+  data:
+  - secretKey: CLAUDE_OAUTH
+    remoteRef:
+      key: e2e/users/a11ce000-0000-4000-8000-000000000001/CLAUDE_OAUTH
+      property: value
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: angband-user-b0b00000-0000-4000-8000-000000000002-claude-oauth
+  namespace: angband-egress
+  labels:
+    angband.io/user: b0b00000-0000-4000-8000-000000000002
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: SecretStore
+    name: angband-store
+  target:
+    name: angband-user-b0b00000-0000-4000-8000-000000000002-claude-oauth
+    creationPolicy: Owner
+    deletionPolicy: Delete
+  data:
+  - secretKey: CLAUDE_OAUTH
+    remoteRef:
+      key: e2e/users/b0b00000-0000-4000-8000-000000000002/CLAUDE_OAUTH
+      property: value

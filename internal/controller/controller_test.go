@@ -17,8 +17,17 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"sigs.k8s.io/yaml"
+
+	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/fakeupstream"
+	"github.com/cheleb/angband-synth/internal/trigger"
 )
 
 // handlerTransport sends every request to a handler in the process (the fake GitHub), keeping its Host.
@@ -98,21 +107,38 @@ type world struct {
 	c     *Controller
 	runs  *fakeRuns
 	clock time.Time
+
+	repos    []Repository // the Ready Repositories
+	reposErr error
 }
 
 func newWorld(t *testing.T, maxRuns int) *world {
 	return newWorldWith(t, fmt.Sprintf(`
 pollInterval: 60s
 maxRuns: %d
-repositories: [%s/%s]
-triggers:
+`, maxRuns), `
 - {label: "angband:implement", profile: orca, command: [orca, run, implement_tested, "{{.Task}}"]}
-`, maxRuns, owner, repo), nil)
+`, nil)
 }
 
-// newWorldWith is a world with this controller configuration and these GitHub people (token → who), besides the
-// owner and the triager.
-func newWorldWith(t *testing.T, config string, people map[string]fakeupstream.User) *world {
+// watching is a Repository's triggers, as the controller has them.
+func watching(t *testing.T, full, triggers string) Repository {
+	t.Helper()
+	spec := v1alpha1.RepositorySpec{Repository: full}
+	if err := yaml.UnmarshalStrict([]byte(triggers), &spec.Triggers); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := trigger.Of(&spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, r, _ := strings.Cut(full, "/")
+	return Repository{Owner: o, Repo: r, Triggers: ts}
+}
+
+// newWorldWith is a world with this controller configuration, one repository with these triggers, and these GitHub
+// people (token → who), besides the owner and the triager.
+func newWorldWith(t *testing.T, config, triggers string, people map[string]fakeupstream.User) *world {
 	w := &world{t: t, clock: time.Now().UTC().Truncate(time.Second)}
 	users := map[string]fakeupstream.User{"ghp_triager": {Login: "triager", Permission: "triage"}}
 	maps.Copy(users, people)
@@ -124,7 +150,8 @@ func newWorldWith(t *testing.T, config string, people map[string]fakeupstream.Us
 		t.Fatal(err)
 	}
 	w.runs = &fakeRuns{}
-	w.c = &Controller{Cfg: cfg, Runs: w.runs, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	w.repos = []Repository{watching(t, owner+"/"+repo, triggers)}
+	w.c = &Controller{Cfg: cfg, Runs: w.runs, Repositories: func(context.Context) ([]Repository, error) { return w.repos, w.reposErr }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		GitHub: &GitHub{BaseURL: "https://api.github.com", Token: w.app, HTTP: &http.Client{Transport: handlerTransport{w.gh}}}}
 	return w
 }
@@ -203,7 +230,8 @@ func TestLabelledByWriter(t *testing.T) {
 	if l := w.labels(n); !slices.Equal(l, []string{LabelRunning}) {
 		t.Errorf("labels %v, want only %s", l, LabelRunning)
 	}
-	if c := w.comments(n); len(c) != 1 || !strings.Contains(c[0], "Started run `angband-spike-run1`") || !strings.Contains(c[0], "@angband-e2e") {
+	if c := w.comments(n); len(c) != 1 || !strings.Contains(c[0], "Started run `angband-spike-run1`") || !strings.Contains(c[0], "@angband-e2e") ||
+		!strings.Contains(c[0], "for the organization") || !strings.Contains(c[0], "`angband output angband-spike-run1 -f --organization`") {
 		t.Errorf("comments %q", c)
 	}
 	w.poll() // still running: nothing new
@@ -315,7 +343,7 @@ func TestClaimLost(t *testing.T) {
 		t.Fatal(issues, err)
 	}
 	w.as("ghp_owner", "DELETE", fmt.Sprintf("/issues/%d/labels/angband:implement", n), nil) // taken in between
-	started, err := w.c.consider(context.Background(), &w.c.Cfg.Triggers[0], issues[0])
+	started, err := w.c.consider(context.Background(), &w.repos[0].Triggers[0], issues[0])
 	if started || err != nil || len(w.runs.started) != 0 {
 		t.Errorf("started %v, err %v, runs %d: want nothing", started, err, len(w.runs.started))
 	}
@@ -343,43 +371,26 @@ func TestConfig(t *testing.T) {
 	good := `
 pollInterval: 60s
 maxRuns: 2
-repositories: [o/r]
-triggers: [{label: "angband:implement", profile: orca, command: [orca, run, "{{.Task}}"]}]
 `
 	if _, err := ParseConfig([]byte(good)); err != nil {
 		t.Fatalf("the control: %v", err)
 	}
 	for name, c := range map[string][2]string{
-		"poll too often":                 {"pollInterval: 60s", "pollInterval: 5s"},
-		"no run at all":                  {"maxRuns: 2", "maxRuns: 0"},
-		"a bad repository":               {"[o/r]", "[o]"},
-		"its own label":                  {`label: "angband:implement"`, `label: "angband:running"`},
-		"an unknown field":               {"maxRuns: 2", "maxRuns: 2\nwebhook: true"},
-		"a broken template":              {`"{{.Task}}"`, `"{{.Task"`},
-		"an unknown field in a template": {`"{{.Task}}"`, `"{{.Secret}}"`},
+		"poll too often":       {"pollInterval: 60s", "pollInterval: 5s"},
+		"no run at all":        {"maxRuns: 2", "maxRuns: 0"},
+		"an unknown field":     {"maxRuns: 2", "maxRuns: 2\nwebhook: true"},
+		"a fixed list (7d's)":  {"maxRuns: 2", "maxRuns: 2\nrepositories: [o/r]"},
+		"not a valid deadline": {"maxRuns: 2", "maxRuns: 2\ndeadline: soon"},
 	} {
 		if _, err := ParseConfig([]byte(strings.Replace(good, c[0], c[1], 1))); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	cfg, _ := ParseConfig([]byte(good))
-	agents := &agent.Config{Profiles: map[string]agent.Profile{"orca": {Secrets: []string{"GITHUB_APP_RW", "ANTHROPIC_FEDERATED"}}}}
-	if err := cfg.Check(agents); err != nil {
-		t.Errorf("the control: %v", err)
-	}
-	agents.Profiles["orca"] = agent.Profile{Secrets: []string{"GITHUB_APP_RW", "CLAUDE_OAUTH"}}
-	if err := cfg.Check(agents); err == nil || !strings.Contains(err.Error(), "subscription") {
-		t.Errorf("a subscription for unattended runs: %v", err)
-	}
-	delete(agents.Profiles, "orca")
-	if err := cfg.Check(agents); err == nil {
-		t.Error("an unknown profile: accepted")
-	}
 	// 7g: the runs' credentials, as resolved. A subscription as the cluster's default is refused unless the controller
 	// asks for another choice; asking for it is refused too.
-	agents.Profiles["orca"] = agent.Profile{Secrets: []string{"GITHUB_APP_RW"}}
-	agents.Credentials = agent.Credentials{"anthropic": {Default: "personal", Choices: map[string]agent.Credential{
-		"federated": {Secret: "ANTHROPIC_FEDERATED"}, "personal": {Secret: "CLAUDE_OAUTH"}}}}
+	cfg, _ := ParseConfig([]byte(good))
+	agents := &agent.Config{Credentials: agent.Credentials{"anthropic": {Default: "personal", Choices: map[string]agent.Credential{
+		"federated": {Secret: "ANTHROPIC_FEDERATED"}, "personal": {Secret: "CLAUDE_OAUTH"}}}}}
 	if err := cfg.Check(agents); err == nil || !strings.Contains(err.Error(), "anthropic=personal is CLAUDE_OAUTH") {
 		t.Errorf("a personal default, nothing asked: %v", err)
 	}
@@ -394,6 +405,63 @@ triggers: [{label: "angband:implement", profile: orca, command: [orca, run, "{{.
 	cfg.Credentials = map[string]string{"gemini": "x"}
 	if err := cfg.Check(agents); err == nil {
 		t.Error("an unknown provider: accepted")
+	}
+}
+
+// What's watched is asked at each poll: a repository's own triggers only, a new one at the next poll; one that can't be
+// read doesn't stop the others.
+func TestRepositories(t *testing.T) {
+	w := newWorld(t, 2)
+	all := w.repos
+	w.repos = nil
+	n := w.issue("Add a test", "")
+	w.label("ghp_owner", n, "angband:implement")
+	w.poll()
+	if len(w.runs.started) != 0 {
+		t.Fatal("a run on a repository that isn't watched")
+	}
+	w.repos = []Repository{watching(t, owner+"/"+repo, `[{label: "angband:other", profile: orca, command: [other]}]`)}
+	w.poll()
+	if len(w.runs.started) != 0 {
+		t.Fatal("a run on a label that isn't this repository's trigger")
+	}
+	w.repos, w.reposErr = all, fmt.Errorf("repository x: unreadable")
+	if err := w.c.Poll(context.Background()); err == nil || !strings.Contains(err.Error(), "unreadable") {
+		t.Errorf("the unreadable one isn't reported: %v", err)
+	}
+	if len(w.runs.started) != 1 {
+		t.Errorf("%d runs, want 1: the readable repository's", len(w.runs.started))
+	}
+}
+
+// KubeRepositories: only those that are Ready, for their current generation, with triggers.
+func TestKubeRepositories(t *testing.T) {
+	object := func(full, ready string, generation, observed int64, command string) *unstructured.Unstructured {
+		r := &v1alpha1.Repository{TypeMeta: metav1.TypeMeta{APIVersion: "angband.io/v1alpha1", Kind: "Repository"},
+			ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.RepositoryName(full), Generation: generation},
+			Spec:       v1alpha1.RepositorySpec{Repository: full, Profile: "orca"},
+			Status: v1alpha1.RepositoryStatus{ObservedGeneration: observed,
+				Conditions: []metav1.Condition{{Type: "Ready", Status: metav1.ConditionStatus(ready)}}}}
+		if command != "" {
+			r.Spec.Triggers = []v1alpha1.RepositoryTrigger{{Label: "go", Command: []string{command}}}
+		}
+		m, err := runtime.DefaultUnstructuredConverter.ToUnstructured(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &unstructured.Unstructured{Object: m}
+	}
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{v1alpha1.RepositoryResource: "RepositoryList"},
+		object("O/Ready", "True", 2, 2, "{{.Task}}"), object("o/refused", "False", 1, 1, "x"), object("o/changed", "True", 2, 1, "x"),
+		object("o/no-triggers", "True", 1, 1, ""), object("o/broken", "True", 1, 1, "{{.Nope}}"))
+	got, err := KubeRepositories(dyn)(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "o.broken") {
+		t.Errorf("error %v, want o.broken's", err)
+	}
+	if len(got) != 1 || got[0].Owner != "O" || got[0].Repo != "Ready" || len(got[0].Triggers) != 1 ||
+		got[0].Triggers[0].Profile != "orca" || got[0].Triggers[0].RunAs != v1alpha1.RunAsFederated {
+		t.Errorf("watched %+v, want O/Ready only, with the repository's profile, federated", got)
 	}
 }
 

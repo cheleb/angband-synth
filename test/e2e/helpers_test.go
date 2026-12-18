@@ -225,9 +225,15 @@ func (e *env) withoutNetpols(t *testing.T) (restore func()) {
 // livePod returns a running, not terminating pod of the egress namespace with this label.
 func (e *env) livePod(t *testing.T, selector string) *corev1.Pod {
 	t.Helper()
+	return e.livePodIn(t, e.egress, selector)
+}
+
+// livePodIn is livePod, in another namespace.
+func (e *env) livePodIn(t *testing.T, ns, selector string) *corev1.Pod {
+	t.Helper()
 	var found *corev1.Pod
 	eventually(time.Minute, time.Second, func() bool {
-		pods, err := e.kc.CoreV1().Pods(e.egress).List(bg(t), metav1.ListOptions{LabelSelector: selector})
+		pods, err := e.kc.CoreV1().Pods(ns).List(bg(t), metav1.ListOptions{LabelSelector: selector})
 		if err != nil {
 			return false
 		}
@@ -249,7 +255,13 @@ func (e *env) livePod(t *testing.T, selector string) *corev1.Pod {
 // namespace: it shares the pod's network, so the pod's NetworkPolicies apply to it. It returns the pod's name.
 func (e *env) netprobe(t *testing.T, selector string) string {
 	t.Helper()
-	p := e.livePod(t, selector)
+	return e.netprobeIn(t, e.egress, selector)
+}
+
+// netprobeIn is netprobe, in another namespace.
+func (e *env) netprobeIn(t *testing.T, ns, selector string) string {
+	t.Helper()
+	p := e.livePodIn(t, ns, selector)
 	running := func(p *corev1.Pod) bool {
 		for _, s := range p.Status.EphemeralContainerStatuses {
 			if s.Name == "netprobe" && s.State.Running != nil {
@@ -267,12 +279,12 @@ func (e *env) netprobe(t *testing.T, selector string) string {
 			SecurityContext: &corev1.SecurityContext{RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To[int64](10001),
 				AllowPrivilegeEscalation: ptr.To(false), Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}},
 		}})
-		if _, err := e.kc.CoreV1().Pods(e.egress).UpdateEphemeralContainers(bg(t), p.Name, p, metav1.UpdateOptions{}); err != nil {
+		if _, err := e.kc.CoreV1().Pods(ns).UpdateEphemeralContainers(bg(t), p.Name, p, metav1.UpdateOptions{}); err != nil {
 			t.Fatalf("netprobe in %s: %v", p.Name, err)
 		}
 	}
 	if !eventually(time.Minute, time.Second, func() bool {
-		cur, err := e.kc.CoreV1().Pods(e.egress).Get(bg(t), p.Name, metav1.GetOptions{})
+		cur, err := e.kc.CoreV1().Pods(ns).Get(bg(t), p.Name, metav1.GetOptions{})
 		return err == nil && running(cur)
 	}) {
 		t.Fatalf("netprobe in %s not running", p.Name)
@@ -378,8 +390,11 @@ func (e *env) restoreGrants(t *testing.T) {
 }
 
 // accepted returns a grant's Accepted condition as "Status/Reason".
-func (e *env) accepted(t *testing.T, name string) string {
-	u, err := e.dyn.Resource(agentGrantGVR).Namespace(e.ns).Get(bg(t), name, metav1.GetOptions{})
+func (e *env) accepted(t *testing.T, name string) string { return e.acceptedIn(t, e.ns, name) }
+
+// acceptedIn is a grant's Accepted condition in a namespace: "missing", "none", or status/reason.
+func (e *env) acceptedIn(t *testing.T, ns, name string) string {
+	u, err := e.dyn.Resource(agentGrantGVR).Namespace(ns).Get(bg(t), name, metav1.GetOptions{})
 	if err != nil {
 		return "missing"
 	}
@@ -567,17 +582,17 @@ func (e *env) waitAllAuthz(t *testing.T, since time.Time, d time.Duration, match
 }
 
 // replacePod deletes a controller's pod and waits for its replacement (same name, new UID) to be ready.
-func (e *env) replacePod(t *testing.T, name string) {
+func (e *env) replacePod(t *testing.T, ns, name string) {
 	t.Helper()
-	old, err := e.kc.CoreV1().Pods(e.ns).Get(bg(t), name, metav1.GetOptions{})
+	old, err := e.kc.CoreV1().Pods(ns).Get(bg(t), name, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.kc.CoreV1().Pods(e.ns).Delete(bg(t), name, metav1.DeleteOptions{}); err != nil {
+	if err := e.kc.CoreV1().Pods(ns).Delete(bg(t), name, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if !eventually(3*time.Minute, time.Second, func() bool {
-		p, err := e.kc.CoreV1().Pods(e.ns).Get(bg(t), name, metav1.GetOptions{})
+		p, err := e.kc.CoreV1().Pods(ns).Get(bg(t), name, metav1.GetOptions{})
 		return err == nil && p.UID != old.UID && slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool {
 			return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
 		})

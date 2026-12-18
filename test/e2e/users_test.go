@@ -17,7 +17,6 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/cheleb/angband-synth/internal/agent"
-	"github.com/cheleb/angband-synth/internal/logsvc"
 )
 
 // Users (plans/phase-7g-users.md, step 2): the two users of deploy/values/e2e.yaml, each with a namespace of their own.
@@ -36,7 +35,7 @@ func chartUser(t *testing.T, name, id string) (user, *kubernetes.Clientset) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = E.kc.CoreV1().ServiceAccounts(E.ns).Delete(bg(t), name, metav1.DeleteOptions{}) })
-	u := user{name: name, kubeconfig: kubeconfigFor(t, t, name, "angband-u-"+id)}
+	u := user{name: name, kubeconfig: kubeconfigFor(t, t, name, "angband-u-"+id), ns: "angband-u-" + id}
 	cfg, err := clientcmd.BuildConfigFromFlags("", u.kubeconfig)
 	if err != nil {
 		t.Fatal(err)
@@ -49,18 +48,22 @@ func chartUser(t *testing.T, name, id string) (user, *kubernetes.Clientset) {
 }
 
 func TestUsers(t *testing.T) {
-	alice, aliceKC := chartUser(t, "e2e-alice", aliceID)
-	bob, bobKC := chartUser(t, "e2e-bob", bobID)
+	// Alice and Bob drive their agents through angband-api (phase 8, step 4); their kubeconfigs check what Kubernetes
+	// lets them do, and -n takes the kubeconfig's way (break-glass).
+	c := apiConnect(t)
+	alice, aliceKC := apiUser(t, c, "e2e-alice", aliceID)
+	bob, bobKC := apiUser(t, c, "e2e-bob", bobID)
 	aliceNS := "angband-u-" + aliceID
 	const name = "t116"
-	t.Cleanup(func() { alice.run(t, "", "down", name, "--yes") })
+	t.Cleanup(func() { agentDown(t, alice.ns, name) }) // the tests' rights: a broken port-forward can't leave it behind
 
 	t.Run("T116a a user's agent runs in their namespace, through the gateway", func(t *testing.T) {
 		start := time.Now()
 		// up waits for angband-authz to accept the grant in Alice's namespace, and clones through the gateway with the
 		// CA bundle trust-manager wrote there: each a part of the namespace being an agents' one.
-		if r := alice.run(t, "", "up", E.repo, "--name", name, "--ttl", "20m"); r.code != 0 {
-			t.Fatalf("up as Alice: %s", r)
+		if r := alice.run(t, "", "up", E.repo, "--name", name, "--ttl", "20m"); r.code != 0 ||
+			!strings.Contains(r.stderr, "angband-api https://"+apiName+", as e2e-alice") {
+			t.Fatalf("up as Alice, through the API: %s", r)
 		}
 		if _, err := E.kc.AppsV1().StatefulSets(aliceNS).Get(bg(t), "agent-"+name, metav1.GetOptions{}); err != nil {
 			t.Fatalf("the agent isn't in Alice's namespace: %v", err)
@@ -76,6 +79,12 @@ func TestUsers(t *testing.T) {
 	})
 
 	t.Run("T116b another user can't drive or read it", func(t *testing.T) {
+		// Through the API, Bob's own namespace: no such agent.
+		if r := bob.run(t, "", "exec", name, "--", "echo", "bob-was-here"); r.code == 0 || strings.Contains(r.stdout, "bob-was-here") ||
+			!strings.Contains(r.stderr, "no agent "+name) {
+			t.Errorf("Bob's exec, through the API: %s", r)
+		}
+		// Through the kubeconfig, Alice's namespace: Kubernetes refuses.
 		if r := bob.run(t, "", "-n", aliceNS, "exec", name, "--", "echo", "bob-was-here"); r.code == 0 || strings.Contains(r.stdout, "bob-was-here") {
 			t.Errorf("Bob ran a command in Alice's agent: %s", r)
 		}
@@ -143,17 +152,20 @@ func TestUsers(t *testing.T) {
 	})
 
 	t.Run("T116d angband logs: a user sees their own agents' decisions, and nothing of another's", func(t *testing.T) {
-		// The control: Alice, her agent (its clone in T116a went through the gateway).
+		// The control: Alice, her agent (its clone in T116a went through the gateway). Through the API, its decisions.
 		r := alice.run(t, "", "logs", name, "--since", "30m", "--json")
-		if r.code != 0 || !strings.Contains(r.stdout, `"msg":"allow"`) || !strings.Contains(r.stdout, aliceNS) {
-			t.Fatalf("Alice's logs of her agent: %s", r)
+		if r.code != 0 || !strings.Contains(r.stdout, `"verdict":"allow"`) || strings.Contains(r.stdout, aliceNS) {
+			t.Fatalf("Alice's logs of her agent, through the API (no namespace in them): %s", r)
 		}
-		// Bob asks about Alice's namespace: angband-logs' access review refuses.
-		if r := bob.run(t, "", "-n", aliceNS, "logs", name, "--since", "30m"); r.code == 0 || strings.Contains(r.stdout, "allow") ||
-			!strings.Contains(r.stderr+r.stdout, "forbidden") {
-			t.Errorf("Bob reads Alice's decisions: %s", r)
+		if r := bob.run(t, "", "logs", name, "--since", "30m"); r.code == 0 || strings.Contains(r.stdout, "allow") {
+			t.Errorf("Bob reads Alice's decisions through the API: %s", r)
 		}
-		// Neither reads angband-authz's pods' logs directly any more (7g decision 13).
+		// The kubeconfig's way is an admin's (angband-logs is retired: phase 8, decision 10): Alice's own kubeconfig
+		// reads nothing, since she may not read angband-authz's pods' logs (7g decision 13).
+		if r := alice.run(t, "", "-n", aliceNS, "logs", name, "--since", "30m"); r.code == 0 || strings.Contains(r.stdout, "allow") ||
+			!strings.Contains(r.stderr, "forbidden") {
+			t.Errorf("Alice reads decisions with her kubeconfig: %s", r)
+		}
 		pods, err := E.kc.CoreV1().Pods(E.egress).List(bg(t), metav1.ListOptions{LabelSelector: "app=angband-authz"})
 		if err != nil || len(pods.Items) == 0 {
 			t.Fatalf("angband-authz's pods: %v", err)
@@ -161,25 +173,17 @@ func TestUsers(t *testing.T) {
 		if _, err := aliceKC.CoreV1().Pods(E.egress).GetLogs(pods.Items[0].Name, &corev1.PodLogOptions{}).DoRaw(bg(t)); !apierrors.IsForbidden(err) {
 			t.Errorf("Alice reads angband-authz's log directly: %v", err)
 		}
-		// A token that isn't one, sent through the proxy by someone allowed to reach the service (the admin).
-		res := E.kc.CoreV1().RESTClient().Get().Namespace(E.egress).Resource("services").Name("angband-logs:http").
-			SubResource("proxy").Suffix(logsvc.Path).Param("namespace", aliceNS).SetHeader(logsvc.TokenHeader, "forged").Do(bg(t))
-		var code int
-		res.StatusCode(&code)
-		// client-go's error on this path says "unknown"; the body is angband-logs' own Status.
-		if body, err := res.Raw(); code != 403 || !strings.Contains(string(body), "not a valid token") || strings.Contains(string(body), `"msg":"allow"`) {
-			t.Errorf("a forged token: %d %v %s", code, err, body)
-		}
 	})
 }
 
 // Personal secrets (plans/phase-7g-users.md, step 3, decisions 5, 8 and 9): one catalog entry, CLAUDE_OAUTH, and each
 // user's own value. T99 is Alice's (TestSubscription).
 func TestPersonalSecrets(t *testing.T) {
-	bob, _ := chartUser(t, "e2e-bob", bobID)
+	c := apiConnect(t)
+	bob, _ := apiUser(t, c, "e2e-bob", bobID)
 	const name = "t117"
 	bobNS := "angband-u-" + bobID
-	t.Cleanup(func() { bob.run(t, "", "down", name, "--yes") })
+	t.Cleanup(func() { agentDown(t, bob.ns, name) }) // the tests' rights: a broken port-forward can't leave it behind
 
 	t.Run("T117a Bob's agent, with the same credential choice as Alice's, gets Bob's value", func(t *testing.T) {
 		if r := bob.run(t, "", "up", E.repo, "--name", name, "--anthropic", "personal", "--ttl", "20m"); r.code != 0 {
@@ -193,11 +197,11 @@ func TestPersonalSecrets(t *testing.T) {
 	})
 
 	t.Run("T117b a user with no value: refused, saying what to do", func(t *testing.T) {
-		carol, _ := chartUser(t, "e2e-carol", carolID)
-		t.Cleanup(func() { carol.run(t, "", "down", "t117b", "--yes") })
+		carol, _ := apiUser(t, c, "e2e-carol", carolID)
+		t.Cleanup(func() { agentDown(t, carol.ns, "t117b") }) // the tests' rights: a broken port-forward can't leave it behind
 		r := carol.run(t, "", "up", E.repo, "--name", "t117b", "--anthropic", "personal", "--ttl", "5m")
 		if out := r.stdout + r.stderr; r.code == 0 || !strings.Contains(out, "NoPersonalValue") ||
-			!strings.Contains(out, "no CLAUDE_OAUTH for user "+carolID+": store it with scripts/store.sh put --env <env> --user "+carolID) {
+			!strings.Contains(out, "no CLAUDE_OAUTH for user "+carolID+": store it with angband secrets set CLAUDE_OAUTH") {
 			t.Fatalf("Carol, without a value: %s", r)
 		}
 		if _, err := E.kc.AppsV1().StatefulSets("angband-u-"+carolID).Get(bg(t), "agent-t117b", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
@@ -207,7 +211,7 @@ func TestPersonalSecrets(t *testing.T) {
 
 	t.Run("T117c personal in the shared namespace: refused (no one's value)", func(t *testing.T) {
 		op := newUser(t, t, "angband-e2e-shared", true)
-		t.Cleanup(func() { op.run(t, "", "down", "t117c", "--yes") })
+		t.Cleanup(func() { agentDown(t, op.ns, "t117c") }) // the tests' rights: a broken port-forward can't leave it behind
 		r := op.run(t, "", "up", E.repo, "--name", "t117c", "--anthropic", "personal", "--ttl", "5m")
 		if out := r.stdout + r.stderr; r.code == 0 || !strings.Contains(out, "namespace "+E.ns+" has no user") {
 			t.Fatalf("personal in %s: %s", E.ns, r)

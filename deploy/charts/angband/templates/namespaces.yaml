@@ -11,25 +11,59 @@ metadata:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
     istio-injection: disabled           # agents stay outside the mesh
-    angband.io/agents: "true"           # trust-manager writes the CA bundle here (pki)
+    angband.io/agents: "true"           # angband-authz trusts pods here; each user's namespace has it too (angband-users)
+    angband.io/trust-bundle: "true"     # trust-manager writes the CA bundle here (pki); angband-users copies it on
   annotations:
     argocd.argoproj.io/sync-options: Delete=false,Prune=false
     argocd.argoproj.io/sync-wave: "-1"
-{{- range include "angband.users" . | fromJsonArray }}
+{{- if .Values.api.enabled }}
 ---
-# A user's namespace (plans/phase-7g-users.md, decision 2): their agents and runs. angband-authz trusts pods here
-# because of angband.io/agents, which only a cluster admin can set.
+# angband-api, alone (plans/phase-8-api-and-web.md, decision 9): the only component that may impersonate.
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: {{ .namespace }}
+  name: {{ .Values.namespaces.api }}
   labels:
-    {{- include "angband.labels" $ | nindent 4 }}
+    {{- include "angband.labels" . | nindent 4 }}
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
-    istio-injection: disabled
-    angband.io/agents: "true"
-    angband.io/user: {{ .id }}
+    istio-injection: disabled           # outside the mesh: the ingress gateway reaches it over plain HTTP
+    {{- if .Values.api.repositories.enabled }}
+    angband.io/agents: "true"           # angband-authz knows its pod as a caller: it asks GitHub about repositories
+    angband.io/trust-bundle: "true"     # trust-manager writes Angband's CA here, for the same calls
+    {{- end }}
+    {{- if include "angband.apiSecrets" . }}
+    angband.io/store-ca: "true"         # trust-manager writes the store CA here: the API stores the personal secrets, reads its own
+    {{- end }}
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+    argocd.argoproj.io/sync-wave: "-1"
+---
+# The ingress gateway in front of it (decision 11). No istio-injection label: istiod injects the gateway by its pod
+# label, as in the egress namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.ingress }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+    argocd.argoproj.io/sync-wave: "-1"
+{{- end }}
+{{- if .Values.web.enabled }}
+---
+# The web UI and its database (step 8): nothing of Kubernetes' is theirs, and only they run here.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.web }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    istio-injection: disabled           # outside the mesh: the ingress gateway reaches it over plain HTTP
+    angband.io/store-ca: "true"         # trust-manager writes the store CA here, for its SecretStore
   annotations:
     argocd.argoproj.io/sync-options: Delete=false,Prune=false
     argocd.argoproj.io/sync-wave: "-1"
@@ -41,8 +75,27 @@ metadata:
   name: {{ .Values.namespaces.egress }}
   labels:
     {{- include "angband.labels" . | nindent 4 }}
-    angband.io/egress: "true"           # trust-manager writes the store CA here (secretStore)
+    angband.io/egress: "true"           # the store and the monitoring let this namespace in, by this label
+    angband.io/store-ca: "true"         # trust-manager writes the store CA here (secretStore)
   annotations:
     argocd.argoproj.io/sync-options: Delete=false,Prune=false
     argocd.argoproj.io/sync-wave: "-1"
+{{- if include "angband.personalKeys" . | fromJsonArray }}
+---
+# The users' personal secrets (plans/phase-8-api-and-web.md, step 5b), apart: angband-authz may read every Secret here,
+# and no pod runs here (Pod Security admits the most harmless only), so nothing else can mount one.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.userSecrets }}
+  labels:
+    {{- include "angband.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    istio-injection: disabled
+    angband.io/store-ca: "true"         # trust-manager writes the store CA here, for its SecretStore
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+    argocd.argoproj.io/sync-wave: "-1"
+{{- end }}
 {{- end }}

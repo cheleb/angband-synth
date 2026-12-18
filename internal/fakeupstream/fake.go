@@ -27,6 +27,9 @@ type Config struct {
 	Owner          string   // the installation's account
 	Repos          []string // the installation's repositories (names, without owner)
 	GitRoot        string   // bare repositories: <GitRoot>/<owner>/<repo>.git ("" = no git)
+	OAuthClientID  string   // the OAuth app angband-api logs people in with (oauth.go)
+	OAuthSecret    string   // its client secret (the browser's login)
+	OAuthCallback  string   // its callback URL
 	// Anthropic
 	APIKey           string            // the static key (ANTHROPIC_API_KEY)
 	Subscriptions    map[string]string // Claude subscriptions' tokens (CLAUDE_OAUTH), as Bearer → whose (count_tokens says)
@@ -43,16 +46,19 @@ type Config struct {
 
 // Fake is the handler for every name it serves; it routes by Host.
 type Fake struct {
-	cfg    Config
-	mu     sync.Mutex
-	tokens map[string]issued  // installation and federated tokens it minted
-	issues map[string][]issue // by owner/repo (issues.go)
-	pulls  map[string][]pull
-	git    http.Handler
+	cfg     Config
+	mu      sync.Mutex
+	tokens  map[string]issued  // installation, federated and OAuth tokens it minted
+	devices map[string]*device // device-flow logins, by device code (oauth.go)
+	codes   map[string]*code   // browsers' logins approved and not finished, by code (oauth.go)
+	issues  map[string][]issue // by owner/repo (issues.go)
+	pulls   map[string][]pull
+	git     http.Handler
 }
 
 type issued struct {
-	kind    string // "github" or "anthropic"
+	kind    string // "github", "oauth" (a person's, from the device flow) or "anthropic"
+	login   string // an oauth token's person
 	repos   []string
 	perms   map[string]string
 	expires time.Time
@@ -66,7 +72,7 @@ func New(cfg Config) *Fake {
 	if cfg.Audience == "" {
 		cfg.Audience = "https://api.anthropic.com"
 	}
-	f := &Fake{cfg: cfg, tokens: map[string]issued{}, issues: map[string][]issue{}, pulls: map[string][]pull{}}
+	f := &Fake{cfg: cfg, tokens: map[string]issued{}, devices: map[string]*device{}, codes: map[string]*code{}, issues: map[string][]issue{}, pulls: map[string][]pull{}}
 	if cfg.GitRoot != "" {
 		f.git = gitHandler(cfg.GitRoot)
 	}
@@ -108,13 +114,18 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // mint records a token the fake issued and returns it.
 func (f *Fake) mint(prefix string, t issued) string {
-	b := make([]byte, 20)
-	_, _ = rand.Read(b)
-	tok := prefix + hex.EncodeToString(b)
+	tok := f.mintID(prefix)
 	f.mu.Lock()
 	f.tokens[tok] = t
 	f.mu.Unlock()
 	return tok
+}
+
+// mintID is a random identifier.
+func (f *Fake) mintID(prefix string) string {
+	b := make([]byte, 20)
+	_, _ = rand.Read(b)
+	return prefix + hex.EncodeToString(b)
 }
 
 // lookup returns a live issued token.

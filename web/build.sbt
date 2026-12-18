@@ -1,0 +1,187 @@
+import org.scalajs.linker.interface.ModuleSplitStyle
+
+import Dependencies.*
+import DeploymentSettings.*
+
+val scala3 = "3.10.1"
+
+name := "Angband Mairon Console"
+
+inThisBuild(
+  List(
+    organization                            := "dev.cheleb",
+    scalaVersion                            := scala3,
+    dependencyOverrides += "org.scala-lang" %% "scala3-library" % scala3, // Scala.js workaround
+    semanticdbEnabled                       := true,
+    semanticdbVersion                       := scalafixSemanticdb.revision,
+    fullstackJsProject                      := client,
+    fullstackJvmProject                     := Some(server),
+    scalacOptions ++= Seq(
+      "-deprecation",
+      "-feature",
+      "-unchecked",
+      "-Wunused:all"
+    ),
+    run / fork := true,
+    testFrameworks += new TestFramework("zio.test.sbt.ZTestFramework")
+  )
+)
+
+lazy val root = project
+  .in(file("."))
+  .aggregate(
+    backend,
+    domain.js,
+    domain.jvm,
+    shared.js,
+    shared.jvm,
+    client
+  )
+  .disablePlugins(RevolverPlugin)
+  .settings(
+    publish / skip := true
+  )
+
+//
+// Pure domain model, shared by the backend and the client (JVM + JS).
+//
+lazy val domain = crossProject(JSPlatform, JVMPlatform)
+  .crossType(CrossType.Pure)
+  .in(file("modules/domain"))
+  .settings(
+    publish / skip := true
+  )
+
+//
+// Code shared between server and client: endpoints, views, errors.
+//
+lazy val shared = crossProject(JSPlatform, JVMPlatform)
+  .crossType(CrossType.Pure)
+  .in(file("modules/shared"))
+  .dependsOn(domain)
+  .enablePlugins(BuildInfoPlugin)
+  .settings(
+    buildInfoKeys    := Seq[BuildInfoKey](name, version, scalaVersion, sbtVersion),
+    buildInfoPackage := "dev.cheleb.angband.web",
+    sharedDependencies,
+    testingDependencies,
+    publish / skip := true
+  )
+
+//
+// Backend domain: ports (traits) implemented by the persistence adapters.
+//
+lazy val domainBackend = project
+  .in(file("modules/backend/domain"))
+  .dependsOn(domain.jvm)
+  .settings(
+    domainBackendDependencies,
+    publish / skip := true
+  )
+
+//
+// Persistence adapters implemented with ZIO-Magnum.
+//
+lazy val persistenceMagnum = project
+  .in(file("modules/backend/persistence/magnum"))
+  .dependsOn(domainBackend)
+  .settings(
+    persistenceMagnumDependencies,
+    publish / skip := true
+  )
+
+//
+// angband-api as this backend calls it: Tapir endpoints written by hand, checked
+// by its tests against ../api/openapi.yaml, the only file read outside web/.
+//
+lazy val angbandApi = project
+  .in(file("modules/backend/angband-api"))
+  .settings(
+    angbandApiDependencies,
+    testingDependencies,
+    Test / resourceGenerators += Def.task {
+      val contract = (ThisBuild / baseDirectory).value.getParentFile / "api" / "openapi.yaml"
+      val copy     = (Test / resourceManaged).value / "angband-openapi.yaml"
+      IO.copyFile(contract, copy)
+      Seq(copy)
+    }.taskValue,
+    publish / skip := true
+  )
+
+//
+// HTTP server: controllers, services, configuration.
+//
+val writeLockfile =
+  taskKey[File]("The server's libraries and their versions, for the vulnerability scan (make web-vuln)")
+
+lazy val server = project
+  .in(file("modules/backend/server"))
+  .enablePlugins(FullstackPlugin, JavaAppPackaging, DockerPlugin, AshScriptPlugin)
+  .dependsOn(shared.jvm)
+  .dependsOn(domainBackend)
+  .dependsOn(persistenceMagnum)
+  .dependsOn(angbandApi)
+  .settings(
+    fork := true,
+    // sbt has no lock file, and its jars don't all say what they are: the scanner reads this one, in Gradle's format.
+    writeLockfile := {
+      val file    = target.value / "gradle.lockfile"
+      val modules = (Runtime / externalDependencyClasspath).value.flatMap(_.get(moduleID.key))
+      val lines   = modules.map(m => s"${m.organization}:${m.name}:${m.revision}=runtimeClasspath").distinct.sorted
+      IO.writeLines(file, "# Written by server/writeLockfile" +: lines :+ "empty=")
+      file
+    },
+    // The development server's settings: docker-compose.yml's database, Vite's pages, the stand-in for angband-api
+    // (scripts/fake-api.sh), and the API's documentation at /docs.
+    reStart / envVars ++= Map(
+      "DATABASE_USER"     -> "docker",
+      "DATABASE_PASSWORD" -> "docker",
+      "SERVER_DOCS"       -> "true",
+      "SERVER_ORIGIN"     -> "http://localhost:5173",
+      "ANGBAND_API_URL"   -> sys.env.getOrElse("ANGBAND_API_URL", "http://localhost:8081")
+    ),
+    serverDependencies,
+    serverOverrides,
+    testingDependencies,
+    publish / skip := true
+  )
+
+lazy val backend = project
+  .in(file("modules/backend"))
+  .aggregate(
+    domainBackend,
+    persistenceMagnum,
+    angbandApi,
+    server
+  )
+  .disablePlugins(RevolverPlugin)
+  .settings(
+    publish / skip := true
+  )
+
+//
+// Scala.js client, bundled by Vite (see modules/client/vite.config.js).
+//
+lazy val client = project
+  .in(file("modules/client"))
+  .enablePlugins(ScalaJSPlugin)
+  .disablePlugins(RevolverPlugin)
+  .dependsOn(shared.js)
+  .settings(
+    scalaJSUseMainModuleInitializer := true,
+    scalaJSLinkerConfig ~= { config =>
+      mode match {
+        case "ESModule" =>
+          config.withModuleKind(ModuleKind.ESModule)
+        case _ =>
+          config
+            .withModuleKind(ModuleKind.ESModule)
+            .withSourceMap(false)
+            .withModuleSplitStyle(ModuleSplitStyle.SmallModulesFor(List("dev.cheleb.angband.web")))
+      }
+    },
+    clientDependencies,
+    publish / skip := true
+  )
+
+Test / fork := false

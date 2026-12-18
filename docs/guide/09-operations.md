@@ -2,6 +2,8 @@
 
 ## Setup order
 
+**Installing on a cluster of your own? Follow [`install-guides/helm`](../../install-guides/helm/README.md).** What was done by hand on ours, step by step with its checks, is recorded in [`docs/installation.md`](../installation.md).
+
 Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bootstrap and the secrets. (The spike's fully manual order is in `spike/secret-injection/README.md`.)
 
 | # | Step | Who |
@@ -77,7 +79,7 @@ angband-authz, angband-controller and angband-cache are published by CI as `ghcr
 - **A new image is private at first.** GitHub makes a new container package private, and a cluster that pulls
   without credentials gets `denied` (ImagePullBackOff). After CI first publishes it, open the package's settings
   (`https://github.com/users/<owner>/packages/container/<image>/settings`) and change its visibility to public.
-  GitHub's API can't do it. angband-logs needed it (7g step 2b).
+  GitHub's API can't do it. angband-logs (7g step 2b, since retired) and angband-api needed it.
 - **CI compares a push with the last successful run on the branch**, not with the previous push. Only one run per
   branch may wait: a newer push replaces it, and its changes would otherwise be built by no one (#76's new Go version
   was skipped that way).
@@ -144,7 +146,7 @@ Details that matter when recreating them:
 | Identity by pod IP needs no source NAT between agents and the gateway | Recheck on the production network plugin |
 | Upstream attribution is per service account (Anthropic) or per App (GitHub) | Per-agent attribution exists only in our logs |
 | Measured on one quiet node | Recheck latency, start-up timing and IP preservation on the target cluster |
-| Users are a list in the values, written by hand | No sign-up, no quotas per user; a user's store token is a file handed to them ([page 14](14-users.md#not-yet)) |
+| Users are a list in the values, or sign up and wait for an admin | No quotas per user ([page 14](14-users.md#not-yet)) |
 | Not tested: other harnesses (`codex`, `opencode`, `pi`, `gemini`) | `claude` and Orca are, on OrbStack (Orca: 2026-12-07, angband-orca's plan 1) |
 
 ## What changes for production

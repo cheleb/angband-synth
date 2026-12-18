@@ -1,0 +1,414 @@
+package dev.cheleb.angband.web.angbandapi
+
+import sttp.capabilities.zio.ZioStreams
+import sttp.model.{MediaType, StatusCode}
+import sttp.tapir.*
+import sttp.tapir.json.zio.*
+import zio.json.JsonCodec
+import zio.stream.Stream
+
+import java.nio.charset.StandardCharsets.UTF_8
+import java.time.OffsetDateTime
+import java.util.UUID
+
+/**
+ * angband-api's operations, as this backend calls them. Written by hand from
+ * `api/openapi.yaml`, the source of truth, whose paths are under `/v1`.
+ * `AngbandApiContractSpec` fails when the two disagree: it checks everything in
+ * `all`, so add each new endpoint there.
+ */
+object AngbandApi:
+
+  private val base: PublicEndpoint[Unit, Problem, Unit, Any] = endpoint.errorOut(Problem.body)
+
+  private val secured: Endpoint[String, Unit, Problem, Unit, Any] = base.securityIn(auth.bearer[String]())
+
+  val info: PublicEndpoint[Unit, Problem, Info, Any] =
+    base.get.in("info").out(jsonBody[Info])
+
+  val startWebLogin: PublicEndpoint[WebLoginRequest, Problem, WebLogin, Any] =
+    base.post.in("login" / "web").in(jsonBody[WebLoginRequest]).out(jsonBody[WebLogin])
+
+  val finishWebLogin: PublicEndpoint[WebTokenRequest, Problem, Token, Any] =
+    base.post.in("login" / "web" / "token").in(jsonBody[WebTokenRequest]).out(jsonBody[Token])
+
+  val me: Endpoint[String, Unit, Problem, Me, Any] =
+    secured.get.in("me").out(jsonBody[Me])
+
+  val users: Endpoint[String, Unit, Problem, UserList, Any] =
+    secured.get.in("users").out(jsonBody[UserList])
+
+  val addUser: Endpoint[String, UserAddition, Problem, User, Any] =
+    secured.post.in("users").in(jsonBody[UserAddition]).out(jsonBody[User])
+
+  val agents: Endpoint[String, Unit, Problem, AgentList, Any] =
+    secured.get.in("agents").out(jsonBody[AgentList])
+
+  val agent: Endpoint[String, String, Problem, Agent, Any] =
+    secured.get.in("agents" / path[String]("agent")).out(jsonBody[Agent])
+
+  /**
+   * Not called: it's here for the check, like `decisions`. The `done` event of
+   * `followStart` holds the same `Agent`.
+   */
+  val startAgent: Endpoint[String, (String, AgentStart), Problem, Agent, Any] =
+    secured.put.in("agents" / path[String]("agent")).in(jsonBody[AgentStart]).out(jsonBody[Agent])
+
+  /**
+   * The same operation, its steps as server-sent events (`StartEvent`). It
+   * stops when we leave, and asking again resumes it. Outside `all`, as a
+   * stream.
+   */
+  val followStart: Endpoint[String, (String, AgentStart), Problem, Stream[Throwable, Byte], ZioStreams] =
+    secured.put
+      .in("agents" / path[String]("agent"))
+      .in(header("Accept", MediaType.TextEventStream.toString))
+      .in(jsonBody[AgentStart])
+      .out(streamTextBody(ZioStreams)(CodecFormat.TextEventStream(), Some(UTF_8)))
+
+  val extendAgent: Endpoint[String, (String, Extension), Problem, Expiry, Any] =
+    secured.post.in("agents" / path[String]("agent") / "extend").in(jsonBody[Extension]).out(jsonBody[Expiry])
+
+  val stopAgent: Endpoint[String, (String, Boolean), Problem, Unit, Any] =
+    secured.delete
+      .in("agents" / path[String]("agent"))
+      .in(query[Boolean]("keepWorkspace"))
+      .out(statusCode(StatusCode.NoContent))
+
+  /**
+   * Not called: it's here for the check, which can't read a stream. The events
+   * of `followDecisions` hold the same `Decision`.
+   */
+  val decisions: Endpoint[String, (String, Option[OffsetDateTime]), Problem, DecisionList, Any] =
+    secured.get
+      .in("agents" / path[String]("agent") / "decisions")
+      .in(query[Option[OffsetDateTime]]("since"))
+      .out(jsonBody[DecisionList])
+
+  /**
+   * The same operation with `follow`: the decisions since then, and each new
+   * one, as server-sent events. Outside `all`, as a stream.
+   */
+  val followDecisions
+    : Endpoint[String, (String, Option[OffsetDateTime], Boolean), Problem, Stream[Throwable, Byte], ZioStreams] =
+    secured.get
+      .in("agents" / path[String]("agent") / "decisions")
+      .in(query[Option[OffsetDateTime]]("since"))
+      .in(query[Boolean]("follow"))
+      .out(streamTextBody(ZioStreams)(CodecFormat.TextEventStream(), Some(UTF_8)))
+
+  private val owner = query[RunOwner]("owner")
+
+  val runs: Endpoint[String, RunOwner, Problem, RunList, Any] =
+    secured.get.in("runs").in(owner).out(jsonBody[RunList])
+
+  val run: Endpoint[String, (String, RunOwner), Problem, Run, Any] =
+    secured.get.in("runs" / path[String]("run")).in(owner).out(jsonBody[Run])
+
+  /**
+   * Stops it, or removes one that is over. The user's own only.
+   */
+  val stopRun: Endpoint[String, String, Problem, Unit, Any] =
+    secured.delete.in("runs" / path[String]("run")).out(statusCode(StatusCode.NoContent))
+
+  /**
+   * Not called, like `decisions`: here for the check.
+   */
+  val output: Endpoint[String, (String, RunOwner), Problem, String, Any] =
+    secured.get.in("runs" / path[String]("run") / "output").in(owner).out(stringBody)
+
+  /**
+   * The same operation with `follow`: all the run has written, then what it
+   * writes, until it ends. Nothing is answered before the run's first byte.
+   */
+  val followOutput: Endpoint[String, (String, RunOwner, Boolean), Problem, Stream[Throwable, Byte], ZioStreams] =
+    secured.get
+      .in("runs" / path[String]("run") / "output")
+      .in(owner)
+      .in(query[Boolean]("follow"))
+      .out(streamTextBody(ZioStreams)(CodecFormat.TextPlain(), Some(UTF_8)))
+
+  val profiles: Endpoint[String, Unit, Problem, ProfileList, Any] =
+    secured.get.in("profiles").out(jsonBody[ProfileList])
+
+  val credentials: Endpoint[String, Unit, Problem, CredentialProviderList, Any] =
+    secured.get.in("credentials").out(jsonBody[CredentialProviderList])
+
+  val repositories: Endpoint[String, Unit, Problem, DeclaredRepositoryList, Any] =
+    secured.get.in("repositories").out(jsonBody[DeclaredRepositoryList])
+
+  val declareRepository: Endpoint[String, RepositoryDeclaration, Problem, DeclaredRepository, Any] =
+    secured.post
+      .in("repositories")
+      .in(jsonBody[RepositoryDeclaration])
+      .out(statusCode(StatusCode.Created))
+      .out(jsonBody[DeclaredRepository])
+
+  private val repository = "repositories" / path[String]("owner") / path[String]("repo")
+
+  val updateRepository: Endpoint[String, (String, String, RepositoryTriggers), Problem, DeclaredRepository, Any] =
+    secured.put.in(repository).in(jsonBody[RepositoryTriggers]).out(jsonBody[DeclaredRepository])
+
+  val removeRepository: Endpoint[String, (String, String), Problem, Unit, Any] =
+    secured.delete.in(repository).out(statusCode(StatusCode.NoContent))
+
+  val all: List[AnyEndpoint] = List(
+    info,
+    startWebLogin,
+    finishWebLogin,
+    me,
+    users,
+    addUser,
+    agents,
+    agent,
+    startAgent,
+    extendAgent,
+    stopAgent,
+    decisions,
+    runs,
+    run,
+    stopRun,
+    output,
+    profiles,
+    credentials,
+    repositories,
+    declareRepository,
+    updateRepository,
+    removeRepository
+  )
+
+/**
+ * Tapir documents every list as optional, though reading one fails when it's
+ * missing. Here a list is required unless it's an `Option`, so that
+ * `AngbandApiContractSpec` sees what we need.
+ */
+given [T: Schema]: Schema[List[T]] = Schema.schemaForIterable[T, List].copy(isOptional = false)
+
+/**
+ * `login` stays text: a login method added to the API must not make its answer
+ * unreadable.
+ */
+final case class Info(version: String, minClientVersions: Map[String, String], login: List[String])
+    derives JsonCodec,
+      Schema
+
+final case class WebLoginRequest(state: String, codeChallenge: String) derives JsonCodec, Schema
+
+final case class WebLogin(authorizationUrl: String) derives JsonCodec, Schema
+
+final case class WebTokenRequest(code: String, codeVerifier: String) derives JsonCodec, Schema
+
+final case class Token(token: String, expiresAt: OffsetDateTime, user: Me) derives JsonCodec, Schema:
+  override def toString: String = s"Token(<hidden>, $expiresAt, $user)"
+
+/**
+ * `state` stays text, like every value that may grow.
+ */
+final case class Me(id: UUID, github: String, state: String, preferences: Preferences) derives JsonCodec, Schema
+
+/**
+ * Provider → the user's own default choice. A provider that isn't here gets the
+ * cluster's.
+ */
+final case class Preferences(credentials: Map[String, String]) derives JsonCodec, Schema
+
+final case class User(id: UUID, github: String, githubId: Long, state: String) derives JsonCodec, Schema
+
+final case class UserList(users: List[User]) derives JsonCodec, Schema
+
+final case class UserAddition(github: String, githubId: Option[Long]) derives JsonCodec, Schema
+
+final case class GitHubAccount(github: String, githubId: Long) derives JsonCodec, Schema
+
+final case class AgentList(agents: List[Agent]) derives JsonCodec, Schema
+
+/**
+ * The states stay text, here and below.
+ */
+final case class Agent(
+  name: String,
+  repository: String,
+  state: String,
+  detail: Option[String],
+  grant: Grant,
+  workspace: Workspace
+) derives JsonCodec,
+      Schema
+
+final case class Grant(state: String, reason: Option[String], expiresAt: Option[OffsetDateTime])
+    derives JsonCodec,
+      Schema
+
+final case class Workspace(state: String) derives JsonCodec, Schema
+
+/**
+ * `credentials`: provider → choice.
+ */
+final case class AgentStart(
+  repository: String,
+  profile: Option[String],
+  ttlSeconds: Option[Int],
+  credentials: Option[Map[String, String]]
+) derives JsonCodec,
+      Schema
+
+/**
+ * One step of a start, for people.
+ */
+final case class Progress(message: String) derives JsonCodec
+
+final case class Extension(ttlSeconds: Int) derives JsonCodec, Schema
+
+final case class Expiry(expiresAt: OffsetDateTime) derives JsonCodec, Schema
+
+final case class DecisionList(decisions: List[Decision]) derives JsonCodec, Schema
+
+/**
+ * One request an agent made, and the gateway's verdict.
+ */
+final case class Decision(
+  time: OffsetDateTime,
+  verdict: String,
+  method: String,
+  host: String,
+  path: String,
+  secrets: Option[List[String]] = None,
+  reason: Option[String] = None,
+  detail: Option[String] = None,
+  leak: Option[Boolean] = None
+) derives JsonCodec,
+      Schema
+
+/**
+ * Whose runs are asked for. The organization's are for Angband's admins.
+ */
+enum RunOwner:
+  case Me, Organization
+
+object RunOwner:
+  given Codec[String, RunOwner, CodecFormat.TextPlain] =
+    Codec.derivedEnumeration[String, RunOwner](
+      word => RunOwner.values.find(_.toString.toLowerCase == word),
+      _.toString.toLowerCase
+    )
+
+final case class RunList(runs: List[Run]) derives JsonCodec, Schema
+
+final case class Run(
+  name: String,
+  repository: String,
+  state: String,
+  startedAt: Option[OffsetDateTime] = None,
+  durationSeconds: Option[Int] = None,
+  exitCode: Option[Int] = None,
+  reason: Option[String] = None,
+  trigger: Option[RunTrigger] = None
+) derives JsonCodec,
+      Schema
+
+final case class RunTrigger(label: String, issue: Int) derives JsonCodec, Schema
+
+final case class ProfileList(default: String, profiles: List[Profile]) derives JsonCodec, Schema
+
+final case class Profile(name: String, secrets: List[String], hosts: List[String]) derives JsonCodec, Schema
+
+final case class CredentialProviderList(providers: List[CredentialProvider]) derives JsonCodec, Schema
+
+final case class CredentialProvider(name: String, default: String, choices: List[CredentialChoice])
+    derives JsonCodec,
+      Schema
+
+final case class CredentialChoice(name: String, secret: String, hosts: List[String], personal: Option[Boolean] = None)
+    derives JsonCodec,
+      Schema
+
+/**
+ * As we read one: `runAs` stays text, like the states.
+ */
+final case class RepositoryTrigger(
+  label: String,
+  command: List[String],
+  profile: Option[String] = None,
+  runAs: Option[String] = None
+) derives JsonCodec,
+      Schema
+
+/**
+ * As we send one.
+ */
+final case class NewTrigger(label: String, command: List[String], profile: Option[String], runAs: TriggerRunAs)
+    derives JsonCodec,
+      Schema
+
+enum TriggerRunAs(val word: String):
+  case Labeller            extends TriggerRunAs("labeller")
+  case Federated           extends TriggerRunAs("federated")
+  case LabellerOrFederated extends TriggerRunAs("labeller-or-federated")
+
+object TriggerRunAs:
+  def of(word: String): Either[String, TriggerRunAs] = values.find(_.word == word).toRight(s"runAs $word")
+
+  given JsonCodec[TriggerRunAs] = JsonCodec.string.transformOrFail(of, _.word)
+  given Schema[TriggerRunAs]    = Schema.derivedEnumeration[TriggerRunAs](encode = Some(_.word))
+
+final case class RepositoryDeclaration(repository: String, profile: Option[String], triggers: List[NewTrigger])
+    derives JsonCodec,
+      Schema
+
+final case class RepositoryTriggers(profile: Option[String], triggers: List[NewTrigger]) derives JsonCodec, Schema
+
+/**
+ * `declaredBy` is a GitHub handle, or the id of someone who isn't a user any
+ * more; absent for a repository from Angband's configuration.
+ */
+final case class DeclaredRepository(
+  repository: String,
+  triggers: List[RepositoryTrigger],
+  state: String,
+  running: List[Int],
+  profile: Option[String] = None,
+  declaredBy: Option[String] = None,
+  detail: Option[String] = None
+) derives JsonCodec,
+      Schema
+
+final case class DeclaredRepositoryList(repositories: List[DeclaredRepository]) derives JsonCodec, Schema
+
+object DecisionEvent:
+  val decision = "decision"
+
+/**
+ * `progress`, then one `done` or `error`.
+ */
+object StartEvent:
+  val progress = "progress"
+  val done     = "done"
+  val error    = "error"
+
+object ProblemCode:
+  val nameTaken = "name_taken"
+
+object UserState:
+  val active    = "active"
+  val pending   = "pending"
+  val suspended = "suspended"
+
+/**
+ * RFC 9457. `code` is what to act on; it stays text, as codes are added.
+ * `account` comes with `not_a_user`: the GitHub account that logged in.
+ */
+final case class Problem(
+  title: String,
+  status: Int,
+  code: String,
+  detail: Option[String] = None,
+  account: Option[GitHubAccount] = None
+) derives JsonCodec,
+      Schema
+
+object Problem:
+
+  private final case class ProblemJson() extends CodecFormat:
+    override val mediaType: MediaType = MediaType("application", "problem+json")
+
+  val body: EndpointIO.Body[String, Problem] = stringBodyUtf8AnyFormat(zioCodec[Problem].format(ProblemJson()))
