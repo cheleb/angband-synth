@@ -12,7 +12,7 @@ object AdminNav:
     navTag(
       cls        := "admin-nav",
       aria.label := "Admin",
-      List(Pages.users -> "Users", Pages.requests -> "Who asks to join").map((page, name) =>
-        a(href := s"/$page", name, if page == current then aria.current := "page" else emptyMod)
+      List(Pages.users -> "Users", Pages.agentProfiles -> "Profiles", Pages.requests -> "Who asks to join").map(
+        (page, name) => a(href := s"/$page", name, if page == current then aria.current := "page" else emptyMod)
       )
     )

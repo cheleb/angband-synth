@@ -53,6 +53,29 @@ A refusal stays: asking again doesn't change it. `angband users add <handle>` is
 - **angband-api decides,** at each call, as the admin: the page doesn't check who is one, it only hides itself from
   others. A user who calls it anyway is refused by Kubernetes.
 
+### The profiles, for the admins
+
+*Admin*, **Profiles** (step 12c, decision 32): what an agent started with a profile may use and reach. The same two
+phases as a repository:
+
+| | In the web UI's database | In the cluster |
+|---|---|---|
+| **Saved** | the profile, who saved it, when | nothing |
+| **Applied** | the same | the `Profile`: the start form, `angband up` and triggers offer it |
+| **Removed** | the same, for next time | nothing |
+
+- **The form chooses within the boundary, never widens it:** hosts among the providers' (the chart's `providers`, a
+  reviewed change), secrets among the catalog's, by name. Variables are `NAME=ANGBAND_PH_…`: a placeholder, never a
+  value. *Triggers may use it* lets runs hold its secrets and image (never a person's secret, `CLAUDE_OAUTH`).
+- **Each says where it stands:** *saved, not applied*, *applied*, *changed since applied* (*Apply again* replaces the
+  object), *applied, not saved here* (declared another way: it can be removed), and **Angband's configuration**,
+  read-only: changed in the values, not here.
+- ***Remove*** (asked first) takes the object away; agents running with it keep their grant until it ends. A profile a
+  repository's trigger names can't be removed: angband-api says which. ***Forget*** drops what is saved, once it is
+  no longer applied.
+- **angband-api decides,** as the admin, as for users: a host no provider has, a secret the catalog hasn't, or a
+  configuration profile's name is refused there, in words, and the page shows them.
+
 With the web UI on, `angband signup` isn't needed. **Switch it off** (`api.signup.enabled: false`): angband-api then loses
 its own right to create a `User`.
 
@@ -389,6 +412,15 @@ kubectl -n angband-web exec -i deploy/angband-web-db -- \
 | T137a | Alice sees every user, and which one is her; Bob is refused the list |
 | T137b | Suspended from the page, Bob's next call to angband-api fails, and so does his page; let back in, he gets answers again |
 | T137c | Not her own state, not from another site's page, and not by Bob |
+
+**T141**, the profiles, Alice an admin:
+
+| Test | What it shows |
+|------|---------------|
+| T141a | Saved, nothing is in the cluster; the configuration's are listed and can't be applied from the page |
+| T141b | Applied, the `Profile` is Alice's, and Bob's start form offers it |
+| T141c | Removed, it's gone from the cluster and the declaration stays; applied again, it's back |
+| T141d | Bob gets `403` on every one of these, and the profile stays |
 
 **T136**, onboarding a repository:
 

@@ -173,6 +173,17 @@ object AngbandApi:
   val profiles: Endpoint[String, Unit, Problem, ProfileList, Any] =
     secured.get.in("profiles").out(jsonBody[ProfileList])
 
+  private val profile = "profiles" / path[String]("profile")
+
+  val declareProfile: Endpoint[String, (String, ProfileDeclaration), Problem, Profile, Any] =
+    secured.put.in(profile).in(jsonBody[ProfileDeclaration]).out(jsonBody[Profile])
+
+  val removeProfile: Endpoint[String, String, Problem, Unit, Any] =
+    secured.delete.in(profile).out(statusCode(StatusCode.NoContent))
+
+  val providers: Endpoint[String, Unit, Problem, Providers, Any] =
+    secured.get.in("providers").out(jsonBody[Providers])
+
   val credentials: Endpoint[String, Unit, Problem, CredentialProviderList, Any] =
     secured.get.in("credentials").out(jsonBody[CredentialProviderList])
 
@@ -218,6 +229,9 @@ object AngbandApi:
     stopRun,
     output,
     profiles,
+    declareProfile,
+    removeProfile,
+    providers,
     credentials,
     repositories,
     declareRepository,
@@ -387,7 +401,44 @@ final case class RunTrigger(label: String, issue: Int) derives JsonCodec, Schema
 
 final case class ProfileList(default: String, profiles: List[Profile]) derives JsonCodec, Schema
 
-final case class Profile(name: String, secrets: List[String], hosts: List[String]) derives JsonCodec, Schema
+/**
+ * `declaredBy` is a handle, absent for a profile from Angband's configuration.
+ * `image` is the one agents get: the cluster's default when it names none.
+ */
+final case class Profile(
+  name: String,
+  image: String,
+  secrets: List[String],
+  repositoryScoped: Option[List[String]],
+  hosts: List[String],
+  workspaceSize: String,
+  env: Option[List[ProfileEnv]],
+  triggers: Option[Boolean],
+  declaredBy: Option[String]
+) derives JsonCodec,
+      Schema
+
+final case class ProfileEnv(name: String, placeholder: String) derives JsonCodec, Schema
+
+/**
+ * What an admin declares: see `PUT /profiles/{profile}`.
+ */
+final case class ProfileDeclaration(
+  image: Option[String],
+  secrets: Option[List[String]],
+  repositoryScoped: Option[List[String]],
+  hosts: List[String],
+  env: Option[List[ProfileEnv]],
+  workspaceSize: Option[String],
+  triggers: Option[Boolean]
+) derives JsonCodec,
+      Schema
+
+/**
+ * What a profile may choose from. `secrets` is absent when angband-api can't
+ * read the catalog.
+ */
+final case class Providers(hosts: List[String], secrets: Option[List[String]]) derives JsonCodec, Schema
 
 final case class CredentialProviderList(providers: List[CredentialProvider]) derives JsonCodec, Schema
 

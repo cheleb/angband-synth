@@ -33,6 +33,11 @@ object Pages:
   val repositories = "repositories"
 
   /**
+   * The admins': the profiles agents start with (step 12c).
+   */
+  val agentProfiles = "agent-profiles"
+
+  /**
    * The user's own: default credentials and personal secrets.
    */
   val settings = "settings"
@@ -44,7 +49,19 @@ object Pages:
   val terminal = "terminal"
 
   val all: List[String] =
-    List(login, register, profile, requests, agents, runs, organizationRuns, repositories, settings, users)
+    List(
+      login,
+      register,
+      profile,
+      requests,
+      agents,
+      runs,
+      organizationRuns,
+      repositories,
+      settings,
+      users,
+      agentProfiles
+    )
 
   /**
    * Those with a page for each name under them.

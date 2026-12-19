@@ -1416,3 +1416,54 @@ body:has(.agents-page) header.app-header a {
 .users-page .user-item .agent-head h2 {
   margin: 0;
 }
+
+/* The admins' profiles (step 12c). */
+.profile-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+.profile-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.profile-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.2rem 1rem;
+}
+.profile-facts > div {
+  display: contents;
+}
+.profile-facts dt {
+  opacity: 0.7;
+}
+.profile-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* Native checkboxes: the theme's field style would stretch them, and draw a checked one with a data: image the
+   page's policy refuses. */
+.profile-check input[type="checkbox"] {
+  appearance: auto;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  accent-color: #c0392b;
+  flex: none;
+}
+.profile-check span {
+  flex: 1;
+}
+.profile-check input[type="checkbox"]::after,
+.profile-check input[type="checkbox"]:checked::after {
+  content: none;
+  -webkit-mask: none;
+  mask: none;
+}

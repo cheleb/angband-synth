@@ -57,6 +57,9 @@ object Router:
             },
             path(Pages.users) {
               admin.UsersPage()
+            },
+            path(Pages.agentProfiles) {
+              admin.ProfilesPage()
             }
           ),
           noneMatched {

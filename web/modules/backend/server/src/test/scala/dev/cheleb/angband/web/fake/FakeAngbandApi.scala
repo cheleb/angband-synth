@@ -422,18 +422,19 @@ final class FakeAngbandApi private (
 
   private val profiles = AngbandApi.profiles
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
-    .serverLogicSuccess(_ =>
-      _ =>
-        ZIO.succeed(
-          ProfileList(
-            "repo-rw",
-            List(
-              Profile("orca", List("GITHUB_APP_RW", "MAVEN"), List("github.com", "api.github.com", "repo1.maven.org")),
-              Profile("repo-rw", List("GITHUB_APP_RW"), List("github.com", "api.github.com"))
-            )
-          )
-        )
-    )
+    .serverLogicSuccess(_ => _ => state.get.map(s => ProfileList("repo-rw", s.profiles.sortBy(_.name))))
+
+  private val declareProfile = AngbandApi.declareProfile
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(admin => (name, d) => state.modify(_.declareProfile(admin, name, d)))
+
+  private val removeProfile = AngbandApi.removeProfile
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => name => state.modify(_.removeProfile(name)))
+
+  private val listProviders = AngbandApi.providers
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(_ => _ => ZIO.succeed(Providers(providerHosts, Some(catalog))))
 
   private val credentials = AngbandApi.credentials
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
@@ -597,6 +598,9 @@ final class FakeAngbandApi private (
         stopRun,
         followOutput,
         profiles,
+        declareProfile,
+        removeProfile,
+        listProviders,
         credentials,
         listRepositories,
         declareRepository,
@@ -611,6 +615,40 @@ object FakeAngbandApi:
   final case class Account(github: String, githubId: Long, what: String)
 
   private final case class Size(cols: Int, rows: Int) derives JsonDecoder
+
+  /**
+   * The cluster's boundary: what a profile may choose from.
+   */
+  val providerHosts = List("api.anthropic.com", "api.github.com", "github.com", "repo1.maven.org")
+  val catalog       = List("CLAUDE_OAUTH", "GITHUB_APP_RO", "GITHUB_APP_RW", "MAVEN")
+
+  /**
+   * Angband's configuration's: no one declared them.
+   */
+  val configured = List(
+    Profile(
+      "orca",
+      "angband/orca:dev",
+      List("GITHUB_APP_RW", "MAVEN"),
+      None,
+      List("github.com", "api.github.com", "repo1.maven.org"),
+      "10Gi",
+      None,
+      Some(true),
+      None
+    ),
+    Profile(
+      "repo-rw",
+      "example.org/agent:1",
+      List("GITHUB_APP_RW"),
+      Some(List("GITHUB_APP_RW")),
+      List("github.com", "api.github.com"),
+      "1Gi",
+      Some(List(ProfileEnv("GH_TOKEN", "ANGBAND_PH_GITHUB_APP_RW"))),
+      Some(false),
+      None
+    )
+  )
 
   val alice = Account("alice", 90001, "an admin")
   val bob   = Account("bob", 90002, "a user")
@@ -642,8 +680,68 @@ object FakeAngbandApi:
     kept: Set[String] = Set.empty,
     flooded: Long = 0,
     preferences: Map[UUID, Map[String, String]] = Map.empty,
-    secrets: Map[(UUID, String), (String, OffsetDateTime)] = Map.empty
+    secrets: Map[(UUID, String), (String, OffsetDateTime)] = Map.empty,
+    profiles: List[Profile] = configured
   ):
+    /**
+     * As angband-api refuses: the configuration's, a host or a secret outside
+     * the boundary, and one a trigger uses.
+     */
+    def declareProfile(admin: User, name: String, d: ProfileDeclaration): (Either[Problem, Profile], State) =
+      val secrets = d.secrets.getOrElse(Nil)
+      if profiles.exists(p => p.name == name && p.declaredBy.isEmpty) then
+        (Left(problem(409, "conflict", s"profile $name comes from Angband's configuration: change it there")), this)
+      else if d.hosts.exists(h => !providerHosts.contains(h)) then
+        (
+          Left(
+            problem(
+              400,
+              "invalid",
+              s"hosts: ${d.hosts.filterNot(providerHosts.contains).mkString(", ")} is no provider's"
+            )
+          ),
+          this
+        )
+      else if secrets.exists(x => !catalog.contains(x)) then
+        (
+          Left(
+            problem(
+              400,
+              "invalid",
+              s"secrets: ${secrets.filterNot(catalog.contains).mkString(", ")} isn't in the catalog"
+            )
+          ),
+          this
+        )
+      else if d.triggers.contains(true) && secrets.contains("CLAUDE_OAUTH") then
+        (
+          Left(problem(400, "invalid", "CLAUDE_OAUTH is a person's secret: a profile triggers may use holds none")),
+          this
+        )
+      else
+        val p = Profile(
+          name,
+          d.image.getOrElse("example.org/agent:1"),
+          secrets,
+          d.repositoryScoped,
+          d.hosts,
+          d.workspaceSize.getOrElse("1Gi"),
+          d.env,
+          Some(d.triggers.contains(true)),
+          Some(admin.github)
+        )
+        (Right(p), copy(profiles = profiles.filterNot(_.name == name) :+ p))
+
+    def removeProfile(name: String): (Either[Problem, Unit], State) =
+      profiles.find(_.name == name) match
+        case None                            => (Left(problem(404, "not_found", s"no profile $name")), this)
+        case Some(p) if p.declaredBy.isEmpty =>
+          (Left(problem(409, "conflict", s"profile $name comes from Angband's configuration: remove it there")), this)
+        case Some(_)
+            if repositories.exists(r => r.profile.contains(name) || r.triggers.exists(_.profile.contains(name))) =>
+          (Left(problem(409, "conflict", s"profile $name can't be removed: a repository's triggers use it")), this)
+        case Some(_) => (Right(()), copy(profiles = profiles.filterNot(_.name == name)))
+
     def personalSecretOf(user: User, name: String): PersonalSecret =
       PersonalSecret(name, secrets.get((user.id, name)).map(_._2))
 
