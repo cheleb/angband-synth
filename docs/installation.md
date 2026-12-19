@@ -246,9 +246,9 @@ saved there first, then taken out of the values, then applied.
 | 1 | Merge #213 and its digests (#215) | ArgoCD Synced and Healthy at `d9371ec`; *Admin* has *Profiles* | done 2026-12-19 |
 | 2 | Save `orca` on the page. #213 refused a configuration profile's name, so it was saved as `orca2`, and applied; the fix (save it, apply it later) is the pull request after #213 | `kubectl get profiles` lists `orca2`, declared by the admin | done 2026-12-19, as `orca2` |
 | 3 | Once the fix is live: *Add a profile* `orca`, as the configuration's (`kubectl get profile orca -o yaml`): hosts `github.com`, `api.github.com`, `repo1.maven.org`, `repo.maven.apache.org`, `repo.scala-sbt.org`; secret `GITHUB_APP_RW`, narrowed to the repository; variables `GH_TOKEN` and `GITHUB_TOKEN`, both `ANGBAND_PH_GITHUB_APP_RW`; image `angband/orca:dev`; workspace `10Gi`; *Triggers may use it* | the page says *Angband's configuration* and offers *Apply* | done 2026-12-19, without `repo.maven.apache.org` |
-| 4 | Merge the pull request that takes `orca` out of `agents.profiles` and `controller.profiles` in `deploy/values/orbstack.yaml` | ArgoCD deletes the configuration's `orca`; the page says *saved, not applied*. Until step 5, `orca` can't be started, and a labelled issue on `angband-scala` (its trigger names `orca`) starts no run: label none meanwhile | not yet |
-| 5 | *Apply* `orca` | `kubectl get profile orca` has `declaredBy`, `triggers: true`; `angband-controller-limits` still holds `angband/orca:dev` and `GITHUB_APP_RW`; a labelled issue on `angband-scala` starts a run | not yet |
-| 6 | *Remove*, then *Forget*, `orca2` | `kubectl get profiles` has no `orca2`; the page neither | not yet |
+| 4 | Merge the pull request that takes `orca` out of `agents.profiles` and `controller.profiles` in `deploy/values/orbstack.yaml` | ArgoCD deletes the configuration's `orca`; the page says *saved, not applied*. Until step 5, `orca` can't be started, and a labelled issue on `angband-scala` (its trigger names `orca`) starts no run: label none meanwhile | done 2026-12-19 (#218): deleted at 11:51:19 |
+| 5 | *Apply* `orca` | `kubectl get profile orca` has `declaredBy`, `triggers: true`; `angband-controller-limits` still holds `angband/orca:dev` and `GITHUB_APP_RW`; a labelled issue on `angband-scala` starts a run | done 2026-12-19, 11:52:04; no run tried yet |
+| 6 | *Remove*, then *Forget*, `orca2` | `kubectl get profiles` has no `orca2`; the page neither | done 2026-12-19 |
 
 **What we saw:** `orca2` differs from the configuration's `orca`: no variables (`GH_TOKEN`, `GITHUB_TOKEN`), which
 Orca's `gh` and clones need, and `api.anthropic.com` among its hosts, which a profile doesn't need (the Anthropic
@@ -257,7 +257,14 @@ and no `api.anthropic.com`.
 
 `orca`, saved after #216 and its digests (#217), has the configuration's settings but one host:
 `repo.maven.apache.org`, where Maven Central's artifacts are also downloaded from. Add it (*Change*) before step 5, or
-*Apply again* after.
+*Apply again* after. It was added before step 4.
+
+**Steps 4 to 6:** ArgoCD synced #218 a few minutes after the merge, and deleted the configuration's `orca` at 11:51:19.
+angband-users recomputed `angband-controller-limits` at once, from the triggers' profiles left (`orca2`: same image
+and secret). `orca` was applied 45 seconds later: declared by the admin, `triggers: true`, the same settings as the
+configuration's. The limits went back to `profiles: orca`, and `angband-scala`, whose trigger names `orca`, was
+*Watched* again at the same second (its `Ready` condition changed then). `kubectl get profiles` now lists `orca`,
+declared, and `repo-rw`, the chart's default; the page has one saved row, `orca`.
 
 ## What the full guide settled
 
