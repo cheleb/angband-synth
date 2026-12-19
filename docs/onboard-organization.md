@@ -94,9 +94,10 @@ goes into the store at step 5, then nowhere else.
 ## 4. Install it on the organization
 
 1. On the App's page: **Install App**, then **Install** next to `<org>`.
-2. **Repository access: Only select repositories**, and choose those Angband may touch. **This is the list:** Angband keeps
-   none of its own (decision 33). *All repositories* works, but then every new repository of the organization is in reach
-   of anyone in Angband with access to it on GitHub.
+2. **Repository access** is the organization's choice, and **it is the list:** Angband keeps none of its own (decision 33).
+   - **Only select repositories:** those Angband may work on.
+   - **All repositories:** every one, new ones included. Agents still reach only what their user may reach on GitHub,
+     but the organization's Anthropic access (`federated`), the App's identity and triggers then apply everywhere.
 3. **Install.** GitHub opens the installation's page:
    `https://github.com/organizations/<org>/settings/installations/<number>`.
 4. **Note that number: it is the installation ID.** Found later in the organization's *Settings*, *GitHub Apps*, *Configure* next to the App.

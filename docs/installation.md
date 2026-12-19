@@ -296,7 +296,7 @@ catalog and applying it again.
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | On GitHub, the organization's *Settings*, *GitHub Apps*, *Configure* next to Angband's App: **Only select repositories**, and only those agents may touch | the list is what you want agents to reach (today's catalog had `angband-spike`, `angband-spike-other`, `angband-scala`) | |
+| 1 | On GitHub, the organization's *Settings*, *GitHub Apps*, *Configure* next to Angband's App: see which repositories it has. *Only select repositories* or *All repositories* is the organization's choice, not Angband's | the installation holds what agents may reach from now on (today's catalog had `angband-spike`, `angband-spike-other`, `angband-scala`) | |
 | 2 | Merge the pull request and its digests | ArgoCD Synced and Healthy | |
 | 3 | `scripts/render-grants.sh orbstack \| kubectl apply -f -` | `kubectl -n angband-egress get cm angband-grants -o jsonpath='{.data.grants\.yaml}' \| grep -c 'repositories:'` is `0`; every grant `Accepted=True` (`kubectl get agentgrants -A`) | |
 | 4 | `angband up` on a repository of the installation, from the web UI or the CLI | the agent starts; `angband exec <agent> -- git ls-remote origin` works | |
