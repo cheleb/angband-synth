@@ -32,7 +32,8 @@ type Server struct {
 	Log     *slog.Logger
 	// Kube is the API's own identity. Every call a user makes goes to Kubernetes as that user (impersonation, built
 	// from Kube); the API's own rights serve only to read angband-authz's logs for the user's namespace, to read the
-	// Users, to create a pending one who signs up, to read the OAuth app's client secret in the store, and to write the Repositories users declare (decision 24).
+	// Users, to create a pending one who signs up, to read the OAuth app's client secret in the store, to write the
+	// Repositories users declare (decision 24), and to write the users' grants, once GitHub said yes (decision 33).
 	Kube *rest.Config
 	// Own is a client with the API's own identity (from Kube).
 	Own kubernetes.Interface
@@ -135,6 +136,13 @@ func (s *Server) authenticate(f gen.StrictHandlerFunc, op string) gen.StrictHand
 	}
 }
 
+// The labels on the grants angband-api writes: its admission policy requires them.
+const (
+	LabelCreatedBy = "angband.io/created-by"
+	CreatedByAPI   = "angband-api"
+	LabelUser      = "angband.io/user"
+)
+
 // actAs is a client that acts as the user, in their namespace (decision 9): as angband:user:<id>, which their
 // bindings name, whatever else Kubernetes knows them as. The API may impersonate only those names, the active users'
 // (angband-users keeps the list).
@@ -149,7 +157,9 @@ func (s *Server) actAs(u userdir.User) (*agent.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &agent.Client{KC: kc, Dyn: dyn, REST: cfg, Namespace: agent.UserNamespace(u.ID)}, nil
+	// The grants are the API's to write (decision 33): what it checked with GitHub, held by its admission policy.
+	return &agent.Client{KC: kc, Dyn: dyn, REST: cfg, Namespace: agent.UserNamespace(u.ID),
+		Grants: s.OwnDyn, GrantLabels: map[string]string{LabelCreatedBy: CreatedByAPI, LabelUser: u.ID}}, nil
 }
 
 // GetInfo is the API's version and how to log in.

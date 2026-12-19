@@ -40,7 +40,7 @@ namespace:
 - copies of the shared namespace's default-deny NetworkPolicy and the one letting agents reach the gateway and DNS
   ([page 7](07-network-lockdown.md)), its `angband-agents` ConfigMap (the CLI's defaults, [page 6](06-agents.md)) and
   its CA bundle `angband-ca`; a change there is copied at once;
-- RoleBindings, **to that user only** (as `angband:user:<id>`, and their `kube` subject if any), of the ClusterRoles `angband-u-agents` (agents and runs) and
+- RoleBindings, **to that user only** (as `angband:user:<id>`, and their `kube` subject if any), of the ClusterRoles `angband-u-agents` (agents and runs; with angband-api, grants read and deleted only: the API writes them, [page 15](15-api.md#acting-as-the-user-impersonation)) and
   `angband-u-preferences` (their preferences), and in the egress namespace of the Role `angband-agent-logs` (the
   gateway's address); when angband-controller is on, `angband-u-controller` bound to it, for runs as the labeller;
 - their personal ExternalSecrets, in `angband-user-secrets`;

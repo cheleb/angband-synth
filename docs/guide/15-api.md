@@ -25,7 +25,7 @@ client ──HTTPS──▶ ingress gateway ──HTTP──▶ angband-api ─�
 | Piece | Where | What it does |
 |-------|-------|--------------|
 | **Ingress gateway** | `angband-ingress` | The one way in from outside. TLS for `api.host` (cert-manager, `angband-ca` by default), routes that name to angband-api and nothing else. It also serves the web UI, under a name and a certificate of its own ([page 16](16-web.md)). Istio's own `Gateway` and `VirtualService` on an injected gateway Deployment, like the egress gateway: no Gateway API CRDs to install |
-| **angband-api** | `angband-api` | Alone in its namespace, Pod Security `restricted`, outside the mesh. Its own rights: impersonating the users, reading angband-authz's logs, creating a `pending` `User`, and writing the users' personal secrets in the store, without reading them ([page 14](14-users.md#personal-secrets)); and writing the `Repository` objects users declare ([page 13](13-triggers.md#declaring-a-repository)) |
+| **angband-api** | `angband-api` | Alone in its namespace, Pod Security `restricted`, outside the mesh. Its own rights: impersonating the users, reading angband-authz's logs, creating a `pending` `User`, and writing the users' personal secrets in the store, without reading them ([page 14](14-users.md#personal-secrets)); writing the `Repository` objects users declare ([page 13](13-triggers.md#declaring-a-repository)); and writing the users' `AgentGrant`s (step 13b) |
 | **Egress gateway** | `angband-egress` | Passes the API's GitHub traffic through on 8444, by SNI, as it does angband-authz's token traffic. The API has no internet of its own. To ask someone's access to a repository (declaring it, starting or extending an agent), the API is also a caller like an agent: a placeholder, an AgentGrant, angband-authz putting the token in |
 
 ## Logging in: GitHub's device flow, run by the API
@@ -78,9 +78,19 @@ only. angband-users writes it as users come, go or are suspended ([page 14](14-u
 refuses anything else in it: another name, a group, a ServiceAccount, or a rule without names (which would mean
 anyone). With no active user it has no rule at all.
 
-It does four things as itself: it reads the `User` objects (who is logging in), it creates a `pending` one for who
-signs up, it writes the repositories users declare, after asking GitHub ([page 13](13-triggers.md#declaring-a-repository)), and it reads angband-authz's logs, an agent's decisions, for which it first looks the agent up **as
-the user**, and answers only for the user's namespace.
+It does five things as itself: it reads the `User` objects (who is logging in), it creates a `pending` one for who
+signs up, it writes the repositories users declare, after asking GitHub ([page 13](13-triggers.md#declaring-a-repository)), it reads angband-authz's logs, an agent's decisions, for which it first looks the agent up **as
+the user**, and answers only for the user's namespace, and **it writes the users' grants** (below).
+
+**The grants are the API's to write** (decision 33, step 13b): with it, a user's `angband-u-agents` keeps `get`,
+`list`, `watch` and `delete` on `AgentGrant`s, and loses `create`, `update` and `patch`. So every grant in a user's
+namespace is one the API wrote after asking GitHub (or the controller's, for a run). The rest of a start stays the
+user's: the StatefulSet is created as `angband:user:<id>`, so Kubernetes still says who started what. The policy
+**`angband-api-grants`** holds what the API writes: a user's namespace only (its `angband.io/user` label), the grant
+labelled with that user and `angband.io/created-by: angband-api`, an `expiresAt`, every `GITHUB_APP_*` secret scoped to
+exactly one repository, owned by the agent's StatefulSet only; it may change its own grants and a user's from before
+13b (no `created-by`), never the controller's, and delete none. Which secrets a grant holds stays angband-authz's to
+check, against the catalog. Without `api.enabled`, users write their grants as before.
 
 ## Setting it up
 
@@ -196,7 +206,8 @@ instead of a context and namespace; and `logs --json` prints the API's decisions
 (break-glass), and always taken by `cache` (an admin tool, decision 16). Without a login and without one of those
 flags, a user command is refused, pointing at `angband login`: `$KUBECONFIG` alone doesn't choose the kubeconfig.
 `--api <url>` asks for the API with the login saved for that URL. angband-logs is retired: the API serves decisions
-(decision 10). Users keep their RBAC for now; Kubernetes, not the API, is the boundary.
+(decision 10). Users keep their RBAC for now; Kubernetes, not the API, is the boundary. **But not on grants** (step
+13b): a user's kubeconfig can't `up` or `extend` in their own namespace any more; the error says to log in.
 
 ## Trying it
 
@@ -265,6 +276,11 @@ API answers.
 refused a read-write agent there, with both accesses named; a repository of the same name under her own account is
 refused as outside the installation; neither leaves an agent. The unit tests (`internal/api/access_test.go`, envtest)
 add a read-only profile, an extension after losing write, GitHub down, and `api.repositories` off.
+
+**T143** (e2e, step 13b): Alice can't create a grant in her own namespace; `up` and `extend` through the API still
+work, and the grant carries the API's and Alice's labels and the StatefulSet as its owner; as the API, a grant in the
+shared namespace, with two repositories, with no scope, or with Bob's label in Alice's namespace is refused by the
+policy. The unit tests (`internal/agent/grants_test.go`) check that a writer, when set, does every write.
 
 **T121** (e2e, the real CLI): `angband login` prints a code, the person approves it on the fake GitHub, and the login
 is saved, mode 600; with no kubeconfig at all, `status` and `runs` go through the API; `logout` forgets it, and a

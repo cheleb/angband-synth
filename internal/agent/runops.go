@@ -91,7 +91,7 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 	// 3. The Job owns the grant: when Kubernetes deletes the finished Job (its TTL), or someone stops it, the grant
 	// goes with it.
 	owner := fmt.Sprintf(`{"metadata":{"ownerReferences":[{"apiVersion":"batch/v1","kind":"Job","name":%q,"uid":%q}]}}`, created.Name, created.UID)
-	if _, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Patch(ctx, name, types.MergePatchType, []byte(owner), metav1.PatchOptions{}); err != nil {
+	if _, err := c.grants().Namespace(c.Namespace).Patch(ctx, name, types.MergePatchType, []byte(owner), metav1.PatchOptions{}); err != nil {
 		return name, fmt.Errorf("run %s started, but its grant has no owner (it expires at %s regardless): %w", name, grant.Spec.ExpiresAt.Format(time.RFC3339), err)
 	}
 	c.say("run %s: started (%s, deadline %s)", name, o.Owner+"/"+o.Repo, o.Deadline)
