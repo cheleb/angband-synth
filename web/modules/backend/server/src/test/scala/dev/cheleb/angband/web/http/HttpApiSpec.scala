@@ -9,6 +9,8 @@ import dev.cheleb.angband.web.domain.registration.RegistrationPort
 import dev.cheleb.angband.web.domain.session.*
 import dev.cheleb.angband.web.fake.FakeAngbandApi
 import dev.cheleb.angband.web.fake.FakeAngbandApi.{alice, bob, carol, dan, erin}
+import dev.cheleb.angband.web.agentprofile as profiles
+import dev.cheleb.angband.web.agentprofile.{AgentProfileServiceLive, SavedProfilesInMemory}
 import dev.cheleb.angband.web.onboarding.*
 import dev.cheleb.angband.web.personal.{Defaults, Personal, SecretValue}
 import dev.cheleb.angband.web.registration.*
@@ -1212,21 +1214,132 @@ object HttpApiSpec extends ZIOSpecDefault:
     }
   ) @@ TestAspect.sequential
 
+  private def profilesOf(who: Browser): Task[List[profiles.AgentProfile]] =
+    who.get("/api/agent-profiles").map(_.body.fromJson[List[profiles.AgentProfile]].getOrElse(Nil))
+
+  private val sbt = profiles.ProfileSettings(
+    None,
+    List("GITHUB_APP_RW", "MAVEN"),
+    List("GITHUB_APP_RW"),
+    List("github.com", "repo1.maven.org"),
+    List(profiles.EnvVar("GH_TOKEN", "ANGBAND_PH_GITHUB_APP_RW")),
+    Some("10Gi"),
+    false
+  )
+
+  private def saving(who: Browser, name: String, settings: profiles.ProfileSettings) =
+    who.post("/api/agent-profiles", profiles.NewAgentProfile(name, settings).toJson)
+
+  private val agentProfiles = suite("the profiles, for the admins")(
+    test("saved, nothing is in the cluster; applied, it is, as the admin; changed, it says so until applied again") {
+      for
+        alices  <- signedIn(alice)
+        saved   <- saving(alices, "sbt", sbt)
+        first   <- profilesOf(alices)
+        applied <- alices.post("/api/agent-profiles/sbt/apply")
+        second  <- profilesOf(alices)
+        changed <- alices.put("/api/agent-profiles/sbt", sbt.copy(hosts = List("github.com")).toJson)
+        third   <- profilesOf(alices)
+        again   <- alices.post("/api/agent-profiles/sbt/apply")
+        fourth  <- profilesOf(alices)
+        bobs    <- signedIn(bob).flatMap(_.get("/api/profiles"))
+      yield
+        val status = (l: List[profiles.AgentProfile]) => l.find(_.name == "sbt").map(_.status)
+        assertTrue(
+          saved.status == 200,
+          status(first).contains(profiles.Status.Saved),
+          first.filter(_.status == profiles.Status.Configuration).map(_.name) == List("orca", "repo-rw"),
+          applied.status == 200,
+          status(second).contains(profiles.Status.Applied),
+          second.find(_.name == "sbt").flatMap(_.applied).flatMap(_.declaredBy).contains("alice"),
+          changed.status == 200,
+          status(third).contains(profiles.Status.Changed),
+          again.status == 200,
+          status(fourth).contains(profiles.Status.Applied),
+          bobs.body.contains("sbt") // the start form offers it
+        )
+    },
+    test("what a profile may choose from: the providers' hosts, the catalog's secrets") {
+      for
+        alices <- signedIn(alice)
+        got    <- alices.get("/api/providers")
+      yield assertTrue(
+        got.status == 200,
+        got.body
+          .fromJson[profiles.Boundary]
+          .exists(b => b.hosts.contains("github.com") && b.secrets.exists(_.contains("MAVEN")))
+      )
+    },
+    test(
+      "refused, in words: its shape when saved, the boundary when applied, the configuration's, forgetting one applied"
+    ) {
+      for
+        alices  <- signedIn(alice)
+        value   <- saving(alices, "leaky", sbt.copy(env = List(profiles.EnvVar("GH_TOKEN", "ghp_value"))))
+        badName <- saving(alices, "Not_A_Name", sbt)
+        config  <- saving(alices, "orca", sbt)
+        _       <- saving(alices, "wide", sbt.copy(hosts = List("github.com", "exfiltrate.example.com")))
+        wide    <- alices.post("/api/agent-profiles/wide/apply")
+        _       <- saving(alices, "gone", sbt)
+        _       <- alices.post("/api/agent-profiles/gone/apply")
+        applied <- alices.delete("/api/agent-profiles/gone")
+        removed <- alices.post("/api/agent-profiles/gone/remove")
+        listed  <- profilesOf(alices)
+        forgot  <- alices.delete("/api/agent-profiles/gone")
+        twice   <- alices.post("/api/agent-profiles/gone/remove")
+        after   <- profilesOf(alices)
+      yield assertTrue(
+        value.status == 400,
+        value.body.contains("never a value"),
+        badName.status == 400,
+        config.status == 409,
+        wide.status == 400,
+        wide.body.contains("exfiltrate.example.com"),
+        applied.status == 409,
+        removed.status == 200,
+        listed.find(_.name == "gone").map(_.status).contains(profiles.Status.Saved),
+        forgot.status == 200,
+        twice.status == 200,
+        !after.exists(_.name == "gone")
+      )
+    },
+    test("a user sees none of it, and changes nothing") {
+      for
+        bobs    <- signedIn(bob)
+        list    <- bobs.get("/api/agent-profiles")
+        bounds  <- bobs.get("/api/providers")
+        save    <- saving(bobs, "bobs", sbt)
+        applied <- bobs.post("/api/agent-profiles/sbt/remove")
+        nobody  <- browser.flatMap(_.get("/api/agent-profiles"))
+        alices  <- signedIn(alice).flatMap(profilesOf)
+      yield assertTrue(
+        list.status == 403,
+        bounds.status == 403,
+        save.status == 403,
+        applied.status == 403,
+        nobody.status == 401,
+        alices.map(_.name) == List("orca", "repo-rw")
+      )
+    }
+  ) @@ TestAspect.sequential
+
   def spec = suite("the browser's API")(
     loggingIn,
     joining,
-    suite("live")(agents, starting, runs, onboarding, personalSettings, users) @@ TestAspect.sequential,
+    suite("live")(agents, starting, runs, onboarding, personalSettings, users, agentProfiles) @@ TestAspect.sequential,
     guards
   ).provide(
     FakeAngbandApi.layer(s"${Browser.origin}/login/callback"),
     AngbandClientLive.layer,
     RegistrationsInMemory.layer,
     OnboardingsInMemory.layer,
+    SavedProfilesInMemory.layer,
     InMemorySessionStore.layer[Session],
     InMemorySessionStore.layer[LoginInProgress],
     SessionServiceLive.layer,
     RegistrationServiceLive.layer,
     OnboardingServiceLive.layer,
+    AgentProfileServiceLive.layer,
     pages.StartServiceLive.layer,
     app
   ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(2.minutes)

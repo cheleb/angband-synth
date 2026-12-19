@@ -259,7 +259,8 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Sign everyone out | `kubectl -n angband-web rollout restart deploy/angband-web` |
 | Its image, built here and scanned (needs a JDK, sbt, bun, osv-scanner) | `make web-content web-image web-image-vuln` |
 | e2e: the profiles as objects, and declared through the API (T139, T140) | `make e2e E2E_ARGS="-run 'TestProfileObjects|TestAPIProfiles'"` |
-| e2e: the web UI's tests only | `make e2e E2E_ARGS="-run TestWeb"` (T129, T131, T132, T133, T134, T135, T136, T137, T138) |
+| e2e: the profiles, for the admins, in the web UI (T141) | `make e2e E2E_ARGS="-run TestWebProfiles"` |
+| e2e: the web UI's tests only | `make e2e E2E_ARGS="-run TestWeb"` (T129, T131, T132, T133, T134, T135, T136, T137, T138, T141) |
 
 ## When something is denied
 

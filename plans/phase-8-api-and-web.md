@@ -373,7 +373,11 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
         first, not every client).
       - **e2e, T140:** Alice declares a profile, Bob starts an agent with it, and it reaches its hosts and no other; Bob
         can't declare one; a host no provider has, a configuration profile, and removing one a trigger uses are refused.
-    - **12c, the web UI: Admin → Profiles.** The same two phases as repositories (10b), in its database:
+    - **12c, the web UI: Admin → Profiles** (done 2026-12-19). As planned, and: a declaration's states are *saved*,
+      *applied*, *changed since applied*, *applied, not saved here* and *configuration*; **Forget** drops a saved
+      declaration once it isn't applied (`409` before). The page and its API are `agent-profiles`, since `/api/profiles`
+      already gives the start form the names. Guide 16, "The profiles, for the admins". The same two phases as
+      repositories (10b), in its database:
 
       | | In the database | In the cluster |
       |---|---|---|

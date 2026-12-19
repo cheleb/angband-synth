@@ -78,6 +78,9 @@ trait AngbandClient:
   def followOutput(token: String, owner: RunOwner, run: String): ZStream[Any, ApiFailure, String]
 
   def profiles(token: String): IO[ApiFailure, ProfileList]
+  def declareProfile(token: String, name: String, declaration: ProfileDeclaration): IO[ApiFailure, Profile]
+  def removeProfile(token: String, name: String): IO[ApiFailure, Unit]
+  def providers(token: String): IO[ApiFailure, Providers]
   def credentials(token: String): IO[ApiFailure, List[CredentialProvider]]
 
   /**
@@ -157,6 +160,14 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
     secured(AngbandApi.stopAgent, token, (name, keepWorkspace), AngbandClientLive.stopping)
 
   override def profiles(token: String): IO[ApiFailure, ProfileList] = secured(AngbandApi.profiles, token, ())
+
+  override def declareProfile(token: String, name: String, declaration: ProfileDeclaration): IO[ApiFailure, Profile] =
+    secured(AngbandApi.declareProfile, token, (name, declaration))
+
+  override def removeProfile(token: String, name: String): IO[ApiFailure, Unit] =
+    secured(AngbandApi.removeProfile, token, name)
+
+  override def providers(token: String): IO[ApiFailure, Providers] = secured(AngbandApi.providers, token, ())
 
   override def credentials(token: String): IO[ApiFailure, List[CredentialProvider]] =
     secured(AngbandApi.credentials, token, ()).map(_.providers)

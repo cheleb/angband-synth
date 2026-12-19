@@ -1170,3 +1170,14 @@ Step 12b, profiles declared through the API.
 - **The API checks what the cluster checks, for words:** the CRD and the admission policies hold every profile,
   `kubectl`'s too; angband-api says the same first, naming the host or the secret, and passes on a policy's own
   message when it's the policy that refuses.
+
+## 73. A component library styles the native elements, and the page's policy may refuse what it draws (2026-12-19)
+
+Step 12c, the profiles page.
+
+- **WebAwesome's native styles reach a plain `<input type="checkbox">`:** sized like a text field, and its check mark
+  is an `::after` masked with a `data:` SVG. The page's Content Security Policy (`default-src 'self'`) refuses that
+  image: every checked box logged an error and showed no mark. Native checkboxes (`appearance: auto`, and the
+  `::after` taken away) in a class of the page's own fix both, without loosening the policy.
+- **Look at the page in a browser, with its console:** the tests went through the API and were green; only the
+  screenshot and the console showed it.
