@@ -25,6 +25,8 @@ import (
 //   - the namespace has the same labels, the same NetworkPolicies and the same agents' defaults;
 //   - the personal ExternalSecrets are the same, but for their namespace (step 5b).
 //
+// Since step 13b a user no longer writes their grants (angband-api does).
+//
 // Since step 5b each user also has a second subject, the name angband-api acts as: it holds exactly what theirs does.
 func TestUsersParity(t *testing.T) {
 	old := readFixture(t, "testdata/users-7g.yaml")
@@ -97,6 +99,15 @@ func TestUsersParity(t *testing.T) {
 		}
 	}
 	o, n := grants(t, old, oldRoles), grants(t, now, newRoles)
+	// Since step 13b, with angband-api, a user reads and deletes their grants, and no longer writes them: the API does
+	// (decision 33). The controller still writes its own.
+	for k, rules := range o {
+		if strings.Contains(k, " in angband-u-") && !strings.Contains(k, "angband-controller") {
+			o[k] = slices.DeleteFunc(slices.Clone(rules), func(r string) bool {
+				return slices.Contains([]string{"angband.io/agentgrants/*:create", "angband.io/agentgrants/*:update", "angband.io/agentgrants/*:patch"}, r)
+			})
+		}
+	}
 	for id, own := range map[string]string{alice: "User <nil> alice", bob: "Group <nil> bobs"} {
 		for _, ns := range []string{v1alpha1.UserNamespace(id), "angband-egress"} {
 			k := "User <nil> " + v1alpha1.UserIdentity(id) + " in " + ns

@@ -124,9 +124,8 @@ angband-cache
 {{- end }}
 
 {{/* What a person running agents needs in an agents' namespace: the shared one's Role angband-agent-operator, and the
-     ClusterRole angband-u-agents bound in each user's. */}}
+     ClusterRole angband-u-agents bound in each user's. The grants are each one's own (who writes them differs). */}}
 {{- define "angband.agentOperatorRules" }}
-- {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
 - {apiGroups: [apps], resources: [statefulsets], verbs: [get, list, watch, create, update, patch, delete]}
 - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
 - {apiGroups: [""], resources: [pods/exec], verbs: [create, get]}

@@ -41,6 +41,48 @@ type Client struct {
 	Namespace string
 	// Progress, if set, receives one line per step.
 	Progress func(format string, args ...any)
+	// Grants, if set, writes the grants (create, update, patch): angband-api's own identity, while everything else is
+	// the caller's (decision 33: users can't write a grant, so only what the API checked reaches angband-authz).
+	// GrantLabels go on every grant it writes. Unset, the grants are written with Dyn, as the rest.
+	Grants      dynamic.Interface
+	GrantLabels map[string]string
+}
+
+// grants is where the grants are written.
+func (c *Client) grants() dynamic.NamespaceableResourceInterface {
+	if c.Grants != nil {
+		return c.Grants.Resource(GrantGVR)
+	}
+	return c.Dyn.Resource(GrantGVR)
+}
+
+// patchGrant merge-patches a grant with the writer, putting GrantLabels back: a grant from before them is adopted.
+func (c *Client) patchGrant(ctx context.Context, name string, patch map[string]any) error {
+	if len(c.GrantLabels) > 0 {
+		meta, _ := patch["metadata"].(map[string]any)
+		if meta == nil {
+			meta = map[string]any{}
+			patch["metadata"] = meta
+		}
+		meta["labels"] = c.GrantLabels
+	}
+	p, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	_, err = c.grants().Namespace(c.Namespace).Patch(ctx, name, types.MergePatchType, p, metav1.PatchOptions{})
+	return c.grantErr(name, err)
+}
+
+// grantErr says, when a user's kubeconfig can't write a grant, that angband-api writes them.
+func (c *Client) grantErr(name string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if c.Grants == nil && apierrors.IsForbidden(err) {
+		return fmt.Errorf("grant %s: %w (where angband-api runs, it writes the grants: angband login, then without -n)", name, err)
+	}
+	return fmt.Errorf("grant %s: %w", name, err)
 }
 
 func (c *Client) say(format string, args ...any) {
@@ -139,9 +181,10 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 		c.say("agent %s: created (pod %s)", o.Name, PodName(o.Name))
 	}
 	// 3. The StatefulSet owns the grant: deleting the agent deletes its grant (garbage collection).
-	owner := fmt.Sprintf(`{"metadata":{"ownerReferences":[{"apiVersion":"apps/v1","kind":"StatefulSet","name":%q,"uid":%q}]}}`, existing.Name, existing.UID)
-	if _, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Patch(ctx, o.Name, types.MergePatchType, []byte(owner), metav1.PatchOptions{}); err != nil {
-		return fmt.Errorf("grant %s: owner: %w", o.Name, err)
+	owner := map[string]any{"metadata": map[string]any{"ownerReferences": []any{map[string]any{
+		"apiVersion": "apps/v1", "kind": "StatefulSet", "name": existing.Name, "uid": string(existing.UID)}}}}
+	if err := c.patchGrant(ctx, o.Name, owner); err != nil {
+		return fmt.Errorf("owner: %w", err)
 	}
 	if err := c.waitReady(ctx, o.Name, existing, 3*time.Minute); err != nil {
 		return err
@@ -178,8 +221,15 @@ func (c *Client) applyGrant(ctx context.Context, g interface{ DeepCopyObject() r
 	u := &unstructured.Unstructured{Object: m}
 	unstructured.RemoveNestedField(u.Object, "status")
 	unstructured.RemoveNestedField(u.Object, "metadata", "creationTimestamp")
-	res := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace)
-	cur, err := res.Get(ctx, u.GetName(), metav1.GetOptions{})
+	labels := u.GetLabels()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	maps.Copy(labels, c.GrantLabels)
+	u.SetLabels(labels)
+	// Read with the caller's rights, written with the writer's.
+	cur, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Get(ctx, u.GetName(), metav1.GetOptions{})
+	res := c.grants().Namespace(c.Namespace)
 	switch {
 	case apierrors.IsNotFound(err):
 		_, err = res.Create(ctx, u, metav1.CreateOptions{})
@@ -189,10 +239,7 @@ func (c *Client) applyGrant(ctx context.Context, g interface{ DeepCopyObject() r
 		cur.SetLabels(u.GetLabels())
 		_, err = res.Update(ctx, cur, metav1.UpdateOptions{})
 	}
-	if err != nil {
-		return fmt.Errorf("grant %s: %w", u.GetName(), err)
-	}
-	return nil
+	return c.grantErr(u.GetName(), err)
 }
 
 // accepted is the grant's Accepted condition: status, reason, message ("" if missing).
@@ -272,9 +319,8 @@ func podState(p *corev1.Pod) string {
 // Extend moves the agent's grant's expiry to now + ttl.
 func (c *Client) Extend(ctx context.Context, name string, ttl time.Duration) (time.Time, error) {
 	at := time.Now().Add(ttl).UTC().Truncate(time.Second)
-	p := fmt.Sprintf(`{"spec":{"expiresAt":%q}}`, at.Format(time.RFC3339))
-	if _, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Patch(ctx, name, types.MergePatchType, []byte(p), metav1.PatchOptions{}); err != nil {
-		return time.Time{}, fmt.Errorf("grant %s: %w", name, err)
+	if err := c.patchGrant(ctx, name, map[string]any{"spec": map[string]any{"expiresAt": at.Format(time.RFC3339)}}); err != nil {
+		return time.Time{}, err
 	}
 	return at, nil
 }

@@ -420,7 +420,13 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
       - **e2e, T142:** Bob, with no access to a repository, is refused at `up`, with its name; Alice, with `write`, gets an
         agent whose token reaches that repository only; a read-only profile needs `read`; another owner's repository of
         the same name is refused.
-    - **13b, angband-api writes the grants.** It creates and changes users' `AgentGrant`s with its own identity, after
+    - **13b, angband-api writes the grants.** *Done 2026-12-19, as planned, but:* the policy (`angband-api-grants`)
+      doesn't check the profiles' secrets (profiles are objects, declared at any time: angband-authz checks the
+      secrets against the catalog); it requires `angband.io/created-by: angband-api`, may change a user's grant from
+      before (no such label), never the controller's, and the owner is the agent's StatefulSet only; users lose the
+      verbs only with `api.enabled` (without the API, they still start agents with their kubeconfig); the API reads a
+      grant with the user's rights and writes it with its own (no `get`, no `delete`); the wiremap has no Kubernetes
+      objects, so nothing changes there. Planned: It creates and changes users' `AgentGrant`s with its own identity, after
       13a's check; users' ClusterRole keeps `get`, `list`, `watch` and `delete` on them, and loses `create`, `update` and
       `patch`. **An admission policy holds the API** to what it may write: users' namespaces only, the namespace's user
       label, an `expiresAt`, the profiles' secrets, every App secret scoped to one repository. The StatefulSet stays the

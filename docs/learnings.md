@@ -1211,3 +1211,17 @@ Step 13a: GitHub decides who may start an agent on a repository.
 - **Ask again where access is renewed:** `extend` moves an expiry, so it's where losing access on GitHub can count
   without a background job.
 
+
+## 76. A new writer for old objects: let its policy adopt them, and split reading from writing (2026-12-19)
+
+Step 13b: angband-api, not the user, writes the users' `AgentGrant`s.
+
+- **Objects from before the change have none of the new labels.** The API's admission policy requires
+  `angband.io/created-by: angband-api` and the user's label. A policy that also required them on the *old* object
+  would refuse every `extend` of an agent started before the upgrade. It accepts an old object with no `created-by`
+  (a user's), never the controller's. Each write the API makes puts its labels back, so the next one finds them.
+- **Read as the caller, write as yourself.** The grant is read with the user's rights (they keep `get`), and written
+  with the API's own. So the API needs `create`, `update` and `patch` on grants, but no `get`, and no `delete`: the
+  StatefulSet owns the grant, and garbage collection removes it.
+- **A parity test that guards a past design must say what changed on purpose.** The 7g parity test compares users'
+  rules with 7g's. It now removes the three grant verbs on purpose, with the reason, rather than being rewritten.

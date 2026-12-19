@@ -43,6 +43,7 @@ rules:
 {{- if $repos }}
 - {apiGroups: [angband.io], resources: [repositories], verbs: [create, update, delete]}   # those users declare (the policy below)
 {{- end }}
+- {apiGroups: [angband.io], resources: [agentgrants], verbs: [create, update, patch]}   # the users' (decision 33; the policy below)
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -144,6 +145,43 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 spec:
   policyName: {{ $a.name }}-signup
+  validationActions: [Deny]
+---
+# The grants angband-api writes for users (decision 33), once GitHub said yes: in a user's namespace only, with its
+# user label and its own, an expiry, every GitHub App secret scoped to one repository, owned by the agent's
+# StatefulSet only. It adopts a grant a user wrote before (no created-by label), never the controller's. Which secrets a
+# grant holds is angband-authz's to check, against the catalog; the profiles are objects, declared at any time.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $a.name }}-grants
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [angband.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [agentgrants]}   # no delete (RBAC): the StatefulSet owns its grant
+  matchConditions:
+  - {name: itself, expression: "request.userInfo.username == '{{ $sa }}'"}
+  variables:
+  - {name: user, expression: "namespaceObject.metadata.?labels[?'angband.io/user'].orValue('')"}
+  validations:
+  - {expression: "variables.user != ''", message: "only in a user's namespace"}
+  - {expression: "object.metadata.?labels[?'angband.io/user'].orValue('') == variables.user", message: "the user label is the namespace's"}
+  - {expression: "object.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api'", message: "the created-by label is angband-api"}
+  - {expression: "request.operation != 'UPDATE' || oldObject.metadata.?labels[?'angband.io/created-by'].orValue('') in ['', 'angband-api']", message: "only its own grants, or a user's from before"}
+  - {expression: "has(object.spec.expiresAt)", message: "an expiresAt is required"}
+  - {expression: "object.spec.secrets.all(s, !s.startsWith('GITHUB_APP_') || (has(object.spec.scopes) && s in object.spec.scopes))", message: "a GitHub App secret without a scope"}
+  - {expression: "!has(object.spec.scopes) || object.spec.scopes.all(k, size(object.spec.scopes[k].repositories) == 1)", message: "a scope other than one repository"}
+  - {expression: "object.metadata.?ownerReferences.orValue([]).all(o, o.kind == 'StatefulSet' && o.apiVersion == 'apps/v1' && o.name == 'agent-' + object.metadata.name)", message: "owned by its agent's StatefulSet only"}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $a.name }}-grants
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $a.name }}-grants
   validationActions: [Deny]
 {{- if $repos }}
 ---
