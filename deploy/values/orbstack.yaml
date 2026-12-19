@@ -44,7 +44,7 @@ api:
   webLogin: {callbackUrl: "https://angband-web.k8s.orb.local/login/callback"}   # the OAuth app's callback URL too
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
-  image: {digest: sha256:ba0f5ecf10192db34a848788341df6d585c5661ba2fa5c31612b17a18ffcfe52}   # pinned like the others
+  image: {digest: sha256:e409f63c9267e49596051825e683ad5234f9cee9aef0e165cd10f590c1eec40d}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
@@ -57,9 +57,9 @@ web:
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:149347fb9ab367c1650d4f01b894971bfcf77b782000eda0e2547ba8a5e13198}
+  image: {pullPolicy: Always, digest: sha256:c67227c27126ba53482be18a1cebb393197fd02931cc3f87304da830049a421e}
 reconciler:                              # angband-users
-  image: {digest: sha256:777e70587c9b97bef1863948772a523863bd196c199cf648b8663815bc024d0a}
+  image: {digest: sha256:d41d8c0ca9ceafa81978cccdb9d60bff5fbf7481170fdacf6333bea3690de23d}
 cache:
   image: {digest: sha256:aff3860853d1260c4d61db672e17065f9ed571943c86a803494f81450ac3a08f}
 
@@ -67,7 +67,7 @@ cache:
 # people onboard them on the web UI (docs/guide/16-web.md, "Your repositories"), or with angband repositories.
 controller:
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:ea928b1527d6bb2a922689a7bda3a43477c3b7ae2f9c982f931179c396c281ea}
+  image: {pullPolicy: Always, digest: sha256:fabca47ad547d05f4e2b070d08e1c36caec8cb0648134e6e64d848a16204078e}
   # What their triggers may use: a profile's "Triggers may use it", on the web UI (Admin → Profiles).
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
