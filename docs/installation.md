@@ -245,14 +245,19 @@ saved there first, then taken out of the values, then applied.
 |---|------|-------|-------|
 | 1 | Merge #213 and its digests (#215) | ArgoCD Synced and Healthy at `d9371ec`; *Admin* has *Profiles* | done 2026-12-19 |
 | 2 | Save `orca` on the page. #213 refused a configuration profile's name, so it was saved as `orca2`, and applied; the fix (save it, apply it later) is the pull request after #213 | `kubectl get profiles` lists `orca2`, declared by the admin | done 2026-12-19, as `orca2` |
-| 3 | Once the fix is live: *Add a profile* `orca`, as the configuration's (`kubectl get profile orca -o yaml`): hosts `github.com`, `api.github.com`, `repo1.maven.org`, `repo.maven.apache.org`, `repo.scala-sbt.org`; secret `GITHUB_APP_RW`, narrowed to the repository; variables `GH_TOKEN` and `GITHUB_TOKEN`, both `ANGBAND_PH_GITHUB_APP_RW`; image `angband/orca:dev`; workspace `10Gi`; *Triggers may use it* | the page says *Angband's configuration* and offers *Apply* | not yet |
+| 3 | Once the fix is live: *Add a profile* `orca`, as the configuration's (`kubectl get profile orca -o yaml`): hosts `github.com`, `api.github.com`, `repo1.maven.org`, `repo.maven.apache.org`, `repo.scala-sbt.org`; secret `GITHUB_APP_RW`, narrowed to the repository; variables `GH_TOKEN` and `GITHUB_TOKEN`, both `ANGBAND_PH_GITHUB_APP_RW`; image `angband/orca:dev`; workspace `10Gi`; *Triggers may use it* | the page says *Angband's configuration* and offers *Apply* | done 2026-12-19, without `repo.maven.apache.org` |
 | 4 | Merge the pull request that takes `orca` out of `agents.profiles` and `controller.profiles` in `deploy/values/orbstack.yaml` | ArgoCD deletes the configuration's `orca`; the page says *saved, not applied*. Until step 5, `orca` can't be started, and a labelled issue on `angband-scala` (its trigger names `orca`) starts no run: label none meanwhile | not yet |
 | 5 | *Apply* `orca` | `kubectl get profile orca` has `declaredBy`, `triggers: true`; `angband-controller-limits` still holds `angband/orca:dev` and `GITHUB_APP_RW`; a labelled issue on `angband-scala` starts a run | not yet |
 | 6 | *Remove*, then *Forget*, `orca2` | `kubectl get profiles` has no `orca2`; the page neither | not yet |
 
 **What we saw:** `orca2` differs from the configuration's `orca`: no variables (`GH_TOKEN`, `GITHUB_TOKEN`), which
 Orca's `gh` and clones need, and `api.anthropic.com` among its hosts, which a profile doesn't need (the Anthropic
-credential is chosen apart). No repository's trigger names it.
+credential is chosen apart). No repository's trigger names it. It was changed on the page afterwards: the variables,
+and no `api.anthropic.com`.
+
+`orca`, saved after #216 and its digests (#217), has the configuration's settings but one host:
+`repo.maven.apache.org`, where Maven Central's artifacts are also downloaded from. Add it (*Change*) before step 5, or
+*Apply again* after.
 
 ## What the full guide settled
 
