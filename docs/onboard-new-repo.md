@@ -8,6 +8,10 @@ GitHub App, minted by angband-authz. A token can reach a repository only if both
 - **Angband:** the catalog's ceiling for the App's secrets (`GITHUB_APP_RO`, `GITHUB_APP_RW`) lists it. An agent's
   grant narrows the token to its own repository, which must be within that ceiling.
 
+And the person starting the agent must have access to the repository on GitHub themselves, asked by angband-api at each
+start and extension: `write` for a read-write profile, `read` for a read-only one (decision 33, step 13a; not asked
+where `api.repositories` is off). Nothing to do for it here: it's GitHub's own collaborators and teams.
+
 **The order matters:** GitHub first, the catalog after. With the catalog first, GitHub refuses tokens that name a
 repository the installation can't reach.
 

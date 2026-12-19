@@ -1,0 +1,183 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/yaml"
+
+	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/api/gen"
+)
+
+// GitHub is the source of trust for repositories (plans/phase-8-api-and-web.md, decision 33, step 13a): someone's
+// agent reaches a repository only if they have access to it on GitHub, asked at each start and each extension.
+
+// GitHub's permission levels, as its permission field says them (maintain reads write, triage reads read).
+var permissionRank = map[string]int{"none": 0, "read": 1, "write": 2, "admin": 3}
+
+// reaches says whether a permission is at least the one needed.
+func reaches(have, need string) bool {
+	return permissionRank[have] >= permissionRank[need]
+}
+
+// onGitHub checks with GitHub that the App reaches the repository and that the caller has at least the permission
+// asked for, and returns owner/repo as GitHub spells it. Always the name GitHub gives: a scope holds the short name
+// only, so the caller's access to another owner's repository of the same name must never count for this one.
+func (s *Server) onGitHub(ctx context.Context, repository, need string) (string, error) {
+	u := sessionOf(ctx).user
+	failed := func(err error) error {
+		s.Log.Error("GitHub: not asked", "repository", repository, "user", u.ID, "err", err)
+		return unavailable("GitHub couldn't be asked about %s: try again, or ask an admin", repository)
+	}
+	full, ok, err := s.Repositories.GitHub.Installed(ctx, repository)
+	if err != nil {
+		return "", failed(err)
+	}
+	// The same answer whether it exists or not: the caller may not know of it.
+	if !ok {
+		return "", conflict("Angband's GitHub App has no access to %s: an admin installs it there, and adds the repository to Angband's configuration", repository)
+	}
+	owner, repo, err := agent.ParseRepo(full)
+	if err != nil {
+		return "", err
+	}
+	p, err := s.Repositories.GitHub.PermissionOf(ctx, owner, repo, u.GitHubID)
+	if err != nil {
+		return "", failed(err)
+	}
+	if !reaches(p, need) {
+		if need == "admin" {
+			return "", forbidden("you aren't an admin of %s on GitHub", full)
+		}
+		return "", forbidden("you have %s access to %s on GitHub; this agent needs %s", levelOf(p), full, need)
+	}
+	return full, nil
+}
+
+// levelOf is a permission as a sentence says it.
+func levelOf(p string) string {
+	if _, ok := permissionRank[p]; !ok || p == "none" {
+		return "no"
+	}
+	return p
+}
+
+// mayReach is what an agent's start or extension asks GitHub: whether the caller may have an agent on the
+// repository whose repository-scoped secrets are these. Without GitHub to ask (repositories off here), nothing is
+// asked: the catalog's ceilings are then the only limit, as before step 13.
+func (s *Server) mayReach(ctx context.Context, repository string, scoped []string) (string, error) {
+	if s.Repositories == nil {
+		return repository, nil
+	}
+	return s.onGitHub(ctx, repository, s.needed(ctx, scoped))
+}
+
+// needed is the permission on GitHub an agent's repository-scoped secrets call for: write if any of them may write
+// (the catalog's permissions), read otherwise. A catalog that can't be read calls for write: never less than due.
+func (s *Server) needed(ctx context.Context, scoped []string) string {
+	if len(scoped) == 0 {
+		return "read"
+	}
+	perms, ok := s.catalogPermissions(ctx)
+	if !ok {
+		return "write"
+	}
+	for _, sec := range scoped {
+		p, known := perms[sec]
+		if !known {
+			return "write"
+		}
+		for _, lvl := range p {
+			if lvl == "write" || lvl == "admin" {
+				return "write"
+			}
+		}
+	}
+	return "read"
+}
+
+// catalogPermissions are the catalog's github-app secrets' permissions, by secret; false when there's no catalog to
+// read, or it can't be.
+func (s *Server) catalogPermissions(ctx context.Context) (map[string]map[string]string, bool) {
+	if s.Catalog == nil {
+		return nil, false
+	}
+	cm, err := s.Own.CoreV1().ConfigMaps(s.Catalog.Namespace).Get(ctx, s.Catalog.Name, metav1.GetOptions{})
+	if err != nil {
+		s.Log.Warn("the catalog: not read", "configmap", s.Catalog.Namespace+"/"+s.Catalog.Name, "err", err)
+		return nil, false
+	}
+	var c struct {
+		Secrets map[string]struct {
+			Source struct {
+				Type        string            `json:"type"`
+				Permissions map[string]string `json:"permissions"`
+			} `json:"source"`
+		} `json:"secrets"`
+	}
+	if err := yaml.Unmarshal([]byte(cm.Data["grants.yaml"]), &c); err != nil {
+		s.Log.Warn("the catalog: not read", "err", err)
+		return nil, false
+	}
+	out := map[string]map[string]string{}
+	for n, sec := range c.Secrets {
+		if sec.Source.Type == "github-app" {
+			out[n] = sec.Source.Permissions
+		}
+	}
+	return out, true
+}
+
+// upAccess checks the caller's access for a start: the profile's repository-scoped secrets say what's needed. It
+// returns the repository as GitHub spells it. An unknown profile isn't its business: the start refuses it.
+func (s *Server) upAccess(ctx context.Context, owner, repo, profile string) (string, string, error) {
+	if s.Repositories == nil {
+		return owner, repo, nil
+	}
+	ac := sessionOf(ctx).agents
+	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
+	if err != nil {
+		return "", "", err
+	}
+	if profile == "" {
+		profile = agent.DefaultProfile
+	}
+	p, ok := cfg.Profiles[profile]
+	if !ok {
+		return owner, repo, nil
+	}
+	full, err := s.mayReach(ctx, owner+"/"+repo, p.RepoScoped)
+	if err != nil {
+		return "", "", err
+	}
+	o, r, err := agent.ParseRepo(full)
+	return o, r, err
+}
+
+// extendAccess checks the caller's access for an extension: the agent's grant's scoped secrets say what's needed.
+func (s *Server) extendAccess(ctx context.Context, st agent.Status) error {
+	if s.Repositories == nil {
+		return nil
+	}
+	if st.Repo == "" {
+		return fmt.Errorf("agent %s: no repository", st.Name)
+	}
+	ac := sessionOf(ctx).agents
+	g, err := ac.Dyn.Resource(agent.GrantGVR).Namespace(ac.Namespace).Get(ctx, st.Name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	m, _, _ := unstructured.NestedMap(g.Object, "spec", "scopes")
+	_, err = s.mayReach(ctx, st.Repo, slices.Sorted(maps.Keys(m)))
+	return err
+}
+
+func unavailable(format string, a ...any) *Problem {
+	return &Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable, Detail: fmt.Sprintf(format, a...)}
+}

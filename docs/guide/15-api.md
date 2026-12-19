@@ -19,14 +19,14 @@ client ──HTTPS──▶ ingress gateway ──HTTP──▶ angband-api ─�
                                                   │
                                                   ├──8200──▶ OpenBao (users' personal secrets: written, never read; its OAuth app's: read)
                                                   ├──8444, by SNI──▶ egress gateway ──▶ github.com, api.github.com (login)
-                                                  └──443, as an agent──▶ egress gateway, angband-authz ──▶ api.github.com (repositories)
+                                                  └──443, as an agent──▶ egress gateway, angband-authz ──▶ api.github.com (repositories, access)
 ```
 
 | Piece | Where | What it does |
 |-------|-------|--------------|
 | **Ingress gateway** | `angband-ingress` | The one way in from outside. TLS for `api.host` (cert-manager, `angband-ca` by default), routes that name to angband-api and nothing else. It also serves the web UI, under a name and a certificate of its own ([page 16](16-web.md)). Istio's own `Gateway` and `VirtualService` on an injected gateway Deployment, like the egress gateway: no Gateway API CRDs to install |
 | **angband-api** | `angband-api` | Alone in its namespace, Pod Security `restricted`, outside the mesh. Its own rights: impersonating the users, reading angband-authz's logs, creating a `pending` `User`, and writing the users' personal secrets in the store, without reading them ([page 14](14-users.md#personal-secrets)); and writing the `Repository` objects users declare ([page 13](13-triggers.md#declaring-a-repository)) |
-| **Egress gateway** | `angband-egress` | Passes the API's GitHub traffic through on 8444, by SNI, as it does angband-authz's token traffic. The API has no internet of its own. To ask who is admin of a repository, the API is also a caller like an agent: a placeholder, an AgentGrant, angband-authz putting the token in |
+| **Egress gateway** | `angband-egress` | Passes the API's GitHub traffic through on 8444, by SNI, as it does angband-authz's token traffic. The API has no internet of its own. To ask someone's access to a repository (declaring it, starting or extending an agent), the API is also a caller like an agent: a placeholder, an AgentGrant, angband-authz putting the token in |
 
 ## Logging in: GitHub's device flow, run by the API
 
@@ -140,6 +140,16 @@ agent; its image's contract; the clone. With `Accept: text/event-stream`, each s
 it happens, then `done` with the agent, or `error` with a problem. Otherwise the answer comes once the agent is up.
 Asking again is harmless: it resumes a start that stopped half-way.
 
+**GitHub decides first** (decision 33, step 13a). Before anything is made, the API asks GitHub, with the App's
+`GITHUB_APP_CHECK`, whether the App's installation reaches the repository (`409 conflict` otherwise) and what the
+caller's own access to it is. A profile whose repository-scoped secrets may write (the catalog's `permissions`: `write`
+or `admin` on anything) needs `write`; one that only reads needs `read`; a catalog that can't be read counts as writing.
+Too little is `403 forbidden`, saying which access the caller has and which the agent needs. **`extend` asks again**,
+for the agent's grant's scoped secrets: someone who lost access on GitHub can't keep an agent going. GitHub not
+answering is `503 unavailable`, and nothing starts. The repository is always the name GitHub gives back: a scope holds
+the short name only, so an account's access to *its own* `angband-spike` never counts for the installation's. Without
+`api.repositories`, GitHub isn't asked: the catalog's ceilings are then the only limit, as before.
+
 **What the user can act on is a problem with a code**, not `internal`: a name, profile or credential that doesn't
 exist is `400 invalid`; a name another repository's agent has is `409 name_taken`; a grant angband-authz refused or an
 image off the contract is `409 conflict`; angband-authz not answering is `503 unavailable`; an agent not ready in time
@@ -250,6 +260,11 @@ and the exit code, in the clone, and a terminal's size and resize; a frame again
 with 1002; Bob gets 404 for her agent's exec, extend, check and delete; her run's output, followed, from its first
 line to its last; Bob can neither read nor stop it, she stops it; she deletes her agent, and its grant is gone when the
 API answers.
+
+**T142** (e2e, step 13a): Carol, who only reads `angband-spike-other` on the fake GitHub (`FAKE_GITHUB_ROLES`), is
+refused a read-write agent there, with both accesses named; a repository of the same name under her own account is
+refused as outside the installation; neither leaves an agent. The unit tests (`internal/api/access_test.go`, envtest)
+add a read-only profile, an extension after losing write, GitHub down, and `api.repositories` off.
 
 **T121** (e2e, the real CLI): `angband login` prints a code, the person approves it on the fake GitHub, and the login
 is saved, mode 600; with no kubeconfig at all, `status` and `runs` go through the API; `logout` forgets it, and a

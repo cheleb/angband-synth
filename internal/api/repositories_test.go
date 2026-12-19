@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,7 +26,9 @@ import (
 type appGitHub struct {
 	repos  []string
 	admins map[string]int64
-	err    error
+	// perms, where set for a repository, are its accounts' permissions: none for an account not there.
+	perms map[string]map[int64]string
+	err   error
 }
 
 func (g *appGitHub) Installed(_ context.Context, r string) (string, bool, error) {
@@ -38,6 +41,9 @@ func (g *appGitHub) Installed(_ context.Context, r string) (string, bool, error)
 }
 
 func (g *appGitHub) PermissionOf(_ context.Context, owner, repo string, id int64) (string, error) {
+	if m, ok := g.perms[owner+"/"+repo]; ok {
+		return cmp.Or(m[id], "none"), g.err
+	}
 	if g.admins[owner+"/"+repo] == id {
 		return "admin", g.err
 	}

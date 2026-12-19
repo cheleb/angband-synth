@@ -550,6 +550,11 @@ paths:
         (`progress`), then `done` with the agent, or `error` with a problem. With `Accept: application/json`, the
         response comes once the agent is up. Either way, the start stops if the client goes away; asking again
         resumes it.
+
+        **GitHub decides first:** where repositories are declared through the API, the caller's own access to the
+        repository on GitHub is asked before anything is made: `write` for a profile that may write, `read` otherwise.
+        Too little is `403` (`forbidden`); a repository the App's installation doesn't reach is `409` (`conflict`);
+        GitHub not answering is `503` (`unavailable`).
       requestBody:
         required: true
         content:
@@ -588,6 +593,9 @@ paths:
       tags: [agents]
       operationId: extendAgent
       summary: Move the agent's grant's expiry to now plus a duration
+      description: |
+        The caller's access to the agent's repository on GitHub is asked again, as at the start: too little is `403`
+        (`forbidden`).
       requestBody:
         required: true
         content:

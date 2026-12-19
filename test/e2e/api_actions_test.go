@@ -184,7 +184,8 @@ func TestAPIActions(t *testing.T) {
 		if a := decode[gen.Agent](t, r); r.code != nethttp.StatusOK || a.State != gen.AgentStateReady {
 			t.Errorf("up again: %s", r)
 		}
-		if r := c.call(t, nethttp.MethodPut, "/agents/"+name, aliceTok, gen.AgentStart{Repository: "someone/else"}); r.code != nethttp.StatusConflict || r.problem() != "name_taken" {
+		// Another repository the App reaches, which Alice writes: an unreachable one is refused first (step 13a).
+		if r := c.call(t, nethttp.MethodPut, "/agents/"+name, aliceTok, gen.AgentStart{Repository: E.otherRepo()}); r.code != nethttp.StatusConflict || r.problem() != "name_taken" {
 			t.Errorf("another repository: %s", r)
 		}
 	})
