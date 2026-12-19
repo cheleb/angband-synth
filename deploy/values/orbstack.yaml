@@ -44,7 +44,7 @@ api:
   webLogin: {callbackUrl: "https://angband-web.k8s.orb.local/login/callback"}   # the OAuth app's callback URL too
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
-  image: {digest: sha256:1b05f75c040a4421360b714eef4f723eb86ddc6f93c8d0fbc4c4c1a474a8c616}   # pinned like the others
+  image: {digest: sha256:72274db24efe59093a6023ebf02933463c0d196c9982247d24acb49b5f72c261}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
