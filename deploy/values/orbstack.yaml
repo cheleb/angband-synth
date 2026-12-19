@@ -44,7 +44,7 @@ api:
   webLogin: {callbackUrl: "https://angband-web.k8s.orb.local/login/callback"}   # the OAuth app's callback URL too
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
-  image: {digest: sha256:37692c4882d07c8395137702fae0e4bda90b9e9a552503f4181fef126202f096}   # pinned like the others
+  image: {digest: sha256:1b05f75c040a4421360b714eef4f723eb86ddc6f93c8d0fbc4c4c1a474a8c616}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
@@ -59,7 +59,7 @@ web:
 authz:
   image: {pullPolicy: Always, digest: sha256:149347fb9ab367c1650d4f01b894971bfcf77b782000eda0e2547ba8a5e13198}
 reconciler:                              # angband-users
-  image: {digest: sha256:0b8e4b43a0645292e95cb7a5742ff6d147b81f99f2fbd02b937e4a201847ba60}
+  image: {digest: sha256:6e82fbdf13ad0686a09c5849d835852302811d993af75b7a33bbc26c99892071}
 cache:
   image: {digest: sha256:aff3860853d1260c4d61db672e17065f9ed571943c86a803494f81450ac3a08f}
 
@@ -67,7 +67,7 @@ cache:
 # people onboard them on the web UI (docs/guide/16-web.md, "Your repositories"), or with angband repositories.
 controller:
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:68e559906ce75c48008bf0f4f23d6898931ce22becd6a2bc705048788370964b}
+  image: {pullPolicy: Always, digest: sha256:a8366e17dbfb16d2384dd0cf1147e93e8989140812fb439f5b22b1667ecf4cc2}
   profiles: [orca]                     # what their triggers may use
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
