@@ -73,6 +73,9 @@ phases as a repository:
 - ***Remove*** (asked first) takes the object away; agents running with it keep their grant until it ends. A profile a
   repository's trigger names can't be removed: angband-api says which. ***Forget*** drops what is saved, once it is
   no longer applied.
+- **Moving a configuration profile here:** add a profile of the same name. It's saved and waits, the configuration's
+  still listed; *Apply* is refused until the configuration lets it go (a reviewed change of the values), then makes it
+  again, declared. In between, minutes, it can't be started; agents running with it keep theirs.
 - **angband-api decides,** as the admin, as for users: a host no provider has, a secret the catalog hasn't, or a
   configuration profile's name is refused there, in words, and the page shows them.
 
@@ -421,6 +424,7 @@ kubectl -n angband-web exec -i deploy/angband-web-db -- \
 | T141b | Applied, the `Profile` is Alice's, and Bob's start form offers it |
 | T141c | Removed, it's gone from the cluster and the declaration stays; applied again, it's back |
 | T141d | Bob gets `403` on every one of these, and the profile stays |
+| T141e | Saved under a configuration profile's name, it waits: applying it is refused, the configuration's is left as it was |
 
 **T136**, onboarding a repository:
 

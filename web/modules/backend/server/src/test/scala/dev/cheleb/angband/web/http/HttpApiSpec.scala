@@ -1271,13 +1271,12 @@ object HttpApiSpec extends ZIOSpecDefault:
       )
     },
     test(
-      "refused, in words: its shape when saved, the boundary when applied, the configuration's, forgetting one applied"
+      "refused, in words: its shape when saved, the boundary when applied, forgetting one applied"
     ) {
       for
         alices  <- signedIn(alice)
         value   <- saving(alices, "leaky", sbt.copy(env = List(profiles.EnvVar("GH_TOKEN", "ghp_value"))))
         badName <- saving(alices, "Not_A_Name", sbt)
-        config  <- saving(alices, "orca", sbt)
         _       <- saving(alices, "wide", sbt.copy(hosts = List("github.com", "exfiltrate.example.com")))
         wide    <- alices.post("/api/agent-profiles/wide/apply")
         _       <- saving(alices, "gone", sbt)
@@ -1292,7 +1291,6 @@ object HttpApiSpec extends ZIOSpecDefault:
         value.status == 400,
         value.body.contains("never a value"),
         badName.status == 400,
-        config.status == 409,
         wide.status == 400,
         wide.body.contains("exfiltrate.example.com"),
         applied.status == 409,
@@ -1302,6 +1300,28 @@ object HttpApiSpec extends ZIOSpecDefault:
         twice.status == 200,
         !after.exists(_.name == "gone")
       )
+    },
+    test("saved under a configuration profile's name, it waits: applied only once the configuration lets it go") {
+      for
+        alices  <- signedIn(alice)
+        saved   <- saving(alices, "orca", sbt)
+        listed  <- profilesOf(alices)
+        applied <- alices.post("/api/agent-profiles/orca/apply")
+        removed <- alices.post("/api/agent-profiles/orca/remove")
+        forgot  <- alices.delete("/api/agent-profiles/orca")
+        after   <- profilesOf(alices)
+      yield
+        val orca = listed.find(_.name == "orca")
+        assertTrue(
+          saved.status == 200,
+          orca.map(_.status).contains(profiles.Status.Configuration),
+          orca.flatMap(_.saved).map(_.settings).contains(sbt),
+          applied.status == 409,
+          applied.body.contains("configuration"),
+          removed.status == 409,
+          forgot.status == 200,
+          after.find(_.name == "orca").exists(p => p.saved.isEmpty && p.status == profiles.Status.Configuration)
+        )
     },
     test("a user sees none of it, and changes nothing") {
       for

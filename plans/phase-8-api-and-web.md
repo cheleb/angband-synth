@@ -376,7 +376,9 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
     - **12c, the web UI: Admin → Profiles** (done 2026-12-19). As planned, and: a declaration's states are *saved*,
       *applied*, *changed since applied*, *applied, not saved here* and *configuration*; **Forget** drops a saved
       declaration once it isn't applied (`409` before). The page and its API are `agent-profiles`, since `/api/profiles`
-      already gives the start form the names. Guide 16, "The profiles, for the admins". The same two phases as
+      already gives the start form the names. **A configuration profile's name can be saved** (2026-12-19, after the
+      first try on OrbStack refused `orca` and it was saved as `orca2`): it waits, and *Apply* is refused until the
+      configuration lets it go; T141e. Guide 16, "The profiles, for the admins". The same two phases as
       repositories (10b), in its database:
 
       | | In the database | In the cluster |

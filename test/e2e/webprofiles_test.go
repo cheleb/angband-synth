@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 )
@@ -92,6 +93,25 @@ func TestWebProfiles(t *testing.T) {
 		}
 		if r := alice.call(t, nethttp.MethodPost, "/api/agent-profiles/repo-rw/apply", ""); r.code != nethttp.StatusNotFound {
 			t.Errorf("applying the configuration's: %s", r)
+		}
+	})
+
+	t.Run("T141e saved under a configuration profile's name, it waits: angband-api refuses to apply it, and it's forgotten", func(t *testing.T) {
+		t.Cleanup(func() { alice.call(t, nethttp.MethodDelete, "/api/agent-profiles/repo-rw", "") })
+		if r := alice.call(t, nethttp.MethodPost, "/api/agent-profiles", `{"name":"repo-rw","settings":`+settings+`}`); r.code != nethttp.StatusOK {
+			t.Fatalf("save: %s", r)
+		}
+		if r := alice.call(t, nethttp.MethodPost, "/api/agent-profiles/repo-rw/apply", ""); r.code != nethttp.StatusConflict ||
+			!strings.Contains(r.body, "configuration") {
+			t.Errorf("applying it while the configuration has it: %s", r)
+		}
+		if p, err := profiles.Get(bg(t), "repo-rw", metav1.GetOptions{}); err != nil {
+			t.Errorf("the configuration's repo-rw: %v", err)
+		} else if by, _, _ := unstructured.NestedString(p.Object, "spec", "declaredBy"); by != "" {
+			t.Errorf("the configuration's repo-rw is now declared by %s", by)
+		}
+		if r := alice.call(t, nethttp.MethodDelete, "/api/agent-profiles/repo-rw", ""); r.code != nethttp.StatusOK {
+			t.Errorf("forget: %s", r)
 		}
 	})
 
