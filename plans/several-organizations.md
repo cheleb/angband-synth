@@ -1,0 +1,215 @@
+# Several GitHub organizations in one Angband
+
+**Status: proposed (2026-12-19), revised the same day** with four answers: an organization is only a GitHub
+installation for now, tenants an option for later; one Anthropic organization for now, later each GitHub
+organization linked to 0 or 1 Anthropic organization (0: no federation); **an Angband admin onboards an
+organization**; profiles are shared. Asked for after step 13 (decision 33): today, a second organization means a
+second Angband, and so a second cluster.
+
+**Step 15** (added the same day): a person's Claude subscription is the default for agents and runs, and an admin
+grants the organization's (`federated`) per user and per organization.
+
+## Goal
+
+One Angband works in the repositories of **several GitHub organizations**, each with its own App installation, and
+**an Angband admin adds one from the web UI**, without a `.pem` file to handle or a catalog to edit. Users, profiles,
+the web UI and the controller stay shared. Decision 33 holds unchanged: within each installation, **GitHub decides**
+who may start an agent on which repository.
+
+**Progressive and safe:** each pull request works alone, changes nothing for an Angband with one installation, and
+can be rolled back without touching the others. A second organization is added first by hand (14d), and from the
+web UI only after that (14e).
+
+Not in scope now, but not made harder (below, *Later*): tenants, and Anthropic organizations per GitHub
+organization. Not in scope at all: several Angbands on one cluster.
+
+## What exists (checked 2026-12-19)
+
+- **One Angband per cluster.** The chart's namespaces, ClusterRoles and admission policies have fixed names, and
+  `User`, `Profile` and `Repository` are cluster-scoped. This plan doesn't change that: it puts the organizations in
+  one Angband instead.
+- **The catalog: one installation per secret, written four times.** Each `github-app` secret (`GITHUB_APP_RO`,
+  `GITHUB_APP_RW`, `GITHUB_APP_TRIGGERS`, `GITHUB_APP_CHECK`) carries its own `clientId`, `installationId` and
+  `signer` (or `privateKey`), all four the same (`internal/authz/github.go`, `GitHubAppConfig`). The catalog is
+  parsed strictly: a field the running angband-authz doesn't know fails the whole catalog (learning 77). It is
+  applied by hand, since it holds private IDs.
+- **Scopes hold short names.** `scopes.<SECRET>.repositories` are names without the owner; the CRD's pattern
+  (`^[A-Za-z0-9._-]+$`) forbids a `/`. That was safe with one installation: the short name could only mean its
+  repository. With two, `OrgA/api` and `OrgB/api` would be the same scope.
+- **angband-authz mints one token per (secret configuration, sorted repositories)**, at
+  `POST /app/installations/{id}/access_tokens`, from the secret's own installation. A secret has **one placeholder**
+  (`ANGBAND_PH_<NAME>`, matched by `ANGBAND_PH_[A-Z0-9_]+`), so a request can't say which installation it means.
+- **angband-api's check** (`internal/api/access.go`, `onGitHub`) lists `/installation/repositories` with
+  `GITHUB_APP_CHECK` (one installation, unscoped, `installation: true`), then reads the caller's permission on the
+  repository GitHub returns. It already uses the full `owner/repo` (step 13a).
+- **angband-controller has one grant** for all watched repositories: `GITHUB_APP_TRIGGERS` scoped to their short
+  names (`internal/users/repositories.go`). The same list, in the ConfigMap `angband-controller-repositories`, holds
+  its runs' grants (`deploy/charts/angband/templates/controller.yaml`). `Repository` objects are already named
+  `<owner>.<repo>`.
+- **The store: one Transit key, `github-app-<env>`,** imported by `store.sh import-app-key` with the writer's token.
+  angband-authz's policy signs with that exact key; angband-api has no access to Transit at all.
+- **Objects that admins create through the API already exist:** `Profile` (step 12) and `Repository` (step 7), each
+  with an admission policy holding what angband-api may write, and a status written by whoever checks it.
+- **What doesn't depend on the organization:** users (a GitHub account, by number), their namespaces, profiles,
+  the web UI, the API's sessions, and the triggers' check (`write` for the labeller, per repository).
+
+## Decisions
+
+| # | Question | Proposed |
+|---|----------|----------|
+| 1 | **The shape** | **One Angband, several installations,** one per organization. Not several Angbands: they'd need a cluster each, and users would have one account per organization. **An organization is only an installation** for now: no members, no admins of its own (tenants: *Later*). |
+| 2 | **Where an installation is written** | **A cluster-scoped object, `GitHubInstallation`** (`angband.io/v1alpha1`), one per organization: its `owner` (the organization's login), the App's `clientId`, the `installationId`, and the Transit key that signs. Not in the catalog: an admin creates it through the API (14e), as profiles and repositories; a cluster admin can apply one by hand before that (14d). The catalog's `github-app` secrets keep saying what each asks for (`permissions`, `installation: true`) and apply to every installation. **The catalog's inline installation stays**, as the first one, and is never written by the API. |
+| 3 | **Who checks an installation** | **angband-authz**, as it checks grants: it mints a token with the object's key and installation, reads the installation's account, and writes `status.conditions[Accepted]`: `True` only if the account's login is the object's `owner`. A token is never minted for a grant through an installation that isn't accepted. |
+| 4 | **An App per organization, or one for all** | **An App per organization**, created for it (decision 11), so a key reaches one organization. One App installed on several is still possible by hand (the same `clientId` and key in several objects), not offered by the web UI. |
+| 5 | **How a grant names the organization** | **Full names in scopes:** `scopes.GITHUB_APP_RW.repositories: [OrgB/api]`. The CRD allows one `/`. **A short name keeps meaning the first installation** (the catalog's inline one), forever: today's grants stay valid with no rewrite. |
+| 6 | **Who decides which installation a token comes from** | **The grant's scope, never the request.** angband-authz doesn't read GitHub's URL paths to guess the owner (`/installation/repositories`, `/graphql` and `/search` have none). A token for `OrgB/api` comes only from `OrgB`'s installation, narrowed to `api`. |
+| 7 | **Callers that span organizations** (angband-api, angband-controller) | **A placeholder per owner:** `ANGBAND_PH_<NAME>__<OWNER>`, the owner's login upper-cased with `-` as `_` (logins have no `_`, and are case-insensitive, so this is one-to-one). The plain placeholder means the scope's only owner, or the first installation for an unscoped `installation: true` secret; **with several owners, the plain placeholder is denied** (`ambiguous_installation`). An owner outside the grant's scope is denied. **Agents don't change:** a grant scoped to one repository has one owner, so their `GITHUB_TOKEN` keeps its plain placeholder. |
+| 8 | **Which organizations are allowed** | **Those with an accepted installation.** A repository whose owner has none is refused at `up` and at declaring, with a message that says so. Within an installation, decision 33 decides (the App's installation, then the user's access on GitHub). |
+| 9 | **The App keys in the store** | **One Transit key per installation:** `github-app-<env>` stays the first; the others are `github-app-<env>-org-<owner>` (lower-cased), a prefix no other environment's name can produce if environment names may not contain `-org-`. angband-authz may **sign** with any of them; angband-api may **create** one (`import` on a name that doesn't exist yet) and nothing else: not sign, not `import_version` (replace), not read, not delete. So an API taken over can add an organization, never swap the key of one that exists. |
+| 10 | **The controller across organizations** | **Still one grant**, its scope the watched repositories' full names, and the owner placeholders for its calls. An installation that fails (suspended, uninstalled) stops only its own repositories' calls; each `Repository`'s status says why. Today, one repository outside the scope stops them all: that stays true **within** an organization, not across. |
+| 11 | **How an admin onboards an organization** | **GitHub's App manifest flow,** from the web UI's admin module. Angband describes the App (its name, the permissions of `onboard-organization.md` step 1, no webhook, *Only on this account*, a setup URL back to the web UI); the admin, or an owner of the organization they send the link to, confirms it on GitHub; GitHub returns a one-time code; **angband-api exchanges it for the App's ID and key, imports the key into Transit at once, and keeps neither**. Then the admin installs the App on the organization, and GitHub's setup redirect gives the installation's ID. Nobody downloads a `.pem`, and the App has exactly the permissions Angband asks for. |
+| 12 | **Who may onboard** | **An Angband admin** (`api.admins`), and on GitHub an owner of the organization (or one of its *App managers*): GitHub asks that person, not Angband. Removing an organization is an admin's too: its `GitHubInstallation` deleted, its grants stop being accepted at once; its Transit key is deleted by hand (the API has no delete, decision 9). |
+| 13 | **Profiles** | **Shared by every organization.** A profile names secrets and hosts, not an organization; the installation follows the repository. |
+| 14 | **Anthropic, for now** | **One Anthropic organization** for every GitHub organization: `federated` stays Angband's, so an organization onboarded in 14e spends it too, until the admin's grants of step 15 exist. Nothing in step 14 ties a credential to an installation, so the link of *Later* (one Anthropic organization to many GitHub organizations, or none) can be added without changing what 14 builds. |
+| 15 | **The order of the steps** | **Readers before writers, the hand before the web UI** (learnings 76 and 77). angband-authz understands owners and installations first; then the writers use full names; then angband-api and the controller pick the installation; then a second organization by hand; then the web UI's onboarding. |
+
+## Steps
+
+14. **Several organizations** (this plan's decisions). **Five pull requests**, in this order:
+
+    - **14a, angband-authz understands installations and owners** (`internal/authz`, the CRDs). With no
+      `GitHubInstallation`, nothing changes where it runs.
+      - The `GitHubInstallation` CRD (decision 2), watched; its status written by angband-authz (decision 3). An
+        object whose `owner` is the inline installation's, or another object's, isn't accepted (`Duplicate`).
+      - The catalog's inline installation gains an optional `owner` (needed for full names to mean it; strict
+        parser: the catalog gets it after the code is live).
+      - Scopes and ceilings may hold `owner/repo`; the CRD's pattern allows one `/`. A short name is the first
+        installation (decision 5). An owner with no accepted installation makes the grant not accepted
+        (`UnknownInstallation`).
+      - A token per (installation, repositories, permissions); its log line names the owner.
+      - The owner placeholders (decision 7), and their denies: `ambiguous_installation`, an owner outside the scope.
+      - The store's policy for angband-authz: sign with `github-app-<env>` and the `-org-` keys (decision 9).
+      - The fake GitHub serves **two installations**, each with its own App and key, and a repository of the same
+        short name in both.
+      - **e2e, T145:** a `GitHubInstallation` for `org-b` is accepted, one whose installation belongs to another
+        account isn't; a grant scoped to `org-b/angband-spike` reads `org-b`'s and not `org-a`'s repository of the
+        same name, and the reverse; an owner placeholder outside the scope is denied; the plain placeholder, with
+        two owners in the scope, is denied; a grant naming an owner with no installation isn't accepted; every test
+        before T145 passes unchanged (one installation).
+    - **14b, the writers use full names** (`internal/agent`, `internal/api`, `internal/users`, the chart's
+      policies). `up`, `extend` and the controller's reconciler write `owner/repo` in scopes **when an installation
+      names that owner** (the inline one's `owner`, or an object's), short names otherwise: on today's catalog,
+      nothing changes. The admission policies (`angband-api-grants`, the controller's runs) accept both forms;
+      `angband-controller-repositories` holds full names. Grants written before keep working (decision 5) and expire.
+      - **e2e, T146:** with an `owner` in the e2e catalog, Alice's agent's grant holds `org-a/angband-spike`, the
+        controller's grant and its runs' hold full names, and a grant with a short name from before still works.
+    - **14c, angband-api and the controller ask the right installation** (`internal/api`, `internal/controller`).
+      angband-api reads the accepted installations' owners; `onGitHub` and declaring use the owner's
+      `GITHUB_APP_CHECK` placeholder. An owner with no installation: `409`, "Angband isn't installed on `<owner>`"
+      (decision 8). The controller uses each repository's owner placeholder, and reports a failing installation on
+      that owner's `Repository` objects only (decision 10). angband-api's grant stays unscoped
+      (`installation: true`, every installation).
+      - **e2e, T147:** Alice starts agents on `org-a/angband-spike` and `org-b/angband-spike`, each reaching only its
+        own; Bob, with access on `org-a` only, is refused on `org-b`'s; a repository of an owner with no
+        installation is refused with its message; a label on an issue in each organization starts a run; the
+        `org-b` installation made unreachable (the fake refuses its tokens) leaves `org-a`'s repositories watched.
+    - **14d, a second organization by hand.** `store.sh import-app-key --owner` (the `-org-` key); a
+      `GitHubInstallation` applied with `kubectl` (its IDs from `~/.config/angband-catalog/<context>/`, never in
+      git). Docs: `onboard-organization.md` ("Another organization" becomes an App, a key and an object, not a
+      second Angband), `onboard-new-repo.md`, guide pages 4, 5, 13 and 15, `learnings.md`.
+    - **14e, an admin onboards an organization from the web UI** (decisions 11 and 12). angband-api: start
+      (the manifest, with a one-time `state`), the manifest's callback (the code exchanged, the key imported into
+      Transit, the `GitHubInstallation` created without its installation ID), the setup callback (the installation
+      ID, checked by angband-authz's status), list, remove. Its store role gains `import` on new `-org-` keys only;
+      an admission policy holds what it writes (an object it didn't create can't be changed; `owner`, `clientId`
+      and the key's name never change). The web UI's admin module: *Organizations*, with each one's status.
+      **Wiremap:** angband-api's calls to GitHub's manifest conversion and to the store's Transit (Update mode, then
+      `wiremap check`).
+      - **e2e, T148:** Alice (an admin) onboards `org-c` against the fake GitHub's manifest flow: the key lands in
+        Transit, the object is accepted, an agent on `org-c`'s repository works; Bob (not an admin) gets `403`;
+        a replayed code or `state` is refused; the API can't import a version of an existing key, nor sign.
+
+    **On OrbStack, by hand** (recorded in `docs/installation.md`), after 14a to 14c are live:
+    1. The catalog gains `owner: AngbandSpikeOrg` on its inline installation; then 14b's writers use full names.
+    2. After 14d: a second test organization, its App (*Only on this account*), installed on a repository whose
+       short name also exists in `AngbandSpikeOrg` (`angband-spike`); its key imported with `--owner`, its
+       `GitHubInstallation` applied. Checks: an agent on each `angband-spike`, each reaching only its own; a
+       declared repository in each, a label in each starting a run.
+    3. After 14e: a third organization onboarded from the web UI, then removed.
+
+    **Rolling back:** a `GitHubInstallation` deleted (its grants stop being accepted: `UnknownInstallation`); the
+    inline installation's `owner` out of the catalog (writers go back to short names). No code change.
+
+    **Left as they are:** one Angband per cluster; the triggers' check (`write` for the labeller).
+
+15. **Claude access: a person's subscription by default, the organization's by an admin's grant** (asked
+    2026-12-19). Independent of 14: with one organization it already applies, so it can come before or after it.
+    - **The default is always the user's own subscription** (`personal`, `CLAUDE_OAUTH`), for agents **and** runs. A
+      run is its labeller's: in their namespace, on their subscription. This reverses today's defaults
+      (`agents.credentials.anthropic.default: federated`, triggers' `runAs: federated`), and it settles decision 7 of
+      `plans/claude-subscription.md` (unattended runs on a subscription): **its terms are to be confirmed before
+      15c**. `controller.allowPersonal` stays the operator's switch: off, a run needs the grant below.
+    - **An admin may grant a user `federated` per organization, for agents, for runs, or both:** on the `User`
+      (`spec.federated: {<owner>: {agents: true, runs: true}}`, the owner as GitHub spells it, ignoring case).
+      Without it, `federated` is refused for that organization's repositories, and their runs use the labeller's
+      subscription. An organization with no Anthropic organization (*Later*) can't be granted.
+    - **No subscription and no grant:** refused, with what to do (`angband secrets set CLAUDE_OAUTH`, or ask an
+      admin for `federated` on `<owner>`). A labeller who isn't a user: refused, as `runAs: labeller` does today.
+
+    **Three pull requests**, so nobody is locked out:
+
+    - **15a, the grant** (`api/v1alpha1`, `internal/api`, the web UI's admin module). `User.spec.federated`; the API
+      sets and clears it (admins only, as approving), and shows it to the user; nothing reads it yet.
+      - **e2e, T149:** Alice (an admin) grants Bob `federated` on `org-a` for agents only; Bob sees it; Bob can't
+        grant himself; clearing it works.
+    - **15b, the grant is required** (`internal/api`, `internal/controller`, `internal/authz`). angband-api refuses
+      `federated` at `up` and `extend` without the grant for the repository's owner; the controller picks the
+      labeller's `federated` only with the grant for runs, else their subscription; angband-authz refuses a grant
+      holding the federated secret whose user lacks it (`FederatedNotGranted`), checked on the grant's repository
+      owner and on who wrote it (angband-api: agents; the controller: runs). Admins' `federated` runs as no one,
+      and `labeller-or-federated`, go: a run is always a user's.
+      - **e2e, T150:** Bob, granted for agents only, starts a federated agent and his labelled run uses his
+        subscription; Carol, with no grant, is refused `federated`; a grant written by hand with the federated
+        secret for an ungranted user isn't accepted.
+    - **15c, the new defaults** (the chart, the values, the docs). `agents.credentials.anthropic.default: personal`;
+      triggers run as the labeller; `controller.allowPersonal: true` where the terms allow it. Docs: guide pages 6,
+      12, 13 and 14, `learnings.md`.
+      - **e2e, T151:** with no `--anthropic`, an agent and a run use their user's subscription; a user with no
+        subscription is told what to do.
+
+    **On OrbStack, by hand** (recorded in `docs/installation.md`): after 15a, the grants given to today's users on
+    `AngbandSpikeOrg` (agents and runs), so 15b changes nothing for them; after 15b, a user without a grant tried
+    with `federated`; 15c only once the terms are confirmed. **Rolling back** 15c is the old defaults in the values;
+    15b, its pull request reverted (the grants stay, unread).
+
+## Safety, step by step
+
+| After | With one installation (OrbStack today) | What could go wrong, and what stops it |
+|-------|----------------------------------------|----------------------------------------|
+| 14a | Nothing changes: no object, no `owner` | A token from the wrong organization: the owner comes from the scope only (decision 6); T145 checks the same short name in both. An object pointing at someone else's installation: not accepted (decision 3) |
+| 14b | Nothing changes until the catalog names its `owner`; then scopes hold full names | An old grant with a short name: it keeps meaning the first installation (decision 5) |
+| 14c | The API asks the same installation as before | An owner with no installation slipping through: refused at `up`, at declaring, and by angband-authz (`UnknownInstallation`) |
+| 14d | The second organization is one object and one key | A key reaching the other organization: one key per installation, exact store policies (decision 9) |
+| 14e | Nothing changes until an admin onboards | An API taken over: it may create new keys and objects, never replace a key, sign, or change an existing installation (decisions 9 and 12). A key in transit: held in memory for one request, never logged or stored but in Transit |
+
+## Later, not designed yet
+
+- **Tenants (an option).** An organization as a group of people, not only an installation: its members (from
+  GitHub's organization membership, or a list), its own admins who manage its repositories and profiles, and users
+  who see only their tenants' things in the web UI. Step 14 keeps the door open: a `GitHubInstallation` is the
+  natural thing a tenant would own, and nothing in 14 assumes every user sees every organization's repositories
+  other than through GitHub's own access.
+- **Anthropic organizations, one to many with GitHub organizations.** A GitHub organization has **0 or 1**
+  Anthropic organization; an Anthropic organization serves **0 or more** GitHub organizations. Each Anthropic
+  organization is a credential of its own (a `federated`-like catalog secret: its federation rule, its billing), and
+  the link lives on the `GitHubInstallation` (which one, or none). **`federated` means the repository's
+  organization's**: nobody chooses which. **0 means no federation** there: step 15's grant can't be given
+  for that organization, and only subscriptions work. At the switch, the first installation is linked to today's
+  `ANTHROPIC_FEDERATED`, so nothing changes; whether onboarding (14e) asks for the link is settled then.
+
+## Open questions
+
+- **The web UI:** filter repositories and agents by organization? Not needed to work; useful past a few.
+- **Rate limits** are per installation: the controller's warning past half (page 13) should name the owner.
+- **Environment names:** decision 9 needs `-org-` to be impossible in one; today they're free-form
+  (`deploy/values/<env>.yaml`). Checked by `store.sh setup`, or a different separator.
