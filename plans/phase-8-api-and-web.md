@@ -433,7 +433,13 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
       user's (impersonated), so Kubernetes still says who started what.
       - **e2e, T143:** a grant created with a user's kubeconfig is refused; `angband up` and `extend` through the API
         still work; the API can't write a grant in the shared namespace or with two repositories.
-    - **13c, no unscoped App secret** (`internal/authz`). A grant naming a `github-app` secret without a scope isn't
+    - **13c, no unscoped App secret** (`internal/authz`). *Done 2026-12-19, as planned, but:* `installation: true`
+      goes in the secret's `source` (with the other github-app settings); every github-app secret is now scopable,
+      its key available or not (an unavailable one could otherwise be neither scoped nor unscoped); a profile holding a
+      `GITHUB_APP_*` secret outside `repoScoped` is refused earlier, at `up` (with its name) and when declared through
+      the API, since 13a's GitHub check follows `repoScoped`; the catalog's parser is strict, so on OrbStack the
+      catalog changes right after the new angband-authz, with minutes of `503` at starts (`docs/installation.md`
+      part N); before the sync, OrbStack's only unscoped App secret was angband-api's own. Planned: A grant naming a `github-app` secret without a scope isn't
       accepted (`ScopeRequired`), unless the catalog marks the secret `installation: true`: `GITHUB_APP_CHECK` only,
       which lists the installation with `metadata: read`. Before the sync, list the grants this would refuse.
       - **e2e, T144:** an unscoped `GITHUB_APP_RW` grant isn't accepted; angband-api's check still works.

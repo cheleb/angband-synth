@@ -56,6 +56,14 @@ func TestNeeded(t *testing.T) {
 			t.Errorf("%s: %s, want %s", c.what, got, c.want)
 		}
 	}
+	// Step 13c: a declared profile scopes its GitHub App secrets, which angband-authz refuses unscoped.
+	s.Catalog = &Catalog{Namespace: "default", Name: "catalog"}
+	sctx := context.WithValue(ctx, sessionKey{}, &session{})
+	cfg := &agent.Config{Hosts: []string{"api.github.com"}}
+	_, err := s.declaredProfile(sctx, cfg, &gen.ProfileDeclaration{Hosts: []string{"api.github.com"}, Secrets: &[]string{"GITHUB_APP_RO"}})
+	if err == nil || !strings.Contains(err.Error(), "GITHUB_APP_RO is a GitHub App secret: scope it") {
+		t.Errorf("an unscoped App secret: %v", err)
+	}
 }
 
 // GitHub decides (decision 33, T142's unit half): a start and an extension ask GitHub for the caller's access to the

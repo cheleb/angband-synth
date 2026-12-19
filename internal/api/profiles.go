@@ -164,6 +164,12 @@ func (s *Server) declaredProfile(ctx context.Context, cfg *agent.Config, d *gen.
 			return spec, badProfile("secrets: %s isn't in the catalog", strings.Join(bad, ", "))
 		}
 	}
+	// A GitHub App secret reaches the agent's repository only (decision 33): angband-authz refuses it unscoped.
+	if apps, ok := s.catalogPermissions(ctx); ok {
+		if i := slices.IndexFunc(spec.Secrets, func(x string) bool { _, app := apps[x]; return app && !slices.Contains(spec.RepoScoped, x) }); i >= 0 {
+			return spec, badProfile("%s is a GitHub App secret: scope it to the agent's repository (repositoryScoped)", spec.Secrets[i])
+		}
+	}
 	if spec.Triggers {
 		personal := append([]string{"CLAUDE_OAUTH"}, s.Config.Get().PersonalSecrets...)
 		if i := slices.IndexFunc(spec.Secrets, func(x string) bool { return slices.Contains(personal, x) }); i >= 0 {

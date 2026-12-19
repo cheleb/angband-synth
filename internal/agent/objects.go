@@ -94,6 +94,13 @@ func (s Spec) check(c *Config) (Profile, error) {
 	if !ok {
 		return Profile{}, refuse(Invalid, "no profile %q (the cluster has %s)", s.Profile, strings.Join(slices.Sorted(maps.Keys(c.Profiles)), ", "))
 	}
+	// A GitHub App secret reaches the agent's repository only (decision 33): angband-authz refuses it unscoped, and
+	// angband-api asks GitHub about the repository for the scoped ones. Said here, with the profile's name.
+	for _, x := range p.Secrets {
+		if strings.HasPrefix(x, "GITHUB_APP_") && !slices.Contains(p.RepoScoped, x) {
+			return Profile{}, refuse(Invalid, "profile %s holds %s without scoping it to the repository (repoScoped): a GitHub App secret reaches the agent's repository only", s.Profile, x)
+		}
+	}
 	// The profile plus one credential per provider: the grant and the environment are built from both.
 	return c.Credentials.with(p, s.Credentials)
 }

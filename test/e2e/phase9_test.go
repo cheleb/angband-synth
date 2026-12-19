@@ -67,7 +67,9 @@ func TestPhase9(t *testing.T) {
 		}
 	})
 
-	ro := map[string]any{"secrets": []string{"GITHUB_APP_RO"}, "hosts": []string{"api.github.com"}}
+	// Scoped: an App secret is (decision 33, step 13c).
+	ro := map[string]any{"secrets": []string{"GITHUB_APP_RO"}, "hosts": []string{"api.github.com"},
+		"scopes": map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []string{"angband-spike"}}}}
 	t.Run("T60 status: an unknown secret, then fixed", func(t *testing.T) {
 		E.grant(top, "t60", map[string]any{"secrets": []string{"NOPE"}, "hosts": []string{"api.github.com"}})
 		p := E.agent(t, "agent-t60", "t60", agentOpts{github: "ANGBAND_PH_GITHUB_APP_RO"})
