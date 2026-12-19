@@ -71,12 +71,15 @@ The agent's first request is then allowed, with 0 denies (T63). `angband up` doe
 
 ## Per-agent scope
 
-- A `github-app` secret's `repositories` in the catalog are its **ceiling**.
-- A grant's `scopes.<SECRET>.repositories` must be a **subset**, or the grant is `ScopeNotAllowed`.
+- **GitHub decides which repositories** (decision 33): the catalog lists none, angband-api asks GitHub whether the
+  user may reach the repository before it writes the grant ([page 15](15-api.md)), and the App's installation is the
+  limit of every token.
+- A `github-app` secret may still have `repositories` in the catalog, as a **ceiling**: a grant's
+  `scopes.<SECRET>.repositories` must then be a **subset**, or the grant is `ScopeNotAllowed`.
 - **A `github-app` secret must be scoped** (decision 33, step 13c): a grant that holds one without a scope is
   `ScopeRequired`, so no grant reaches the whole installation by default. The one exception is a secret the catalog
   marks **`installation: true`** (in its `source`): `GITHUB_APP_CHECK` only, with which angband-api lists the
-  installation's repositories (`metadata: read`). Such a secret, unscoped, gets the whole ceiling.
+  installation's repositories (`metadata: read`). Such a secret, unscoped, gets the whole installation.
 - A profile holding a `GITHUB_APP_*` secret not in its `repoScoped` makes no grant: `up` says so, with the profile's
   name, and angband-api refuses to declare one.
 - **Tokens are cached per scope.** Scopes are sorted first, so `[a, b]` and `[b, a]` share a token. Agents with the same scope share one token, and different scopes get different tokens (T65: two repo agents each read only their own repo; a third grant with the same scope reused a token).

@@ -158,7 +158,8 @@ Too little is `403 forbidden`, saying which access the caller has and which the 
 for the agent's grant's scoped secrets: someone who lost access on GitHub can't keep an agent going. GitHub not
 answering is `503 unavailable`, and nothing starts. The repository is always the name GitHub gives back: a scope holds
 the short name only, so an account's access to *its own* `angband-spike` never counts for the installation's. Without
-`api.repositories`, GitHub isn't asked: the catalog's ceilings are then the only limit, as before.
+`api.repositories`, GitHub isn't asked: the App's installation is then the only limit, or a catalog ceiling if a
+secret has one.
 
 **What the user can act on is a problem with a code**, not `internal`: a name, profile or credential that doesn't
 exist is `400 invalid`; a name another repository's agent has is `409 name_taken`; a grant angband-authz refused or an

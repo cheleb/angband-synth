@@ -75,6 +75,8 @@ the controller and for runs that act as no one.
 | read Alice's decisions with `angband logs` | angband-api answers only with his own namespace's; his kubeconfig can't read angband-authz's logs |
 | change Alice's preferences | the `angband-user` Role is bound in her namespace, to her |
 | put his label on a run in Alice's namespace | nothing he can do: the controller's policies hold a run's user label to its namespace's |
+| start an agent on a repository he can't reach on GitHub | angband-api asks GitHub at `up` and `extend` (decision 33): `write` for a read-write profile, `read` otherwise; the catalog lists no repositories |
+| write himself a grant for any repository | with angband-api, only it writes grants, each App secret scoped to one repository its policy holds |
 
 ## Credentials: chosen apart, and per user
 

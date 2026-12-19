@@ -41,7 +41,7 @@ func (s *Server) onGitHub(ctx context.Context, repository, need string) (string,
 	}
 	// The same answer whether it exists or not: the caller may not know of it.
 	if !ok {
-		return "", conflict("Angband's GitHub App has no access to %s: an admin installs it there, and adds the repository to Angband's configuration", repository)
+		return "", conflict("Angband's GitHub App has no access to %s: an organization owner adds the repository to the App's installation", repository)
 	}
 	owner, repo, err := agent.ParseRepo(full)
 	if err != nil {
