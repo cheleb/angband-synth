@@ -132,7 +132,10 @@ object ProfilesPage:
       case ProfileStatus.Unsaved       => UserPages.chip("busy", "applied, not saved here")
 
   private def facts(profile: AgentProfile): HtmlElement =
-    val shown = profile.saved.map(_.settings).orElse(profile.applied.map(_.settings))
+    // The configuration's is what runs: a declaration saved under its name waits.
+    val shown =
+      if profile.status == ProfileStatus.Configuration then profile.applied.map(_.settings)
+      else profile.saved.map(_.settings).orElse(profile.applied.map(_.settings))
     dl(
       cls := "agent-facts profile-facts",
       shown.toList.flatMap(s =>
@@ -176,8 +179,30 @@ object ProfilesPage:
       )
     )(ActionButton(remove, error.writer)(cls := "scene-button", s"Remove $name"))
     profile.status match
+      case ProfileStatus.Configuration if profile.saved.isDefined =>
+        div(
+          p(
+            cls := "request-when",
+            "It comes from Angband's configuration. A declaration is saved under its name: once the configuration ",
+            "lets it go, ",
+            em("Apply"),
+            " makes it again, from here."
+          ),
+          div(
+            cls := "request-actions",
+            ActionButton(applyIt, error.writer)(cls := "scene-button", "Apply"),
+            change,
+            Forms.asking("Forget", error.writer)(
+              p("What is saved for ", strong(name), " goes. The configuration's stays.")
+            )(ActionButton(forget, error.writer)(cls := "scene-button", s"Forget $name"))
+          )
+        )
       case ProfileStatus.Configuration =>
-        p(cls := "request-when", "It comes from Angband's configuration: it's changed there, not here.")
+        p(
+          cls := "request-when",
+          "It comes from Angband's configuration: it's changed there. To move it here, add a profile of the same ",
+          "name: it's saved, and applied once the configuration lets it go."
+        )
       case ProfileStatus.Saved =>
         div(
           cls := "request-actions",

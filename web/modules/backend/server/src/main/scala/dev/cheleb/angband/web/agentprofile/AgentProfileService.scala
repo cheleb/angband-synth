@@ -56,10 +56,7 @@ final class AgentProfileServiceLive private (angband: AngbandClient, saved: Save
       admin    <- admin(session)
       name     <- nameOf(profile.name)
       settings <- tidy(profile.settings)
-      applied  <- inCluster(admin.user)
-      _        <- ZIO.when(applied.exists(p => p.name == name && p.declaredBy.isEmpty))(
-             ZIO.fail(ConflictException(s"$name is Angband's configuration's: change it there"))
-           )
+      // A configuration profile's name may be saved: what an admin applies once the configuration lets it go.
       now   <- Clock.currentDateTime
       added <- saved.add(SavedProfile(name, settings, admin.user.id, now, now))
       _     <- ZIO.unless(added)(ZIO.fail(ConflictException(s"A profile $name is saved already")))
