@@ -394,7 +394,8 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
       - **e2e, T141:** Alice declares a profile on the page (nothing in the cluster), applies it (the start form offers it),
         removes it (it's gone, the declaration stays), and applies it again; Bob gets `403` on every one of these.
 
-    **On OrbStack, by hand** (recorded in `docs/installation.md` as it's done): after 12c, `orca` is declared on the page
+    **On OrbStack, by hand** (done 2026-12-19, `docs/installation.md` part M; `orca` couldn't be started for 45
+    seconds; step 12 is done): after 12c, `orca` is declared on the page
     and saved; the pull request that takes `orca` out of `deploy/values/orbstack.yaml` is merged, and ArgoCD deletes its
     configuration `Profile`; *Apply* makes it again, declared. Between the two, minutes, `orca` can't be started; running
     agents keep theirs. `controller.profiles: [orca]` becomes the profile's *usable by triggers*.
