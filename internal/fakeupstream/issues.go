@@ -21,6 +21,9 @@ type User struct {
 	Permission string   // admin, maintain, write, triage or read (the role); the API's permission field maps it
 	ID         int64    // the account's number (/user's id): what angband-api matches a login on
 	AdminOf    []string // repositories (short names) where they're admin, whatever Permission says
+	// Roles are their roles on some repositories (short names), instead of Permission: read, or none (decision 33's
+	// tests: someone the App's installation reaches who may not write).
+	Roles map[string]string
 }
 
 type issue struct {
@@ -251,6 +254,9 @@ func (f *Fake) issuesAPI(w http.ResponseWriter, r *http.Request, who caller, own
 			for _, u := range f.cfg.Users {
 				if u.Login == rest[1] {
 					role = u.Permission
+					if r, ok := u.Roles[repo]; ok {
+						role = r
+					}
 					if slices.Contains(u.AdminOf, repo) {
 						role = "admin"
 					}

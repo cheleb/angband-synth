@@ -407,7 +407,11 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
 13. **GitHub, the source of trust for repositories** (decision 33; planned 2026-12-19). **Four pull requests**, in this
     order: the catalog's lists go last, once nothing depends on them.
 
-    - **13a, the check at `up` and `extend`** (`internal/api`). `onGitHub` takes the permission it requires; `up` and
+    - **13a, the check at `up` and `extend`** (`internal/api`). *Done 2026-12-19, as planned, but:* the permission
+      needed comes from the catalog's `permissions` of the repository-scoped secrets (`write` or `admin` on anything →
+      `write`), not from their names, and a catalog that can't be read counts as writing; `extend` reads the grant's
+      `scopes`; without `api.repositories` (no GitHub client), nothing is asked, as before; the read-only profile and
+      the extension after losing access are in the unit tests (envtest), not e2e. Planned: `onGitHub` takes the permission it requires; `up` and
       `extend` ask GitHub with `Installed` and `PermissionOf`, as declaring does. The permission follows the profile's
       `repoScoped` secrets (`write` for `GITHUB_APP_RW`, `read` otherwise). **Always the full `owner/repo` that
       `Installed` returns:** scopes hold short names, so `someone-else/angband-spike`, where the caller is an admin, must

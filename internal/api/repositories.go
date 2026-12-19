@@ -174,36 +174,6 @@ func (s *Server) triggersOf(ctx context.Context, profile *string, ts []gen.Repos
 	return spec, nil
 }
 
-// onGitHub checks with GitHub that the App reaches the repository and that the caller is its admin. It returns
-// owner/repo as GitHub spells it.
-func (s *Server) onGitHub(ctx context.Context, repository string) (string, error) {
-	u := sessionOf(ctx).user
-	failed := func(err error) error {
-		s.Log.Error("repositories: GitHub", "repository", repository, "user", u.ID, "err", err)
-		return &Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable, Detail: "GitHub couldn't be asked about " + repository + ": try again, or ask an admin"}
-	}
-	full, ok, err := s.Repositories.GitHub.Installed(ctx, repository)
-	if err != nil {
-		return "", failed(err)
-	}
-	// The same answer whether it exists or not: the caller may not know of it.
-	if !ok {
-		return "", conflict("Angband's GitHub App has no access to %s: an admin installs it there, and adds the repository to Angband's configuration", repository)
-	}
-	owner, repo, err := agent.ParseRepo(full)
-	if err != nil {
-		return "", err
-	}
-	p, err := s.Repositories.GitHub.PermissionOf(ctx, owner, repo, u.GitHubID)
-	if err != nil {
-		return "", failed(err)
-	}
-	if p != "admin" {
-		return "", forbidden("you aren't an admin of %s on GitHub", repository)
-	}
-	return full, nil
-}
-
 func (s *Server) canDeclare() error {
 	if s.Repositories == nil {
 		return forbidden("repositories aren't declared here through the API: ask an admin")
@@ -301,7 +271,7 @@ func (s *Server) DeclareRepository(ctx context.Context, req gen.DeclareRepositor
 	if err != nil {
 		return nil, err
 	}
-	if spec.Repository, err = s.onGitHub(ctx, req.Body.Repository); err != nil {
+	if spec.Repository, err = s.onGitHub(ctx, req.Body.Repository, "admin"); err != nil {
 		return nil, err
 	}
 	ss := sessionOf(ctx)
@@ -395,7 +365,7 @@ func (s *Server) UpdateRepository(ctx context.Context, req gen.UpdateRepositoryR
 		return nil, err
 	}
 	if !admin {
-		if _, err := s.onGitHub(ctx, r.Spec.Repository); err != nil {
+		if _, err := s.onGitHub(ctx, r.Spec.Repository, "admin"); err != nil {
 			return nil, err
 		}
 	}

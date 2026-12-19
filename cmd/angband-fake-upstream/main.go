@@ -109,6 +109,19 @@ func run(log *slog.Logger) error {
 			admins[login] = append(admins[login], repo)
 		}
 	}
+	// Roles on some repositories, instead of write (decision 33): login=repo:role, as many as needed.
+	roles := map[string]map[string]string{}
+	for _, kv := range strings.Split(os.Getenv("FAKE_GITHUB_ROLES"), ",") {
+		login, rr, ok := strings.Cut(strings.TrimSpace(kv), "=")
+		repo, role, ok2 := strings.Cut(rr, ":")
+		if !ok || !ok2 {
+			continue
+		}
+		if roles[login] == nil {
+			roles[login] = map[string]string{}
+		}
+		roles[login][repo] = role
+	}
 	// angband-controller's tests: a person who may label issues (triage) but not start runs (phase 7d), and writers
 	// who may, from writer-token-<login> (7g, step 4: a user's label, and someone who isn't a user).
 	cfg.Users = map[string]fakeupstream.User{}
@@ -119,7 +132,7 @@ func run(log *slog.Logger) error {
 	for _, f := range writers {
 		if tok := read(filepath.Base(f)); tok != "" {
 			login := strings.TrimPrefix(filepath.Base(f), "writer-token-")
-			cfg.Users[tok] = fakeupstream.User{Login: login, Permission: "write", ID: ids[login], AdminOf: admins[login]}
+			cfg.Users[tok] = fakeupstream.User{Login: login, Permission: "write", ID: ids[login], AdminOf: admins[login], Roles: roles[login]}
 		}
 	}
 	if jwks := clusterJWKS(); jwks != nil {

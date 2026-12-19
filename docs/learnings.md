@@ -1197,3 +1197,17 @@ The first triggered run on the declared `orca`, on OrbStack (issue "Add CI check
   makes this check for us; a person writes CI.
 - **"Succeeded" doesn't mean a pull request:** the run exited 0, because Orca reports a failed push and goes on. The
   end-of-run comment lists the run's PRs, and here it listed none.
+
+## 75. Two names for one repository: check the full name, scope the short one (2026-12-19)
+
+Step 13a: GitHub decides who may start an agent on a repository.
+
+- **A scope holds the short name only** (`angband-spike`), because the token is minted for one installation, under
+  one owner. Asking GitHub about the name the *caller* typed would let someone admin of `their-account/angband-spike`
+  pass for the installation's `angband-spike`. The check asks GitHub about the name the installation lists, and the
+  agent is made with that spelling.
+- **Derive what's needed from what the credential can do**, not from its name: the catalog says each App secret's
+  `permissions`; one that may write needs `write` on GitHub. A catalog that can't be read needs the most, never less.
+- **Ask again where access is renewed:** `extend` moves an expiry, so it's where losing access on GitHub can count
+  without a background job.
+

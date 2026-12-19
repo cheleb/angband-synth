@@ -51,6 +51,10 @@ func (s *Server) UpAgent(ctx context.Context, req gen.UpAgentRequestObject) (gen
 	if req.Body.Credentials != nil {
 		o.Credentials = *req.Body.Credentials
 	}
+	// GitHub decides (decision 33): the caller's access, before anything is made. The repository as GitHub spells it.
+	if o.Owner, o.Repo, err = s.upAccess(ctx, o.Owner, o.Repo, o.Profile); err != nil {
+		return nil, err
+	}
 	ss := sessionOf(ctx)
 	if strings.Contains(ss.req.Header.Get("Accept"), "text/event-stream") {
 		return upStream{s: s, ctx: ctx, opts: o}, nil
@@ -113,7 +117,11 @@ func (s *Server) ExtendAgent(ctx context.Context, req gen.ExtendAgentRequestObje
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.agentStatus(ctx, req.Agent); err != nil {
+	st, err := s.agentStatus(ctx, req.Agent)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.extendAccess(ctx, st); err != nil {
 		return nil, err
 	}
 	at, err := sessionOf(ctx).agents.Extend(ctx, req.Agent, ttl)
