@@ -77,6 +77,7 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
 | 30 | **The web UI's database** (2026-12-13) | **PostgreSQL, through Magnum, the web backend's own.** It holds registrations first; later what belongs to the web UI (display preferences, an activity history). **It never decides who may do what, nor what runs:** losing it may cost registrations and display data, never an access or an agent. What every client needs (the catalog of agent images, say) goes through angband-api, as Angband's own objects (decision 19), for the CLI and the triggers to see it. Only the web backend reaches it; its password comes from OpenBao. It can also become the sessions' store, for several replicas (decision 28). **The chart runs one small instance** on OrbStack and kind, and takes an external database elsewhere. |
 | 31 | **Who sees the organization's runs** (2026-12-17) | Those a trigger starts as no one (`runAs: federated`) belong to no user, so no page showed them. **Angband's admins read them, and nobody else**: `owner=organization` on the API's runs, `--organization` in the CLI, a second list on the web UI. **Kubernetes decides** (decision 9): the chart gives `api.admins` a Role in the shared agents' namespace, to read runs and their output. Reading only: stopping one stays a cluster admin's. Not the person who put the label on: the run isn't theirs, and its output may show what the organization's access reached. |
 | 32 | **Profiles: declared in the web UI's database, applied as objects** (2026-12-18) | **The same pattern as repositories (10b):** an admin prepares a profile in the web UI, which keeps it in its database; **Apply** makes a cluster-scoped **`Profile`** object through angband-api, as that admin; **Remove** deletes the object and keeps the declaration. Everything that reads profiles reads the objects. **A profile chooses within the boundary, never widens it:** its hosts must be among the chart's `providers`, its secrets in the catalog; **providers stay in the chart**, a reviewed change (2026-12-18), shown read-only to whoever writes a profile. The chart may still make `Profile`s from `agents.profiles` (an empty `declaredBy`, like a repository from the configuration): the installation's defaults and the tests'; those are changed in the configuration, not from the page. **Runs follow the trigger profiles** (2026-12-18, step 12b): what the controller's runs may hold is no longer the chart's alone; angband-users adds each `triggers: true` Profile's secrets and image, as it already writes the controller's grant. |
+| 33 | **GitHub is the source of trust for repositories** (2026-12-19) | **Whoever has access to a repository on GitHub may start an agent on it**, once Angband's GitHub App is installed there. Today, `angband up` never asks GitHub: the agent gets the App's token, and the catalog's `repositories` lists (the ceilings) are the only limit on Angband's side, kept by hand with `render-grants.sh`. **angband-api checks the caller's permission at `up` and `extend`**: `write` for a profile with `GITHUB_APP_RW`, `read` for one with `GITHUB_APP_RO` only (declaring a repository still needs `admin`, decision 23). **Only angband-api writes users' grants**, after that check, so a kubeconfig can't go around it; admins in the shared namespace keep theirs (break-glass). **Every App secret is scoped** (one repository per grant), except `GITHUB_APP_CHECK`, which lists the installation. **Then the catalog's lists go:** the App's installation is the outer limit, and adding a repository is installing the App on it. Losing access on GitHub counts at the next `up` or `extend`; a running agent keeps its grant until it expires. |
 
 ## Steps
 
@@ -402,6 +403,43 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
 
     **Left as they are:** `providers` (decision 32), the default agent image, and the first admin's `users` entry, which
     lets someone log in before anyone can approve.
+
+13. **GitHub, the source of trust for repositories** (decision 33; planned 2026-12-19). **Four pull requests**, in this
+    order: the catalog's lists go last, once nothing depends on them.
+
+    - **13a, the check at `up` and `extend`** (`internal/api`). `onGitHub` takes the permission it requires; `up` and
+      `extend` ask GitHub with `Installed` and `PermissionOf`, as declaring does. The permission follows the profile's
+      `repoScoped` secrets (`write` for `GITHUB_APP_RW`, `read` otherwise). **Always the full `owner/repo` that
+      `Installed` returns:** scopes hold short names, so `someone-else/angband-spike`, where the caller is an admin, must
+      not pass for the installation's. GitHub unreachable: `503`, the agent isn't started. The fake GitHub gives each
+      user a permission per repository (today `write` on all), and one user none.
+      - **e2e, T142:** Bob, with no access to a repository, is refused at `up`, with its name; Alice, with `write`, gets an
+        agent whose token reaches that repository only; a read-only profile needs `read`; another owner's repository of
+        the same name is refused.
+    - **13b, angband-api writes the grants.** It creates and changes users' `AgentGrant`s with its own identity, after
+      13a's check; users' ClusterRole keeps `get`, `list`, `watch` and `delete` on them, and loses `create`, `update` and
+      `patch`. **An admission policy holds the API** to what it may write: users' namespaces only, the namespace's user
+      label, an `expiresAt`, the profiles' secrets, every App secret scoped to one repository. The StatefulSet stays the
+      user's (impersonated), so Kubernetes still says who started what.
+      - **e2e, T143:** a grant created with a user's kubeconfig is refused; `angband up` and `extend` through the API
+        still work; the API can't write a grant in the shared namespace or with two repositories.
+    - **13c, no unscoped App secret** (`internal/authz`). A grant naming a `github-app` secret without a scope isn't
+      accepted (`ScopeRequired`), unless the catalog marks the secret `installation: true`: `GITHUB_APP_CHECK` only,
+      which lists the installation with `metadata: read`. Before the sync, list the grants this would refuse.
+      - **e2e, T144:** an unscoped `GITHUB_APP_RW` grant isn't accepted; angband-api's check still works.
+    - **13d, the catalog's lists go.** `repositories` becomes optional in practice (a ceiling for whoever wants one)
+      and leaves `deploy/catalog/grants.yaml`, the e2e values and the install guide's example. The test that compares
+      `GITHUB_APP_CHECK`'s list with `GITHUB_APP_TRIGGERS`'s goes too. Docs: `onboard-new-repo.md` loses its step 3;
+      guide pages 4, 5, 13, 14 and 15; `onboard-organization.md`; `learnings.md`. **Wiremap:** angband-api's call to
+      GitHub at `up`, and its writes to `AgentGrant` (Update mode, then `wiremap check`).
+
+    **On OrbStack, by hand** (recorded in `docs/installation.md`): after 13a to 13c are live and checked, the App's
+    installation set to *Only select repositories*, if it isn't; then the catalog without its lists, with
+    `scripts/render-grants.sh orbstack | kubectl apply -f -`. **Rolling back** is putting the lists back in the
+    catalog: no code change.
+
+    **Left as they are:** the triggers' check (`write` on the label's author, step 7), and one scope for all watched
+    repositories in the controller's grant: a repository taken out of the installation still stops them all.
 
 **Later: several replicas of the web backend**, with the sessions in PostgreSQL, Redis or Apache Geode (decision 28).
 
