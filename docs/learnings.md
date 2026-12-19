@@ -1181,3 +1181,19 @@ Step 12c, the profiles page.
   `::after` taken away) in a class of the page's own fix both, without loosening the policy.
 - **Look at the page in a browser, with its console:** the tests went through the API and were green; only the
   screenshot and the console showed it.
+
+## 74. An agent's push can't touch CI: its App has no *Workflows* permission, and should keep none (2026-12-19)
+
+The first triggered run on the declared `orca`, on OrbStack (issue "Add CI check on PR").
+
+- **The run worked up to the push:** Orca wrote `.github/workflows/ci.yml`, tested it, reviewed it and committed it.
+  The token reached GitHub and was accepted. Then GitHub refused the branch: a GitHub App needs *Workflows* to create or
+  change a workflow file, and ours has only *Contents* and *Pull requests*.
+- **The access log says less than it seems:** the push (`POST …/git-receive-pack`) answers `200` even when a branch is
+  refused. The refusal is in git's report, in the body, which the gateway doesn't log. A 200 with a short answer
+  (202 bytes here) and no pull request afterwards is the sign.
+- **Keep the refusal:** a workflow runs on its own pull request, on GitHub's runners, with the repository's Actions
+  secrets. Granting *Workflows* would let an agent run code there, outside the gateway that is the whole point. GitHub
+  makes this check for us; a person writes CI.
+- **"Succeeded" doesn't mean a pull request:** the run exited 0, because Orca reports a failed push and goes on. The
+  end-of-run comment lists the run's PRs, and here it listed none.
