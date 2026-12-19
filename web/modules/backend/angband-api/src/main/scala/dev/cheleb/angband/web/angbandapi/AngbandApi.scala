@@ -47,6 +47,16 @@ object AngbandApi:
   val updateUser: Endpoint[String, (UUID, UserUpdate), Problem, User, Any] =
     secured.patch.in("users" / path[UUID]("user")).in(jsonBody[UserUpdate]).out(jsonBody[User])
 
+  /**
+   * The organization's Claude access for a user in one GitHub organization
+   * (step 15): agents, runs, both, or neither (taken back).
+   */
+  val setUserFederated: Endpoint[String, (UUID, String, FederatedChange), Problem, User, Any] =
+    secured.put
+      .in("users" / path[UUID]("user") / "federated" / path[String]("owner"))
+      .in(jsonBody[FederatedChange])
+      .out(jsonBody[User])
+
   val agents: Endpoint[String, Unit, Problem, AgentList, Any] =
     secured.get.in("agents").out(jsonBody[AgentList])
 
@@ -218,6 +228,7 @@ object AngbandApi:
     users,
     addUser,
     updateUser,
+    setUserFederated,
     agents,
     agent,
     startAgent,
@@ -288,7 +299,17 @@ final case class PersonalSecretList(secrets: List[PersonalSecret]) derives JsonC
 final case class PersonalSecretValue(value: String) derives JsonCodec, Schema:
   override def toString: String = "PersonalSecretValue(<hidden>)"
 
-final case class User(id: UUID, github: String, githubId: Long, state: String) derives JsonCodec, Schema
+final case class User(id: UUID, github: String, githubId: Long, state: String, federated: List[FederatedGrant] = Nil)
+    derives JsonCodec,
+      Schema
+
+/**
+ * The organization's Claude access an admin granted a user in one GitHub
+ * organization (its login, lower-cased).
+ */
+final case class FederatedGrant(owner: String, agents: Boolean, runs: Boolean) derives JsonCodec, Schema
+
+final case class FederatedChange(agents: Boolean, runs: Boolean) derives JsonCodec, Schema
 
 final case class UserList(users: List[User]) derives JsonCodec, Schema
 

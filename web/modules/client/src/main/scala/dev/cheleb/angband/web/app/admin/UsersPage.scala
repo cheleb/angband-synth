@@ -10,8 +10,9 @@ import dev.cheleb.ziotapir.laminar.*
 import zio.*
 
 /**
- * Angband's users, for the admins: suspend one, let one back in. angband-api
- * decides who may, at each call: hiding the page from others is a courtesy.
+ * Angband's users, for the admins: suspend one, let one back in, grant one the
+ * organization's Claude access in a GitHub organization. angband-api decides
+ * who may, at each call: hiding the page from others is a courtesy.
  */
 object UsersPage:
 
@@ -81,6 +82,65 @@ object UsersPage:
               ActionButton(make("active"), error.writer)(cls := "scene-button", "Approve")
             )
           case _ => emptyNode
+      ,
+      Option.when(member.state != "pending")(federated(member, load))
+    )
+
+  /**
+   * The organization's Claude access, by GitHub organization: what each grant
+   * covers, taking one back, and granting one (step 15). Without a grant, the
+   * user's agents and runs there use their own subscription.
+   */
+  private def federated(member: Member, load: RIO[BackendClient, Unit]): HtmlElement =
+    val error                                    = Var(Option.empty[String])
+    val owner                                    = Var("")
+    val agents                                   = Var(true)
+    val runs                                     = Var(false)
+    def set(org: String, a: Boolean, r: Boolean) =
+      UserEndpoint.federated((member.id, org, FederatedChange(a, r))) *> load
+    def grant =
+      val org = owner.now().trim
+      if Federated.login.matches(org) then set(org, agents.now(), runs.now())
+      else ZIO.fail(new IllegalArgumentException(s"“$org” isn't a GitHub organization's login"))
+    div(
+      cls := "user-federated",
+      h3("The organization's Claude access"),
+      if member.federated.isEmpty then
+        p(cls := "request-when", "None: their agents and runs use their own subscription.")
+      else
+        ul(
+          member.federated.map(f =>
+            li(
+              strong(f.owner),
+              ": ",
+              List(Option.when(f.agents)("agents"), Option.when(f.runs)("runs")).flatten.mkString(" and "),
+              " ",
+              ActionButton(set(f.owner, false, false), error.writer)(
+                cls        := "scene-button secondary",
+                aria.label := s"Take back ${member.github}'s access in ${f.owner}",
+                "Take back"
+              )
+            )
+          )
+        )
+      ,
+      Forms.asking("Grant it in an organization", error.writer)(
+        Forms.field(
+          "GitHub organization",
+          input(cls := "scene-field", controlled(value <-- owner.signal, onInput.mapToValue --> owner.writer))
+        ),
+        label(
+          cls := "repository-field profile-check",
+          input(typ := "checkbox", checked <-- agents.signal, onInput.mapToChecked --> agents.writer),
+          span("Their agents")
+        ),
+        label(
+          cls := "repository-field profile-check",
+          input(typ := "checkbox", checked <-- runs.signal, onInput.mapToChecked --> runs.writer),
+          span("The runs their labels start")
+        )
+      )(ActionButton(grant, error.writer)(cls := "scene-button", s"Grant ${member.github}")),
+      ActionButton.errorText(error.signal)
     )
 
   private def tone(state: String): String =

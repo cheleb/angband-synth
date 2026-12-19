@@ -50,6 +50,9 @@ A refusal stays: asking again doesn't change it. `angband users add <handle>` is
 - **Let back in** makes a suspended user active again; **Approve** does the same for one who signed up with
   `angband signup` and waits. They log in again.
 - **Not your own state:** another admin changes it.
+- **The organization's Claude access** (active and suspended users): granted per GitHub organization, for their agents,
+  their runs or both, and taken back, as `angband users federated` does ([page 14](14-users.md#the-organizations-claude-access-by-grant)).
+  An admin may grant themselves.
 - **angband-api decides,** at each call, as the admin: the page doesn't check who is one, it only hides itself from
   others. A user who calls it anyway is refused by Kubernetes.
 

@@ -1,0 +1,138 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+
+	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
+	"github.com/cheleb/angband-synth/internal/api/gen"
+	"github.com/cheleb/angband-synth/internal/userdir"
+)
+
+// An admin grants a user the organization's Claude access per GitHub organization (step 15a of
+// plans/several-organizations.md): for agents, runs or both, and takes it back. The admission policy's part (who may)
+// is the e2e suite's (T149): envtest has RBAC, not the chart's policies.
+func TestSetFederated(t *testing.T) {
+	ctx := context.Background()
+	admin := startKube(t)
+	kc := must[*kubernetes.Clientset](t)(kubernetes.NewForConfig(admin))
+	dyn := must[*dynamic.DynamicClient](t)(dynamic.NewForConfig(admin))
+	seed(t, ctx, kc, dyn)
+	must[*rbacv1.ClusterRole](t)(kc.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "admins"},
+		Rules: []rbacv1.PolicyRule{{APIGroups: []string{"angband.io"}, Resources: []string{"users"}, Verbs: []string{"get", "list", "create", "patch", "delete"}}}}, metav1.CreateOptions{}))
+	must[*rbacv1.ClusterRoleBinding](t)(kc.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "admins"},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "admins"},
+		Subjects: []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "User", Name: v1alpha1.UserIdentity(aliceID)}}}, metav1.CreateOptions{}))
+	users := dyn.Resource(v1alpha1.UserResource)
+	const doraID, penID = "d0a00000-0000-4000-8000-000000000004", "9e900000-0000-4000-8000-000000000005"
+	for _, u := range []struct {
+		id, gh string
+		n      int64
+		state  string
+	}{{aliceID, "alice", 1001, "active"}, {doraID, "dora", 1004, "active"}, {penID, "pen", 1005, "pending"}} {
+		must[*unstructured.Unstructured](t)(users.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "angband.io/v1alpha1", "kind": "User", "metadata": map[string]any{"name": u.id},
+			"spec": map[string]any{"githubId": u.n, "github": u.gh, "state": u.state}}}, metav1.CreateOptions{}))
+	}
+
+	// Alice's namespace is made (angband-users' status): what the API reads back after she grants herself.
+	a := must[*unstructured.Unstructured](t)(users.Get(ctx, aliceID, metav1.GetOptions{}))
+	_ = unstructured.SetNestedField(a.Object, v1alpha1.UserNamespace(aliceID), "status", "namespace")
+	must[*unstructured.Unstructured](t)(users.UpdateStatus(ctx, a, metav1.UpdateOptions{}))
+
+	s, hs := testServer(t, newFakeGitHub(t), admin)
+	s.Own, s.OwnDyn = kc, dyn
+	s.Users.Set(userdir.User{ID: doraID, GitHub: "dora", GitHubID: 1004, State: v1alpha1.UserActive, Preparing: true})
+	alice, _ := s.Tokens.Issue(aliceID, time.Hour)
+	bob, _ := s.Tokens.Issue(bobID, time.Hour)
+	dora, _ := s.Tokens.Issue(doraID, time.Hour)
+	set := func(token, user, owner, body string) (int, gen.User, []byte) {
+		t.Helper()
+		st, _, b := do(t, hs, call{method: "PUT", path: "/v1/users/" + user + "/federated/" + owner, token: token, body: body})
+		var u gen.User
+		if st == 200 {
+			if err := json.Unmarshal(b, &u); err != nil {
+				t.Fatalf("%s: %v", b, err)
+			}
+		}
+		return st, u, b
+	}
+	stored := func(id string) map[string]any {
+		t.Helper()
+		o := must[*unstructured.Unstructured](t)(users.Get(ctx, id, metav1.GetOptions{}))
+		m, _, _ := unstructured.NestedMap(o.Object, "spec", "federated")
+		return m
+	}
+
+	// Not an admin: Kubernetes says no.
+	st, _, b := set(bob, doraID, "AngbandSpikeOrg", `{"agents":true,"runs":false}`)
+	if st != 403 {
+		t.Errorf("Bob: %d %s", st, b)
+	}
+	// Agents only, the organization lower-cased.
+	st, u, b := set(alice, doraID, "AngbandSpikeOrg", `{"agents":true,"runs":false}`)
+	if want := []gen.FederatedGrant{{Owner: "angbandspikeorg", Agents: true}}; st != 200 || len(u.Federated) != 1 || u.Federated[0] != want[0] {
+		t.Fatalf("agents only: %d %s", st, b)
+	}
+	if m := stored(doraID); len(m) != 1 || m["angbandspikeorg"].(map[string]any)["agents"] != true {
+		t.Errorf("stored: %v", m)
+	}
+	// A second organization, both; then the first changed to runs only.
+	set(alice, doraID, "other-org", `{"agents":true,"runs":true}`)
+	st, u, b = set(alice, doraID, "angbandspikeorg", `{"agents":false,"runs":true}`)
+	if want := []gen.FederatedGrant{{Owner: "angbandspikeorg", Runs: true}, {Owner: "other-org", Agents: true, Runs: true}}; st != 200 ||
+		len(u.Federated) != 2 || u.Federated[0] != want[0] || u.Federated[1] != want[1] {
+		t.Errorf("two organizations: %d %s", st, b)
+	}
+	// They see theirs.
+	st, _, b = do(t, hs, call{method: "GET", path: "/v1/me", token: dora})
+	var me gen.Me
+	if err := json.Unmarshal(b, &me); st != 200 || err != nil || len(me.Federated) != 2 {
+		t.Errorf("their /me: %d %s", st, b)
+	}
+	// Neither: taken back.
+	st, u, b = set(alice, doraID, "other-org", `{"agents":false,"runs":false}`)
+	if m := stored(doraID); st != 200 || len(u.Federated) != 1 || len(m) != 1 || m["other-org"] != nil {
+		t.Errorf("taken back: %d %s, stored %v", st, b, m)
+	}
+	// One left out is false: a PUT replaces.
+	if st, u, b := set(alice, doraID, "angbandspikeorg", `{"agents":true}`); st != 200 || len(u.Federated) != 1 || u.Federated[0].Runs || !u.Federated[0].Agents {
+		t.Errorf("runs left out: %d %s", st, b)
+	}
+	// An admin may grant themselves (the policy agrees: only their state is out of their reach).
+	if st, _, b := set(alice, aliceID, "angbandspikeorg", `{"agents":true,"runs":true}`); st != 200 {
+		t.Errorf("themselves: %d %s", st, b)
+	}
+	// Refused: a pending user, an owner that isn't a login, a body without both, no such user.
+	for name, c := range map[string]struct {
+		user, owner, body string
+		want              int
+	}{
+		"pending":      {penID, "angbandspikeorg", `{"agents":true,"runs":false}`, 409},
+		"bad owner":    {doraID, "not_a_login", `{"agents":true,"runs":false}`, 400},
+		"unknown user": {"f0000000-0000-4000-8000-00000000000f", "angbandspikeorg", `{"agents":true,"runs":false}`, 404},
+	} {
+		if st, _, b := set(alice, c.user, c.owner, c.body); st != c.want {
+			t.Errorf("%s: %d %s, want %d", name, st, b, c.want)
+		}
+	}
+	// The CRD holds the shape against anyone: a key that isn't a lower-cased login, an entry that covers nothing.
+	for name, patch := range map[string]string{
+		"upper-case key": `{"spec":{"federated":{"OrgA":{"agents":true}}}}`,
+		"empty entry":    `{"spec":{"federated":{"orga":{}}}}`,
+	} {
+		if _, err := users.Patch(ctx, doraID, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); !apierrors.IsInvalid(err) {
+			t.Errorf("%s: %v, want invalid", name, err)
+		}
+	}
+}

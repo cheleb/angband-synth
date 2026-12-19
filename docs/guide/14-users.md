@@ -168,7 +168,7 @@ ClusterRole `angband-api-admins`, and an admission policy (`angband-api-signup`)
 | Who | May |
 |-----|-----|
 | angband-api itself | create a `pending` `User` with no `kube` subject; never make one active |
-| An admin, through the API | create an `active` `User` with no `kube` subject; make one `active` or `suspended`, or delete a `pending` one; change nothing else, nor their own state |
+| An admin, through the API | create an `active` `User` with no `kube` subject and no `federated`; make one `active` or `suspended`, or delete a `pending` one; grant the organization's Claude access (below), themselves included; change nothing else, nor their own state |
 | A cluster admin, ArgoCD | anything: the policy doesn't concern them |
 
 **Good to know:**
@@ -177,6 +177,24 @@ ClusterRole `angband-api-admins`, and an admission policy (`angband-api-signup`)
 - **A user in the values' list** can be suspended this way too: the chart leaves the state out, so ArgoCD doesn't put it
   back. Adding someone who signed up to the list must keep their id; two active `User`s for one account are refused.
 - **At most `api.signup.maxPending`** (50) wait at once.
+
+## The organization's Claude access, by grant
+
+**An admin may grant a user the organization's Claude access (`federated`) per GitHub organization**, for their agents,
+the runs their labels start, or both (step 15 of [plans/several-organizations.md](../../plans/several-organizations.md)):
+
+```sh
+angband users federated <handle> <organization> agents|runs|both|none   # none takes it back
+angband users                                                            # FEDERATED: org(agents,runs)
+```
+
+- **On the `User`**, as `spec.federated`: the organization's login, lower-cased, to what it covers. The chart never
+  renders it, so ArgoCD leaves it as it is. The web UI's *Admin*, *Users* does the same
+  ([page 16](16-web.md#the-users-for-the-admins)); a user sees their own in `GET /v1/me`.
+- **Not for a pending user:** approve them first. **An admin may grant themselves:** they may already give any trigger
+  the organization's access; their own state stays out of their reach.
+- **Nothing reads it yet (15a).** With 15b, `federated` needs it, and a user without it uses their own subscription;
+  with 15c, their own subscription becomes the default.
 
 ## Adding a user
 
@@ -238,6 +256,8 @@ context. Then the environment's old value can go: `scripts/store.sh delete --env
 | T122d | The `User` deleted: its bindings go (garbage collection), its namespace stays |
 | T123a | A `User` with no `kube`, made while Angband runs: they log in and start an agent with their own credential, and neither angband-authz nor angband-api restarted |
 | T123b | angband-api may act as the active users, and as no one else |
+| T149a | An admin grants a user the organization's Claude access in one organization, the user sees it, the admin takes it back |
+| T149b | Only an admin grants it, themselves included, never with their own state; the API can't create a user with it; an entry that covers nothing is refused |
 | T123c | angband-users can't put anyone else in that list, nor write another ClusterRole |
 | T123d | Suspended: refused, and off the list |
 | T124a | `angband signup`: pending, with no namespace, and refused everything but who they are |
