@@ -330,8 +330,8 @@ agents:
         federated: {secret: ANTHROPIC_FEDERATED, env: {ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED}, hosts: [api.anthropic.com]}   # the organization's
         personal: {secret: CLAUDE_OAUTH, env: {CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH}, hosts: [api.anthropic.com]}        # a person's subscription
   # What a grant holds besides its credentials (angband up --profile): what the agent may touch, and its tools. env
-  # maps variables to placeholders only: the CLI refuses anything else. What actually limits an agent is still the
-  # catalog's ceilings, checked by angband-authz.
+  # maps variables to placeholders only: the CLI refuses anything else. What actually limits an agent is still its
+  # grant, checked by angband-authz: an App secret scoped to the repository GitHub lets its user reach (decision 33).
   # A profile may also set its workspace size (workspace: {size: 10Gi}), for builds whose caches need room. It applies
   # to agents created after: a StatefulSet's volume template can't change.
   # Each one is rendered as a Profile object (kubectl get profiles), with no declaredBy: the configuration's. The
@@ -348,8 +348,8 @@ agents:
 # angband-controller (plans/phase-7d-triggers.md, docs/guide/13-triggers.md): an open issue labelled by someone with
 # write permission starts a run of a trigger's command, on the organization's access (credentials below; a person's
 # subscription is refused, asked for or as the default). Off by default, and no default trigger: an environment opts in. Its catalog secret (secret) must be a
-# github-app secret with issues: write and pull_requests: read, its ceiling covering the repositories; the App needs
-# issues: write first.
+# github-app secret with issues: write and pull_requests: read (with no list of repositories, or one covering them);
+# the App needs issues: write first.
 controller:
   enabled: false
   name: angband-controller

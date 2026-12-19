@@ -72,7 +72,7 @@ catalog:
         clientId: Iv1.e2etest
         installationId: "4242"
         signer: {transit: {key: github-app-e2e}}
-        repositories: [angband-spike, angband-spike-other]
+        repositories: [angband-spike, angband-spike-other]   # an optional ceiling, kept on this one secret (T65); the others have none (decision 33)
         permissions: {contents: read}
     GITHUB_APP_RW:
       placeholder: ANGBAND_PH_GITHUB_APP_RW
@@ -83,7 +83,6 @@ catalog:
         clientId: Iv1.e2etest
         installationId: "4242"
         signer: {transit: {key: github-app-e2e}}
-        repositories: [angband-spike, angband-spike-other]
         permissions: {contents: write, pull_requests: write}   # as on OrbStack: triggered runs open PRs (T108)
     # angband-controller's own (phase 7d): it reads and labels issues, comments, and lists PRs.
     GITHUB_APP_TRIGGERS:
@@ -95,7 +94,6 @@ catalog:
         clientId: Iv1.e2etest
         installationId: "4242"
         signer: {transit: {key: github-app-e2e}}
-        repositories: [angband-spike, angband-spike-other]
         permissions: {issues: write, pull_requests: read}
     # angband-api's (phase 8, step 7b): whether the App reaches a repository, and who its admins are.
     GITHUB_APP_CHECK:
@@ -107,7 +105,6 @@ catalog:
         clientId: Iv1.e2etest
         installationId: "4242"
         signer: {transit: {key: github-app-e2e}}
-        repositories: [angband-spike, angband-spike-other]
         permissions: {metadata: read}
         installation: true   # the only App secret a grant may hold unscoped (decision 33)
     # Injected: no placeholder; angband-authz sets it for agents granted it, on the mirror's requests only.

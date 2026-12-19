@@ -94,8 +94,10 @@ goes into the store at step 5, then nowhere else.
 ## 4. Install it on the organization
 
 1. On the App's page: **Install App**, then **Install** next to `<org>`.
-2. **Repository access: Only select repositories**, and choose those Angband may touch. *All repositories* works, but then every
-   new repository is in reach of the App: the catalog's ceilings (step 6) become the only limit.
+2. **Repository access** is the organization's choice, and **it is the list:** Angband keeps none of its own (decision 33).
+   - **Only select repositories:** those Angband may work on.
+   - **All repositories:** every one, new ones included. Agents still reach only what their user may reach on GitHub,
+     but the organization's Anthropic access (`federated`), the App's identity and triggers then apply everywhere.
 3. **Install.** GitHub opens the installation's page:
    `https://github.com/organizations/<org>/settings/installations/<number>`.
 4. **Note that number: it is the installation ID.** Found later in the organization's *Settings*, *GitHub Apps*, *Configure* next to the App.
@@ -117,8 +119,9 @@ scripts/store.sh import-app-key --env <env> ~/Downloads/<app-name>.*.private-key
 
 ## 6. The catalog
 
-Four secrets, the same App and installation, each asking for the least it needs. Each one's `repositories` is its **ceiling**: an
-agent's grant narrows it to its own repository, which must be within it. Names, without `<org>/`.
+Four secrets, the same App and installation, each asking for the least it needs. **No list of repositories:** the
+installation (step 4) is the limit, and angband-api asks GitHub whether the person starting an agent may reach its
+repository. Each agent's grant narrows the token to that one repository.
 
 ```yaml
 GITHUB_APP_RO:            # agents that only read
@@ -130,7 +133,6 @@ GITHUB_APP_RO:            # agents that only read
     clientId: Iv23xxxxxxxxxxxxxxxx           # step 2
     installationId: "12345678"               # step 4: a number, in quotes
     signer: {transit: {key: github-app-<env>}}
-    repositories: [repo-a, repo-b]
     permissions: {contents: read}
 GITHUB_APP_RW:            # agents and runs: push, open PRs
   # the same, with:
@@ -147,8 +149,9 @@ GITHUB_APP_CHECK:         # angband-api, for declaring a repository and checking
 - **Every other App secret is scoped** in each grant, to one repository (decision 33): angband-authz refuses a grant
   that holds one unscoped (`ScopeRequired`). The profiles' `repoScoped` and the controller's grant do it.
 
-- **Keep `GITHUB_APP_TRIGGERS` and `GITHUB_APP_CHECK` on the same repositories.** One that can be declared but isn't in the
-  controller's ceiling stops the controller for all of them ([page 13](guide/13-triggers.md)).
+- **A `repositories` list is still possible**, as a ceiling, names without `<org>/`: a grant's scope must then be within
+  it. Don't give one to `GITHUB_APP_TRIGGERS` or `GITHUB_APP_CHECK`: a repository declared outside the controller's
+  stops the controller for all of them ([page 13](guide/13-triggers.md)).
 - **Without triggers,** leave those two out, with `controller.enabled` and `api.repositories.enabled` at `false`.
 
 **Where the catalog goes**, as your installation does it:
@@ -185,7 +188,7 @@ The commits' author is `agents.git`; the pull requests' is the App (`<app-name>[
 ## 8. Check
 
 ```sh
-angband up <org>/<repo>                                  # a repository of step 4, in the ceiling
+angband up <org>/<repo>                                  # a repository of step 4, where you have write
 angband exec <agent> -- git ls-remote origin              # <agent>: the repository's name, lower-cased
 angband exec <agent> -- gh api repos/<org>/<repo> --jq .full_name
 kubectl -n angband-egress logs deploy/angband-authz | grep 'github app token minted' | tail -1
@@ -216,14 +219,14 @@ Once it all works: delete the `.pem` (step 5).
 
 | Change | How |
 |---|---|
-| Another repository | [onboard-new-repo.md](onboard-new-repo.md): the installation, then the ceilings |
+| Another repository | [onboard-new-repo.md](onboard-new-repo.md): the installation, nothing in Angband |
 | Another permission | the [cheatsheet](cheatsheet.md), "Give the GitHub App a new permission": the App, then the installation accepts, then the catalog |
 | A new key (rotation, a leak) | [the store's README](../deploy/secret-store/README.md#the-github-apps-key-in-transit), *Rotating the key* |
 | Another organization | [moving repositories](onboard-new-repo.md#moving-repositories-to-another-account) |
 | Stop everything at once | the organization's *Settings*, *GitHub Apps*, *Configure*: **Suspend**. Every token is refused until *Unsuspend*; nothing to change in Angband |
 
-**The order always matters: GitHub first, the catalog after.** A catalog that asks for more than the App has, or for a repository
-the installation lacks, gets every token of that secret refused.
+**The order always matters: GitHub first, the catalog after.** A catalog that asks for more than the App has gets every
+token of that secret refused.
 
 ## When it doesn't work
 
@@ -236,7 +239,9 @@ angband-authz's log has GitHub's answer: `kubectl -n angband-egress logs deploy/
 | GitHub refuses the App's JWT for its time (`exp`, `iat`) | the cluster's clock is off: the JWT is backdated 60 s, no more |
 | `404` when a token is minted | the installation ID isn't this App's installation, or it was uninstalled |
 | GitHub refuses the token for one repository | the repository isn't in the installation (step 4) |
-| `repository … is outside GITHUB_APP_RW's ceiling`, the grant not accepted | it isn't in the catalog's `repositories` (step 6) |
+| `repository … is outside GITHUB_APP_RW's ceiling`, the grant not accepted | the catalog gives that secret a `repositories` list without it (step 6) |
+| `… reaches the repositories its grant names: scope it`, the grant not accepted (`ScopeRequired`) | a grant holds an App secret unscoped: only `GITHUB_APP_CHECK`, `installation: true`, may |
+| `angband up`: `you have … access to … on GitHub` | the person's own access to the repository, on GitHub |
 | `Resource not accessible by integration` on one call | a permission is missing: the App's, its acceptance by the organization, or the catalog's |
-| *Up* says the App has no access | the repository isn't in the installation, or not in `GITHUB_APP_CHECK`'s ceiling |
-| The controller's grant isn't accepted (`GrantNotAccepted`) | a repository outside `GITHUB_APP_TRIGGERS`'s ceiling: it stops them all |
+| `Angband's GitHub App has no access to …` | the repository isn't in the installation (step 4) |
+| The controller's grant isn't accepted (`GrantNotAccepted`) | a repository outside `GITHUB_APP_TRIGGERS`'s ceiling, if it has one: it stops them all |

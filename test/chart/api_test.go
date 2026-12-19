@@ -405,15 +405,20 @@ func TestAPIRepositories(t *testing.T) {
 	}
 }
 
-// What can be declared is what the controller may watch: one repository outside its secret's ceiling stops them all.
-func TestCheckCeilingIsTheTriggers(t *testing.T) {
-	ceiling := func(secrets any, name string) []string {
-		return strs(dig(secrets, name, "source", "repositories"))
-	}
-	same := func(what string, secrets any) {
+// GitHub decides which repositories (decision 33): the secrets of the API and the controller have no list, which would
+// stop a declared repository outside it, and only angband-api's own is held unscoped.
+func TestShippedCatalogsHaveNoLists(t *testing.T) {
+	check := func(what string, secrets any) {
 		t.Helper()
-		if a, b := ceiling(secrets, "GITHUB_APP_CHECK"), ceiling(secrets, "GITHUB_APP_TRIGGERS"); len(a) == 0 || !slices.Equal(a, b) {
-			t.Errorf("%s: GITHUB_APP_CHECK has %v, GITHUB_APP_TRIGGERS %v", what, a, b)
+		for _, n := range []string{"GITHUB_APP_CHECK", "GITHUB_APP_TRIGGERS", "GITHUB_APP_RW"} {
+			if l := strs(dig(secrets, n, "source", "repositories")); len(l) > 0 {
+				t.Errorf("%s: %s lists %v", what, n, l)
+			}
+		}
+		for n := range secrets.(map[string]any) {
+			if inst, _ := dig(secrets, n, "source", "installation").(bool); inst != (n == "GITHUB_APP_CHECK") {
+				t.Errorf("%s: %s has installation: %v", what, n, inst)
+			}
 		}
 	}
 	read := func(p string) map[string]any {
@@ -428,10 +433,10 @@ func TestCheckCeilingIsTheTriggers(t *testing.T) {
 		}
 		return m
 	}
-	same(e2eValues, dig(read(e2eValues), "catalog", "secrets"))
+	check(e2eValues, dig(read(e2eValues), "catalog", "secrets"))
 	var m map[string]any
 	if err := yaml.Unmarshal([]byte(str(dig(read("../../deploy/catalog/grants.yaml"), "data", "grants.yaml"))), &m); err != nil {
 		t.Fatal(err)
 	}
-	same("deploy/catalog/grants.yaml", m["secrets"])
+	check("deploy/catalog/grants.yaml", m["secrets"])
 }

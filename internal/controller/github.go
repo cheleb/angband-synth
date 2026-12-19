@@ -169,8 +169,8 @@ func (g *GitHub) Permission(ctx context.Context, owner, repo, user string) (stri
 	return out.Permission, err
 }
 
-// Installed finds a repository, ignoring case, among those this token reaches: the App is installed on it, and the
-// catalog's ceiling includes it. It returns owner/repo as GitHub spells it. Asking about the repository itself wouldn't
+// Installed finds a repository, ignoring case, among those this token reaches: the App is installed on it (and the
+// catalog's ceiling, if the secret has one, includes it). It returns owner/repo as GitHub spells it. Asking about the repository itself wouldn't
 // do: a public one answers whether the App is installed or not.
 func (g *GitHub) Installed(ctx context.Context, repository string) (string, bool, error) {
 	const perPage = 100

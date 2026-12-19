@@ -226,7 +226,7 @@ spec:
   validationActions: [Deny]
 ---
 # How the API asks GitHub whether the App reaches a repository and who its admins are: as an agent, with a placeholder
-# that angband-authz replaces. The catalog's secret reads metadata only; its repositories are the ceiling.
+# that angband-authz replaces. The catalog's secret reads metadata only, on the whole installation (installation: true).
 apiVersion: angband.io/v1alpha1
 kind: AgentGrant
 metadata:

@@ -35,7 +35,7 @@ angband down <agent>
 | What you see | What to look at |
 |--------------|-----------------|
 | `credential unavailable for secret GITHUB_APP_RW` | `kubectl -n angband-egress logs deploy/angband-authz \| grep '"deny"'`: its `detail` has GitHub's answer. `Integration not found`: the client ID or the key isn't this app's |
-| `repository … is outside GITHUB_APP_RW's ceiling` | the catalog's `repositories`, in your values |
+| `Angband's GitHub App has no access to …`, or GitHub refuses the token (the deny's `detail`) | the App's installation, on GitHub: add the repository there |
 | `invalid x-api-key` | the Anthropic key in the store: `scripts/store.sh put` again |
 | `trust: curl FAIL … timed out` | a slow link, not a trust problem. Run the check again |
 

@@ -443,7 +443,13 @@ of the CLI.** It also covers signing up and declaring repositories, and whatever
       accepted (`ScopeRequired`), unless the catalog marks the secret `installation: true`: `GITHUB_APP_CHECK` only,
       which lists the installation with `metadata: read`. Before the sync, list the grants this would refuse.
       - **e2e, T144:** an unscoped `GITHUB_APP_RW` grant isn't accepted; angband-api's check still works.
-    - **13d, the catalog's lists go.** `repositories` becomes optional in practice (a ceiling for whoever wants one)
+    - **13d, the catalog's lists go.** *Done 2026-12-19, as planned, but:* the code already took no list as the whole
+      installation, so only catalogs, tests and docs change; the e2e catalog keeps one ceiling, on `GITHUB_APP_RO`, so
+      the optional ceiling still has an e2e test (T65); the test comparing the two lists becomes one that the shipped
+      catalogs give no list to `GITHUB_APP_CHECK`, `GITHUB_APP_TRIGGERS` and `GITHUB_APP_RW`, and `installation: true`
+      to `GITHUB_APP_CHECK` only; the API's "no access" message no longer asks for a change to Angband's
+      configuration; the wiremap needs nothing (angband-api's call to GitHub goes through the gateway edge it already
+      has, and the model has no Kubernetes objects). Planned: `repositories` becomes optional in practice (a ceiling for whoever wants one)
       and leaves `deploy/catalog/grants.yaml`, the e2e values and the install guide's example. The test that compares
       `GITHUB_APP_CHECK`'s list with `GITHUB_APP_TRIGGERS`'s goes too. Docs: `onboard-new-repo.md` loses its step 3;
       guide pages 4, 5, 13, 14 and 15; `onboard-organization.md`; `learnings.md`. **Wiremap:** angband-api's call to

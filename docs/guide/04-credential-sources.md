@@ -103,7 +103,7 @@ With Transit, angband-authz logs in to the store with a short ServiceAccount tok
 - One App and one key serve every scope: each request says which repositories and permissions it wants.
 - GitHub **adds `metadata:read`** on its own.
 - A token can never exceed the App's own permissions (T44: `Resource not accessible by integration`).
-- The catalog's `repositories` are the **ceiling**. An agent's grant can narrow further ([page 5](05-grants.md)). Agents with the same scope share one token; different scopes get different tokens (T65).
+- The App's installation is the limit; the catalog may add a `repositories` **ceiling**, optional and unused since decision 33. An agent's grant narrows to its own repository ([page 5](05-grants.md)). Agents with the same scope share one token; different scopes get different tokens (T65).
 
 **What a refusal looks like:**
 
