@@ -283,9 +283,9 @@ minutes; running agents keep working (their grants are scoped).
 | # | Step | Check | State |
 |---|------|-------|-------|
 | 1 | Before the merge, list the grants 13c would refuse: `kubectl get agentgrants -A -o json \| jq -r '.items[] \| (.spec.scopes // {}) as $s \| [.spec.secrets[]? \| select(startswith("GITHUB_APP_")) \| select(. as $n \| $s \| has($n) \| not)] as $u \| select($u \| length > 0) \| "\(.metadata.namespace)/\(.metadata.name): \($u \| join(","))"'` | only `angband-api/angband-api: GITHUB_APP_CHECK`, which `installation: true` covers | done 2026-12-19: only that one |
-| 2 | Merge the pull request and its digests | ArgoCD Synced and Healthy; angband-authz runs the new image | |
-| 3 | At once: `scripts/render-grants.sh orbstack \| kubectl apply -f -` (the catalog with `installation: true` on `GITHUB_APP_CHECK`) | `kubectl -n angband-api get agentgrant angband-api -o jsonpath='{.status.conditions[0].reason}'` is `Valid`; `angband up` on a repository works | |
-| 4 | The list of step 1 again | empty but for `angband-api/angband-api` | |
+| 2 | Merge the pull request and its digests | ArgoCD Synced and Healthy; angband-authz runs the new image | done 2026-12-19: #226 and its digests (#227); angband-authz runs `sha256:c67227c2…`, 2 ready |
+| 3 | At once: `scripts/render-grants.sh orbstack \| kubectl apply -f -` (the catalog with `installation: true` on `GITHUB_APP_CHECK`) | `kubectl -n angband-api get agentgrant angband-api -o jsonpath='{.status.conditions[0].reason}'` is `Valid`; `angband up` on a repository works | done 2026-12-19: `Valid` ("all secrets known, scopes within their ceilings"); `angband up` not tried yet |
+| 4 | The list of step 1 again | empty but for `angband-api/angband-api` | done 2026-12-19: only `angband-api/angband-api`; every grant `Valid` but `world-of-scala-app`, refused since 2026-12-18 (`ScopeNotAllowed`: its repository is outside `GITHUB_APP_RW`'s ceiling, the list 13d drops) and expired |
 
 ## What the full guide settled
 
