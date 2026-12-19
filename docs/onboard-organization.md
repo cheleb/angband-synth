@@ -138,10 +138,14 @@ GITHUB_APP_RW:            # agents and runs: push, open PRs
 GITHUB_APP_TRIGGERS:      # angband-controller
   # the same, hosts: [api.github.com] only, with:
     permissions: {issues: write, pull_requests: read}
-GITHUB_APP_CHECK:         # angband-api, for declaring a repository
+GITHUB_APP_CHECK:         # angband-api, for declaring a repository and checking access
   # the same, hosts: [api.github.com] only, with:
     permissions: {metadata: read}
+    installation: true    # the only one a grant may hold unscoped: angband-api lists the installation
 ```
+
+- **Every other App secret is scoped** in each grant, to one repository (decision 33): angband-authz refuses a grant
+  that holds one unscoped (`ScopeRequired`). The profiles' `repoScoped` and the controller's grant do it.
 
 - **Keep `GITHUB_APP_TRIGGERS` and `GITHUB_APP_CHECK` on the same repositories.** One that can be declared but isn't in the
   controller's ceiling stops the controller for all of them ([page 13](guide/13-triggers.md)).

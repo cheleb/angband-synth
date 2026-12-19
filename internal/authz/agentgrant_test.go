@@ -24,6 +24,16 @@ secrets:
     hosts: [github.com, api.github.com]
     surfaces: [authorization]
     source: {type: github-app, clientId: Iv23liTESTCLIENT, installationId: "1", privateKey: K, repositories: [repo-a, repo-b], permissions: {contents: read}}
+  GITHUB_APP_CHECK:
+    placeholder: ANGBAND_PH_GITHUB_APP_CHECK
+    hosts: [api.github.com]
+    surfaces: [authorization]
+    source: {type: github-app, clientId: Iv23liTESTCLIENT, installationId: "1", privateKey: K, permissions: {metadata: read}, installation: true}
+  GITHUB_APP_NOKEY:
+    placeholder: ANGBAND_PH_GITHUB_APP_NOKEY
+    hosts: [api.github.com]
+    surfaces: [authorization]
+    source: {type: github-app, clientId: Iv23liTESTCLIENT, installationId: "1", privateKey: MISSING}
 `
 
 // scopedCatalog parses the catalog with a GitHub App factory that counts distinct scopes (one source each).
@@ -76,6 +86,13 @@ func TestCheckGrant(t *testing.T) {
 		"scope not granted":    {grant("a", []string{"GITHUB_TOKEN"}, []string{"x"}, map[string]Scope{"GITHUB_APP_RO": {[]string{"repo-a"}}}), false, ReasonScopeNotAllowed},
 		"scope on a file":      {grant("a", []string{"GITHUB_TOKEN"}, []string{"x"}, map[string]Scope{"GITHUB_TOKEN": {[]string{"repo-a"}}}), false, ReasonScopeNotAllowed},
 		"empty scope":          {grant("a", []string{"GITHUB_APP_RO"}, []string{"x"}, map[string]Scope{"GITHUB_APP_RO": {}}), false, ReasonScopeNotAllowed},
+		// Decision 33 (step 13c): an App secret is scoped, unless the catalog marks it installation: true.
+		"unscoped app secret":       {grant("a", []string{"GITHUB_APP_RO"}, []string{"x"}, nil), false, ReasonScopeRequired},
+		"unscoped, other scoped":    {grant("a", []string{"GITHUB_APP_RO", "GITHUB_APP_CHECK"}, []string{"x"}, map[string]Scope{"GITHUB_APP_CHECK": {[]string{"repo-a"}}}), false, ReasonScopeRequired},
+		"installation unscoped":     {grant("a", []string{"GITHUB_APP_CHECK"}, []string{"x"}, nil), true, ReasonValid},
+		"installation scoped":       {grant("a", []string{"GITHUB_APP_CHECK"}, []string{"x"}, map[string]Scope{"GITHUB_APP_CHECK": {[]string{"repo-a"}}}), true, ReasonValid},
+		"unavailable key, scoped":   {grant("a", []string{"GITHUB_APP_NOKEY"}, []string{"x"}, map[string]Scope{"GITHUB_APP_NOKEY": {[]string{"r"}}}), true, ReasonValid},
+		"unavailable key, unscoped": {grant("a", []string{"GITHUB_APP_NOKEY"}, []string{"x"}, nil), false, ReasonScopeRequired},
 	} {
 		ok, reason, _ := CheckGrant(p, c.g)
 		if ok != c.ok || reason != c.reason {
@@ -120,7 +137,7 @@ func TestAuthorizeGrant(t *testing.T) {
 	}
 }
 
-// T58/T65 (unit): a scoped grant gets the token of its scope; the same scope shares a source; the ceiling otherwise.
+// T58/T65 (unit): a scoped grant gets the token of its scope; the same scope shares a source; an unscoped one nothing.
 func TestScopedTokens(t *testing.T) {
 	p, sources, _ := scopedCatalog(t)
 	ph := map[string]string{"authorization": "token ANGBAND_PH_GITHUB_APP_RO"}
@@ -138,12 +155,15 @@ func TestScopedTokens(t *testing.T) {
 	a2 := val(grant("agent-a2", []string{"GITHUB_APP_RO"}, hosts, sc("repo-a")))
 	ba := val(grant("agent-ba", []string{"GITHUB_APP_RO"}, hosts, sc("repo-b", "repo-a"))) // order-insensitive
 	ab := val(grant("agent-ab", []string{"GITHUB_APP_RO"}, hosts, sc("repo-a", "repo-b")))
-	ceiling := val(grant("agent-c", []string{"GITHUB_APP_RO"}, hosts, nil))
-	if a != "ghs_repo-a" || b != "ghs_repo-b" || a2 != a || ba != ab || ceiling != "ghs_repo-a_repo-b" {
-		t.Fatalf("a=%s b=%s a2=%s ba=%s ab=%s ceiling=%s", a, b, a2, ba, ab, ceiling)
+	if a != "ghs_repo-a" || b != "ghs_repo-b" || a2 != a || ba != ab {
+		t.Fatalf("a=%s b=%s a2=%s ba=%s ab=%s", a, b, a2, ba, ab)
 	}
-	if sources.Load() != 3 { // repo-a, repo-b, repo-a+repo-b (the ceiling)
+	if sources.Load() != 3 { // repo-a, repo-b, repo-a+repo-b
 		t.Fatalf("sources=%d, want 3", sources.Load())
+	}
+	// An unscoped grant no longer gets the ceiling (decision 33): it isn't accepted.
+	if d := Authorize(p, grant("agent-c", []string{"GITHUB_APP_RO"}, hosts, nil), time.Now(), "agent-c", "api.github.com", ph); d.Allow || !strings.Contains(d.Reason, ReasonScopeRequired) {
+		t.Fatalf("unscoped: %+v", d)
 	}
 }
 

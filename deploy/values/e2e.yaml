@@ -109,6 +109,7 @@ catalog:
         signer: {transit: {key: github-app-e2e}}
         repositories: [angband-spike, angband-spike-other]
         permissions: {metadata: read}
+        installation: true   # the only App secret a grant may hold unscoped (decision 33)
     # Injected: no placeholder; angband-authz sets it for agents granted it, on the mirror's requests only.
     E2E_MIRROR_READ: {hosts: [mirror.angband-e2e.test], inject: {header: Authorization, scheme: basic}}
 

@@ -43,6 +43,7 @@ angband-authz writes the result to **`status.conditions[Accepted]`**:
 | `True` / `Valid` | the agent may work |
 | `False` / `UnknownSecret` | a secret isn't in the catalog. The message names it (T60). |
 | `False` / `ScopeNotAllowed` | a repository is outside the secret's ceiling, or the secret can't be scoped (T65) |
+| `False` / `ScopeRequired` | a `github-app` secret without a scope, which the catalog doesn't mark `installation: true` (T144) |
 | `False` / `NoCatalog` | no catalog loaded |
 
 A refused grant **denies everything** for its agent. The deny log says `grant for agent X not accepted (Reason)`. The status is rewritten whenever the catalog changes, since acceptance depends on it.
@@ -72,7 +73,12 @@ The agent's first request is then allowed, with 0 denies (T63). `angband up` doe
 
 - A `github-app` secret's `repositories` in the catalog are its **ceiling**.
 - A grant's `scopes.<SECRET>.repositories` must be a **subset**, or the grant is `ScopeNotAllowed`.
-- Without a scope, the agent gets the whole ceiling.
+- **A `github-app` secret must be scoped** (decision 33, step 13c): a grant that holds one without a scope is
+  `ScopeRequired`, so no grant reaches the whole installation by default. The one exception is a secret the catalog
+  marks **`installation: true`** (in its `source`): `GITHUB_APP_CHECK` only, with which angband-api lists the
+  installation's repositories (`metadata: read`). Such a secret, unscoped, gets the whole ceiling.
+- A profile holding a `GITHUB_APP_*` secret not in its `repoScoped` makes no grant: `up` says so, with the profile's
+  name, and angband-api refuses to declare one.
 - **Tokens are cached per scope.** Scopes are sorted first, so `[a, b]` and `[b, a]` share a token. Agents with the same scope share one token, and different scopes get different tokens (T65: two repo agents each read only their own repo; a third grant with the same scope reused a token).
 
 ## Who may manage grants

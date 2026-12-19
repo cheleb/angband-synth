@@ -76,3 +76,4 @@ data:
           privateKey: GITHUB_APP_PRIVATE_KEY
           repositories: [angband-spike, angband-spike-other, angband-scala]   # ceiling: those that can be declared
           permissions: {metadata: read}
+          installation: true   # the only App secret a grant may hold unscoped: angband-api lists the installation (decision 33)

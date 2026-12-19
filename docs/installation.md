@@ -272,6 +272,21 @@ GitHub refused the branch, which added `.github/workflows/ci.yml`: the App has n
 ([onboarding an organization](onboard-organization.md#1-what-the-app-may-do), learning 74). The workflow was written by
 hand instead (angband-scala#23).
 
+## N. No unscoped App secret, on OrbStack
+
+Step 13c (decision 33): angband-authz refuses a grant holding a `github-app` secret without a scope (`ScopeRequired`),
+unless the catalog marks the secret `installation: true`. The catalog's parser is strict: **today's angband-authz
+refuses a catalog with that field**, so the catalog changes after the new image is live, not before. Between the two,
+angband-api's own grant (`GITHUB_APP_CHECK`, unscoped) isn't accepted: starts and declarations answer `503` for those
+minutes; running agents keep working (their grants are scoped).
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Before the merge, list the grants 13c would refuse: `kubectl get agentgrants -A -o json \| jq -r '.items[] \| (.spec.scopes // {}) as $s \| [.spec.secrets[]? \| select(startswith("GITHUB_APP_")) \| select(. as $n \| $s \| has($n) \| not)] as $u \| select($u \| length > 0) \| "\(.metadata.namespace)/\(.metadata.name): \($u \| join(","))"'` | only `angband-api/angband-api: GITHUB_APP_CHECK`, which `installation: true` covers | done 2026-12-19: only that one |
+| 2 | Merge the pull request and its digests | ArgoCD Synced and Healthy; angband-authz runs the new image | |
+| 3 | At once: `scripts/render-grants.sh orbstack \| kubectl apply -f -` (the catalog with `installation: true` on `GITHUB_APP_CHECK`) | `kubectl -n angband-api get agentgrant angband-api -o jsonpath='{.status.conditions[0].reason}'` is `Valid`; `angband up` on a repository works | |
+| 4 | The list of step 1 again | empty but for `angband-api/angband-api` | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

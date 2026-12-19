@@ -190,6 +190,9 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 			}
 		case "github-app":
 			cfg := spec.Source.GitHubAppConfig
+			// Scopable even when unavailable: a grant's meaning doesn't depend on the key being there (its requests
+			// are denied meanwhile).
+			sec.Scopable, sec.Ceiling, sec.Installation = true, cfg.Repositories, cfg.Installation
 			if err := cfg.validate(); err != nil {
 				sec.Unavailable = "github-app: " + err.Error()
 			} else if err := checkTokenEndpoint(cfg.APIURL, src.ExtraTokenHosts); err != nil {
@@ -201,7 +204,6 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 					sec.Unavailable = "github-app: signer.transit, but no secret store configured (ANGBAND_STORE_ADDR)"
 				} else {
 					sec.Source = src.GitHubApp(n, cfg, src.Transit(cfg.Signer.Transit.Key))
-					sec.Scopable, sec.Ceiling = true, cfg.Repositories
 				}
 			} else if pemData, err := readValue(cfg.PrivateKey); err != nil {
 				sec.Unavailable = "github-app: private key " + cfg.PrivateKey + ": " + err.Error()
@@ -209,7 +211,6 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 				sec.Unavailable = "github-app: private key " + cfg.PrivateKey + ": " + err.Error()
 			} else {
 				sec.Source = src.GitHubApp(n, cfg, &LocalSigner{Key: key})
-				sec.Scopable, sec.Ceiling = true, cfg.Repositories
 			}
 		default:
 			return nil, fmt.Errorf("secret %s: unsupported source type %q", n, typ)

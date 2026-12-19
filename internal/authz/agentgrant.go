@@ -38,10 +38,12 @@ const (
 	ReasonUnknownSecret   = "UnknownSecret"
 	ReasonScopeNotAllowed = "ScopeNotAllowed"
 	ReasonNoPersonalValue = "NoPersonalValue"
+	ReasonScopeRequired   = "ScopeRequired"
 )
 
-// CheckGrant says whether a grant is acceptable for the current catalog: every secret exists, and every scope
-// narrows a github-app secret within its ceiling. A grant that isn't accepted denies everything for its agent.
+// CheckGrant says whether a grant is acceptable for the current catalog: every secret exists, every github-app secret
+// is scoped (unless the catalog marks it installation: true), and every scope narrows a github-app secret within its
+// ceiling. A grant that isn't accepted denies everything for its agent.
 func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 	if p == nil {
 		return false, "NoCatalog", "no secret catalog loaded"
@@ -62,6 +64,15 @@ func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 			}
 			if s.PerUser[g.User] == "" {
 				return false, ReasonNoPersonalValue, fmt.Sprintf("no %s for user %s: store it with angband secrets set %s (an admin: scripts/store.sh put --env <env> --user %s %s -)", n, g.User, n, g.User, n)
+			}
+		}
+	}
+	// A github-app secret reaches the repositories its grant names, never the whole installation by default
+	// (decision 33): only one the catalog marks installation: true may go unscoped.
+	for _, n := range g.Spec.Secrets {
+		if s := byName[n]; s.Kind == "github-app" && !s.Installation {
+			if _, ok := g.Spec.Scopes[n]; !ok {
+				return false, ReasonScopeRequired, fmt.Sprintf("%s reaches the repositories its grant names: scope it (scopes.%s.repositories); only a secret the catalog marks installation: true may go unscoped", n, n)
 			}
 		}
 	}

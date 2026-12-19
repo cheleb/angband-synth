@@ -33,6 +33,9 @@ type GitHubAppConfig struct {
 	Repositories   []string          `json:"repositories,omitempty"`   // repo names (without owner); empty = all of the installation's
 	Permissions    map[string]string `json:"permissions,omitempty"`    // e.g. {contents: read}; empty = all of the App's
 	APIURL         string            `json:"apiUrl,omitempty"`         // default https://api.github.com
+	// Installation lets a grant hold the secret unscoped, for the whole installation (decision 33): GITHUB_APP_CHECK
+	// only, which lists the installation's repositories with metadata: read. Without it, a grant must scope it.
+	Installation bool `json:"installation,omitempty"`
 }
 
 const defaultGitHubAPI = "https://api.github.com"

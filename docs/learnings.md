@@ -1225,3 +1225,17 @@ Step 13b: angband-api, not the user, writes the users' `AgentGrant`s.
   StatefulSet owns the grant, and garbage collection removes it.
 - **A parity test that guards a past design must say what changed on purpose.** The 7g parity test compares users'
   rules with 7g's. It now removes the three grant verbs on purpose, with the reason, rather than being rewritten.
+
+## 77. A strict parser makes a new field an ordered change (2026-12-19)
+
+Step 13c: the catalog gains `installation: true`, which angband-authz needs before it refuses unscoped App secrets.
+
+- **The catalog is parsed strictly** (`UnmarshalStrict`): a field the running version doesn't know makes the whole
+  catalog fail to load. So the new field can't go first. The code goes first, then the catalog, and between the two
+  the one grant that needs the field (angband-api's own) isn't accepted.
+- **List what a new refusal would refuse, before it's live.** One `jq` over `kubectl get agentgrants -A` showed that,
+  on OrbStack, the only unscoped App secret was angband-api's own: the window is a few minutes of `503` at starts,
+  not broken agents.
+- **A rule with two sides needs both reachable.** A github-app secret whose key was missing wasn't "scopable", so a
+  grant could neither scope it (`ScopeNotAllowed`) nor leave it unscoped (`ScopeRequired`). Whether a secret may be
+  scoped is about its kind, not about its key being there.

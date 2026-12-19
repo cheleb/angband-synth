@@ -185,7 +185,7 @@ func TestAPIProfiles(t *testing.T) {
 	})
 
 	t.Run("T140d one triggers may use widens the runs' limits, as angband-users writes them", func(t *testing.T) {
-		d := map[string]any{"secrets": []string{"GITHUB_APP_RO"}, "hosts": []string{"api.github.com"}, "triggers": true}
+		d := map[string]any{"secrets": []string{"GITHUB_APP_RO"}, "repositoryScoped": []string{"GITHUB_APP_RO"}, "hosts": []string{"api.github.com"}, "triggers": true}
 		if r := c.call(t, nethttp.MethodPut, "/profiles/"+other, aliceTok, d); r.code != nethttp.StatusOK {
 			t.Fatalf("declare: %s", r)
 		}
