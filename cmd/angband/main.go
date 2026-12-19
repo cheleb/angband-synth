@@ -11,6 +11,7 @@
 //	angband logs <agent> [--since 10m] [-f] [--json]
 //	angband down <agent> [--keep-workspace] [--yes]
 //	angband users | users add <handle> | users approve|suspend|reject <handle|id> [--yes]
+//	angband users federated <handle|id> <organization> agents|runs|both|none
 //	angband secrets | secrets set|delete <name>
 //	angband repositories | repositories declare|remove <owner/repo> [--yes]
 //	angband repositories trigger <owner/repo> <label> [--profile P] [--run-as labeller] -- <command…> | untrigger <owner/repo> <label>
@@ -72,6 +73,8 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   users               the users, those waiting for approval first (an admin's)
   users add <handle>  make a GitHub account a user, who hasn't asked to join
   users approve <who> let a user in: their GitHub handle or id; also reject (a pending one), suspend --yes
+  users federated <who> <org> agents|runs|both|none
+                      grant a user the organization's Claude access in a GitHub organization, or take it back
   secrets             your personal secrets (such as your Claude subscription) and when you stored them
   secrets set <name>  store yours, from a prompt or a pipe; also delete <name>
   repositories        the declared repositories: their labelled issues start runs
@@ -222,7 +225,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2},
-		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 2}, "secrets": {0, 2}, "repositories": {0, 3}, "logout": {0, 0}}
+		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 4}, "secrets": {0, 2}, "repositories": {0, 3}, "logout": {0, 0}}
 	n, ok := want[cmd]
 	if !ok {
 		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)

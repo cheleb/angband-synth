@@ -257,6 +257,40 @@ paths:
         '204': {description: Rejected.}
         default: {$ref: '#/components/responses/Problem'}
 
+  /users/{user}/federated/{owner}:
+    parameters:
+    - name: user
+      in: path
+      required: true
+      description: The user's id.
+      schema: {type: string, format: uuid}
+    - name: owner
+      in: path
+      required: true
+      description: A GitHub organization's login (any case; kept lower-cased).
+      schema: {type: string, pattern: '^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$'}
+    put:
+      tags: [users]
+      operationId: setUserFederated
+      summary: Grant a user the organization's Claude access in a GitHub organization, or take it back (an admin's)
+      description: |
+        What `federated` covers for this user on the repositories of `owner`: their agents, the runs their labels
+        start, or both (plans/several-organizations.md, step 15). Neither takes the grant back. Without one, their
+        agents and runs there use their own subscription. Not for a pending user (`409`): approve them first. An
+        admin may grant themselves.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FederatedChange'}
+      responses:
+        '200':
+          description: The user, as changed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        default: {$ref: '#/components/responses/Problem'}
+
   /me:
     get:
       tags: [me]
@@ -915,13 +949,17 @@ components:
     User:
       description: A user, as an admin sees them.
       type: object
-      required: [id, github, githubId, state, createdAt]
+      required: [id, github, githubId, state, createdAt, federated]
       properties:
         id: {type: string, format: uuid}
         github: {type: string, description: "The GitHub handle, as of their signing up.", example: alice}
         githubId: {type: integer, format: int64, description: "The GitHub account's number: a handle can change hands, this can't."}
         state: {$ref: '#/components/schemas/UserState'}
         createdAt: {type: string, format: date-time}
+        federated:
+          type: array
+          description: The organization's Claude access an admin granted them, by GitHub organization (step 15).
+          items: {$ref: '#/components/schemas/FederatedGrant'}
 
     UserList:
       type: object
@@ -945,6 +983,24 @@ components:
       additionalProperties: false
       properties:
         state: {type: string, enum: [active, suspended]}
+
+    FederatedChange:
+      description: |
+        What the organization's Claude access covers for a user in one GitHub organization, replacing what it covered:
+        one left out is `false`, and neither takes the grant back.
+      type: object
+      additionalProperties: false
+      properties:
+        agents: {type: boolean, description: "Their agents (`angband up`, the web UI's start)."}
+        runs: {type: boolean, description: "The runs their labels start."}
+
+    FederatedGrant:
+      type: object
+      required: [owner, agents, runs]
+      properties:
+        owner: {type: string, description: "The GitHub organization's login, lower-cased.", example: angbandspikeorg}
+        agents: {type: boolean}
+        runs: {type: boolean}
 
     TriggerRunAs:
       description: |
@@ -1058,12 +1114,18 @@ components:
 
     Me:
       type: object
-      required: [id, github, state, preferences]
+      required: [id, github, state, preferences, federated]
       properties:
         state: {$ref: '#/components/schemas/UserState'}
         id: {type: string, format: uuid, description: "The user's id. It never changes."}
         github: {type: string, description: "The user's GitHub handle.", example: alice}
         preferences: {$ref: '#/components/schemas/Preferences'}
+        federated:
+          type: array
+          description: |
+            The organization's Claude access an admin granted them, by GitHub organization (step 15). Where they have
+            none, their agents and runs use their own subscription.
+          items: {$ref: '#/components/schemas/FederatedGrant'}
 
     Preferences:
       type: object

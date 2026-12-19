@@ -1,7 +1,7 @@
 package dev.cheleb.angband.web.http
 
 import dev.cheleb.angband.web.account.*
-import dev.cheleb.angband.web.admin.{Member, MemberChange}
+import dev.cheleb.angband.web.admin.{Federated, FederatedChange, Member, MemberChange}
 import dev.cheleb.angband.web.angbandapi.*
 import dev.cheleb.angband.web.agent as pages
 import dev.cheleb.angband.web.config.ServerConfig
@@ -1210,6 +1210,29 @@ object HttpApiSpec extends ZIOSpecDefault:
         after.find(_.github == "carol").exists(_.state == UserState.suspended),
         after.find(_.github == "bob").exists(_.state == UserState.active),
         after.find(_.github == "alice").exists(_.state == UserState.active)
+      )
+    },
+    test("the organization's Claude access: granted per organization, shown, taken back; only by an admin") {
+      def grant(b: Browser, who: FakeAngbandApi.Account, owner: String, agents: Boolean, runs: Boolean) =
+        b.put(s"/api/users/${FakeAngbandApi.idOf(who.githubId)}/federated/$owner", FederatedChange(agents, runs).toJson)
+      for
+        alices   <- signedIn(alice)
+        bobs     <- signedIn(bob)
+        granted  <- grant(alices, bob, "AngbandSpikeOrg", agents = true, runs = false)
+        shown    <- members(alices)
+        byBob    <- grant(bobs, bob, "AngbandSpikeOrg", agents = true, runs = true)
+        badOwner <- grant(alices, bob, "not_a_login", agents = true, runs = false)
+        taken    <- grant(alices, bob, "angbandspikeorg", agents = false, runs = false)
+      yield assertTrue(
+        granted.status == 200,
+        granted.body
+          .fromJson[Member]
+          .exists(_.federated == List(Federated("angbandspikeorg", agents = true, runs = false))),
+        shown.find(_.github == "bob").exists(_.federated.map(_.owner) == List("angbandspikeorg")),
+        byBob.status == 403,
+        badOwner.status == 400,
+        taken.status == 200,
+        taken.body.fromJson[Member].exists(_.federated.isEmpty)
       )
     }
   ) @@ TestAspect.sequential

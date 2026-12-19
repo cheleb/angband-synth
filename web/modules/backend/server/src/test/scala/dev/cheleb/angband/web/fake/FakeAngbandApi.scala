@@ -250,6 +250,29 @@ final class FakeAngbandApi private (
         )
     )
 
+  /**
+   * As angband-api: an admin's, any user but a pending one, themselves
+   * included; the owner lower-cased; neither takes it back.
+   */
+  private val setUserFederated = AngbandApi.setUserFederated
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ =>
+      (id, owner, wanted) =>
+        state.modify(s =>
+          s.users.find(_.id == id) match
+            case None                                          => (Left(problem(404, "not_found", s"no user $id")), s)
+            case Some(user) if user.state == UserState.pending =>
+              (Left(problem(409, "conflict", s"${user.github} is pending: approve them first")), s)
+            case Some(user) =>
+              val o      = owner.toLowerCase
+              val others = user.federated.filterNot(_.owner == o)
+              val now    =
+                if wanted.agents || wanted.runs then others :+ FederatedGrant(o, wanted.agents, wanted.runs) else others
+              val changed = user.copy(federated = now.sortBy(_.owner))
+              (Right(changed), s.copy(users = s.users.map(u => if u.id == id then changed else u)))
+        )
+    )
+
   private val agents = AngbandApi.agents
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
     .serverLogicSuccess(user => _ => state.get.map(s => AgentList(s.agentsOf(user))))
@@ -587,6 +610,7 @@ final class FakeAngbandApi private (
         listUsers,
         addUser,
         updateUser,
+        setUserFederated,
         agents,
         agent,
         followStart,

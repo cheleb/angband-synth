@@ -56,6 +56,31 @@ spec:
             description: UserSpec is who the user is on GitHub and in Kubernetes,
               and their state.
             properties:
+              federated:
+                additionalProperties:
+                  description: |-
+                    FederatedAccess is what the organization's Claude access covers for one user in one GitHub organization: their
+                    agents, the runs their labels start, or both. An entry covers at least one: none is no entry.
+                  properties:
+                    agents:
+                      type: boolean
+                    runs:
+                      type: boolean
+                  type: object
+                  x-kubernetes-validations:
+                  - message: an entry covers agents, runs or both; to grant neither,
+                      remove it
+                    rule: has(self.agents) && self.agents || has(self.runs) && self.runs
+                description: |-
+                  Federated is the organization's Claude access an admin grants this user (plans/several-organizations.md,
+                  step 15), per GitHub organization: its login, lower-cased, to what it covers. Without an entry, the user's
+                  agents and runs on that organization's repositories use their own subscription. Only an admin sets it, through
+                  angband-api; the chart never renders it, so ArgoCD leaves it as it is.
+                maxProperties: 32
+                type: object
+                x-kubernetes-validations:
+                - message: a key is a GitHub organization's login, lower-cased
+                  rule: self.all(k, k.matches('^[a-z0-9]([a-z0-9-]{0,37}[a-z0-9])?$'))
               github:
                 description: 'The GitHub handle: a label''s author is matched to it,
                   ignoring case.'

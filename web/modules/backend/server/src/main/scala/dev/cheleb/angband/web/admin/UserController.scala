@@ -1,6 +1,6 @@
 package dev.cheleb.angband.web.admin
 
-import dev.cheleb.angband.web.angbandapi.{AngbandClient, NewUserState, User}
+import dev.cheleb.angband.web.angbandapi.{AngbandClient, FederatedChange as ApiFederatedChange, NewUserState, User}
 import dev.cheleb.angband.web.domain.errors.InvalidException
 import dev.cheleb.angband.web.http.*
 import dev.cheleb.angband.web.http.endpoints.UserEndpoint
@@ -40,10 +40,36 @@ class UserController private (sessions: SessionService, angband: AngbandClient) 
         yield member(admin.id)(user)).logged(s"changing user $id")
     )
 
-  private def member(you: UUID)(user: User): Member =
-    Member(user.id, user.github, user.githubId, user.state, user.id == you)
+  private val federated: ServerEndpoint[Any, Task] = UserEndpoint.federated
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      (id, owner, wanted) =>
+        (for
+          admin <- Accounts.user(session)
+          _     <- ZIO.unless(Federated.login.matches(owner))(
+                 ZIO.fail(InvalidException(s"$owner isn't a GitHub organization's login"))
+               )
+          user <- angband
+                    .setFederated(admin.token.value, id, owner, ApiFederatedChange(wanted.agents, wanted.runs))
+                    .mapError(Failures.toBrowser)
+          _ <-
+            ZIO.logInfo(
+              s"user ${user.github} ($id): federated in $owner, agents ${wanted.agents}, runs ${wanted.runs}, by ${admin.id}"
+            )
+        yield member(admin.id)(user)).logged(s"changing user $id's federated access")
+    )
 
-  override val routes: List[ServerEndpoint[Any, Task]] = List(list, change)
+  private def member(you: UUID)(user: User): Member =
+    Member(
+      user.id,
+      user.github,
+      user.githubId,
+      user.state,
+      user.id == you,
+      user.federated.map(f => Federated(f.owner, f.agents, f.runs))
+    )
+
+  override val routes: List[ServerEndpoint[Any, Task]] = List(list, change, federated)
 
 object UserController:
   def makeZIO: URIO[SessionService & AngbandClient, UserController] =

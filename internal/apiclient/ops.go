@@ -102,6 +102,13 @@ func (c *Client) SetUserState(ctx context.Context, id string, st gen.UserUpdateS
 	return c.call(ctx, http.MethodPatch, "/users/"+url.PathEscape(id), nil, gen.UserUpdate{State: st}, nil)
 }
 
+// SetUserFederated grants a user the organization's Claude access in a GitHub organization, for their agents, their
+// runs, both, or neither (taken back) (an admin's).
+func (c *Client) SetUserFederated(ctx context.Context, id, owner string, agents, runs bool) error {
+	return c.call(ctx, http.MethodPut, "/users/"+url.PathEscape(id)+"/federated/"+url.PathEscape(owner), nil,
+		gen.FederatedChange{Agents: &agents, Runs: &runs}, nil)
+}
+
 // RejectUser forgets a pending user (an admin's).
 func (c *Client) RejectUser(ctx context.Context, id string) error {
 	return c.call(ctx, http.MethodDelete, "/users/"+url.PathEscape(id), nil, nil, nil)

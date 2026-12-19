@@ -1239,7 +1239,6 @@ Step 13c: the catalog gains `installation: true`, which angband-authz needs befo
 - **A rule with two sides needs both reachable.** A github-app secret whose key was missing wasn't "scopable", so a
   grant could neither scope it (`ScopeNotAllowed`) nor leave it unscoped (`ScopeRequired`). Whether a secret may be
   scoped is about its kind, not about its key being there.
-
 ## 78. A list kept beside the source of truth drifts: drop it last, and guard its absence (2026-12-19)
 
 Step 13d: the catalog's `repositories` lists go, once GitHub decides (13a), angband-api writes the grants (13b) and
@@ -1256,3 +1255,19 @@ no App secret is held unscoped (13c).
   feature that stays optional (a ceiling) keeps one e2e user: `GITHUB_APP_RO` in the e2e catalog (T65).
 - **Error messages carry the old procedure.** "Adds the repository to Angband's configuration" was still in the API's
   refusal; a grep for the removed step's words finds them in code as well as in docs.
+
+## 79. A merge patch of a struct with `omitempty` can't say "false" (2026-12-19)
+
+Step 15a: an admin grants a user the organization's Claude access per GitHub organization, `spec.federated` on the
+`User`, written with a JSON merge patch.
+
+- **`omitempty` turns `false` into "unchanged".** Marshalling the Go struct `{Agents: false, Runs: true}` sends
+  `{"runs": true}`, so a merge patch keeps the old `agents: true`. The fix: build the patch by hand, `null` for each
+  field that is off (which removes it), and `null` for the whole entry when it covers nothing.
+- **A CEL rule on optional booleans needs `has()`.** With `omitempty`, a `false` field is absent, and `self.agents`
+  on an absent field is an error, not `false`: `has(self.agents) && self.agents || has(self.runs) && self.runs`.
+- **An admission rule written for one field can forbid another by accident.** "An admin can't change their own
+  `User`" was meant for the state; it would also have kept an admin from granting themselves. The rule now compares
+  the state, not the request's author alone.
+- **A required boolean in a request body isn't checked** by the generated strict server: absent decodes as `false`.
+  The spec says so instead (one left out is `false`), since a `PUT` replaces the grant anyway.

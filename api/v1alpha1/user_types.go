@@ -62,6 +62,25 @@ type UserSpec struct {
 	// +optional
 	// +kubebuilder:default=active
 	State UserState `json:"state,omitempty"`
+
+	// Federated is the organization's Claude access an admin grants this user (plans/several-organizations.md,
+	// step 15), per GitHub organization: its login, lower-cased, to what it covers. Without an entry, the user's
+	// agents and runs on that organization's repositories use their own subscription. Only an admin sets it, through
+	// angband-api; the chart never renders it, so ArgoCD leaves it as it is.
+	// +optional
+	// +kubebuilder:validation:MaxProperties=32
+	// +kubebuilder:validation:XValidation:rule="self.all(k, k.matches('^[a-z0-9]([a-z0-9-]{0,37}[a-z0-9])?$'))",message="a key is a GitHub organization's login, lower-cased"
+	Federated map[string]FederatedAccess `json:"federated,omitempty"`
+}
+
+// FederatedAccess is what the organization's Claude access covers for one user in one GitHub organization: their
+// agents, the runs their labels start, or both. An entry covers at least one: none is no entry.
+// +kubebuilder:validation:XValidation:rule="has(self.agents) && self.agents || has(self.runs) && self.runs",message="an entry covers agents, runs or both; to grant neither, remove it"
+type FederatedAccess struct {
+	// +optional
+	Agents bool `json:"agents,omitempty"`
+	// +optional
+	Runs bool `json:"runs,omitempty"`
 }
 
 // UserKube is a Kubernetes subject: a user or a group, exactly one.

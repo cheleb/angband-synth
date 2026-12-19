@@ -158,7 +158,12 @@ organization. Not in scope at all: several Angbands on one cluster.
 
     **Three pull requests**, so nobody is locked out:
 
-    - **15a, the grant** (`api/v1alpha1`, `internal/api`, the web UI's admin module). `User.spec.federated`; the API
+    - **15a, the grant** (`api/v1alpha1`, `internal/api`, the web UI's admin module). *Done 2026-12-19, as planned,
+      but:* `PUT /v1/users/{user}/federated/{owner}` with `{agents, runs}` (one left out is `false`, neither takes it
+      back), and `federated` in `User` and `Me`; the owner is any GitHub login, lower-cased (no list of organizations
+      before 14); not for a pending user; **an admin may grant themselves** (the admission policy now keeps only their
+      state out of their reach), and neither the API nor an admin creates a user with it; `angband users federated
+      <who> <org> agents|runs|both|none` too, for OrbStack by hand. Planned: `User.spec.federated`; the API
       sets and clears it (admins only, as approving), and shows it to the user; nothing reads it yet.
       - **e2e, T149:** Alice (an admin) grants Bob `federated` on `org-a` for agents only; Bob sees it; Bob can't
         grant himself; clearing it works.

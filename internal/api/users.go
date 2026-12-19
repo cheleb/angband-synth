@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -141,7 +143,17 @@ func userObject(o *unstructured.Unstructured) (*v1alpha1.User, error) {
 
 func userOf(u *v1alpha1.User) (gen.User, error) {
 	id, err := uuid.Parse(u.Name)
-	return gen.User{Id: id, Github: u.Spec.GitHub, GithubId: u.Spec.GitHubID, State: stateOf(u.Spec.State), CreatedAt: u.CreationTimestamp.UTC()}, err
+	return gen.User{Id: id, Github: u.Spec.GitHub, GithubId: u.Spec.GitHubID, State: stateOf(u.Spec.State), CreatedAt: u.CreationTimestamp.UTC(),
+		Federated: federatedOf(u.Spec.Federated)}, err
+}
+
+// federatedOf is a user's grants of the organization's Claude access, by organization.
+func federatedOf(m map[string]v1alpha1.FederatedAccess) []gen.FederatedGrant {
+	out := []gen.FederatedGrant{}
+	for _, o := range slices.Sorted(maps.Keys(m)) {
+		out = append(out, gen.FederatedGrant{Owner: o, Agents: m[o].Agents, Runs: m[o].Runs})
+	}
+	return out
 }
 
 // ListUsers is every user, as the admin asking: Kubernetes refuses anyone else.
@@ -263,6 +275,58 @@ func (s *Server) UpdateUser(ctx context.Context, req gen.UpdateUserRequestObject
 		return nil, err
 	}
 	return gen.UpdateUser200JSONResponse(u), nil
+}
+
+// SetUserFederated grants a user the organization's Claude access in one GitHub organization, for their agents, their
+// runs or both, or takes it back (neither), as the admin asking (plans/several-organizations.md, step 15). An admin
+// may grant themselves: they may already give any trigger the organization's access. Nothing reads it yet (15b).
+func (s *Server) SetUserFederated(ctx context.Context, req gen.SetUserFederatedRequestObject) (gen.SetUserFederatedResponseObject, error) {
+	ss := sessionOf(ctx)
+	if req.Body == nil {
+		return nil, invalid("agents and runs: true or false")
+	}
+	if !handleRE.MatchString(req.Owner) {
+		return nil, invalid("owner: a GitHub organization's login")
+	}
+	owner := strings.ToLower(req.Owner)
+	users := ss.agents.Dyn.Resource(v1alpha1.UserResource)
+	o, err := users.Get(ctx, req.User.String(), metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	x, err := userObject(o)
+	if err != nil {
+		return nil, err
+	}
+	if x.Spec.State == v1alpha1.UserPending {
+		return nil, &Problem{Status: http.StatusConflict, Code: gen.Conflict, Detail: x.Spec.GitHub + " is pending: approve them first"}
+	}
+	// A merge patch: null removes a field, and the organization's entry when it covers neither.
+	on := func(b bool) any {
+		if b {
+			return true
+		}
+		return nil
+	}
+	agents, runs := req.Body.Agents != nil && *req.Body.Agents, req.Body.Runs != nil && *req.Body.Runs
+	var entry any
+	if agents || runs {
+		entry = map[string]any{"agents": on(agents), "runs": on(runs)}
+	}
+	patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"federated": map[string]any{owner: entry}}})
+	if o, err = users.Patch(ctx, req.User.String(), types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return nil, err
+	}
+	s.Log.Info("user changed", "user", o.GetName(), "federated", owner, "agents", agents, "runs", runs, "by", ss.user.ID)
+	if x, err = userObject(o); err != nil {
+		return nil, err
+	}
+	s.Users.Set(userdir.Of(x)) // their next call may come before the watch
+	u, err := userOf(x)
+	if err != nil {
+		return nil, err
+	}
+	return gen.SetUserFederated200JSONResponse(u), nil
 }
 
 // RejectUser forgets a pending user, as the admin asking.
