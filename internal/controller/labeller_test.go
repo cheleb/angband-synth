@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/fakeupstream"
 	"github.com/cheleb/angband-synth/internal/userdir"
@@ -36,10 +37,50 @@ allowPersonal: %v
 		"ghp_alice": {Login: "E2E-Alice", Permission: "write"},
 		"ghp_dan":   {Login: "dan", Permission: "write"},
 	})
-	w.c.Users = userdir.Static(userdir.User{ID: aliceID, GitHub: "e2e-alice", GitHubID: 1001})
+	// Alice has the organization's access on the repository's organization, for runs (its owner as GitHub spells it
+	// differs).
+	w.c.Users = userdir.Static(userdir.User{ID: aliceID, GitHub: "e2e-alice", GitHubID: 1001,
+		Federated: map[string]v1alpha1.FederatedAccess{strings.ToLower(owner): {Runs: true}}})
 	w.c.Credentials = agent.Credentials{"anthropic": {Default: "federated", Choices: map[string]agent.Credential{
-		"federated": {Secret: "ANTHROPIC_FEDERATED"}, "personal": {Secret: SubscriptionSecret}}}}
+		"federated": {Secret: "ANTHROPIC_FEDERATED", ByGrant: true}, "personal": {Secret: SubscriptionSecret}}}}
 	return w
+}
+
+// withoutRuns takes Alice's grant for runs back, leaving her one for agents.
+func (w *world) withoutRuns() {
+	w.c.Users = userdir.Static(userdir.User{ID: aliceID, GitHub: "e2e-alice", GitHubID: 1001,
+		Federated: map[string]v1alpha1.FederatedAccess{strings.ToLower(owner): {Agents: true}}})
+}
+
+// The organization's access only with an admin's grant for runs (step 15b): without it, the labeller's subscription.
+func TestLabellerFederatedGrant(t *testing.T) {
+	t.Run("no grant for runs, personal not allowed: refused, with what to do", func(t *testing.T) {
+		w := labellerWorld(t, false)
+		w.withoutRuns()
+		n := w.start("ghp_alice", "angband:me")
+		cm := w.comments(n)
+		if len(w.runs.starts) != 0 || len(cm) != 1 || !strings.Contains(cm[0], "anthropic=personal, a personal subscription") ||
+			!strings.Contains(cm[0], "angband users federated e2e-alice "+owner+" runs") {
+			t.Errorf("starts %+v, comments %q", w.runs.starts, cm)
+		}
+	})
+	t.Run("no grant for runs, personal allowed: her subscription", func(t *testing.T) {
+		w := labellerWorld(t, true)
+		w.withoutRuns()
+		w.start("ghp_alice", "angband:me")
+		if len(w.runs.starts) != 1 || w.runs.starts[0].Credentials["anthropic"] != "personal" {
+			t.Errorf("starts %+v", w.runs.starts)
+		}
+	})
+	t.Run("no subscription to fall back to: refused", func(t *testing.T) {
+		w := labellerWorld(t, true)
+		w.withoutRuns()
+		delete(w.c.Credentials["anthropic"].Choices, "personal")
+		n := w.start("ghp_alice", "angband:me")
+		if cm := w.comments(n); len(w.runs.starts) != 0 || len(cm) != 1 || !strings.Contains(cm[0], "no subscription to use instead") {
+			t.Errorf("starts %+v, comments %q", w.runs.starts, cm)
+		}
+	})
 }
 
 // start labels a new issue as someone and polls once; it returns the issue.

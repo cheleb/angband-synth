@@ -149,6 +149,33 @@ func TestGitHubAccess(t *testing.T) {
 	gh.perms["cheleb/angband-orca"][1001] = "admin"
 	passed("Alice is admin", extend(alice))
 
+	// The organization's access (a choice marked byGrant) only with an admin's grant on the repository's
+	// organization, for agents (step 15b): asked before anything is made, the owner as GitHub spells it.
+	grant := func(id string, fed map[string]v1alpha1.FederatedAccess) {
+		u, _ := s.Users.ByID(id)
+		u.Federated = fed
+		s.Users.Set(u)
+	}
+	const noGrant = "the organization's access, and an admin hasn't granted it to you"
+	refused("Bob, no grant", up(bob, "org/rw", "repo-ro"), 403, gen.Forbidden, noGrant+" on Org for your agents")
+	if a := ask(call{method: "PUT", path: "/v1/agents/t142", token: bob, body: `{"repository":"org/rw","profile":"repo-ro","credentials":{"anthropic":"personal"}}`}); strings.Contains(a.detail, noGrant) {
+		t.Errorf("Bob, his subscription: %s", a.detail)
+	}
+	grant(bobID, map[string]v1alpha1.FederatedAccess{"org": {Runs: true}})
+	refused("Bob, granted for runs only", up(bob, "org/rw", "repo-ro"), 403, gen.Forbidden, noGrant)
+	grant(bobID, map[string]v1alpha1.FederatedAccess{"org": {Agents: true}})
+	if a := up(bob, "org/rw", "repo-ro"); strings.Contains(a.detail, noGrant) {
+		t.Errorf("Bob, granted for agents: %s", a.detail)
+	}
+	// An extension of an agent holding it: the grant still there.
+	must[*unstructured.Unstructured](t)(dyn.Resource(agent.GrantGVR).Namespace(agent.UserNamespace(aliceID)).Patch(ctx, "orca", types.MergePatchType,
+		[]byte(`{"spec":{"secrets":["GITHUB_APP_RW","ANTHROPIC_FEDERATED"]}}`), metav1.PatchOptions{}))
+	refused("Alice's agent, no grant", extend(alice), 403, gen.Forbidden, noGrant+" on cheleb")
+	grant(aliceID, map[string]v1alpha1.FederatedAccess{"cheleb": {Agents: true}})
+	if a := extend(alice); a.status != 200 {
+		t.Errorf("Alice's agent, granted: %d %s", a.status, a.detail)
+	}
+
 	gh.err = errors.New("GitHub is down")
 	refused("GitHub can't be asked", up(alice, "Org/rw", ""), 503, gen.Unavailable, "GitHub couldn't be asked about Org/rw")
 	gh.err = nil

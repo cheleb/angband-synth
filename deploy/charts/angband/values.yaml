@@ -322,12 +322,14 @@ agents:
   # Credentials, chosen apart from the profile (plans/phase-7g-users.md, decisions 6-7): for each provider, exactly
   # one choice is added to every agent's and run's grant and environment, the default unless another is asked for
   # (angband up --anthropic personal, or --credential anthropic=personal; runs: controller.credentials). A profile may
-  # not name a credential's secret or variable: the CLI refuses it.
+  # not name a credential's secret or variable: the CLI refuses it. A choice marked byGrant is the organization's access:
+  # only for a user an admin granted it on the repository's organization, for agents or for runs (angband users
+  # federated; docs/guide/14-users.md). angband-authz holds every anthropic-wif secret to the same grant.
   credentials:
     anthropic:
       default: federated
       choices:
-        federated: {secret: ANTHROPIC_FEDERATED, env: {ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED}, hosts: [api.anthropic.com]}   # the organization's
+        federated: {secret: ANTHROPIC_FEDERATED, env: {ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED}, hosts: [api.anthropic.com], byGrant: true}   # the organization's
         personal: {secret: CLAUDE_OAUTH, env: {CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH}, hosts: [api.anthropic.com]}        # a person's subscription
   # What a grant holds besides its credentials (angband up --profile): what the agent may touch, and its tools. env
   # maps variables to placeholders only: the CLI refuses anything else. What actually limits an agent is still its

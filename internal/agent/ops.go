@@ -98,6 +98,9 @@ type UpOptions struct {
 	Profile     string // default "repo-rw"
 	TTL         time.Duration
 	Credentials map[string]string // provider → choice (format 4); a provider left out gets its default
+	// Granted says whether the caller may have a choice marked byGrant (the organization's access); nil: anyone may,
+	// angband-authz still checks. Asked before anything is made.
+	Granted func(provider, choice string) error
 }
 
 // DefaultProfile is the profile up uses without --profile.
@@ -137,6 +140,16 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 		}
 	}
 	o.Credentials = chosen
+	if o.Granted != nil {
+		final := cfg.Credentials.Chosen(chosen)
+		for _, prov := range slices.Sorted(maps.Keys(final)) {
+			if c, ok := cfg.Credentials[prov].Choices[final[prov]]; ok && c.ByGrant {
+				if err := o.Granted(prov, final[prov]); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	gw, err := c.KC.CoreV1().Services(cfg.Gateway.Namespace).Get(ctx, cfg.Gateway.Name, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("the egress gateway's Service (its address goes in the agent's hostAliases): %w", err)
@@ -319,7 +332,17 @@ func podState(p *corev1.Pod) string {
 // Extend moves the agent's grant's expiry to now + ttl.
 func (c *Client) Extend(ctx context.Context, name string, ttl time.Duration) (time.Time, error) {
 	at := time.Now().Add(ttl).UTC().Truncate(time.Second)
-	if err := c.patchGrant(ctx, name, map[string]any{"spec": map[string]any{"expiresAt": at.Format(time.RFC3339)}}); err != nil {
+	patch := map[string]any{"spec": map[string]any{"expiresAt": at.Format(time.RFC3339)}}
+	// The grant names its repository (angband-authz checks the organization's access on its owner): a grant from
+	// before it did gets it from its StatefulSet.
+	if c.KC != nil {
+		if set, err := c.KC.AppsV1().StatefulSets(c.Namespace).Get(ctx, StatefulSetName(name), metav1.GetOptions{}); err == nil {
+			if r := set.Annotations[AnnotationRepo]; r != "" {
+				patch["metadata"] = map[string]any{"annotations": map[string]any{AnnotationRepo: r}}
+			}
+		}
+	}
+	if err := c.patchGrant(ctx, name, patch); err != nil {
 		return time.Time{}, err
 	}
 	return at, nil

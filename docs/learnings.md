@@ -1271,3 +1271,23 @@ Step 15a: an admin grants a user the organization's Claude access per GitHub org
   the state, not the request's author alone.
 - **A required boolean in a request body isn't checked** by the generated strict server: absent decodes as `false`.
   The spec says so instead (one left out is `false`), since a `PUT` replaces the grant anyway.
+
+## 80. A rule enforced in three places needs each to see the same facts (2026-12-20)
+
+Step 15b: the organization's Claude access only with an admin's grant, checked by angband-api (`up`, `extend`), the
+controller (a labeller's run) and angband-authz (any grant in a user's namespace).
+
+- **Each place names "the organization's access" its own way, so say where they meet.** angband-api and the
+  controller read the agents' configuration, where nothing told the federated choice apart but its name: a
+  `byGrant: true` marker on the choice. angband-authz reads the catalog, where it is the secret's kind
+  (`anthropic-wif`). A mismatch fails closed: angband-authz refuses what the others let through.
+- **A grant didn't say which organization it is for.** Its scopes hold short repository names until step 14, and an
+  agent's StatefulSet holds `owner/repo`, which angband-authz doesn't read. The grant now carries the same annotation
+  (`angband.io/repo`), and angband-authz holds its scopes to it, so the annotation can't name another organization
+  than the one the token reaches. A grant from before has none: `extend` copies it from the StatefulSet, so a running
+  agent recovers without being started again.
+- **A check on a person's grant has to follow the grant.** Taking access back should stop a running agent, not only
+  the next start: angband-authz watches the `User`s and re-checks every grant when one's `federated` changes (T150c).
+- **Cut where the tests would have to change for another reason.** The plan's 15b also ended the runs that run as no
+  one (`runAs: federated`), but most trigger tests use them; that part moved to 15c, which changes the triggers'
+  default anyway. The e2e users get their grants at the start of the run, so every older test keeps its meaning.

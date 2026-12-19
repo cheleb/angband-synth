@@ -4,9 +4,12 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	nethttp "net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -18,15 +21,12 @@ import (
 )
 
 // Step 15a of plans/several-organizations.md: an admin grants a user the organization's Claude access, per GitHub
-// organization, for agents, runs or both (T149). Nothing reads it yet (15b).
+// organization, for agents, runs or both (T149). Alice and Bob already have it on the test repository's organization
+// (federatedBaseline): the grants here are on another, e2e-org.
 func TestFederatedGrant(t *testing.T) {
 	c := apiConnect(t)
 	users := E.dyn.Resource(userGVR)
-	t.Cleanup(func() {
-		for _, id := range []string{aliceID, bobID} {
-			_, _ = users.Patch(bg(t), id, types.MergePatchType, []byte(`{"spec":{"federated":null}}`), metav1.PatchOptions{})
-		}
-	})
+	t.Cleanup(func() { restoreFederated(t) })
 	alice, _ := apiUser(t, c, "e2e-alice", aliceID)
 	bob, _ := apiUser(t, c, "e2e-bob", bobID)
 	stored := func(id string) map[string]any {
@@ -43,7 +43,7 @@ func TestFederatedGrant(t *testing.T) {
 		if r := alice.run(t, "", "users", "federated", "e2e-bob", "E2E-Org", "agents"); r.code != 0 || !strings.Contains(r.stdout, "e2e-bob") {
 			t.Fatalf("Alice grants Bob: %s", r)
 		}
-		if m := stored(bobID); len(m) != 1 || m["e2e-org"] == nil {
+		if m := stored(bobID); m["e2e-org"] == nil {
 			t.Fatalf("stored: %v", m)
 		}
 		if r := alice.run(t, "", "users"); r.code != 0 || !strings.Contains(r.stdout, "e2e-org(agents)") {
@@ -51,17 +51,17 @@ func TestFederatedGrant(t *testing.T) {
 		}
 		r := c.call(t, nethttp.MethodGet, "/me", c.token(t, "e2e-bob", bobID), nil)
 		var me gen.Me
-		if err := json.Unmarshal([]byte(r.body), &me); r.code != 200 || err != nil || len(me.Federated) != 1 ||
-			me.Federated[0] != (gen.FederatedGrant{Owner: "e2e-org", Agents: true}) {
+		if err := json.Unmarshal([]byte(r.body), &me); r.code != 200 || err != nil ||
+			!slices.Contains(me.Federated, gen.FederatedGrant{Owner: "e2e-org", Agents: true}) {
 			t.Errorf("Bob's /me: %s", r)
 		}
-		if r := alice.run(t, "", "users", "federated", "e2e-bob", "e2e-org", "none"); r.code != 0 || len(stored(bobID)) != 0 {
+		if r := alice.run(t, "", "users", "federated", "e2e-bob", "e2e-org", "none"); r.code != 0 || stored(bobID)["e2e-org"] != nil {
 			t.Errorf("taken back: %s, stored %v", r, stored(bobID))
 		}
 	})
 
 	t.Run("T149b only an admin, themselves included, and never their own state (the admission policy)", func(t *testing.T) {
-		if r := bob.run(t, "", "users", "federated", "e2e-bob", "e2e-org", "both"); r.code == 0 || len(stored(bobID)) != 0 {
+		if r := bob.run(t, "", "users", "federated", "e2e-bob", "e2e-org", "both"); r.code == 0 || stored(bobID)["e2e-org"] != nil {
 			t.Errorf("Bob grants himself: %s, stored %v", r, stored(bobID))
 		}
 		if r := alice.run(t, "", "users", "federated", "e2e-alice", "e2e-org", "both"); r.code != 0 {
@@ -105,6 +105,106 @@ func TestFederatedGrant(t *testing.T) {
 			} else if !strings.Contains(x.err.Error(), x.want) {
 				t.Errorf("%s: %v, want %q", what, x.err, x.want)
 			}
+		}
+	})
+}
+
+// restoreFederated puts Alice's and Bob's grants back as the run began (a test that changes them, at its end).
+func restoreFederated(t *testing.T) {
+	if E.real {
+		return
+	}
+	if err := E.federatedBaseline(bg(t)); err != nil {
+		t.Errorf("the grants back: %v", err)
+	}
+}
+
+// Step 15b: the organization's access (the federated choice, any anthropic-wif secret) is the grant's: refused at up
+// and extend, at a labeller's run, and by angband-authz in a user's namespace without it (T150).
+func TestFederatedRequired(t *testing.T) {
+	if E.real {
+		t.Skip("stage 1 only: it changes the users' grants")
+	}
+	c := apiConnect(t)
+	users := E.dyn.Resource(userGVR)
+	t.Cleanup(func() { restoreFederated(t) })
+	bob, _ := apiUser(t, c, "e2e-bob", bobID)
+	carol, _ := apiUser(t, c, "e2e-carol", carolID)
+	owner, _, _ := strings.Cut(E.repo, "/")
+	const noGrant = "the organization's access, and an admin hasn't granted it to you on "
+	grant := func(t *testing.T, id, p string) {
+		t.Helper()
+		if _, err := users.Patch(bg(t), id, types.MergePatchType, []byte(p), metav1.PatchOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("T150a Carol, with no grant: federated refused before anything is made", func(t *testing.T) {
+		const name = "t150a"
+		t.Cleanup(func() { agentDown(t, carol.ns, name) })
+		r := carol.run(t, "", "up", E.repo, "--name", name, "--ttl", "5m")
+		if r.code == 0 || !strings.Contains(r.stdout+r.stderr, noGrant+owner+" for your agents") ||
+			!strings.Contains(r.stdout+r.stderr, "angband users federated e2e-carol "+owner+" agents") {
+			t.Errorf("Carol's up: %s", r)
+		}
+		if _, err := E.dyn.Resource(agentGrantGVR).Namespace(carol.ns).Get(bg(t), name, metav1.GetOptions{}); err == nil {
+			t.Error("a grant all the same")
+		}
+	})
+
+	t.Run("T150b a grant written by hand with the federated secret, for a user without it: not accepted", func(t *testing.T) {
+		const name = "t150b"
+		g := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "AgentGrant",
+			"metadata": map[string]any{"name": name, "annotations": map[string]any{"angband.io/repo": E.repo}},
+			"spec": map[string]any{"secrets": []any{"ANTHROPIC_FEDERATED"}, "hosts": []any{"api.anthropic.com"},
+				"expiresAt": time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339)}}}
+		res := E.dyn.Resource(agentGrantGVR).Namespace(carol.ns)
+		if _, err := res.Create(bg(t), g, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = res.Delete(bg(t), name, metav1.DeleteOptions{}) })
+		var got string
+		eventually(15*time.Second, 250*time.Millisecond, func() bool { got = E.acceptedIn(t, carol.ns, name); return got != "none" })
+		if got != "False/FederatedNotGranted" {
+			t.Errorf("Carol's grant by hand: %s, want False/FederatedNotGranted", got)
+		}
+		// Granted, by an admin: accepted, without touching the grant (angband-authz watches the Users).
+		grant(t, carolID, fmt.Sprintf(`{"spec":{"federated":{%q:{"agents":true}}}}`, strings.ToLower(owner)))
+		eventually(15*time.Second, 250*time.Millisecond, func() bool { got = E.acceptedIn(t, carol.ns, name); return got == "True/Valid" })
+		if got != "True/Valid" {
+			t.Errorf("Carol's grant by hand, once she has it: %s", got)
+		}
+		grant(t, carolID, `{"spec":{"federated":null}}`)
+	})
+
+	t.Run("T150c Bob, granted for agents only: his agent works, his labelled run is refused with what to do", func(t *testing.T) {
+		const name = "t150c"
+		grant(t, bobID, `{"spec":{"federated":null}}`)
+		grant(t, bobID, fmt.Sprintf(`{"spec":{"federated":{%q:{"agents":true}}}}`, strings.ToLower(owner)))
+		t.Cleanup(func() { agentDown(t, bob.ns, name) })
+		if r := bob.run(t, "", "up", E.repo, "--name", name, "--ttl", "10m"); r.code != 0 {
+			t.Fatalf("Bob's up: %s", r)
+		}
+		if got := E.acceptedIn(t, bob.ns, name); got != "True/Valid" {
+			t.Errorf("Bob's agent's grant: %s", got)
+		}
+		n := E.newIssue(t, "T150c labelled by a user without the grant for runs")
+		E.labelIssue(t, "writer-token-e2e-bob", n, "angband:e2e-me")
+		want := "angband users federated e2e-bob " + owner + " runs"
+		s := E.waitIssue(t, n, 2*time.Minute, "refused", func(s issueState) bool { return hasComment(s, want) })
+		if !hasComment(s, want) || !hasComment(s, "a personal subscription") {
+			t.Errorf("comments %q", s.comments)
+		}
+
+		// Taken back: angband-authz no longer accepts the running agent's grant, and the API won't extend it.
+		grant(t, bobID, `{"spec":{"federated":null}}`)
+		var got string
+		eventually(15*time.Second, 250*time.Millisecond, func() bool { got = E.acceptedIn(t, bob.ns, name); return got == "False/FederatedNotGranted" })
+		if got != "False/FederatedNotGranted" {
+			t.Errorf("Bob's agent's grant, taken back: %s", got)
+		}
+		if r := bob.run(t, "", "extend", name, "--ttl", "20m"); r.code == 0 || !strings.Contains(r.stdout+r.stderr, noGrant+owner) {
+			t.Errorf("Bob's extend, taken back: %s", r)
 		}
 	})
 }

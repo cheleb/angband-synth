@@ -127,6 +127,7 @@ data:
       anthropic:
         choices:
           federated:
+            byGrant: true
             env:
               ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED
             hosts:
@@ -246,6 +247,7 @@ data:
       anthropic:
         choices:
           federated:
+            byGrant: true
             env:
               ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED
             hosts:

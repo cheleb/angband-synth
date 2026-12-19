@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health"
 
+	"github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/egress"
 	"github.com/cheleb/angband-synth/internal/store"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -199,6 +200,8 @@ func Run(ctx context.Context, c Config) error {
 
 	srv := &server{identity: NewIdentity(log), grants: NewGrantStore(), namespaces: NewNamespaces(), log: log}
 	srv.grants.UserOf = srv.namespaces.User
+	federated := NewFederated()
+	srv.grants.FederatedOf = federated.Of
 	var serving atomic.Bool // the heartbeat: synced, and not stopping
 	if err := registerGauges(meter, func() GrantCounts { return countGrants(srv.policy.Load(), srv.grants.All(), time.Now()) }, serving.Load); err != nil {
 		return fmt.Errorf("metrics: %w", err)
@@ -335,7 +338,8 @@ func Run(ctx context.Context, c Config) error {
 	if err != nil {
 		return fmt.Errorf("dynamic client: %w", err)
 	}
-	status := &StatusWriter{Dyn: dyn, Log: log, Policy: srv.policy.Load, Now: time.Now, UserOf: srv.namespaces.User}
+	status := &StatusWriter{Dyn: dyn, Log: log, Policy: srv.policy.Load, Now: time.Now, UserOf: srv.namespaces.User,
+		FederatedOf: federated.Of}
 	grantFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dyn, 0, metav1.NamespaceAll, nil)
 	grantInf := grantFactory.ForResource(AgentGrantGVR).Informer()
 	upsertGrant := func(o any) {
@@ -381,6 +385,31 @@ func Run(ctx context.Context, c Config) error {
 		}
 	}
 
+	// The Users → their grants of the organization's access (step 15b): one given or taken back is a new look at
+	// the grants' status.
+	userInf := grantFactory.ForResource(v1alpha1.UserResource).Informer()
+	userInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc: func(o any) {
+			if u, ok := o.(*unstructured.Unstructured); ok && federated.Upsert(u) {
+				resyncStatus()
+			}
+		},
+		UpdateFunc: func(_, o any) {
+			if u, ok := o.(*unstructured.Unstructured); ok && federated.Upsert(u) {
+				log.Info("user's organization access changed", "user", u.GetName())
+				resyncStatus()
+			}
+		},
+		DeleteFunc: func(o any) {
+			if t, ok := o.(cache.DeletedFinalStateUnknown); ok {
+				o = t.Obj
+			}
+			if u, ok := o.(*unstructured.Unstructured); ok && federated.Delete(u.GetName()) {
+				resyncStatus()
+			}
+		},
+	})
+
 	// The grants ConfigMap → the secret catalog (swapped in one step; a bad file keeps the previous one).
 	// One load at a time: the ConfigMap's events, the files' and the personal Secrets' each cause one, and the last to
 	// finish must have read the newest values.
@@ -424,7 +453,7 @@ func Run(ctx context.Context, c Config) error {
 	})
 
 	// The personal secrets, in their own namespace (phase 8, step 5b): a user's new value is picked up as it appears.
-	synced := []cache.InformerSynced{nsInf.HasSynced, podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced}
+	synced := []cache.InformerSynced{nsInf.HasSynced, podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced, userInf.HasSynced}
 	changed := newPending()
 	startPersonal := func(<-chan struct{}) {}
 	if c.PersonalNamespace != "" {
@@ -496,7 +525,7 @@ func Run(ctx context.Context, c Config) error {
 		ctx, cancel := context.WithTimeout(run, 60*time.Second)
 		defer cancel()
 		if !cache.WaitForCacheSync(ctx.Done(), synced...) {
-			err := fmt.Errorf("cache sync (is the AgentGrant CRD installed? may it read the personal secrets' namespace?): %w", ctx.Err())
+			err := fmt.Errorf("cache sync (are the AgentGrant and User CRDs installed? may it read the personal secrets' namespace?): %w", ctx.Err())
 			syncErr.Store(&err)
 			g.Stop()
 			return

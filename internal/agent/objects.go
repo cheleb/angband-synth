@@ -20,7 +20,8 @@ import (
 const (
 	// LabelAgent is the agent's name on its pod (angband-authz's caller identity), grant, StatefulSet and volume.
 	LabelAgent = "angband.io/agent"
-	// AnnotationRepo records owner/repo on the StatefulSet: a name can't be reused for another repository.
+	// AnnotationRepo records owner/repo on the StatefulSet (a name can't be reused for another repository) and on the
+	// grant (angband-authz checks the organization's access on its owner).
 	AnnotationRepo = "angband.io/repo"
 	// Container is the agent's container; Workspace is where its volume is mounted.
 	Container    = "agent"
@@ -113,8 +114,9 @@ func Grant(c *Config, s Spec) (*v1alpha1.AgentGrant, error) {
 		return nil, err
 	}
 	g := &v1alpha1.AgentGrant{
-		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentGrant"},
-		ObjectMeta: metav1.ObjectMeta{Name: s.Name, Namespace: s.Namespace, Labels: Labels(s.Name)},
+		TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentGrant"},
+		ObjectMeta: metav1.ObjectMeta{Name: s.Name, Namespace: s.Namespace, Labels: Labels(s.Name),
+			Annotations: map[string]string{AnnotationRepo: s.Owner + "/" + s.Repo}},
 		Spec: v1alpha1.AgentGrantSpec{
 			Secrets:   slices.Clone(p.Secrets),
 			Hosts:     slices.Clone(p.Hosts),

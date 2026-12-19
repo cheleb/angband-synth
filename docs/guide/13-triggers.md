@@ -141,6 +141,10 @@ A trigger's **`runAs`** says whose identity its runs act with ([plan 7g](../../p
   subscription may serve a triggered run is for you to check against its terms.** With it allowed, angband-authz
   gives the run the author's own value, as for their agents ([page 4](04-credential-sources.md)); with no value
   stored, the run fails to start with the `store.sh` command to run.
+- **The organization's access is the grant's (step 15b).** If the author's choice is `federated` (marked `byGrant`)
+  and no admin granted them it on the repository's organization for runs, the run uses their subscription instead,
+  so it goes as the point above says; refused, the comment says to ask an admin (`angband users federated <handle>
+  <org> runs`). [Page 14](14-users.md#the-organizations-claude-access-by-grant).
 - **A labeller's run carries the user's label** (`angband.io/user`, their id) on its Job and grant. The policies
   check it is the namespace's own, and none in the shared namespace.
 - **The issue never shows a user's id:** "as @alice, in their namespace". A refusal that would name it (angband-authz's
