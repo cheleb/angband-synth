@@ -1239,3 +1239,20 @@ Step 13c: the catalog gains `installation: true`, which angband-authz needs befo
 - **A rule with two sides needs both reachable.** A github-app secret whose key was missing wasn't "scopable", so a
   grant could neither scope it (`ScopeNotAllowed`) nor leave it unscoped (`ScopeRequired`). Whether a secret may be
   scoped is about its kind, not about its key being there.
+
+## 78. A list kept beside the source of truth drifts: drop it last, and guard its absence (2026-12-19)
+
+Step 13d: the catalog's `repositories` lists go, once GitHub decides (13a), angband-api writes the grants (13b) and
+no App secret is held unscoped (13c).
+
+- **A copy of GitHub's answer is a second place to forget.** Each new repository needed the installation *and* four
+  catalog lists, two of which had to stay equal; a repository declared outside the controller's list stopped it
+  watching all of them. With the installation as the only list, there is one step and nothing to keep in sync.
+- **Remove the copy only when nothing reads it.** The order was: the check that replaces it (13a), the writer that can
+  be trusted to apply it (13b), the refusal that makes "no list" safe (13c), then the list. In that order, each pull
+  request worked alone, and rolling back 13d is putting the lists back, with no code change.
+- **Turn the old consistency test around.** A test compared two lists; now one checks that the shipped catalogs
+  have none on the API's and the controller's secrets, and that only `GITHUB_APP_CHECK` is `installation: true`. The
+  feature that stays optional (a ceiling) keeps one e2e user: `GITHUB_APP_RO` in the e2e catalog (T65).
+- **Error messages carry the old procedure.** "Adds the repository to Angband's configuration" was still in the API's
+  refusal; a grep for the removed step's words finds them in code as well as in docs.

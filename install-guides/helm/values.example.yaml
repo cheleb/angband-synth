@@ -32,7 +32,7 @@ catalog:
         clientId: Iv23xxxxxxxxxxxxxxxx      # CHANGE: the GitHub App's client ID
         installationId: "12345678"          # CHANGE: the number at the end of the installation's URL
         signer: {transit: {key: github-app-production}}   # CHANGE: github-app-<env>
-        repositories: [my-repo]             # CHANGE: the most any agent may touch; each agent gets one of them
+        # No list of repositories: the installation's are the limit, and each agent's grant scopes it to its own.
         permissions: {contents: write, pull_requests: write}
 
 # The agents' image (1 in 3-angband.md: you build it) and how they reach Anthropic when nobody chooses.

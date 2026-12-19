@@ -128,7 +128,7 @@ Details that matter when recreating them:
 | `token exchange: HTTP 401` (federation) | the rule doesn't match: look in the Console's authentication history with the `request_id` |
 | `token exchange: HTTP 400 … not a well-formed …` | a malformed ID in the federation settings |
 | `installation token: HTTP 404` (GitHub) | a wrong installation ID, or the App isn't installed on the account |
-| GitHub `404` on a repo the agent should see | the repo is outside the token's scope (the grant's `scopes`, or the catalog ceiling) |
+| GitHub `404` on a repo the agent should see | the repo is outside the token's scope (the grant's `scopes`), or not in the App's installation |
 | curl exit 35 from an agent | an unknown host: no gateway listener for that name |
 | curl exit 60 from an agent | the pod doesn't trust our CA (check the per-client setting, [page 6](06-agents.md)) |
 | `503 … CERTIFICATE_VERIFY_FAILED` | the upstream's certificate is bad (expired, wrong name) |

@@ -61,7 +61,7 @@ secrets:
     hosts: [github.com, api.github.com]
     surfaces: [authorization]
     source: {type: github-app, clientId: Iv23…, installationId: "…", privateKey: GITHUB_APP_PRIVATE_KEY,
-             repositories: [repo-a, repo-b], permissions: {contents: write}}   # repositories = the ceiling
+             permissions: {contents: write}}   # no repositories: the installation's (an optional list is a ceiling)
   MIRROR_READ:                                     # injected: no placeholder (page 11)
     hosts: [repo1.maven.org, repo.maven.apache.org]
     inject: {header: Authorization, scheme: basic} # the value is user:password

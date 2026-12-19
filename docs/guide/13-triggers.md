@@ -58,7 +58,7 @@ spec:
   |--------|------------|
   | `Invalid` | The message names the trigger: an unknown profile, one that triggers may not use here (its `Profile` hasn't `triggers: true`), a broken template |
   | `WaitingForGrant` | Nothing: angband-authz answers within a second or two |
-  | `GrantNotAccepted` | The controller has **one** grant for all its repositories, so one it can't have stops them all. The message names it: outside `GITHUB_APP_TRIGGERS`'s ceiling in the catalog. Widen the ceiling, or remove that `Repository` |
+  | `GrantNotAccepted` | The controller has **one** grant for all its repositories, so one it can't have stops them all. The message names it: outside `GITHUB_APP_TRIGGERS`'s ceiling, if the catalog gives it one. Remove that list (decision 33), or that `Repository` |
   | `TooMany` | At most 32 are watched: the oldest ones |
   | `NoTriggers` (`True`) | Nothing: it has no trigger, so it isn't watched |
 
@@ -104,9 +104,9 @@ angband repositories remove owner/repo
 - **How the API asks GitHub.** It calls through the gateway with a placeholder, as an agent does, and one AgentGrant of
   its own: `GITHUB_APP_CHECK`, an App token with `metadata: read`. It lists the repositories this token reaches, then
   reads the permission of the user's account, found by its number, not its handle.
-- **What can be declared is that secret's ceiling** in the catalog. Keep it equal to `GITHUB_APP_TRIGGERS`'s: one
-  grant holds all the watched repositories, so one outside the controller's ceiling stops them all. A test compares
-  the two lists.
+- **What can be declared is the App's installation**, for its admins on GitHub: neither `GITHUB_APP_CHECK` nor
+  `GITHUB_APP_TRIGGERS` lists repositories (decision 33). Don't give them one: one grant holds all the watched
+  repositories, so one outside the controller's list would stop them all. A test checks the shipped catalogs.
 - **Those from the values** (`controller.repositories`) have no declarer. The API refuses to change them, even for
   an Angband admin: ArgoCD would put them back.
 - **Not removed while a run is going.** The controller's access goes with the `Repository`, so the run couldn't report its end and its
@@ -185,9 +185,9 @@ control (the same request as an admin) in T113. CEL has no clock: the policy bou
 1. **The GitHub App:** add `issues: write` to its permissions and **accept it on the installation**. Then the catalog
    may ask for it: the other way round, GitHub refuses every token of the secret.
 2. **The catalog** (`deploy/catalog/grants.yaml`, applied with `scripts/render-grants.sh <env>`): `GITHUB_APP_TRIGGERS`,
-   a github-app secret with `issues: write` and `pull_requests: read`, its ceiling covering the repositories, or
-   none: every repository of the App's installation. For `api.repositories`, `GITHUB_APP_CHECK` too: `metadata: read`,
-   with the same repositories.
+   a github-app secret with `issues: write` and `pull_requests: read`, with no list of repositories: every
+   repository of the App's installation. For `api.repositories`, `GITHUB_APP_CHECK` too: `metadata: read`,
+   `installation: true`, no list either.
 3. **ArgoCD's AppProject** allows the policy kinds and `Repository` (`scripts/render-argocd.sh <env> | kubectl apply -f -`).
 4. **The values:**
 

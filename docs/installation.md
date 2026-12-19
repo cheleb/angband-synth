@@ -287,6 +287,20 @@ minutes; running agents keep working (their grants are scoped).
 | 3 | At once: `scripts/render-grants.sh orbstack \| kubectl apply -f -` (the catalog with `installation: true` on `GITHUB_APP_CHECK`) | `kubectl -n angband-api get agentgrant angband-api -o jsonpath='{.status.conditions[0].reason}'` is `Valid`; `angband up` on a repository works | done 2026-12-19: `Valid` ("all secrets known, scopes within their ceilings"); `angband up` not tried yet |
 | 4 | The list of step 1 again | empty but for `angband-api/angband-api` | done 2026-12-19: only `angband-api/angband-api`; every grant `Valid` but `world-of-scala-app`, refused since 2026-12-18 (`ScopeNotAllowed`: its repository is outside `GITHUB_APP_RW`'s ceiling, the list 13d drops) and expired |
 
+## O. The catalog without its lists, on OrbStack
+
+Step 13d (decision 33): the catalog's `repositories` lists go, so **the App's installation becomes the only list**: any
+repository in it can get an agent from someone with access to it on GitHub. No new code is needed for this:
+angband-authz has always read no list as the whole installation. **Rolling back** is putting the lists back in the
+catalog and applying it again.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | On GitHub, the organization's *Settings*, *GitHub Apps*, *Configure* next to Angband's App: **Only select repositories**, and only those agents may touch | the list is what you want agents to reach (today's catalog had `angband-spike`, `angband-spike-other`, `angband-scala`) | |
+| 2 | Merge the pull request and its digests | ArgoCD Synced and Healthy | |
+| 3 | `scripts/render-grants.sh orbstack \| kubectl apply -f -` | `kubectl -n angband-egress get cm angband-grants -o jsonpath='{.data.grants\.yaml}' \| grep -c 'repositories:'` is `0`; every grant `Accepted=True` (`kubectl get agentgrants -A`) | |
+| 4 | `angband up` on a repository of the installation, from the web UI or the CLI | the agent starts; `angband exec <agent> -- git ls-remote origin` works | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:
