@@ -266,6 +266,12 @@ configuration's. The limits went back to `profiles: orca`, and `angband-scala`, 
 *Watched* again at the same second (its `Ready` condition changed then). `kubectl get profiles` now lists `orca`,
 declared, and `repo-rw`, the chart's default; the page has one saved row, `orca`.
 
+**The first triggered run on the declared `orca`** (issue #22 on `angband-scala`, "Add CI check on PR", 2026-12-19):
+the run started, its builds downloaded through the cache, Orca implemented the task, reviewed it and committed it. But
+GitHub refused the branch, which added `.github/workflows/ci.yml`: the App has no *Workflows* permission, on purpose
+([onboarding an organization](onboard-organization.md#1-what-the-app-may-do), learning 74). The workflow was written by
+hand instead (angband-scala#23).
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

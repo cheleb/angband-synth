@@ -43,6 +43,15 @@ Decide this first: an App never gives more than its own permissions, and each ne
 
 **No organization or account permission,** and no event: Angband polls, it has no webhook.
 
+**No *Workflows* permission, on purpose.** Without it, GitHub refuses any push from the App that creates or changes a
+file under `.github/workflows/`. With it, an agent could write a workflow on its branch, and that workflow would run
+on its own pull request: code the agent chose, on GitHub's runners, outside the egress gateway, with the repository's
+Actions secrets. That would leave the grant behind.
+
+So a task that touches CI ends without a pull request. Orca's log says `could not push the branch`, and the run still
+reads *succeeded* on the issue. The branch was only in the run's workspace, so it's gone: a person writes the workflow
+instead.
+
 **Without triggers** (no `controller`, no *Repositories* page), *Issues* isn't needed. It can be added later
 ([new permission](cheatsheet.md), "Give the GitHub App a new permission").
 
