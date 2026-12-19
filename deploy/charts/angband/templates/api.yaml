@@ -36,11 +36,12 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 rules:
 - {apiGroups: [angband.io], resources: [users], verbs: [get, list, watch]}
+- {apiGroups: [angband.io], resources: [repositories], verbs: [get, list]}   # which triggers use a profile, before it goes (step 12b)
 {{- if $a.signup.enabled }}
 - {apiGroups: [angband.io], resources: [users], verbs: [create]}   # who signs up: pending only (the policy below)
 {{- end }}
 {{- if $repos }}
-- {apiGroups: [angband.io], resources: [repositories], verbs: [get, list, create, update, delete]}   # those users declare (the policy below)
+- {apiGroups: [angband.io], resources: [repositories], verbs: [create, update, delete]}   # those users declare (the policy below)
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -62,6 +63,7 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 rules:
 - {apiGroups: [angband.io], resources: [users], verbs: [get, list, create, patch, delete]}
+- {apiGroups: [angband.io], resources: [profiles], verbs: [get, create, update, delete]}   # declared ones (step 12b; the policy below)
 {{- if $repos }}
 - {apiGroups: [angband.io], resources: [repositories], verbs: [get, update, delete]}
 {{- end }}
@@ -219,6 +221,8 @@ metadata:
 rules:
 - {apiGroups: [""], resources: [pods], verbs: [list]}
 - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+# The catalog's secrets' names, for whoever declares a profile (step 12b): never a value, it holds none.
+- {apiGroups: [""], resources: [configmaps], resourceNames: [{{ .Values.authz.catalogConfigMap }}], verbs: [get]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -302,6 +306,7 @@ spec:
         - {name: ANGBAND_API_KEY, value: /etc/angband-api/key/tls.key}
         # Where the organization's runs are, for the admins. Not in its configuration either: an older image would refuse it.
         - {name: ANGBAND_AGENTS_NAMESPACE, value: {{ .Values.namespaces.agents }}}
+        - {name: ANGBAND_CATALOG, value: "{{ $egress }}/{{ .Values.authz.catalogConfigMap }}"}
         # GitHub, through the egress gateway's pass-through listener (by SNI): {{ join ", " $gh }}.
         - {name: ANGBAND_EGRESS, value: "{{ .Values.gateway.internalService }}.{{ $egress }}.svc.cluster.local:8444"}
         {{- if $repos }}
@@ -382,4 +387,36 @@ spec:
   selector: {app: {{ $a.name }}}
   ports:
   - {name: http, port: 8080, targetPort: http, appProtocol: http}
+{{- if $a.admins }}
+---
+# The profiles an admin declares through the API (decision 32), as the API acts for them: each one says who declared it,
+# the admin asking, and none from Angband's configuration (no declaredBy) is changed or removed this way. What a profile
+# may hold is the policy angband-profiles' (agents.yaml), for everyone.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $a.name }}-profiles
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [angband.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [profiles]}
+  matchConditions:
+  - {name: through-the-api, expression: "request.userInfo.username.startsWith('angband:user:')"}
+  validations:
+  - expression: "request.operation == 'DELETE' || 'angband:user:' + object.spec.?declaredBy.orValue('') == request.userInfo.username"
+    message: "a profile declared through angband-api says who declared it: the admin asking"
+  - expression: "request.operation == 'CREATE' || oldObject.spec.?declaredBy.orValue('') != ''"
+    message: "a profile from Angband's configuration is changed there"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $a.name }}-profiles
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $a.name }}-profiles
+  validationActions: [Deny]
+{{- end }}
 {{- end }}

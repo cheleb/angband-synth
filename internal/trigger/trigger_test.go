@@ -39,7 +39,7 @@ func TestCheck(t *testing.T) {
 	agents := &agent.Config{Profiles: map[string]agent.Profile{
 		"orca": {Secrets: []string{"GITHUB_APP_RW"}}, "mirror": {Secrets: []string{"MIRROR_READ"}}, "sub": {Secrets: []string{SubscriptionSecret}}}}
 	for _, c := range []struct{ profile, want string }{
-		{"orca", ""}, {"gone", "no profile"}, {"sub", "subscription"}, {"mirror", "controller.profiles"},
+		{"orca", ""}, {"gone", "no profile"}, {"sub", "subscription"}, {"mirror", "usable by triggers"},
 	} {
 		s := spec("x")
 		s.Profile = c.profile

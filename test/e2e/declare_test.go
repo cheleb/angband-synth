@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/retry"
 
 	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
@@ -129,14 +130,17 @@ func TestDeclareRepository(t *testing.T) {
 			_, err := r.Create(bg(t), o, metav1.CreateOptions{DryRun: dry})
 			return err
 		}
+		// Read again when angband-users wrote its status meanwhile: the version is the object's, status included.
 		update := func(r dynamic.ResourceInterface, name string, change func(spec map[string]any)) error {
-			o, err := repos.Get(bg(t), name, metav1.GetOptions{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			change(o.Object["spec"].(map[string]any))
-			_, err = r.Update(bg(t), o, metav1.UpdateOptions{DryRun: dry})
-			return err
+			return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				o, err := repos.Get(bg(t), name, metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				change(o.Object["spec"].(map[string]any))
+				_, err = r.Update(bg(t), o, metav1.UpdateOptions{DryRun: dry})
+				return err
+			})
 		}
 		del := func(r dynamic.ResourceInterface, name string) error {
 			return r.Delete(bg(t), name, metav1.DeleteOptions{DryRun: dry})

@@ -47,6 +47,12 @@ func (r *RepositoryReconciler) PolicyConfigMap() string { return r.Controller + 
 // RepositoriesConfigMap is this reconciler's part: its key repos are the watched repositories.
 func (r *RepositoryReconciler) RepositoriesConfigMap() string { return r.Controller + "-repositories" }
 
+// LimitsConfigMap is this reconciler's too (step 12b): what the controller's runs may hold, the parameters of its
+// admission policies. The chart's PolicyConfigMap, and the secrets and image of each Profile triggers may use: an admin
+// who declares one widens the runs' limits, within the providers and the catalog, never to a person's secret (the
+// Profiles' own policy).
+func (r *RepositoryReconciler) LimitsConfigMap() string { return r.Controller + "-limits" }
+
 type verdict struct {
 	status       metav1.ConditionStatus
 	reason, text string
@@ -63,8 +69,11 @@ func (r *RepositoryReconciler) Reconcile(ctx context.Context, _ reconcile.Reques
 	slices.SortFunc(repos, func(a, b v1alpha1.Repository) int {
 		return cmp.Or(a.CreationTimestamp.Compare(b.CreationTimestamp.Time), cmp.Compare(a.Name, b.Name))
 	})
-	agents, profiles, err := r.cluster(ctx)
+	agents, policy, profiles, err := r.cluster(ctx)
 	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if err := r.limits(ctx, Limits(policy, agents, profiles)); err != nil {
 		return reconcile.Result{}, err
 	}
 	verdicts, scope := Judge(repos, agents, profiles)
@@ -82,28 +91,67 @@ func (r *RepositoryReconciler) Reconcile(ctx context.Context, _ reconcile.Reques
 
 // cluster is what triggers are checked against: the agents' profiles, and which of them triggers may use. An error is
 // tried again; both ConfigMaps are the chart's, and watched, and so are the Profile objects (format version 5).
-func (r *RepositoryReconciler) cluster(ctx context.Context) (*agent.Config, []string, error) {
+func (r *RepositoryReconciler) cluster(ctx context.Context) (*agent.Config, map[string]string, []string, error) {
 	var ac, pc corev1.ConfigMap
 	if err := r.Client.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: agent.ConfigMapName}, &ac); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	agents, err := agent.ParseConfig(ac.Data[agent.ConfigKey])
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if agents.Version >= 5 {
 		var pl v1alpha1.ProfileList
 		if err := r.Client.List(ctx, &pl); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if agents, err = agents.WithProfiles(pl.Items); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	if err := r.Client.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: r.PolicyConfigMap()}, &pc); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return agents, agents.TriggerProfiles(strings.Split(pc.Data["profiles"], ",")), nil
+	return agents, pc.Data, agents.TriggerProfiles(split(pc.Data["profiles"])), nil
+}
+
+func split(csv string) []string {
+	if csv == "" {
+		return nil
+	}
+	return strings.Split(csv, ",")
+}
+
+// Limits is what the controller's runs may hold: the chart's policy (its credentials' secrets, its own triggers'
+// profiles, the deadline), and the secrets and image of each profile triggers may use.
+func Limits(policy map[string]string, agents *agent.Config, profiles []string) map[string]string {
+	secrets, images := split(policy["secrets"]), split(policy["images"])
+	for _, name := range profiles {
+		p, ok := agents.Profiles[name]
+		if !ok {
+			continue
+		}
+		secrets = append(secrets, p.Secrets...)
+		images = append(images, cmp.Or(p.Image, agents.Image))
+	}
+	slices.Sort(secrets)
+	slices.Sort(images)
+	return map[string]string{"secrets": strings.Join(slices.Compact(secrets), ","), "images": strings.Join(slices.Compact(images), ","),
+		"profiles": strings.Join(profiles, ","), "deadline": policy["deadline"]}
+}
+
+// limits writes the controller's runs' limits.
+func (r *RepositoryReconciler) limits(ctx context.Context, data map[string]string) error {
+	d := map[string]any{}
+	for k, v := range data {
+		d[k] = v
+	}
+	cm := &unstructured.Unstructured{Object: map[string]any{"data": d}}
+	cm.SetGroupVersionKind(GVKConfigMap)
+	cm.SetNamespace(r.Namespace)
+	cm.SetName(r.LimitsConfigMap())
+	cm.SetLabels(map[string]string{"app.kubernetes.io/part-of": "angband", "app.kubernetes.io/managed-by": Manager})
+	return apply(ctx, r.Client, cm)
 }
 
 // Judge checks each Repository, and says which repositories the controller gets access to (their short names, sorted:
@@ -240,7 +288,7 @@ func (r *RepositoryReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).Named(Manager+"-repositories").
 		Watches(&v1alpha1.Repository{}, all).
 		Watches(&v1alpha1.Profile{}, all).
-		Watches(&corev1.ConfigMap{}, all, named(agent.ConfigMapName, r.PolicyConfigMap(), r.RepositoriesConfigMap())).
+		Watches(&corev1.ConfigMap{}, all, named(agent.ConfigMapName, r.PolicyConfigMap(), r.RepositoriesConfigMap(), r.LimitsConfigMap())).
 		Watches(&v1alpha1.AgentGrant{}, all, named(r.Controller)).
 		Complete(r)
 }

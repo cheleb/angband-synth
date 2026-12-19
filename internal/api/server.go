@@ -48,6 +48,8 @@ type Server struct {
 	Repositories *Repositories
 	// Web is how people log in with a browser; nil where they can't.
 	Web *WebLogin
+	// Catalog is where angband-api reads the catalog's secrets' names; nil where nothing says it.
+	Catalog *Catalog
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
@@ -288,37 +290,6 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 		return nil, err
 	}
 	return gen.GetMe200JSONResponse(me), nil
-}
-
-// ListProfiles is the profiles of the user's namespace's configuration.
-func (s *Server) ListProfiles(ctx context.Context, _ gen.ListProfilesRequestObject) (gen.ListProfilesResponseObject, error) {
-	ac := sessionOf(ctx).agents
-	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
-	if err != nil {
-		return nil, err
-	}
-	out := gen.ListProfiles200JSONResponse{Default: agent.DefaultProfile, Profiles: []gen.Profile{}}
-	names := make([]string, 0, len(cfg.Profiles))
-	for n := range cfg.Profiles {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	for _, n := range names {
-		p := cfg.Profiles[n]
-		img, size := p.Image, cfg.Workspace.Size
-		if img == "" {
-			img = cfg.Image
-		}
-		if p.Workspace != nil && p.Workspace.Size != "" {
-			size = p.Workspace.Size
-		}
-		gp := gen.Profile{Name: n, Image: img, Secrets: orEmpty(p.Secrets), Hosts: orEmpty(p.Hosts), WorkspaceSize: size}
-		if len(p.RepoScoped) > 0 {
-			gp.RepositoryScoped = ptr(slices.Clone(p.RepoScoped))
-		}
-		out.Profiles = append(out.Profiles, gp)
-	}
-	return out, nil
 }
 
 // ListCredentials is the credentials of the user's namespace's configuration.

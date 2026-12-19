@@ -333,7 +333,7 @@ func TestAPISecrets(t *testing.T) {
 }
 
 // Declaring repositories (step 7b): angband-api is a caller angband-authz knows, with one grant, of the catalog's
-// metadata-only secret; off, it is none, and has no right on the Repositories.
+// metadata-only secret; off, it is none, and only reads the Repositories (which triggers use a profile, step 12b).
 func TestAPIRepositories(t *testing.T) {
 	ns, dep, np := objKey{"Namespace", "", "angband-api"}, objKey{"Deployment", "angband-api", "angband-api"}, objKey{"NetworkPolicy", "angband-api", "angband-api"}
 	grant, vap := objKey{"AgentGrant", "angband-api", "angband-api"}, objKey{"ValidatingAdmissionPolicy", "", "angband-api-repositories"}
@@ -392,7 +392,10 @@ func TestAPIRepositories(t *testing.T) {
 	if !found {
 		t.Error("no angband-controller-policy")
 	}
-	if off[grant] != nil || off[vap] != nil || on[vap] == nil || len(verbs(off[objKey{"ClusterRole", "", "angband-api"}])) != 0 ||
+	if v := verbs(on[objKey{"ClusterRole", "", "angband-api"}]); !slices.Equal(v, []string{"get", "list", "create", "update", "delete"}) {
+		t.Errorf("on, the API's rights on the Repositories: %v", v)
+	}
+	if off[grant] != nil || off[vap] != nil || on[vap] == nil || !slices.Equal(verbs(off[objKey{"ClusterRole", "", "angband-api"}]), []string{"get", "list"}) ||
 		dig(off[ns], "metadata", "labels", "angband.io/agents") != nil || dig(off[dep], "spec", "template", "metadata", "labels", "angband.io/agent") != nil {
 		t.Error("off: something is left")
 	}

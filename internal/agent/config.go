@@ -216,6 +216,14 @@ func (c *Config) checkProfiles(where string) error {
 	return nil
 }
 
+// CheckProfile checks a profile as the configuration's are, against its credentials too.
+func (c *Config) CheckProfile(p Profile) error {
+	if err := c.Credentials.checkProfile(p); err != nil {
+		return err
+	}
+	return p.check()
+}
+
 // TriggerProfiles are the profiles a Repository's trigger may use: from format version 5 the Profiles that say so,
 // before it the chart's list (older), which angband-api and angband-users were given apart.
 func (c *Config) TriggerProfiles(older []string) []string {

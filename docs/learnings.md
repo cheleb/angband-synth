@@ -1152,3 +1152,21 @@ Step 12a, the `Profile` object.
   token in `~/.config/angband-store/kind-angband-e2e`: `kind delete` alone leaves a key for a store that's gone, and the
   next setup unseals a fresh, uninitialised one (`400`). Set the folder aside (`.old-<date>`) with the cluster, or keep
   the cluster and let `make e2e-cluster` upgrade it.
+
+## 72. A policy has one parameter: whoever computes it owns a ConfigMap of its own (2026-12-18)
+
+Step 12b, profiles declared through the API.
+
+- **A declared profile triggers may use needed the controller's runs' limits to follow it,** and those were the
+  chart's: an admission policy's parameter, computed from the values. A policy binding names one ConfigMap, so the
+  floor (the chart's) and what follows the objects (angband-users') can't be two keys of two writers: angband-users
+  reads the chart's ConfigMap and writes the whole parameter into another, `angband-controller-limits`.
+- **A new name, not a taken-over one:** had angband-users started writing the chart's ConfigMap, ArgoCD would prune
+  it once the chart stopped rendering it (it carries ArgoCD's tracking), and the policies would deny every run until
+  angband-users wrote it again. A new name leaves the old one to be pruned harmlessly.
+- **Until the image that writes it runs, nothing does:** the chart and the images arrive in two merges (the code, then
+  its digests), and the policies say `parameterNotFoundAction: Deny`. Between the two, runs are refused rather than
+  let through.
+- **The API checks what the cluster checks, for words:** the CRD and the admission policies hold every profile,
+  `kubectl`'s too; angband-api says the same first, naming the host or the secret, and passes on a policy's own
+  message when it's the policy that refuses.

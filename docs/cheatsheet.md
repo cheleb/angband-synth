@@ -159,6 +159,8 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | A bigger workspace for a profile's agents (builds' caches; new agents only: `down`, then `up`) | `workspace: {size: 10Gi}` under `agents.profiles.<name>` in the values |
 | The profiles (`Profile` objects: the chart's, from `agents.profiles`, have no `declaredBy`) | `kubectl get profiles` |
 | What a profile may hold, beyond its schema (the admission policy's parameters) | `kubectl -n angband-agents get configmap angband-profiles -o yaml` |
+| What the controller's runs may hold (angband-users': the chart's floor and the trigger profiles') | `kubectl -n angband-agents get configmap angband-controller-limits -o yaml` |
+| Declare a profile, as an Angband admin ([page 15](guide/15-api.md#profiles-declared-by-an-admin-step-12b)) | `curl -X PUT $API/profiles/<name> -d '{"hosts":[…],"secrets":[…]}'`, or the web UI from step 12c |
 | Orca's worktrees (`orca run --worktree`; Orca never removes them) | `angband exec <agent> -- git worktree list`, then `git worktree remove .orca/worktrees/<key>` and `git branch -D <branch>` |
 
 `angband` picks the cluster as kubectl does (`--context`, `--kubeconfig`), and the namespace from `-n`, else the
@@ -256,7 +258,7 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Back up its database (restore: [page 16](guide/16-web.md#the-databases-backup)) | `kubectl -n angband-web exec deploy/angband-web-db -- pg_dump -U angband_web --clean --if-exists angband_web > web.sql` |
 | Sign everyone out | `kubectl -n angband-web rollout restart deploy/angband-web` |
 | Its image, built here and scanned (needs a JDK, sbt, bun, osv-scanner) | `make web-content web-image web-image-vuln` |
-| e2e: the profiles as objects (T139) | `make e2e E2E_ARGS="-run TestProfileObjects"` |
+| e2e: the profiles as objects, and declared through the API (T139, T140) | `make e2e E2E_ARGS="-run 'TestProfileObjects|TestAPIProfiles'"` |
 | e2e: the web UI's tests only | `make e2e E2E_ARGS="-run TestWeb"` (T129, T131, T132, T133, T134, T135, T136, T137, T138) |
 
 ## When something is denied

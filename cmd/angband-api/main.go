@@ -107,6 +107,9 @@ func run(log *slog.Logger) error {
 	}
 	// Logging in with a browser (decision 27). The app's client secret is read when it's needed: a new one needs no restart.
 	s.AgentsNamespace = os.Getenv("ANGBAND_AGENTS_NAMESPACE")
+	if ns, name, ok := strings.Cut(os.Getenv("ANGBAND_CATALOG"), "/"); ok {
+		s.Catalog = &api.Catalog{Namespace: ns, Name: name}
+	}
 	if cb := os.Getenv("ANGBAND_WEB_CALLBACK"); cb != "" {
 		path := os.Getenv("ANGBAND_WEB_SECRET_PATH")
 		if s.Secrets == nil || path == "" {

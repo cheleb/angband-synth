@@ -90,7 +90,8 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
 - **The defaults come from the cluster:** the chart's ConfigMap `angband-agents` (the image, the credentials chosen apart from them with `--anthropic`, the CA bundle, the hosts for `hostAliases`, git's identity), so an ArgoCD sync updates every user. A profile's environment holds placeholders only: the CLI refuses any other value (`internal/agent`, unit-tested with Kubernetes' own Pod Security evaluator at `restricted`). A profile is a convenience, not a security boundary: what limits an agent is still the catalog's ceilings.
 - **The profiles are `Profile` objects** (phase 8, step 12a), cluster-scoped and named after the profile: the chart
   renders one per entry of `agents.profiles`, with no `declaredBy`, and the ConfigMap's format 5 holds none. Anyone
-  may read them (`kubectl get profiles`); only a cluster admin writes them for now. Their schema holds what the CLI
+  may read them (`kubectl get profiles`). An Angband admin declares others through angband-api (step 12b,
+  [page 15](15-api.md#profiles-declared-by-an-admin-step-12b)), with their id in `declaredBy`. Their schema holds what the CLI
   checked (placeholders only in `env`, `repoScoped` among `secrets`, a size for the workspace), and the admission
   policy `angband-profiles` the rest, for `kubectl` too: hosts among the providers', secrets among the catalog's when
   the chart writes it, and no person's secret (`CLAUDE_OAUTH`, `secretStore.personalKeys`) in one triggers may use

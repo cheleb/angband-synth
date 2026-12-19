@@ -437,6 +437,60 @@ paths:
               schema: {$ref: '#/components/schemas/ProfileList'}
         default: {$ref: '#/components/responses/Problem'}
 
+  /profiles/{profile}:
+    parameters:
+    - name: profile
+      in: path
+      required: true
+      description: The profile's name.
+      schema: {type: string, pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$', maxLength: 63}
+    put:
+      tags: [catalog]
+      operationId: declareProfile
+      summary: Declare a profile, or replace one that was declared
+      description: |
+        **Angband admins only** (`403`, `forbidden`). A profile chooses within the cluster's boundary, never widens it:
+        its hosts among the providers' (`GET /providers`), its secrets among the catalog's, and one triggers may use holds
+        no person's secret (`400`, `invalid`, saying which). One from Angband's configuration is changed there (`409`,
+        `conflict`). Making one no longer usable by triggers while a repository's trigger names it: `409` too, naming the
+        repositories. Agents already running keep the grant they were given.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProfileDeclaration'}
+      responses:
+        '200':
+          description: The profile, as declared.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Profile'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [catalog]
+      operationId: removeProfile
+      summary: Remove a declared profile
+      description: |
+        **Angband admins only.** One from Angband's configuration: `409`. One a repository's trigger names: `409`, naming
+        the repositories. Agents running with it keep their grant until it ends.
+      responses:
+        '204': {description: Removed.}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /providers:
+    get:
+      tags: [catalog]
+      operationId: listProviders
+      summary: What a profile may choose from
+      description: The hosts of the cluster's providers, and the catalog's secrets by name when angband-api can read them.
+      responses:
+        '200':
+          description: The providers' hosts, and the catalog's secrets.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Providers'}
+        default: {$ref: '#/components/responses/Problem'}
+
   /credentials:
     get:
       tags: [catalog]
@@ -1044,6 +1098,61 @@ components:
           description: The hosts the agent may reach.
           items: {type: string}
         workspaceSize: {type: string, description: "The workspace's size.", example: 10Gi}
+        env:
+          type: array
+          description: Environment variables, each set to a secret's placeholder.
+          items: {$ref: '#/components/schemas/ProfileEnv'}
+        triggers: {type: boolean, description: "Whether a repository's trigger may use it."}
+        declaredBy: {type: string, description: "The GitHub handle of the admin who declared it; absent for one from Angband's configuration.", example: alice}
+
+    ProfileEnv:
+      type: object
+      required: [name, placeholder]
+      additionalProperties: false
+      properties:
+        name: {type: string, pattern: '^[A-Za-z_][A-Za-z0-9_]*$', maxLength: 128, example: GH_TOKEN}
+        placeholder: {type: string, pattern: '^ANGBAND_PH_[A-Za-z0-9_]*$', maxLength: 128, example: ANGBAND_PH_GITHUB_APP_RW}
+
+    ProfileDeclaration:
+      description: What an agent started with the profile may use and reach.
+      type: object
+      required: [hosts]
+      additionalProperties: false
+      properties:
+        image: {type: string, maxLength: 512, description: "The agent image; the cluster's default when absent."}
+        secrets:
+          type: array
+          maxItems: 32
+          items: {type: string, pattern: '^[A-Z][A-Z0-9_]*$', maxLength: 128}
+        repositoryScoped:
+          type: array
+          description: Those of `secrets` narrowed to the agent's own repository.
+          maxItems: 32
+          items: {type: string, maxLength: 128}
+        hosts:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items: {type: string, maxLength: 253}
+        env:
+          type: array
+          maxItems: 64
+          items: {$ref: '#/components/schemas/ProfileEnv'}
+        workspaceSize: {type: string, maxLength: 32, description: "The workspace's size, when more than the cluster's default.", example: 10Gi}
+        triggers: {type: boolean, description: "Whether a repository's trigger may use it."}
+
+    Providers:
+      type: object
+      required: [hosts]
+      properties:
+        hosts:
+          type: array
+          description: The hosts a profile may reach.
+          items: {type: string}
+        secrets:
+          type: array
+          description: The catalog's secrets, by name; absent when angband-api can't read the catalog.
+          items: {type: string}
 
     CredentialProviderList:
       type: object

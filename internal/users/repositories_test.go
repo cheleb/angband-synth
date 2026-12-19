@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -192,6 +193,11 @@ workspace: {size: 1Gi}
 	mirror.Spec.Triggers = true
 	must(t, c.Update(ctx, &mirror))
 	scoped("One", "two")
+	eventually(t, "the runs' limits hold mirror's secret", func() bool {
+		var cm corev1.ConfigMap
+		_ = c.Get(ctx, types.NamespacedName{Namespace: ns, Name: "angband-controller-limits"}, &cm)
+		return cm.Data["profiles"] == "mirror,orca" && cm.Data["images"] == "example.org/agent:1"
+	})
 	answer(metav1.ConditionTrue, "")
 	reads("org.two", v1alpha1.ReasonWatched)
 	must(t, c.Delete(ctx, repository("org/two")))
@@ -242,4 +248,22 @@ workspace: {size: 1Gi}
 			}
 		}
 	})
+}
+
+func TestLimits(t *testing.T) {
+	agents := &agent.Config{Image: "example.org/agent:1", Profiles: map[string]agent.Profile{
+		"orca":   {Image: "angband/orca:dev", Secrets: []string{"GITHUB_APP_RW"}},
+		"plain":  {Secrets: []string{"GITHUB_APP_RO", "E2E_MIRROR_READ"}},
+		"people": {Secrets: []string{"CLAUDE_OAUTH"}}, // not a trigger profile: none of its secrets
+	}}
+	policy := map[string]string{"secrets": "ANTHROPIC_FEDERATED,GITHUB_APP_RW", "images": "angband/orca:dev", "deadline": "2h", "profiles": "orca"}
+	got := Limits(policy, agents, []string{"orca", "plain", "gone"})
+	want := map[string]string{"secrets": "ANTHROPIC_FEDERATED,E2E_MIRROR_READ,GITHUB_APP_RO,GITHUB_APP_RW",
+		"images": "angband/orca:dev,example.org/agent:1", "profiles": "orca,plain,gone", "deadline": "2h"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("limits:\n got %v\nwant %v", got, want)
+	}
+	if got := Limits(map[string]string{"deadline": "1h"}, agents, nil); got["secrets"] != "" || got["images"] != "" {
+		t.Errorf("no trigger profile: %v", got)
+	}
 }

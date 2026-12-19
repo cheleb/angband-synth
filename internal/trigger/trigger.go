@@ -76,7 +76,7 @@ func Check(ts []Trigger, agents *agent.Config, allowed []string) error {
 			return fmt.Errorf("trigger %s: profile %s holds %s, a person's subscription: not for unattended runs", t.Label, t.Profile, SubscriptionSecret)
 		}
 		if !slices.Contains(allowed, t.Profile) {
-			return fmt.Errorf("trigger %s: profile %s isn't one that triggers may use here (%s): an admin adds it to controller.profiles", t.Label, t.Profile, strings.Join(allowed, ", "))
+			return fmt.Errorf("trigger %s: profile %s isn't one that triggers may use here (%s): an admin makes it usable by triggers", t.Label, t.Profile, strings.Join(allowed, ", "))
 		}
 	}
 	return nil

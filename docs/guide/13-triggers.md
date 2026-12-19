@@ -203,7 +203,9 @@ control (the same request as an admin) in T113. CEL has no clock: the policy bou
    ```
 
    `controller.profiles` adds profiles that other `Repository` objects' triggers may use: their `Profile` objects get
-   `triggers: true`, and angband-users and angband-api read that. The chart refuses to
+   `triggers: true`, and angband-users and angband-api read that. An admin may also declare one through angband-api
+   ([page 15](15-api.md#profiles-declared-by-an-admin-step-12b)); its secrets and image then join what runs may hold
+   (`angband-controller-limits`, written by angband-users). The chart refuses to
    render an interval under 15 s, `maxRuns` under 1, an unknown profile, federated runs whose
    Anthropic credential (`controller.credentials`, else the default) is `CLAUDE_OAUTH`, or an unknown `runAs`.
    `api.repositories.enabled: true` lets users [declare theirs](#declaring-a-repository).
