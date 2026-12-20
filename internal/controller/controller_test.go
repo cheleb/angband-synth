@@ -30,6 +30,7 @@ import (
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/fakeupstream"
 	"github.com/cheleb/angband-synth/internal/trigger"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 // handlerTransport sends every request to a handler in the process (the fake GitHub), keeping its Host.
@@ -153,10 +154,19 @@ func newWorldWith(t *testing.T, config, triggers string, people map[string]fakeu
 	}
 	w.runs = &fakeRuns{}
 	w.repos = []Repository{watching(t, owner+"/"+repo, triggers)}
+	// Since step 15d a run is always its labeller's: the owner is a user, granted the organization's access for runs,
+	// the cluster's default.
 	w.c = &Controller{Cfg: cfg, Runs: w.runs, Repositories: func(context.Context) ([]Repository, error) { return w.repos, w.reposErr }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		GitHub: &GitHub{BaseURL: "https://api.github.com", Token: w.app, HTTP: &http.Client{Transport: handlerTransport{w.gh}}}}
+		GitHub: &GitHub{BaseURL: "https://api.github.com", Token: w.app, HTTP: &http.Client{Transport: handlerTransport{w.gh}}},
+		Users: userdir.Static(userdir.User{ID: ownerID, GitHub: owner, GitHubID: 1000,
+			Federated: map[string]v1alpha1.FederatedAccess{owner: {Runs: true}}}),
+		Credentials: agent.Credentials{"anthropic": {Default: "federated", Choices: map[string]agent.Credential{
+			"federated": {Secret: "ANTHROPIC_FEDERATED", ByGrant: true}, "personal": {Secret: SubscriptionSecret}}}}}
 	return w
 }
+
+// ownerID is the owner's user id (the fake GitHub's PAT is theirs).
+const ownerID = "0a2e0000-0000-4000-8000-000000000000"
 
 // as calls the fake GitHub as someone (a token), a minute later than the last call.
 func (w *world) as(token, method, path string, body any) string {
@@ -235,8 +245,8 @@ func TestLabelledByWriter(t *testing.T) {
 	// What ran, said (step 15c): the text's hash, in the comment and on the Job, and that it was never edited.
 	sum := sha256.Sum256([]byte("Add a test\n\nfor $(rm -rf /) and `this`"))
 	task := hex.EncodeToString(sum[:])
-	if c := w.comments(n); len(c) != 1 || !strings.Contains(c[0], "Started run `angband-spike-run1`") || !strings.Contains(c[0], "@angband-e2e") ||
-		!strings.Contains(c[0], "for the organization") || !strings.Contains(c[0], "`angband output angband-spike-run1 -f --organization`") ||
+	if c := w.comments(n); len(c) != 1 || !strings.Contains(c[0], "Started run `angband-spike-run1`") || !strings.Contains(c[0], "as @angband-e2e, in their namespace") ||
+		!strings.Contains(c[0], "`angband output angband-spike-run1 -f`") ||
 		!strings.Contains(c[0], "(never edited; SHA-256 `"+task[:12]+"`)") {
 		t.Errorf("comments %q", c)
 	}
@@ -398,26 +408,6 @@ maxRuns: 2
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	// 7g: the runs' credentials, as resolved. A subscription as the cluster's default is refused unless the controller
-	// asks for another choice; asking for it is refused too.
-	cfg, _ := ParseConfig([]byte(good))
-	agents := &agent.Config{Credentials: agent.Credentials{"anthropic": {Default: "personal", Choices: map[string]agent.Credential{
-		"federated": {Secret: "ANTHROPIC_FEDERATED"}, "personal": {Secret: "CLAUDE_OAUTH"}}}}}
-	if err := cfg.Check(agents); err == nil || !strings.Contains(err.Error(), "anthropic=personal is CLAUDE_OAUTH") {
-		t.Errorf("a personal default, nothing asked: %v", err)
-	}
-	cfg.Credentials = map[string]string{"anthropic": "federated"}
-	if err := cfg.Check(agents); err != nil {
-		t.Errorf("the control, federated asked for: %v", err)
-	}
-	cfg.Credentials = map[string]string{"anthropic": "personal"}
-	if err := cfg.Check(agents); err == nil {
-		t.Error("personal asked for: accepted")
-	}
-	cfg.Credentials = map[string]string{"gemini": "x"}
-	if err := cfg.Check(agents); err == nil {
-		t.Error("an unknown provider: accepted")
-	}
 }
 
 // What's watched is asked at each poll: a repository's own triggers only, a new one at the next poll; one that can't be
@@ -472,8 +462,8 @@ func TestKubeRepositories(t *testing.T) {
 		t.Errorf("error %v, want o.broken's", err)
 	}
 	if len(got) != 1 || got[0].Owner != "O" || got[0].Repo != "Ready" || len(got[0].Triggers) != 1 ||
-		got[0].Triggers[0].Profile != "orca" || got[0].Triggers[0].RunAs != v1alpha1.RunAsFederated {
-		t.Errorf("watched %+v, want O/Ready only, with the repository's profile, federated", got)
+		got[0].Triggers[0].Profile != "orca" || got[0].Triggers[0].RunAs != v1alpha1.RunAsLabeller {
+		t.Errorf("watched %+v, want O/Ready only, with the repository's profile, as the labeller", got)
 	}
 }
 

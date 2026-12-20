@@ -210,11 +210,21 @@ organization. Not in scope at all: several Angbands on one cluster.
       - **e2e, T151:** an issue edited after the label (its body by its author, then its title) is refused with that
         comment, and runs once labelled again; an issue edited before the label runs, and its "Started" comment
         gives the hash of its text.
-    - **15d, the new defaults** (the chart, the values, the docs, the controller: the runs as no one go, from 15b). `agents.credentials.anthropic.default: personal`;
+    - **15d, the new defaults** (the chart, the values, the docs, the controller: the runs as no one go, from 15b).
+      *Done 2026-12-20, but:* **`runAs` is kept and reinterpreted** (asked 2026-12-20: stored Repositories hold
+      `federated`): every run is its labeller's, who must be a user, in their namespace; `labeller` (now the default,
+      in the CRD, the chart and `internal/trigger`) uses their own choices; `federated` the organization's access,
+      whatever they prefer, if granted for runs, else refused with what to do; `labeller-or-federated` is `labeller`.
+      `controller.credentials` is gone (the chart refuses it). **The chart's `controller.allowPersonal` stays `false`**
+      until the terms are confirmed; the e2e values turn it on (made-up subscriptions). The operator's shared
+      namespace has no subscription: there, `--anthropic federated`. As planned: `agents.credentials.anthropic.default: personal`;
       triggers run as the labeller; `controller.allowPersonal: true` where the terms allow it. Docs: guide pages 6,
       12, 13 and 14, `learnings.md`.
       - **e2e, T152:** with no `--anthropic`, an agent and a run use their user's subscription; a user with no
         subscription is told what to do.
+        *As done:* T152a (Alice's agent), T152b (in T118a: her labelled run), T152c (Carol, no subscription: `up`
+        refused with `angband secrets set CLAUDE_OAUTH`); T150c's labelled run now uses Bob's subscription; T108–T115
+        are labelled by Alice (a user).
 
     **On OrbStack, by hand** (recorded in `docs/installation.md`): after 15a, the grants given to today's users on
     `AngbandSpikeOrg` (agents and runs), so 15b changes nothing for them; after 15b, a user without a grant tried

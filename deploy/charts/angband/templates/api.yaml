@@ -81,8 +81,8 @@ subjects:
 - {apiGroup: rbac.authorization.k8s.io, kind: User, name: "angband:user:{{ $id }}"}
 {{- end }}
 ---
-# They read the organization's runs and their output (decision 31): those of triggers with runAs: federated, in the shared
-# agents' namespace. Reading only: they start, stop and enter nothing there.
+# They read the organization's runs and their output (decision 31): those in the shared agents' namespace, started before
+# step 15d (since, every run is its labeller's, in their namespace). Reading only: they start, stop and enter nothing there.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -216,7 +216,7 @@ spec:
     message: "the repository, and who declared it, can't change"
   - expression: >-
       !variables.write || !variables.itself || object.spec.?declaredBy.orValue('') in {{ $a.admins | default list | toJson | replace "\"" "'" }} ||
-      object.spec.?triggers.orValue([]).all(t, t.?runAs.orValue('federated') == 'labeller')
+      object.spec.?triggers.orValue([]).all(t, t.?runAs.orValue('labeller') == 'labeller')
     message: "a user's triggers run as the labeller: only an admin's have the organization's access"
 ---
 apiVersion: admissionregistration.k8s.io/v1

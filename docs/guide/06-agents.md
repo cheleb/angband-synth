@@ -75,7 +75,7 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
 
 | Command | Does |
 |---------|------|
-| `up <owner/repo> [--ttl 8h] [--profile repo-rw] [--name N]` | create the grant from the profile (by default an App token scoped to the repo, plus federated Anthropic), wait for `Accepted`, create the StatefulSet, make it the grant's owner, clone the repo. Rerunning it resumes a start that stopped half-way and changes nothing else |
+| `up <owner/repo> [--ttl 8h] [--profile repo-rw] [--name N]` | create the grant from the profile (by default an App token scoped to the repo, plus the user's own Claude subscription, `personal`, since step 15d; `--anthropic federated` for the organization's, by an admin's grant), wait for `Accepted`, create the StatefulSet, make it the grant's owner, clone the repo. Rerunning it resumes a start that stopped half-way and changes nothing else |
 | `exec <agent> [-T] -- <cmd…>` | run a command in the clone; a terminal when stdin is one (`claude` interactive), the command's exit code returned. Without a terminal (`-T`, or output redirected), stdin is passed on only when piped or redirected: `claude -p "…"` from a terminal no longer waits for input that never comes |
 | `extend <agent> [--ttl 8h]` | push `expiresAt` to now + ttl |
 | `status [<agent>]` | every agent in the namespace (or one): repository, pod, grant, expiry, workspace |
@@ -106,6 +106,8 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
   ```
 
   Without them the API server refuses `up` and nothing is created (T80).
+  There, no one's subscription can serve (no user): since step 15d, when the default is a person's own, ask for the
+  organization's access, `angband up … --anthropic federated`.
 - **`angband logs` goes through angband-api** (phase 8, decision 10): the API reads angband-authz's pods' logs itself and answers with the caller's namespace's decisions only ([page 15](15-api.md)). Users don't read those pods' logs themselves: that couldn't be narrowed to one user's lines (7g, decision 13). The kubeconfig's way reads them directly, which only an admin may. angband-logs, the service that did this before the API (7g), is retired. Decisions keep the same lifetime (until the kubelet rotates the log, or the pod goes); a log store with tenants would go behind the API later.
 - **Personal secrets** (7g, decision 5): a catalog secret marked `scope: user`, such as a Claude subscription, has a value per user. An agent in `angband-u-<id>` gets that user's value; in a namespace with no user, or for a user with none, its grant isn't accepted and `up` says what to store ([page 12](12-claude-subscription.md)). The user is the namespace's label, which only an admin sets, never anything in the grant.
 - **Commands go through the `exec` subresource,** that is, the API server and the kubelet, not the pod network. Agents still accept **no** connections. The control moves to Kubernetes permissions: whoever has `pods/exec` in the agents' namespace can drive the agents, and the API server's audit log records each exec.

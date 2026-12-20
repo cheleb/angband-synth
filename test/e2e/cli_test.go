@@ -222,7 +222,7 @@ func cliChecks(t, top *testing.T, op user, repo, other string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if r := op.run(t, "", "up", owner+"/"+repo); r.code != 0 {
+		if r := op.run(t, "", "up", owner+"/"+repo, "--anthropic", "federated"); r.code != 0 {
 			t.Fatalf("second up: %s", r)
 		}
 		after, err := E.kc.CoreV1().Pods(op.ns).Get(bg(t), agent.PodName(repo), metav1.GetOptions{})
@@ -295,7 +295,7 @@ func cliChecks(t, top *testing.T, op user, repo, other string) {
 			t.Run(c.profile, func(t *testing.T) {
 				name := "t88-" + strings.TrimPrefix(c.profile, "broken-")
 				t.Cleanup(func() { agentDown(t, op.ns, name) }) // the tests' rights: a broken port-forward can't leave it behind
-				up := op.run(t, "", "up", owner+"/"+repo, "--name", name, "--profile", c.profile, "--ttl", "10m")
+				up := op.run(t, "", "up", owner+"/"+repo, "--name", name, "--profile", c.profile, "--ttl", "10m", "--anthropic", "federated")
 				switch {
 				case c.upRefusal != "" && (up.code != 1 || !strings.Contains(up.stderr, c.upRefusal) || !strings.Contains(up.stderr, "angband check "+name)):
 					t.Fatalf("up: want a refusal (%q) pointing at check: %s", c.upRefusal, up)

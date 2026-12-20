@@ -2,7 +2,7 @@
 {{- /*
 angband-controller (plans/phase-7d-triggers.md): GitHub issues labelled by someone with write permission start runs.
 It runs in the agents' namespace as an agent: its GitHub calls go through the egress gateway with a placeholder. A
-trigger may run as the label's author, in their namespace (7g). What it watches is the Repository objects (phase 8,
+run is its labeller's, in their namespace (7g; always since step 15d). What it watches is the Repository objects (phase 8,
 step 7a); its AgentGrant, scoped to them, is angband-users' to write (users.yaml). Its Kubernetes rights are its Roles,
 narrowed by ValidatingAdmissionPolicies: RBAC can't look inside a grant or a Job (the policies were tested case by case in step 1: plans/phase-7d/policy-sketch.yaml).
 */ -}}
@@ -13,13 +13,14 @@ narrowed by ValidatingAdmissionPolicies: RBAC can't look inside a grant or a Job
 {{- $user := printf "system:serviceaccount:%s:%s" $ns $c.name -}}
 {{- if and $c.repositories (not $c.triggers) }}{{ fail "controller.triggers: at least one for controller.repositories (there is no default)" }}{{ end }}
 {{- if and $c.triggers (not $c.repositories) }}{{ fail "controller.repositories: none, so nothing uses controller.triggers" }}{{ end }}
+{{- if $c.credentials }}{{ fail "controller.credentials: gone since step 15d: every run is its labeller's, on their choices (a trigger's runAs: federated, the organization's access)" }}{{ end }}
 {{- if lt (int $c.maxRuns) 1 }}{{ fail (printf "controller.maxRuns %v: at least 1" $c.maxRuns) }}{{ end }}
 {{- $pi := toString $c.pollInterval -}}
 {{- if not (regexMatch "^[0-9]+(s|m|h)$" $pi) }}{{ fail (printf "controller.pollInterval %q: a duration such as 60s or 2m" $pi) }}{{ end }}
 {{- if and (hasSuffix "s" $pi) (lt (int (trimSuffix "s" $pi)) 15) }}{{ fail (printf "controller.pollInterval %s: at least 15s" $pi) }}{{ end }}
 {{- range $c.triggers }}
-{{- /* Whose identity its runs act with (plans/phase-7g-users.md, decision 10). */ -}}
-{{- if not (has (.runAs | default "federated") (list "federated" "labeller" "labeller-or-federated")) }}{{ fail (printf "controller.triggers: label %s: runAs %s: want federated, labeller or labeller-or-federated" .label .runAs) }}{{ end }}
+{{- /* Which access its runs use, as their labeller (plans/phase-7g-users.md, decision 10; step 15d). */ -}}
+{{- if not (has (.runAs | default "labeller") (list "federated" "labeller" "labeller-or-federated")) }}{{ fail (printf "controller.triggers: label %s: runAs %s: want federated, labeller or labeller-or-federated" .label .runAs) }}{{ end }}
 {{- end }}
 {{- $profiles := include "angband.triggerProfiles" . | fromJsonArray -}}
 {{- $secrets := list -}}
@@ -31,15 +32,8 @@ narrowed by ValidatingAdmissionPolicies: RBAC can't look inside a grant or a Job
 {{- $secrets = concat $secrets $p.secrets }}
 {{- $images = append $images (default $.Values.agents.image $p.image) }}
 {{- end }}
-{{- /* The runs' credentials, as resolved (asked for, else the default): never a person's subscription. */ -}}
-{{- range $prov, $pr := .Values.agents.credentials }}
-{{- $choice := default $pr.default (index ($c.credentials | default dict) $prov) }}
-{{- if not (hasKey $pr.choices $choice) }}{{ fail (printf "controller.credentials.%s: %s is not one of agents.credentials.%s.choices" $prov $choice $prov) }}{{ end }}
-{{- $cr := index $pr.choices $choice }}
-{{- if eq $cr.secret "CLAUDE_OAUTH" }}{{ fail (printf "controller.credentials.%s: %s is CLAUDE_OAUTH, a person's subscription: not for unattended runs" $prov $choice) }}{{ end }}
-{{- $secrets = append $secrets $cr.secret }}
-{{- end }}
-{{- /* A labeller's run resolves its author's own choices: any of the cluster's, a subscription only if allowed. */ -}}
+{{- /* A run resolves its labeller's own choices (step 15d: every run is theirs): any of the cluster's, a subscription
+only if allowed. */ -}}
 {{- range $prov, $pr := .Values.agents.credentials }}
 {{- range $name, $cr := $pr.choices }}
 {{- if or (ne $cr.secret "CLAUDE_OAUTH") $c.allowPersonal }}{{ $secrets = append $secrets $cr.secret }}{{ end }}
@@ -61,7 +55,7 @@ spec:
   - label: {{ .label | quote }}
     profile: {{ .profile }}
     command: {{ toJson .command }}
-    runAs: {{ .runAs | default "federated" }}
+    runAs: {{ .runAs | default "labeller" }}
   {{- end }}
 ---
 {{- end }}
@@ -80,7 +74,7 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 data:
   config.yaml: |
-    {{- $cfg := dict "pollInterval" $pi "maxRuns" (int $c.maxRuns) "credentials" $c.credentials }}
+    {{- $cfg := dict "pollInterval" $pi "maxRuns" (int $c.maxRuns) }}
     {{- if $c.deadline }}{{ $_ := set $cfg "deadline" $c.deadline }}{{ end }}
     {{- if $c.allowPersonal }}{{ $_ := set $cfg "allowPersonal" true }}{{ end }}
     {{- toYaml $cfg | nindent 4 }}

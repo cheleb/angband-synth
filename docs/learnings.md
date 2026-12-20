@@ -1312,3 +1312,19 @@ on it. Starting it, the controller turned out to have done exactly that since ph
   `grep edited internal/controller` would have shown it in a second.
 - **Say so as soon as it's found**, and shrink the step to what is new (here, the record of what ran: the text's
   hash in the comment and on the Job), rather than build the plan as written.
+
+## 83. A default that needs a person breaks where there is none; a stored value is better reinterpreted than removed (2026-12-20)
+
+Step 15d made a person's own subscription the default and every run its labeller's. Two things came up that the plan
+hadn't said.
+
+- **A default tied to a person has nowhere to go without one.** The operator's shared namespace has no user, so
+  `personal` can't serve there: its agents now ask for `--anthropic federated` explicitly (the e2e operator's ups
+  too). A hidden per-namespace default would have hidden the choice; the refusal already says what to do.
+- **An enum value already stored is a contract.** Repositories hold `runAs: federated` (the CRD's old default was
+  materialized at creation). Removing the value would have made them invalid at their next update; keeping its
+  name with a meaning that fits the new rule (the labeller, on the organization's access, granted for runs) let
+  every stored object keep working, and moved only the default (`labeller`).
+- **A config field the binary reads strictly goes with the chart that renders it.** `controller.credentials` is
+  gone from both at once, and the chart refuses it with why, rather than rendering a ConfigMap the new controller
+  would refuse to start on.

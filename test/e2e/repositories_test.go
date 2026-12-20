@@ -97,7 +97,7 @@ func TestRepositoryObjects(t *testing.T) {
 		notHere := E.newIssue(t, "T126 a label that isn't this repository's")
 		E.labelIssue(t, owner, notHere, label)
 		n := other.newIssue(t, "T126 its own trigger")
-		other.labelIssue(t, owner, n, label)
+		other.labelIssue(t, aliceWriter, n, label) // a user: since step 15d the run is hers
 		s := other.waitIssue(t, n, 3*time.Minute, "done", func(s issueState) bool { return slices.Contains(s.labels, "angband:done") })
 		if !hasComment(s, "Started run `"+short+"-other-") || len(other.issueJobs(t, n)) != 1 {
 			t.Errorf("comments %q, %d Jobs", s.comments, len(other.issueJobs(t, n)))

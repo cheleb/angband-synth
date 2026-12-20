@@ -314,6 +314,23 @@ so 15b changes nothing for today's users. **Rolling back** 15b is its pull reque
 | 3 | The running agents: `kubectl get agentgrants -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,REASON:.status.conditions[0].reason`. A grant from before 15b, in a user's namespace with `ANTHROPIC_FEDERATED`, names no repository: `angband extend <agent> --ttl 8h` adds it | every grant `Valid` (but those already refused for another reason) | |
 | 4 | A user without the grant tries `federated`: an admin takes one user's grant back (`... none`), that user runs `angband up <repo>`, then gets it back (`... both`) | refused before anything is made, with what to do; after, `up` works | |
 
+## Q. A person's own subscription by default, every run its labeller's, on OrbStack
+
+Step 15d ([plans/several-organizations.md](../plans/several-organizations.md)): `agents.credentials.anthropic.default`
+becomes `personal` (the user's own subscription), and every triggered run is its labeller's, in their namespace
+(`runAs: federated` now means the labeller on the organization's access, if granted for runs). **The chart keeps
+`controller.allowPersonal: false`**: until the subscription's terms are confirmed (decision 7 of
+[plans/claude-subscription.md](../plans/claude-subscription.md)), a run on a subscription is refused, with what to do.
+**Rolling back** is `agents.credentials.anthropic.default: federated` in `deploy/values/orbstack.yaml` (agents), and
+15d's pull request reverted (runs as no one).
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Before merging: part P's grants are in place (`angband users`: `angbandspikeorg(agents,runs)` for whoever starts agents or puts labels on). For each of them who wants the organization's access by default: `kubectl -n angband-u-<id> create configmap angband-user --from-literal=anthropic=federated` (theirs to do, in their namespace). Or, once the terms are read and allow it, `controller.allowPersonal: true` in `deploy/values/orbstack.yaml` | the ConfigMaps exist, or the value is set | |
+| 2 | Merge 15d and its digests | ArgoCD Synced and Healthy; `kubectl -n angband-agents get cm angband-controller -o yaml` has no `credentials`; `kubectl get repositories.angband.io -o custom-columns=NAME:.metadata.name,RUNAS:.spec.triggers[*].runAs` | |
+| 3 | An agent with no `--anthropic`: `angband up <repo>` by a user with no preference | its grant holds `CLAUDE_OAUTH` (their stored subscription), or the refusal says `angband secrets set CLAUDE_OAUTH`; with the preference of step 1, `ANTHROPIC_FEDERATED` | |
+| 4 | A labelled run on `angband-scala` (orca) | "Started run … as @<handle>, in their namespace"; its Job in `angband-u-<id>`, not `angband-agents`; or, on a subscription with `allowPersonal` off, refused with what to do | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

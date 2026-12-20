@@ -15,8 +15,8 @@ func spec(command ...string) *v1alpha1.RepositorySpec {
 
 func TestOf(t *testing.T) {
 	ts, err := Of(spec("orca", "{{.Task}}"))
-	if err != nil || len(ts) != 1 || ts[0].Profile != "orca" || ts[0].RunAs != v1alpha1.RunAsFederated {
-		t.Fatalf("%+v, %v: want the repository's profile, federated", ts, err)
+	if err != nil || len(ts) != 1 || ts[0].Profile != "orca" || ts[0].RunAs != v1alpha1.RunAsLabeller {
+		t.Fatalf("%+v, %v: want the repository's profile, as the labeller (step 15d)", ts, err)
 	}
 	// Whatever the issue's text holds stays one argument, unread: a template in it isn't one.
 	got, err := ts[0].Render(Issue{Task: "$(rm -rf /) {{.Number}}"})

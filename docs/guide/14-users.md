@@ -90,7 +90,8 @@ the controller and for runs that act as no one.
 kubectl create configmap angband-user --from-literal=anthropic=personal
 ```
 
-The order is: the flag, then the user's `angband-user`, then the cluster's default (`agents.credentials.anthropic.default`).
+The order is: the flag, then the user's `angband-user`, then the cluster's default (`agents.credentials.anthropic.default`:
+`personal` since step 15d, the user's own subscription; `federated` needs an admin's grant, below).
 A preference isn't a secret, and isn't the admin's either: it isn't in the list, nor in the store.
 
 ## Personal secrets
@@ -136,11 +137,11 @@ angband-logs did it in 7g, and is retired). Users don't read angband-authz's pod
 
 ## Triggered runs, as the label's author
 
-A trigger with **`runAs: labeller`** runs as the person who put the label on, if they're a user: **in their
-namespace, with their own default credentials**. `labeller-or-federated` falls back to the organization's for anyone
-else; `federated` (the default) is the shared namespace, as before. Their subscription only serves such a run with
-`controller.allowPersonal: true`: **whether its terms allow it is for you to check.** Details:
-[page 13](13-triggers.md#whose-run-it-is).
+**Every run is its labeller's** (step 15d): the person who put the label on must be a user, and the run goes **in
+their namespace**. With `runAs: labeller` (the default), **on their own credentials** (their preference, else the
+cluster's default, their subscription); with `runAs: federated`, on the organization's access, if an admin granted it
+to them for runs. Their subscription only serves a run with `controller.allowPersonal: true`: **whether its terms
+allow it is for you to check.** Details: [page 13](13-triggers.md#whose-run-it-is).
 
 ## Signing up
 
@@ -206,8 +207,9 @@ angband users                                                            # FEDER
     scopes must agree with), for agents, or for runs if the controller wrote it. It watches the `User`s: a grant
     taken back stops a running agent's access within seconds. A grant from before 15b names no repository: an
     `angband extend` or `angband up` adds it.
-- **Not yet:** the trigger's `runAs: federated` and `labeller-or-federated` (runs as no one, in the shared namespace)
-  still run on the organization's access until 15d, which also makes a person's own subscription the default.
+- **The default is a person's own subscription (15d)**, for agents and runs: `federated` is asked for (`--anthropic
+  federated`, a preference, or a trigger's `runAs: federated`), and needs the grant. Runs as no one, in the shared
+  namespace, are gone: a run is always its labeller's.
 
 ## Adding a user
 

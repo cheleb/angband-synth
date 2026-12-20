@@ -58,14 +58,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 
-	// The runs' credentials against the cluster's: none is a person's subscription. (The triggers are the Repository
+	// The cluster's credentials: a run resolves its labeller's choices with them. (The triggers are the Repository
 	// objects', which angband-users checks.)
 	agents, err := agent.LoadConfig(ctx, kc, dyn, ns)
 	if err != nil {
 		fatal("the agents' defaults", err)
-	}
-	if err := cfg.Check(agents); err != nil {
-		fatal("credentials", err)
 	}
 	var deadline time.Duration
 	if cfg.Deadline != "" {
@@ -92,11 +89,10 @@ func main() {
 		Running:      controller.KubeRunning{Dyn: dyn},
 		Users:        users,
 		GitHub:       &controller.GitHub{BaseURL: env("ANGBAND_GITHUB_API", "https://api.github.com"), Token: os.Getenv("GITHUB_TOKEN"), HTTP: httpc},
-		Runs: &controller.KubeRuns{Agents: &agent.Client{KC: kc, Dyn: dyn, REST: rc, Namespace: ns}, Users: users, Log: log,
-			Credentials: cfg.Credentials},
-		Log:         log,
-		Deadline:    deadline,
-		Credentials: agents.Credentials,
+		Runs:         &controller.KubeRuns{Agents: &agent.Client{KC: kc, Dyn: dyn, REST: rc, Namespace: ns}, Users: users, Log: log},
+		Log:          log,
+		Deadline:     deadline,
+		Credentials:  agents.Credentials,
 	}
 
 	// One replica polls at a time (a Lease): two would double the API calls, though the label claim keeps runs single.

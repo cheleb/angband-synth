@@ -47,7 +47,7 @@ func Of(spec *v1alpha1.RepositorySpec) ([]Trigger, error) {
 			t.Profile = spec.Profile
 		}
 		if t.RunAs == "" {
-			t.RunAs = v1alpha1.RunAsFederated
+			t.RunAs = v1alpha1.RunAsLabeller
 		}
 		for _, a := range rt.Command {
 			tpl, err := template.New("arg").Option("missingkey=error").Parse(a)

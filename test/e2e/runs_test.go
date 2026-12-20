@@ -40,6 +40,10 @@ func (e *env) startRun(t *testing.T, ac *agent.Client, o agent.RunOptions) strin
 	t.Helper()
 	owner, repo, _ := strings.Cut(e.repo, "/")
 	o.Owner, o.Repo = owner, repo
+	// The operator's, in the shared namespace: no one's subscription, so the organization's access (step 15d).
+	if o.Credentials == nil && ac.Namespace == e.ns {
+		o.Credentials = map[string]string{"anthropic": "federated"}
+	}
 	name, err := ac.StartRun(bg(t), o)
 	if err != nil {
 		t.Fatalf("start: %v", err)

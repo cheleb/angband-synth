@@ -18,8 +18,9 @@ agent:  claude  (CLAUDE_CODE_OAUTH_TOKEN=ANGBAND_PH_CLAUDE_OAUTH)
   `authorization`. Sent anywhere else, its placeholder is denied and counted as a leak, like any other.
 - **The credential `anthropic: personal`** (chart value `agents.credentials`, phase 7g) adds `CLAUDE_OAUTH` and
   `CLAUDE_CODE_OAUTH_TOKEN` to the agent's grant and environment, in place of `federated`'s `ANTHROPIC_FEDERATED`
-  and `ANTHROPIC_AUTH_TOKEN`. It's chosen apart from the profile: any profile, either credential. Federation stays
-  the default.
+  and `ANTHROPIC_AUTH_TOKEN`. It's chosen apart from the profile: any profile, either credential. **It is the
+  default since step 15d** ([plan](../../plans/several-organizations.md)), for agents and runs; the organization's
+  access (`federated`) is an admin's grant per user and organization ([page 14](14-users.md#the-organizations-claude-access-by-grant)).
 - **What Claude Code does with it** (Claude Code 2.1.332, checked on OrbStack, then by T99 in stage 2):
   - it accepts the placeholder as is: there's no local check of the token's format;
   - it sends it only to `api.anthropic.com`, as `Authorization: Bearer`, on `/api/claude_code/settings`,
@@ -41,15 +42,16 @@ value, never another's, whatever its grant says: one catalog entry, one `--anthr
   ([page 14](14-users.md#personal-secrets)). Without angband-api, an admin stores it with `scripts/store.sh put --env E
   --user <id> CLAUDE_OAUTH -`, or hands the user a store token that writes their values and nothing else
   (`scripts/store.sh setup-user`).
-- **Refused, with what to do:** `--anthropic personal` in a namespace with no user (the shared `angband-agents`), or
-  for a user with no value: angband-authz doesn't accept the grant, and `up` stops with its message. There's no
-  fallback to anyone else's subscription.
+- **Refused, with what to do:** `personal` (asked for, or the default) in a namespace with no user (the shared
+  `angband-agents`: there, ask for `--anthropic federated`), or for a user with no value: angband-authz doesn't
+  accept the grant, and `up` stops with its message. There's no fallback to anyone else's subscription.
 - **Unlike the environment's keys,** a missing personal value stops nothing else: each user's key has its own
   ExternalSecret.
 
-A triggered run may use its author's subscription only when it runs as them (`runAs: labeller`) and the cluster
-allows it (`controller.allowPersonal: true`): [page 13](13-triggers.md#whose-run-it-is). Users overall:
-[page 14](14-users.md).
+A triggered run is always its labeller's since step 15d, and may use their subscription only if the cluster allows it
+(`controller.allowPersonal: true`, off in the chart: **whether the subscription's terms allow unattended runs is
+yours to check**, decision 7 of [the plan](../../plans/claude-subscription.md)): [page 13](13-triggers.md#whose-run-it-is).
+Users overall: [page 14](14-users.md).
 
 **On OrbStack, `CLAUDE_OAUTH` is personal** since 7g step 6 (#108): `secretStore.personalKeys`, and `scope: user` in
 `deploy/catalog/grants.yaml`. Its value is yours, at `angband/orbstack/users/<your id>/CLAUDE_OAUTH`, and only agents

@@ -108,7 +108,7 @@ spec:
                       minLength: 1
                       type: string
                     runAs:
-                      default: federated
+                      default: labeller
                       description: 'RunAs is a trigger''s policy: whose identity its
                         runs act with (plans/phase-7g-users.md, decision 10).'
                       enum:

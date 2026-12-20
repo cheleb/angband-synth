@@ -6,10 +6,11 @@ import dev.cheleb.angband.web.onboarding.*
 
 object RepositoryParts:
 
+  // Since step 15d a run is always its labeller's: runAs says which access it uses.
   def runAs(word: String): String = word match
-    case RunAs.labeller            => "whoever puts the label on"
-    case RunAs.federated           => "the organization"
-    case RunAs.labellerOrFederated => "whoever puts the label on if they are a user, else the organization"
+    case RunAs.labeller            => "whoever puts the label on, on their own access"
+    case RunAs.federated           => "whoever puts the label on, on the organization's access (if granted)"
+    case RunAs.labellerOrFederated => "whoever puts the label on, on their own access (as labeller)"
     case other                     => other
 
   def chips(repository: Repository): List[HtmlElement] =

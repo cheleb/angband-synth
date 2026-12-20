@@ -139,7 +139,7 @@ data:
             hosts:
             - api.anthropic.com
             secret: CLAUDE_OAUTH
-        default: federated
+        default: personal
     forge: https://github.com
     gateway:
       name: angband-egress
@@ -259,7 +259,7 @@ data:
             hosts:
             - api.anthropic.com
             secret: CLAUDE_OAUTH
-        default: federated
+        default: personal
     forge: https://github.com
     gateway:
       name: angband-egress

@@ -232,7 +232,8 @@ func agentUp(t, top *testing.T, u user, repo string) repoAgent {
 	}
 	top.Cleanup(func() { agentDown(top, u.ns, repo) }) // before up: a start that fails half-way leaves nothing behind
 	owner := strings.Split(E.repo, "/")[0]
-	if r := u.run(t, "", "up", owner+"/"+repo, "--ttl", "8h"); r.code != 0 {
+	// The operator's, in the shared namespace: no one's subscription, so the organization's access (step 15d).
+	if r := u.run(t, "", "up", owner+"/"+repo, "--ttl", "8h", "--anthropic", "federated"); r.code != 0 {
 		t.Fatalf("angband up: %s", r)
 	}
 	return repoAgent{name: name, pod: agent.PodName(name), u: u}

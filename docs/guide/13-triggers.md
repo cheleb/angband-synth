@@ -46,7 +46,7 @@ spec:
   triggers:
   - label: "angband:implement"
     command: [orca, run, implement_tested, "{{.Task}}"]
-    runAs: labeller                       # federated by default
+    runAs: labeller                       # the default; federated: the organization's access
 ```
 
 - **The chart makes one for each entry of `controller.repositories`**, with all of `controller.triggers`. Those are
@@ -92,13 +92,14 @@ angband repositories remove owner/repo
 |-----|-----|
 | **An admin of the repository on GitHub** | Declare it, if Angband's GitHub App reaches it. Being an Angband admin doesn't replace that |
 | **Who declared it** | Change its triggers, while still its admin on GitHub; remove it, always |
-| **An Angband admin** (`api.admins`) | Change or remove any declared one, and use `--run-as federated` or `labeller-or-federated` |
+| **An Angband admin** (`api.admins`) | Change or remove any declared one, and use `--run-as federated` (or `labeller-or-federated`, the same as `labeller` since 15d) |
 | **Any other user** | See the list; put a label on (with `write`), which starts a run as them |
 
 - **On a personal account's repository, only its owner is an admin on GitHub:** collaborators get `write` at most, so
   they can't declare it. In an organization, its owners are admins of every repository, and others can be made admins.
-- **A user's triggers run as the labeller.** This is the API's default, and the only choice for a user: with
-  `federated`, they would let everyone who has `write` on their repository spend the organization's access.
+- **A user's triggers use the labeller's own access** (`labeller`). This is the API's default, and the only choice
+  for a user: with `federated`, they would make every labeller granted the organization's access spend it on their
+  repository.
 - **The command is the declarer's, the credentials are the labeller's.** Putting a label on runs, with your access,
   a command that the repository's admin wrote. Read it first: `GET /v1/repositories` shows it.
 - **How the API asks GitHub.** It calls through the gateway with a placeholder, as an agent does, and one AgentGrant of
@@ -125,27 +126,33 @@ angband repositories remove owner/repo
 | **The text is at most 32 KiB** | It becomes one argument of the command |
 | **One run per issue: the label is the lock** | The controller removes the trigger label before anything else (a 404: someone else took it), then adds `angband:running`. At the end, `angband:done` or `angband:failed`. Labelling again starts a new run |
 | **At most `controller.maxRuns` at once** (2 by default), cluster-wide | Past it, an issue waits, and is told so once (even across a controller restart) |
-| **No subscription, unless the run is its owner's and allowed** | A federated run's Anthropic credential (`controller.credentials`, else the cluster's default) can't be `CLAUDE_OAUTH`: refused by the chart and by the controller, and profiles can't hold it at all (7g): unattended runs use the organization's access ([page 12](12-claude-subscription.md)). A labeller's run (below) may use its author's own subscription only with `controller.allowPersonal: true` |
+| **A subscription only if allowed** | A run (always its labeller's, below) may use its labeller's own subscription, the cluster's default since step 15d, only with `controller.allowPersonal: true`; profiles can't hold `CLAUDE_OAUTH` at all (7g). Whether a subscription's terms allow unattended runs is the operator's call ([page 12](12-claude-subscription.md)) |
 
 ## Whose run it is
 
-A trigger's **`runAs`** says whose identity its runs act with ([plan 7g](../../plans/phase-7g-users.md), decision 10):
+**A run is always its labeller's** (step 15d of [the plan](../../plans/several-organizations.md)): the label's
+author must be an active `User` ([page 14](14-users.md)) (their GitHub handle, ignoring case), and the run goes **in
+their namespace** ([page 6](06-agents.md)). Anyone else's label, even with `write`, is refused, with a comment. A
+trigger's **`runAs`** says only which access the run uses ([plan 7g](../../plans/phase-7g-users.md), decision 10):
 
-| `runAs` | Where the run goes, and its credentials |
-|---------|------------------------------------------|
-| **`federated`** (the default in the values and in a `Repository`; an admin's only through the API) | The shared agents' namespace, as no one, with `controller.credentials` (the organization's): the runs above. **Only Angband's admins see them**, apart from their own, whoever put the label on: on [the web UI](16-web.md#your-runs), or with `angband runs --organization` |
-| **`labeller`** | The label's author, who must be an active `User` ([page 14](14-users.md)) (their GitHub handle, ignoring case): **in their namespace** ([page 6](06-agents.md)), with **their own default credentials** (their `angband-user` preference, else the cluster's default). Anyone else's label is refused, with a comment |
-| **`labeller-or-federated`** | The author's, as `labeller`, if they're a user; anyone else's (still with `write`), federated |
+| `runAs` | The run's credentials |
+|---------|-----------------------|
+| **`labeller`** (the default in the values, in a `Repository` and through the API) | **The labeller's own**: their `angband-user` preference, else the cluster's default, their subscription (`personal`) |
+| **`federated`** (an Angband admin's only, through the API) | **The organization's access** (the choice marked `byGrant`), whatever the labeller prefers, if an admin granted it to them on the repository's organization for runs; else refused, the comment saying what to do (`angband users federated <handle> <org> runs`) |
+| **`labeller-or-federated`** | The same as `labeller` since 15d (before, anyone else's label ran as no one) |
 
-- **A personal subscription is refused unless allowed.** If the author's preference is their subscription
-  (`anthropic: personal`), the run is refused, saying so, unless `controller.allowPersonal: true`. **Whether a
-  subscription may serve a triggered run is for you to check against its terms.** With it allowed, angband-authz
-  gives the run the author's own value, as for their agents ([page 4](04-credential-sources.md)); with no value
-  stored, the run fails to start with the `store.sh` command to run.
-- **The organization's access is the grant's (step 15b).** If the author's choice is `federated` (marked `byGrant`)
-  and no admin granted them it on the repository's organization for runs, the run uses their subscription instead,
-  so it goes as the point above says; refused, the comment says to ask an admin (`angband users federated <handle>
-  <org> runs`). [Page 14](14-users.md#the-organizations-claude-access-by-grant).
+- **Before 15d**, `federated` (the default then) ran as no one, in the shared agents' namespace, with
+  `controller.credentials`. Those runs are gone, and so is `controller.credentials` (the chart refuses it). Admins
+  still see the old ones until their TTL ends ([the web UI](16-web.md#your-runs), `angband runs --organization`).
+- **A personal subscription is refused unless allowed.** If the run's choice is the labeller's subscription (their
+  preference, or the cluster's default), the run is refused, saying so, unless `controller.allowPersonal: true`.
+  **Whether a subscription may serve a triggered run is for you to check against its terms** (the chart leaves it
+  off). With it allowed, angband-authz gives the run the labeller's own value, as for their agents
+  ([page 4](04-credential-sources.md)); with no value stored, the run fails to start with what to do.
+- **The organization's access is the grant's (step 15b).** If the labeller's own choice is `federated` (marked
+  `byGrant`) and no admin granted it to them on the repository's organization for runs, the run uses their
+  subscription instead, so it goes as the point above says; refused, the comment also says to ask an admin
+  (`angband users federated <handle> <org> runs`). [Page 14](14-users.md#the-organizations-claude-access-by-grant).
 - **A labeller's run carries the user's label** (`angband.io/user`, their id) on its Job and grant. The policies
   check it is the namespace's own, and none in the shared namespace.
 - **The issue never shows a user's id:** "as @alice, in their namespace". A refusal that would name it (angband-authz's
@@ -211,8 +218,9 @@ control (the same request as an admin) in T113. CEL has no clock: the policy bou
    `triggers: true`, and angband-users and angband-api read that. An admin may also declare one through angband-api
    ([page 15](15-api.md#profiles-declared-by-an-admin-step-12b)); its secrets and image then join what runs may hold
    (`angband-controller-limits`, written by angband-users). The chart refuses to
-   render an interval under 15 s, `maxRuns` under 1, an unknown profile, federated runs whose
-   Anthropic credential (`controller.credentials`, else the default) is `CLAUDE_OAUTH`, or an unknown `runAs`.
+   render an interval under 15 s, `maxRuns` under 1, an unknown profile, `controller.credentials` (gone in step 15d:
+   every run is its labeller's), or an unknown `runAs`. `controller.allowPersonal: true` lets runs use their labeller's
+   subscription, the default: read its terms first.
    `api.repositories.enabled: true` lets users [declare theirs](#declaring-a-repository).
 5. **The label** exists on the repository. Then put it on an issue, as someone with `write`.
 
@@ -235,7 +243,7 @@ has no portable signal for that, and `ping` can't stand in (a Service ClusterIP 
 | Test | What it shows |
 |------|---------------|
 | T102–T107 | Runs: a clone with working credentials, a failing command's exit code, no access after the end, the grant gone with the Job, the deadline, an image without a supported contract (exit 125), `down` |
-| T108 | A writer's label: a run, its PR, `angband:done`, the PR in the comment |
+| T108 | A writer's label (Alice's: a user, since every run is its labeller's): a run, its PR, `angband:done`, the PR in the comment |
 | T109 | A triager's label: refused, the label removed, and why |
 | T110 | An edit after the label (body, or in the same second): refused |
 | T151 | An edit after the label (the title, by the issue's author): refused, then run once labelled again; its "Started" comment gives the text's last edit and hash, and its Job the whole hash |
@@ -249,9 +257,9 @@ has no portable signal for that, and `ping` can't stand in (a Service ClusterIP 
 | T127d | angband-api's identity and an admin's: every refusal of the policy, each with its control; its one grant holds `GITHUB_APP_CHECK` only |
 | T127e | Removed by who declared it |
 | T115 | No ArgoCD marker on a triggered run |
-| T118a | `runAs: labeller`: a user's label runs in their namespace, with their user label; the comment names their handle, never their id |
+| T118a | `runAs: labeller`: a user's label runs in their namespace, with their user label; the comment names their handle, never their id. T152b: with no preference, on their subscription (the default) |
 | T118b | A writer who isn't a user: refused, with a comment |
-| T118c | The author's preference is their subscription, `allowPersonal` off: refused, saying so |
+| T118c | The labeller's preference is the organization's access, granted to her for runs: her run has it. A subscription with `allowPersonal` off (refused, saying so) is unit-tested: e2e allows it |
 | T118d | The controller's token: a grant with another user's label in Alice's namespace, none there, or one in the shared namespace: denied by the policy (the control: Alice's label in her namespace) |
 
 Stage 1, on kind against the fake GitHub, which the tests drive as its owner or a triager through the API server's

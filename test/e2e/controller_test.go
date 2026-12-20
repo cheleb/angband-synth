@@ -131,9 +131,14 @@ func countComments(s issueState, part string) int {
 	return n
 }
 
-// issueJobs are the controller's Jobs for an issue.
+// issueJobs are the controller's Jobs for an issue, in every namespace: since step 15d, its labeller's.
 func (e *env) issueJobs(t *testing.T, n int) []batchv1.Job {
-	l, err := e.kc.BatchV1().Jobs(e.ns).List(bg(t), metav1.ListOptions{LabelSelector: fmt.Sprintf("angband.io/created-by=angband-controller,angband.io/issue=%d", n)})
+	return e.issueJobsIn(t, metav1.NamespaceAll, n)
+}
+
+// issueJobsIn are the controller's Jobs for an issue in one namespace.
+func (e *env) issueJobsIn(t *testing.T, ns string, n int) []batchv1.Job {
+	l, err := e.kc.BatchV1().Jobs(ns).List(bg(t), metav1.ListOptions{LabelSelector: fmt.Sprintf("angband.io/created-by=angband-controller,angband.io/issue=%d", n)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,10 +166,11 @@ func TestController(t *testing.T) {
 	// T108–T110 in parallel: only T108 starts a run (T109 and T110 are refused), and each waits for a poll. The group
 	// ends before T111, which needs no other run (maxRuns 1).
 	t.Run("labels", func(t *testing.T) {
+		// The labels are Alice's: since step 15d a run is its labeller's, who must be a user (TestLabeller).
 		t.Run("T108 a label by a writer: a run, its PR, its end on the issue", func(t *testing.T) {
 			t.Parallel()
 			t108 = E.newIssue(t, "T108 a triggered run")
-			E.labelIssue(t, owner, t108, "angband:e2e")
+			E.labelIssue(t, aliceWriter, t108, "angband:e2e")
 			s := E.waitIssue(t, t108, 3*time.Minute, "done", func(s issueState) bool { return slices.Contains(s.labels, "angband:done") })
 			if !slices.Equal(s.labels, []string{"angband:done"}) || !hasComment(s, "Started run `") || !hasComment(s, "succeeded") || !hasComment(s, "/pull/") {
 				t.Fatalf("labels %v, comments %q: want done, started, succeeded with its PR", s.labels, s.comments)
@@ -192,11 +198,11 @@ func TestController(t *testing.T) {
 			E.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", E.repo, n), map[string]string{"body": body})
 			time.Sleep(1100 * time.Millisecond) // GitHub's times are to the second: an edit in the label's second counts
 			// Edited after the label, by its author: refused (T110), and labelled again, it runs.
-			E.labelIssue(t, owner, n, "angband:e2e-fail")
+			E.labelIssue(t, aliceWriter, n, "angband:e2e-fail")
 			E.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", E.repo, n), map[string]string{"title": title + "!"})
 			E.waitIssue(t, n, time.Minute, "refused", func(s issueState) bool { return hasComment(s, "edited after the label") })
 			time.Sleep(1100 * time.Millisecond)
-			E.labelIssue(t, owner, n, "angband:e2e-fail")
+			E.labelIssue(t, aliceWriter, n, "angband:e2e-fail")
 			s := E.waitIssue(t, n, 2*time.Minute, "started", func(s issueState) bool { return hasComment(s, "Started run `") })
 			sum := sha256.Sum256([]byte(title + "!\n\n" + body))
 			task := hex.EncodeToString(sum[:])
@@ -211,7 +217,7 @@ func TestController(t *testing.T) {
 		t.Run("T110 an issue edited after its label: refused", func(t *testing.T) {
 			t.Parallel()
 			n := E.newIssue(t, "T110 edited after the label")
-			E.labelIssue(t, owner, n, "angband:e2e")
+			E.labelIssue(t, aliceWriter, n, "angband:e2e")
 			E.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", E.repo, n), map[string]string{"body": "something else to do"})
 			s := E.waitIssue(t, n, time.Minute, "refused", func(s issueState) bool { return hasComment(s, "Not started") })
 			if len(s.labels) != 0 || !hasComment(s, "edited after the label") || len(E.issueJobs(t, n)) != 0 {
@@ -223,10 +229,10 @@ func TestController(t *testing.T) {
 
 	t.Run("T111 maxRuns 1: the second issue waits, then runs; T112 its failure is on the issue; T114 a controller restart mid-run", func(t *testing.T) {
 		a := E.newIssue(t, "T111 a long run")
-		E.labelIssue(t, owner, a, "angband:e2e-sleep")
+		E.labelIssue(t, aliceWriter, a, "angband:e2e-sleep")
 		E.waitIssue(t, a, time.Minute, "running", func(s issueState) bool { return slices.Contains(s.labels, "angband:running") })
 		b := E.newIssue(t, "T111 waits, then fails")
-		E.labelIssue(t, owner, b, "angband:e2e-fail")
+		E.labelIssue(t, aliceWriter, b, "angband:e2e-fail")
 		E.waitIssue(t, b, time.Minute, "told to wait", func(s issueState) bool { return hasComment(s, "Waiting") })
 		if len(E.issueJobs(t, b)) != 0 {
 			t.Fatal("a second run while maxRuns is 1")

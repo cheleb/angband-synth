@@ -6,13 +6,10 @@ package controller
 
 import (
 	"fmt"
-	"maps"
-	"slices"
 	"time"
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/trigger"
 )
 
@@ -37,11 +34,8 @@ type Config struct {
 	MaxRuns      int    `json:"maxRuns"`
 	// Deadline, if set, is the runs' deadline (default: the agents' ConfigMap's).
 	Deadline string `json:"deadline,omitempty"`
-	// Credentials are the runs' credentials, provider → choice (the agents' ConfigMap's format 4); a provider left out
-	// gets its default. Never a person's subscription (decision 10 of 7d).
-	Credentials map[string]string `json:"credentials,omitempty"`
-	// AllowPersonal lets a labeller's run use its author's subscription (their preference): whether the subscription's
-	// terms allow it is the cluster admin's call. Without it, such a run is refused.
+	// AllowPersonal lets a run use its labeller's subscription (their preference, or the cluster's default since step
+	// 15d): whether the subscription's terms allow it is the cluster admin's call. Without it, such a run is refused.
 	AllowPersonal bool `json:"allowPersonal,omitempty"`
 }
 
@@ -69,29 +63,4 @@ func ParseConfig(data []byte) (*Config, error) {
 		}
 	}
 	return &c, nil
-}
-
-// Check holds the runs' credentials against the cluster's: as resolved (asked for, else the default), none may be a
-// person's subscription (decision 10 of 7d: unattended runs use the organization's access).
-func (c *Config) Check(agents *agent.Config) error {
-	for _, prov := range slices.Sorted(maps.Keys(agents.Credentials)) {
-		pr := agents.Credentials[prov]
-		choice := c.Credentials[prov]
-		if choice == "" {
-			choice = pr.Default
-		}
-		cr, ok := pr.Choices[choice]
-		if !ok {
-			return fmt.Errorf("credentials: %s=%s is not one of the cluster's choices", prov, choice)
-		}
-		if cr.Secret == SubscriptionSecret {
-			return fmt.Errorf("credentials: %s=%s is %s, a person's subscription: not for unattended runs (set controller.credentials.%s)", prov, choice, SubscriptionSecret, prov)
-		}
-	}
-	for prov := range c.Credentials {
-		if _, ok := agents.Credentials[prov]; !ok {
-			return fmt.Errorf("credentials: no provider %s in the cluster's %s", prov, agent.ConfigMapName)
-		}
-	}
-	return nil
 }

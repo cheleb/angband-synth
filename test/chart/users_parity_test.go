@@ -28,6 +28,7 @@ import (
 // Since step 13b a user no longer writes their grants (angband-api does).
 //
 // Since step 15b the federated choice is marked byGrant (in the fixture too): only with an admin's grant.
+// Since step 15d the default is a person's subscription, personal (in the fixture too).
 //
 // Since step 5b each user also has a second subject, the name angband-api acts as: it holds exactly what theirs does.
 func TestUsersParity(t *testing.T) {
