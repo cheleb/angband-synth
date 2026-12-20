@@ -120,7 +120,8 @@ angband repositories remove owner/repo
 | Check | Why |
 |-------|-----|
 | **The label's author has `write` on the repository** (from the issue's events, then GitHub's permission API: `admin` or `write`) | GitHub lets `triage` add labels too: the label alone isn't enough. A refused label is removed, with a comment saying who put it on and with which permission |
-| **The issue wasn't edited since the label** (GraphQL `lastEditedAt` for the body, `renamed` events for the title; an edit in the label's second counts) | The label approves the text as it was. An edit asks for the label again |
+| **The issue wasn't edited since the label** (GraphQL `lastEditedAt` for the body, `renamed` events for the title; an edit in the label's second counts), whoever edited it | The label approves the text as it was. An edit asks for the label again. The run's command takes the title and body only, never the comments. The labeller needn't be the issue's author: a maintainer labelling someone's report vouches for its text |
+| **What ran, said** (step 15c): the "Started" comment gives the text's last edit (or "never edited") and the first 12 hex digits of its SHA-256 (the title, a blank line, the body); the run's Job holds the whole hash (annotation `angband.io/task-sha256`) | Afterwards, anyone can tell which text the labeller vouched for, even once the issue has changed |
 | **The text is at most 32 KiB** | It becomes one argument of the command |
 | **One run per issue: the label is the lock** | The controller removes the trigger label before anything else (a 404: someone else took it), then adds `angband:running`. At the end, `angband:done` or `angband:failed`. Labelling again starts a new run |
 | **At most `controller.maxRuns` at once** (2 by default), cluster-wide | Past it, an issue waits, and is told so once (even across a controller restart) |
@@ -237,6 +238,7 @@ has no portable signal for that, and `ping` can't stand in (a Service ClusterIP 
 | T108 | A writer's label: a run, its PR, `angband:done`, the PR in the comment |
 | T109 | A triager's label: refused, the label removed, and why |
 | T110 | An edit after the label (body, or in the same second): refused |
+| T151 | An edit after the label (the title, by the issue's author): refused, then run once labelled again; its "Started" comment gives the text's last edit and hash, and its Job the whole hash |
 | T111, T112, T114 | `maxRuns: 1`: the second issue waits (told once), the controller restarted mid-run (no second run, the end still reported), then the second issue's failure (exit 7) on it |
 | T113 | The controller's token: every refusal of the policies (a ServiceAccount or its token in a Job included), each with its admin control; no Secrets |
 | T126a–d | The chart's `Repository` is watched, and only it; another made while everything runs: not watched with a profile triggers may not use, then its label starts its own trigger and no other repository's; removed, the controller's access goes |

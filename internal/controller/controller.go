@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,11 +21,13 @@ import (
 
 // The labels and annotations on a run the controller started (its Job, pod and grant).
 const (
-	LabelCreatedBy     = "angband.io/created-by"
-	CreatedBy          = "angband-controller"
-	LabelIssue         = "angband.io/issue" // the issue's number; the repository is the run's angband.io/repo
-	LabelUser          = "angband.io/user"  // the user a labeller's run acts as (their id; the namespace's own label)
-	AnnotationTrigger  = "angband.io/trigger"
+	LabelCreatedBy    = "angband.io/created-by"
+	CreatedBy         = "angband-controller"
+	LabelIssue        = "angband.io/issue" // the issue's number; the repository is the run's angband.io/repo
+	LabelUser         = "angband.io/user"  // the user a labeller's run acts as (their id; the namespace's own label)
+	AnnotationTrigger = "angband.io/trigger"
+	// AnnotationTask is the SHA-256 of the text a run got (title, blank line, body): what its labeller vouched for.
+	AnnotationTask     = "angband.io/task-sha256"
 	AnnotationReported = "angband.io/reported" // "true" once the run's end is on the issue
 )
 
@@ -251,6 +255,17 @@ func (c *Controller) consider(ctx context.Context, t *trigger.Trigger, is trigge
 		return false, err
 	}
 	command, err := t.Render(is)
+	// What runs, said: the text's hash and its last edit, so that anyone can tell afterwards what was vouched for.
+	sum := sha256.Sum256([]byte(is.Task))
+	task := hex.EncodeToString(sum[:])
+	text := "never edited"
+	last := edited
+	if renamed.After(last) {
+		last = renamed
+	}
+	if !last.IsZero() {
+		text = "last edited " + last.UTC().Format(time.RFC3339)
+	}
 	if err == nil {
 		labels := map[string]string{LabelCreatedBy: CreatedBy, LabelIssue: strconv.Itoa(n)}
 		if as.user.ID != "" {
@@ -258,7 +273,8 @@ func (c *Controller) consider(ctx context.Context, t *trigger.Trigger, is trigge
 		}
 		var name string
 		name, err = c.Runs.Start(ctx, Start{Namespace: as.namespace, Owner: o, Repo: r, Profile: t.Profile, Command: command,
-			Deadline: c.Deadline, Labels: labels, Annotations: map[string]string{AnnotationTrigger: t.Label}, Credentials: as.credentials})
+			Deadline: c.Deadline, Labels: labels, Annotations: map[string]string{AnnotationTrigger: t.Label, AnnotationTask: task},
+			Credentials: as.credentials})
 		if err == nil {
 			c.Log.Info("run started", "run", name, "repo", o+"/"+r, "issue", n, "label", t.Label, "by", labelled.Actor,
 				"runAs", t.RunAs, "user", as.user.ID, "namespace", as.namespace)
@@ -267,8 +283,9 @@ func (c *Controller) consider(ctx context.Context, t *trigger.Trigger, is trigge
 				where, who, whose = fmt.Sprintf(", as @%s, in their namespace", labelled.Actor), "@"+labelled.Actor, ""
 			}
 			return true, c.GitHub.Comment(ctx, o, r, n, fmt.Sprintf(
-				"Started run `%s` (label `%s`, put on by @%s%s). %s can follow it on Angband's web UI, or with `angband output %s -f%s`.",
-				name, t.Label, labelled.Actor, where, who, name, whose))
+				"Started run `%s` (label `%s`, put on by @%s%s), on the issue's title and body as they were then (%s; SHA-256 `%s`). "+
+					"%s can follow it on Angband's web UI, or with `angband output %s -f%s`.",
+				name, t.Label, labelled.Actor, where, text, task[:12], who, name, whose))
 		}
 	}
 	c.Log.Warn("run not started", "repo", o+"/"+r, "issue", n, "user", as.user.ID, "err", err)

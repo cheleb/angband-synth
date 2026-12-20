@@ -1301,3 +1301,14 @@ and every lockdown test after it refused to run. The rerun passed; nothing in th
   once can see the pod still open.
 - **Wait for the state you expect, with a bound**, as the probe already did for its allow policy to open and to
   close: up to 30 s for the pod to be closed. A cluster that never enforces policies still fails, only later.
+
+## 82. Before proposing a safeguard, look for it in the code (2026-12-20)
+
+Asked whether a run should need a further check when the issue isn't the labeller's, I described a gap (the text
+changing between the label and the run) and proposed refusing an issue edited after its label. Step 15c was planned
+on it. Starting it, the controller turned out to have done exactly that since phase 7d (T110).
+
+- **A design answer about existing behaviour starts with a search**, not with what the code probably does: here,
+  `grep edited internal/controller` would have shown it in a second.
+- **Say so as soon as it's found**, and shrink the step to what is new (here, the record of what ran: the text's
+  hash in the comment and on the Job), rather than build the plan as written.
