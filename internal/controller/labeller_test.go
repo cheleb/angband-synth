@@ -60,7 +60,7 @@ func TestLabellerFederatedGrant(t *testing.T) {
 		n := w.start("ghp_alice", "angband:me")
 		cm := w.comments(n)
 		if len(w.runs.starts) != 0 || len(cm) != 1 || !strings.Contains(cm[0], "anthropic=personal, a personal subscription") ||
-			!strings.Contains(cm[0], "angband users federated e2e-alice "+owner+" runs") {
+			!strings.Contains(cm[0], "angband users federated e2e-alice "+owner+" runs") || strings.Contains(cm[0], "prefers") {
 			t.Errorf("starts %+v, comments %q", w.runs.starts, cm)
 		}
 	})
@@ -238,10 +238,25 @@ func TestEveryRunIsTheLabellers(t *testing.T) {
 			t.Errorf("starts %+v", w.runs.starts)
 		}
 	})
-	t.Run("the default, a subscription, not allowed: refused", func(t *testing.T) {
+	// A refusal on a subscription says what to do: an admin allows subscriptions, or she prefers the organization's
+	// access, which an admin grants her first when she hasn't it.
+	t.Run("the default, a subscription, not allowed, granted: refused, prefer the organization's", func(t *testing.T) {
 		w := personalDefault(false)
 		n := w.start("ghp_alice", "angband:me")
-		if cm := w.comments(n); len(w.runs.starts) != 0 || len(cm) != 1 || !strings.Contains(cm[0], "(controller.allowPersonal)") {
+		cm := w.comments(n)
+		if len(w.runs.starts) != 0 || len(cm) != 1 || !strings.Contains(cm[0], "an admin allows it (controller.allowPersonal)") ||
+			!strings.Contains(cm[0], "@E2E-Alice prefers the organization's access (anthropic=federated: Settings, on Angband's web UI), "+
+				"which an admin granted them on "+owner+" for runs") || strings.Contains(cm[0], "angband users federated") {
+			t.Errorf("starts %+v, comments %q", w.runs.starts, cm)
+		}
+	})
+	t.Run("the default, a subscription, not allowed, not granted: refused, the grant and the preference", func(t *testing.T) {
+		w := personalDefault(false)
+		w.withoutRuns()
+		n := w.start("ghp_alice", "angband:me")
+		cm := w.comments(n)
+		if len(w.runs.starts) != 0 || len(cm) != 1 ||
+			!strings.Contains(cm[0], "(angband users federated e2e-alice "+owner+" runs) and @E2E-Alice prefers the organization's access") {
 			t.Errorf("starts %+v, comments %q", w.runs.starts, cm)
 		}
 	})

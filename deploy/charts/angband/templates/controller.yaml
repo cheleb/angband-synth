@@ -184,6 +184,9 @@ spec:
       labels:
         app: {{ $c.name }}
         angband.io/agent: {{ $c.name }}   # angband-authz's caller identity: its AgentGrant (angband-users writes it)
+      annotations:
+        # The controller reads its configuration once, at start: a new one restarts the pod.
+        checksum/config: {{ toJson $cfg | sha256sum | trunc 16 }}
     spec:
       serviceAccountName: {{ $c.name }}
       enableServiceLinks: false

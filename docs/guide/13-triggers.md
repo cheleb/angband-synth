@@ -145,7 +145,9 @@ trigger's **`runAs`** says only which access the run uses ([plan 7g](../../plans
   `controller.credentials`. Those runs are gone, and so is `controller.credentials` (the chart refuses it). Admins
   still see the old ones until their TTL ends ([the web UI](16-web.md#your-runs), `angband runs --organization`).
 - **A personal subscription is refused unless allowed.** If the run's choice is the labeller's subscription (their
-  preference, or the cluster's default), the run is refused, saying so, unless `controller.allowPersonal: true`.
+  preference, or the cluster's default), the run is refused, saying so, unless `controller.allowPersonal: true`. The
+  comment says what to do: an admin allows subscriptions, or the labeller prefers the organization's access (*Settings*,
+  on the web UI), once an admin has granted it them for runs (`angband users federated <handle> <owner> runs`).
   **Whether a subscription may serve a triggered run is for you to check against its terms** (the chart leaves it
   off). With it allowed, angband-authz gives the run the labeller's own value, as for their agents
   ([page 4](04-credential-sources.md)); with no value stored, the run fails to start with what to do.
@@ -221,6 +223,9 @@ control (the same request as an admin) in T113. CEL has no clock: the policy bou
    render an interval under 15 s, `maxRuns` under 1, an unknown profile, `controller.credentials` (gone in step 15d:
    every run is its labeller's), or an unknown `runAs`. `controller.allowPersonal: true` lets runs use their labeller's
    subscription, the default: read its terms first.
+   The controller reads this configuration once, when it starts; a new one restarts its pod (a checksum of it on
+   the pod, since #244). A controller deployed before that keeps the old values until restarted by hand:
+   `kubectl -n angband-agents rollout restart deployment/angband-controller`.
    `api.repositories.enabled: true` lets users [declare theirs](#declaring-a-repository).
 5. **The label** exists on the repository. Then put it on an issue, as someone with `write`.
 
