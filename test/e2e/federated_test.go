@@ -11,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 
+	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/api/gen"
 )
 
@@ -142,7 +144,7 @@ func TestFederatedRequired(t *testing.T) {
 	t.Run("T150a Carol, with no grant: federated refused before anything is made", func(t *testing.T) {
 		const name = "t150a"
 		t.Cleanup(func() { agentDown(t, carol.ns, name) })
-		r := carol.run(t, "", "up", E.repo, "--name", name, "--ttl", "5m")
+		r := carol.run(t, "", "up", E.repo, "--name", name, "--ttl", "5m", "--anthropic", "federated")
 		if r.code == 0 || !strings.Contains(r.stdout+r.stderr, noGrant+owner+" for your agents") ||
 			!strings.Contains(r.stdout+r.stderr, "angband users federated e2e-carol "+owner+" agents") {
 			t.Errorf("Carol's up: %s", r)
@@ -177,23 +179,35 @@ func TestFederatedRequired(t *testing.T) {
 		grant(t, carolID, `{"spec":{"federated":null}}`)
 	})
 
-	t.Run("T150c Bob, granted for agents only: his agent works, his labelled run is refused with what to do", func(t *testing.T) {
+	t.Run("T150c Bob, granted for agents only: his agent works, his labelled run uses his subscription", func(t *testing.T) {
 		const name = "t150c"
 		grant(t, bobID, `{"spec":{"federated":null}}`)
 		grant(t, bobID, fmt.Sprintf(`{"spec":{"federated":{%q:{"agents":true}}}}`, strings.ToLower(owner)))
 		t.Cleanup(func() { agentDown(t, bob.ns, name) })
-		if r := bob.run(t, "", "up", E.repo, "--name", name, "--ttl", "10m"); r.code != 0 {
+		if r := bob.run(t, "", "up", E.repo, "--name", name, "--ttl", "10m", "--anthropic", "federated"); r.code != 0 {
 			t.Fatalf("Bob's up: %s", r)
 		}
 		if got := E.acceptedIn(t, bob.ns, name); got != "True/Valid" {
 			t.Errorf("Bob's agent's grant: %s", got)
 		}
+		// His preference is the organization's access, not granted to him for runs: his subscription, which e2e allows
+		// (step 15d; refused with what to do where it doesn't: TestLabellerFederatedGrant).
+		pref := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: agent.UserConfigMapName}, Data: map[string]string{"anthropic": "federated"}}
+		if _, err := E.kc.CoreV1().ConfigMaps(bob.ns).Create(bg(t), pref, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = E.kc.CoreV1().ConfigMaps(bob.ns).Delete(bg(t), agent.UserConfigMapName, metav1.DeleteOptions{})
+		})
 		n := E.newIssue(t, "T150c labelled by a user without the grant for runs")
 		E.labelIssue(t, "writer-token-e2e-bob", n, "angband:e2e-me")
-		want := "angband users federated e2e-bob " + owner + " runs"
-		s := E.waitIssue(t, n, 2*time.Minute, "refused", func(s issueState) bool { return hasComment(s, want) })
-		if !hasComment(s, want) || !hasComment(s, "a personal subscription") {
-			t.Errorf("comments %q", s.comments)
+		s := E.waitIssue(t, n, 3*time.Minute, "done", func(s issueState) bool { return slices.Contains(s.labels, "angband:done") })
+		j := E.issueJobsIn(t, bob.ns, n)
+		if !hasComment(s, "as @e2e-bob, in their namespace") || len(j) != 1 {
+			t.Fatalf("comments %q, %d Jobs in his namespace", s.comments, len(j))
+		}
+		if s := E.grantSecrets(t, bob.ns, j[0].Name); !strings.Contains(s, "CLAUDE_OAUTH") || strings.Contains(s, "ANTHROPIC_FEDERATED") {
+			t.Errorf("his run's grant holds %s, want his subscription", s)
 		}
 
 		// Taken back: angband-authz no longer accepts the running agent's grant, and the API won't extend it.

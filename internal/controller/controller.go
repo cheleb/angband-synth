@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -49,13 +50,13 @@ type Run struct {
 
 // Start says which run to start, and where.
 type Start struct {
-	Namespace           string // "": the shared agents' namespace
+	Namespace           string // the labeller's (since 15d, never the shared one)
 	Owner, Repo         string
 	Profile             string
 	Command             []string
 	Deadline            time.Duration
 	Labels, Annotations map[string]string
-	Credentials         map[string]string // provider → choice; nil: the controller's own (Config.Credentials)
+	Credentials         map[string]string // provider → choice
 }
 
 // Runs is how the controller starts and watches runs (internal/agent in the cluster, a fake in the tests).
@@ -267,10 +268,7 @@ func (c *Controller) consider(ctx context.Context, t *trigger.Trigger, is trigge
 		text = "last edited " + last.UTC().Format(time.RFC3339)
 	}
 	if err == nil {
-		labels := map[string]string{LabelCreatedBy: CreatedBy, LabelIssue: strconv.Itoa(n)}
-		if as.user.ID != "" {
-			labels[LabelUser] = as.user.ID
-		}
+		labels := map[string]string{LabelCreatedBy: CreatedBy, LabelIssue: strconv.Itoa(n), LabelUser: as.user.ID}
 		var name string
 		name, err = c.Runs.Start(ctx, Start{Namespace: as.namespace, Owner: o, Repo: r, Profile: t.Profile, Command: command,
 			Deadline: c.Deadline, Labels: labels, Annotations: map[string]string{AnnotationTrigger: t.Label, AnnotationTask: task},
@@ -278,14 +276,10 @@ func (c *Controller) consider(ctx context.Context, t *trigger.Trigger, is trigge
 		if err == nil {
 			c.Log.Info("run started", "run", name, "repo", o+"/"+r, "issue", n, "label", t.Label, "by", labelled.Actor,
 				"runAs", t.RunAs, "user", as.user.ID, "namespace", as.namespace)
-			where, who, whose := ", for the organization", "Angband's admins", " --organization"
-			if as.user.ID != "" {
-				where, who, whose = fmt.Sprintf(", as @%s, in their namespace", labelled.Actor), "@"+labelled.Actor, ""
-			}
 			return true, c.GitHub.Comment(ctx, o, r, n, fmt.Sprintf(
-				"Started run `%s` (label `%s`, put on by @%s%s), on the issue's title and body as they were then (%s; SHA-256 `%s`). "+
-					"%s can follow it on Angband's web UI, or with `angband output %s -f%s`.",
-				name, t.Label, labelled.Actor, where, text, task[:12], who, name, whose))
+				"Started run `%s` as @%s, in their namespace (label `%s`, put on by them), on the issue's title and body as "+
+					"they were then (%s; SHA-256 `%s`). @%s can follow it on Angband's web UI, or with `angband output %s -f`.",
+				name, labelled.Actor, t.Label, text, task[:12], labelled.Actor, name))
 		}
 	}
 	c.Log.Warn("run not started", "repo", o+"/"+r, "issue", n, "user", as.user.ID, "err", err)
@@ -294,24 +288,21 @@ func (c *Controller) consider(ctx context.Context, t *trigger.Trigger, is trigge
 		c.GitHub.Comment(ctx, o, r, n, "The run couldn't start: "+trim(hideID(err.Error(), as.user.ID), 300)))
 }
 
-// target is where a run goes and what it acts as.
+// target is where a run goes and what it acts as: its labeller's namespace, identity and credentials.
 type target struct {
-	namespace   string            // "": the shared one
-	user        userdir.User      // zero: no one
-	credentials map[string]string // nil: the controller's
+	namespace   string
+	user        userdir.User
+	credentials map[string]string
 }
 
 // runAs is a trigger's policy applied to the label's author: the run's target, or why it is refused (a comment on the
-// issue). An error is the cluster's (tried again at the next poll).
+// issue). An error is the cluster's (tried again at the next poll). Since step 15d every run is its labeller's, in their
+// namespace: runAs only says which access it uses. labeller and labeller-or-federated (the same since 15d): the
+// labeller's own choices, else the cluster's defaults (their subscription); federated: the organization's access, which
+// an admin must have granted the labeller on the repository's organization, for runs.
 func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor, owner string) (target, string, error) {
-	if t.RunAs == v1alpha1.RunAsFederated {
-		return target{}, "", nil
-	}
 	u, ok := c.Users.ByHandle(actor)
 	if !ok {
-		if t.RunAs == v1alpha1.RunAsLabellerOrFederated {
-			return target{}, "", nil
-		}
 		return target{}, fmt.Sprintf("the label `%s` runs as the person who put it on, and @%s is not one of this cluster's users", t.Label, actor), nil
 	}
 	ns := agent.UserNamespace(u.ID)
@@ -323,31 +314,33 @@ func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor, owner
 	if err != nil {
 		return target{}, "", err
 	}
-	// Every provider resolved, as the run will have it: the user's choice, else the cluster's default.
+	granted := u.Federated[strings.ToLower(owner)].Runs
+	grantIt := fmt.Sprintf("an admin grants it (angband users federated %s %s runs)", u.GitHub, owner)
+	// Every provider resolved, as the run will have it: the trigger's, else the user's choice, else the cluster's default.
 	creds := map[string]string{}
 	for _, prov := range slices.Sorted(maps.Keys(c.Credentials)) {
 		pr := c.Credentials[prov]
-		choice := prefs[prov]
-		if choice == "" {
-			choice = pr.Default
+		choice := cmp.Or(prefs[prov], pr.Default)
+		if t.RunAs == v1alpha1.RunAsFederated {
+			if org := pick(pr, func(cr agent.Credential) bool { return cr.ByGrant }); org != "" {
+				if !granted {
+					return target{}, fmt.Sprintf("the label `%s` runs on the organization's access (%s=%s), which no admin granted "+
+						"@%s on %s for runs: %s", t.Label, prov, org, actor, owner, grantIt), nil
+				}
+				creds[prov] = org
+				continue
+			}
 		}
 		// The organization's access only with an admin's grant on the repository's organization, for runs (step
 		// 15b); else the labeller's own subscription.
 		ask := ""
-		if pr.Choices[choice].ByGrant && !u.Federated[strings.ToLower(owner)].Runs {
+		if pr.Choices[choice].ByGrant && !granted {
 			ask = fmt.Sprintf(", or an admin grants @%s the organization's access on %s for runs (angband users federated %s %s runs)",
 				actor, owner, u.GitHub, owner)
-			personal := ""
-			for _, n := range slices.Sorted(maps.Keys(pr.Choices)) {
-				if pr.Choices[n].Secret == SubscriptionSecret {
-					personal = n
-					break
-				}
-			}
+			personal := pick(pr, func(cr agent.Credential) bool { return cr.Secret == SubscriptionSecret })
 			if personal == "" {
 				return target{}, fmt.Sprintf("@%s's credential is %s=%s, the organization's access, which no admin granted them "+
-					"on %s for runs, and this cluster has no subscription to use instead: an admin grants it (angband users "+
-					"federated %s %s runs)", actor, prov, choice, owner, u.GitHub, owner), nil
+					"on %s for runs, and this cluster has no subscription to use instead: %s", actor, prov, choice, owner, grantIt), nil
 			}
 			choice = personal
 		}
@@ -358,6 +351,16 @@ func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor, owner
 		}
 	}
 	return target{namespace: ns, user: u, credentials: creds}, "", nil
+}
+
+// pick is a provider's first choice, by name, that is so ("": none).
+func pick(pr agent.Provider, so func(agent.Credential) bool) string {
+	for _, n := range slices.Sorted(maps.Keys(pr.Choices)) {
+		if so(pr.Choices[n]) {
+			return n
+		}
+	}
+	return ""
 }
 
 // PreferenceError is a user's preference the controller can't use (not one of the cluster's choices): the user's to

@@ -1004,9 +1004,11 @@ components:
 
     TriggerRunAs:
       description: |
-        Whose access a trigger's runs have. `labeller`: whoever put the label on, who must be a user, with their own
-        credentials. `federated`: the organization's. `labeller-or-federated`: the labeller's if they are a user, else
-        the organization's. The last two are an Angband admin's to declare.
+        Which access a trigger's runs have. A run is always its labeller's, who must be a user: it is theirs, like
+        their agents (step 15d). `labeller`: their own credentials (their choices, else the cluster's defaults: their
+        subscription). `federated`: the organization's, which an admin must have granted the labeller on the
+        repository's organization, for runs. `labeller-or-federated`: the same as `labeller` since 15d. The last two
+        are an Angband admin's to declare.
       type: string
       enum: [labeller, federated, labeller-or-federated]
 

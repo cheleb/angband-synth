@@ -177,7 +177,8 @@ func TestSignUp(t *testing.T) {
 		if !eventually(60*time.Second, time.Second, func() bool { r = dan.run(t, "", "status"); return r.code == 0 }) {
 			t.Fatalf("approved, status: %s", r)
 		}
-		if r := dan.run(t, "", "up", E.repo, "--name", name, "--ttl", "20m"); r.code != 0 {
+		// Granted the organization's access above; his signup id has no subscription stored (step 15d's default).
+		if r := dan.run(t, "", "up", E.repo, "--name", name, "--ttl", "20m", "--anthropic", "federated"); r.code != 0 {
 			t.Fatalf("up as Dan: %s", r)
 		}
 	})

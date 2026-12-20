@@ -161,10 +161,10 @@ command line alike:
 **Runs** lists yours, the newest first: state, repository, the issue whose label started it, when, and for how long. A run's
 page adds **what it writes, live**, then *complete*.
 
-- **Only yours are there:** those whose trigger runs as the labeller (`runAs: labeller`,
-  [page 13](13-triggers.md#whose-run-it-is)), when you put the label on.
-- **The organization's runs are for Angband's admins** (`api.admins`): those that run as no one (`federated`, the default in the
-  values), whoever put the label on. An admin has a link to them above their own: the same pages, at `/organization-runs`. They
+- **Only yours are there:** those of the labels you put on: since step 15d every run is its labeller's
+  ([page 13](13-triggers.md#whose-run-it-is)).
+- **The organization's runs are for Angband's admins** (`api.admins`): those that ran as no one before step 15d (`federated`, the
+  default then), whoever put the label on, until their TTL ends. An admin has a link to them above their own: the same pages, at `/organization-runs`. They
   may read them, and not stop them.
 - **Stop** a run, or **remove** one that is over, from its page: its output goes with it. **An issue keeps `angband:running`** if its
   run is stopped this way, as no run is left to report its end: take the label off on GitHub.

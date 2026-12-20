@@ -17,10 +17,9 @@ import (
 
 // KubeRuns are runs in the cluster, through internal/agent: the same Jobs and grants as every run.
 type KubeRuns struct {
-	Agents      *agent.Client // in the shared agents' namespace
-	Users       *userdir.Dir  // the active Users, whose namespaces its runs may be in too
-	Log         *slog.Logger
-	Credentials map[string]string // the federated runs' credentials (Config.Credentials)
+	Agents *agent.Client // in the shared agents' namespace
+	Users  *userdir.Dir  // the active Users, whose namespaces its runs are in
+	Log    *slog.Logger
 }
 
 // in is the client for a namespace ("": the shared one).
@@ -33,7 +32,7 @@ func (k *KubeRuns) in(ns string) *agent.Client {
 	return &c
 }
 
-// namespaces are those its runs may be in: the shared one, then each active user's (a trigger may run as its labeller).
+// namespaces are those its runs may be in: the shared one (runs started before step 15d), then each active user's.
 func (k *KubeRuns) namespaces() []string {
 	out := []string{k.Agents.Namespace}
 	if k.Users != nil {
@@ -46,12 +45,8 @@ func (k *KubeRuns) namespaces() []string {
 
 // Start starts a run for the issue (its labels and annotations say which).
 func (k *KubeRuns) Start(ctx context.Context, s Start) (string, error) {
-	creds := s.Credentials
-	if creds == nil {
-		creds = k.Credentials
-	}
 	return k.in(s.Namespace).StartRun(ctx, agent.RunOptions{Owner: s.Owner, Repo: s.Repo, Profile: s.Profile, Deadline: s.Deadline,
-		Command: s.Command, Labels: s.Labels, Annotations: s.Annotations, Credentials: creds})
+		Command: s.Command, Labels: s.Labels, Annotations: s.Annotations, Credentials: s.Credentials})
 }
 
 // Preferences are a user's own choices, in their namespace (the controller's Role there reads angband-user).

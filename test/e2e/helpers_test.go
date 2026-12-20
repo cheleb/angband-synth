@@ -392,6 +392,16 @@ func (e *env) restoreGrants(t *testing.T) {
 // accepted returns a grant's Accepted condition as "Status/Reason".
 func (e *env) accepted(t *testing.T, name string) string { return e.acceptedIn(t, e.ns, name) }
 
+// grantSecrets are a grant's secrets, joined by commas ("" if it's missing).
+func (e *env) grantSecrets(t *testing.T, ns, name string) string {
+	u, err := e.dyn.Resource(agentGrantGVR).Namespace(ns).Get(bg(t), name, metav1.GetOptions{})
+	if err != nil {
+		return ""
+	}
+	s, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "secrets")
+	return strings.Join(s, ",")
+}
+
 // acceptedIn is a grant's Accepted condition in a namespace: "missing", "none", or status/reason.
 func (e *env) acceptedIn(t *testing.T, ns, name string) string {
 	u, err := e.dyn.Resource(agentGrantGVR).Namespace(ns).Get(bg(t), name, metav1.GetOptions{})

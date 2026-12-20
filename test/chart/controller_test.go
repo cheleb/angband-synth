@@ -76,7 +76,7 @@ func TestControllerOn(t *testing.T) {
 		t.Errorf("the Repository doesn't decode strictly: %v", err)
 	}
 	if rp.Name != v1alpha1.RepositoryName(rp.Spec.Repository) || rp.Spec.DeclaredBy != "" || len(rp.Spec.Triggers) != 4 ||
-		rp.Spec.Triggers[1].RunAs != v1alpha1.RunAsFederated || rp.Spec.Triggers[3].RunAs != v1alpha1.RunAsLabeller {
+		rp.Spec.Triggers[1].RunAs != v1alpha1.RunAsLabeller || rp.Spec.Triggers[3].RunAs != v1alpha1.RunAsLabeller {
 		t.Errorf("Repository %s: %+v", rp.Name, rp.Spec)
 	}
 	if ts, err := trigger.Of(&rp.Spec); err != nil || len(ts) != 4 {
@@ -86,9 +86,10 @@ func TestControllerOn(t *testing.T) {
 	if _, err := controller.ParseConfig([]byte(str(dig(kinds["ConfigMap/angband-controller/angband-agents"], "data", "config.yaml")))); err != nil {
 		t.Error(err)
 	}
-	// The policies' parameters: the trigger profiles, their secrets and images, the deadline.
+	// The policies' parameters: the trigger profiles, their secrets and images, the deadline. A subscription too: the
+	// e2e values allow it (step 15d).
 	p := kinds["ConfigMap/angband-controller-policy/angband-agents"]
-	for k, want := range map[string]string{"secrets": "ANTHROPIC_FEDERATED,GITHUB_APP_RW", "profiles": "repo-rw",
+	for k, want := range map[string]string{"secrets": "ANTHROPIC_FEDERATED,CLAUDE_OAUTH,GITHUB_APP_RW", "profiles": "repo-rw",
 		"images": "angband-e2e-agent:e2e", "deadline": "10m"} {
 		if got := str(dig(p, "data", k)); got != want {
 			t.Errorf("policy %s = %q, want %q", k, got, want)
@@ -150,8 +151,7 @@ func TestControllerRefusedValues(t *testing.T) {
 		"repositories, no triggers":  {"controller.triggers=null"},
 		"an unknown profile":         {"controller.triggers[0].profile=admin"},
 		"an unknown allowed profile": {"controller.profiles={admin}"},
-		"a subscription, unattended": {"controller.credentials.anthropic=personal"},
-		"a subscription as default":  {"agents.credentials.anthropic.default=personal,controller.credentials=null"},
+		"the runs' own credentials":  {"controller.credentials.anthropic=federated"}, // gone since step 15d
 		"an unknown runAs":           {"controller.triggers[0].runAs=anyone"},
 	} {
 		args := append([]string{"template", "angband", "../../deploy/charts/angband", "-f", e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1"}, "--set", set[0])

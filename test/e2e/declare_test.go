@@ -88,8 +88,8 @@ func TestDeclareRepository(t *testing.T) {
 		refused(t, alice, going, "remove", other.repo, "--yes")
 		refused(t, bob, going, "untrigger", other.repo, label)
 		s := other.waitIssue(t, n, 3*time.Minute, "done", func(s issueState) bool { return slices.Contains(s.labels, "angband:done") })
-		if !hasComment(s, "as @e2e-alice, in their namespace") || !hasComment(s, "succeeded") || len(other.issueJobs(t, n)) != 0 {
-			t.Errorf("comments %q, %d Jobs in the shared namespace", s.comments, len(other.issueJobs(t, n)))
+		if !hasComment(s, "as @e2e-alice, in their namespace") || !hasComment(s, "succeeded") || len(other.issueJobsIn(t, other.ns, n)) != 0 {
+			t.Errorf("comments %q, %d Jobs in the shared namespace", s.comments, len(other.issueJobsIn(t, other.ns, n)))
 		}
 	})
 

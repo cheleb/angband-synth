@@ -55,10 +55,15 @@ func TestLabeller(t *testing.T) {
 		if slices.ContainsFunc(s.comments, func(c string) bool { return strings.Contains(c, aliceID) }) {
 			t.Errorf("a comment names Alice's id: %q", s.comments)
 		}
-		if j := jobsIn(t, aliceNS, n); len(j) != 1 || !strings.HasSuffix(j[0], "user="+aliceID) {
-			t.Errorf("Jobs in Alice's namespace: %v, want one with her user label", j)
+		j := jobsIn(t, aliceNS, n)
+		if len(j) != 1 || !strings.HasSuffix(j[0], "user="+aliceID) {
+			t.Fatalf("Jobs in Alice's namespace: %v, want one with her user label", j)
 		}
-		if j := E.issueJobs(t, n); len(j) != 0 {
+		// T152b: with no preference, the cluster's default, her subscription (step 15d).
+		if s := E.grantSecrets(t, aliceNS, strings.Fields(j[0])[0]); !strings.Contains(s, "CLAUDE_OAUTH") || strings.Contains(s, "ANTHROPIC_FEDERATED") {
+			t.Errorf("her run's grant holds %s, want her subscription", s)
+		}
+		if j := E.issueJobsIn(t, E.ns, n); len(j) != 0 {
 			t.Errorf("%d Jobs in the shared namespace, want none", len(j))
 		}
 	})
@@ -103,20 +108,24 @@ func TestLabeller(t *testing.T) {
 				t.Errorf("labels %v, comments %q, jobs %d", s.labels, s.comments, len(E.issueJobs(t, n)))
 			}
 		})
-		t.Run("T118c Alice prefers her subscription, the cluster doesn't allow it: refused", func(t *testing.T) {
-			t.Parallel()
-			pref := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: agent.UserConfigMapName}, Data: map[string]string{"anthropic": "personal"}}
+		// A subscription the cluster doesn't allow is refused (TestLabellerRefused): e2e allows it (step 15d).
+		t.Run("T118c Alice prefers the organization's access, granted to her for runs: her run has it", func(t *testing.T) {
+			pref := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: agent.UserConfigMapName}, Data: map[string]string{"anthropic": "federated"}}
 			if _, err := E.kc.CoreV1().ConfigMaps(aliceNS).Create(bg(t), pref, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
 				_ = E.kc.CoreV1().ConfigMaps(aliceNS).Delete(bg(t), agent.UserConfigMapName, metav1.DeleteOptions{})
 			})
-			n := E.newIssue(t, "T118c a personal subscription, not allowed")
+			n := E.newIssue(t, "T118c the organization's access, preferred")
 			E.labelIssue(t, aliceWriter, n, "angband:e2e-me")
-			s := E.waitIssue(t, n, time.Minute, "refused", func(s issueState) bool { return hasComment(s, "Not started") })
-			if len(s.labels) != 0 || !hasComment(s, "anthropic=personal, a personal subscription") || len(jobsIn(t, aliceNS, n)) != 0 {
-				t.Errorf("labels %v, comments %q, jobs %v", s.labels, s.comments, jobsIn(t, aliceNS, n))
+			s := E.waitIssue(t, n, 3*time.Minute, "done", func(s issueState) bool { return slices.Contains(s.labels, "angband:done") })
+			j := jobsIn(t, aliceNS, n)
+			if !hasComment(s, "succeeded") || len(j) != 1 {
+				t.Fatalf("comments %q, jobs %v", s.comments, j)
+			}
+			if s := E.grantSecrets(t, aliceNS, strings.Fields(j[0])[0]); !strings.Contains(s, "ANTHROPIC_FEDERATED") || strings.Contains(s, "CLAUDE_OAUTH") {
+				t.Errorf("her run's grant holds %s, want the organization's access", s)
 			}
 		})
 	})

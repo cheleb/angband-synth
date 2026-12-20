@@ -327,7 +327,7 @@ agents:
   # federated; docs/guide/14-users.md). angband-authz holds every anthropic-wif secret to the same grant.
   credentials:
     anthropic:
-      default: federated
+      default: personal                 # a person's own subscription, for agents and runs (step 15d)
       choices:
         federated: {secret: ANTHROPIC_FEDERATED, env: {ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED}, hosts: [api.anthropic.com], byGrant: true}   # the organization's
         personal: {secret: CLAUDE_OAUTH, env: {CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH}, hosts: [api.anthropic.com]}        # a person's subscription
@@ -348,8 +348,9 @@ agents:
         GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
 
 # angband-controller (plans/phase-7d-triggers.md, docs/guide/13-triggers.md): an open issue labelled by someone with
-# write permission starts a run of a trigger's command, on the organization's access (credentials below; a person's
-# subscription is refused, asked for or as the default). Off by default, and no default trigger: an environment opts in. Its catalog secret (secret) must be a
+# write permission starts a run of a trigger's command. The run is the labeller's (step 15d), who must be one of the
+# users: in their namespace, on their own choices (agents.credentials, their subscription by default, which needs
+# allowPersonal), or on the organization's access with runAs: federated. Off by default, and no default trigger: an environment opts in. Its catalog secret (secret) must be a
 # github-app secret with issues: write and pull_requests: read (with no list of repositories, or one covering them);
 # the App needs issues: write first.
 controller:
@@ -368,12 +369,15 @@ controller:
   repositories: []
   triggers: []                          # [{label, profile, command: [argument templates: {{.Task}}, {{.Number}}, …], runAs}]
   profiles: []                          # more of agents.profiles that Repositories' triggers may use (those of triggers above always): their Profile says triggers: true
-  # A trigger's runAs (plans/phase-7g-users.md, decision 10): federated (the default: the organization's
-  # credentials below, in the shared namespace), labeller (the label's author, who must be one of users: in their
-  # namespace, with their own default credentials), or labeller-or-federated (the author if a user, else federated).
-  allowPersonal: false                  # true lets a labeller's run use its author's subscription: check its terms first
+  # A trigger's runAs (plans/phase-7g-users.md, decision 10; step 15d): the run is always its labeller's, and runAs says
+  # which access it uses. labeller (the default): their own choices, else agents.credentials' defaults; federated: the
+  # organization's, which an admin must have granted the labeller on the repository's organization, for runs (angband
+  # users federated); labeller-or-federated: the same as labeller since 15d.
+  # allowPersonal: true lets a run use its labeller's subscription, the default since 15d. Off, such a run is refused,
+  # with what to do. Whether the subscription's terms allow unattended runs is the operator's call: read them first
+  # (plans/claude-subscription.md, decision 7).
+  allowPersonal: false
   secret: GITHUB_APP_TRIGGERS
-  credentials: {anthropic: federated}   # federated runs' credentials (agents.credentials); never CLAUDE_OAUTH
   resources:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 128Mi}

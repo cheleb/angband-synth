@@ -159,7 +159,7 @@ func (s *Server) triggersOf(ctx context.Context, profile *string, ts []gen.Repos
 		case x.Profile == "" && spec.Profile == "":
 			return spec, bad("trigger %s: a profile is required: %s", t.Label, strings.Join(allowed, ", "))
 		case x.RunAs != v1alpha1.RunAsLabeller && !admin:
-			return spec, forbidden("trigger %s: %s runs with the organization's access: only an Angband admin may declare it (yours run as the labeller)", t.Label, x.RunAs)
+			return spec, forbidden("trigger %s: runAs %s: only an Angband admin may declare it (yours run as the labeller, on their own choices)", t.Label, x.RunAs)
 		}
 		seen[t.Label] = true
 		spec.Triggers = append(spec.Triggers, x)
@@ -204,7 +204,7 @@ func (s *Server) declaredOf(r *v1alpha1.Repository) gen.DeclaredRepository {
 		out.Running = append(out.Running, int(n))
 	}
 	for _, t := range r.Spec.Triggers {
-		x := gen.RepositoryTrigger{Label: t.Label, Command: t.Command, RunAs: ptr(gen.TriggerRunAs(cmp.Or(t.RunAs, v1alpha1.RunAsFederated)))}
+		x := gen.RepositoryTrigger{Label: t.Label, Command: t.Command, RunAs: ptr(gen.TriggerRunAs(cmp.Or(t.RunAs, v1alpha1.RunAsLabeller)))}
 		if t.Profile != "" {
 			x.Profile = ptr(t.Profile)
 		}

@@ -148,9 +148,11 @@ agents:
 
 
 # angband-controller (phase 7d, T108-T115): the fake GitHub's issues start runs. maxRuns 1 and the shortest interval,
-# so the tests see a wait and don't wait long. The commands are the tests', not Orca.
+# so the tests see a wait and don't wait long. The commands are the tests', not Orca. Every run is its labeller's (step
+# 15d), on their subscription by default: allowed here, where the subscriptions are made up (no terms to read).
 controller:
   enabled: true
+  allowPersonal: true
   image: {repository: angband-controller, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
   pollInterval: 15s
   maxRuns: 1
@@ -169,8 +171,8 @@ controller:
   - label: "angband:e2e-sleep"
     profile: repo-rw
     command: [sleep, "45"]
-  # Runs as the label's author (plans/phase-7g-users.md, step 4): in their namespace, with their own credentials;
-  # refused for someone who isn't a user (T118).
+  # Runs as the label's author (plans/phase-7g-users.md, step 4), as every trigger since step 15d: in their namespace,
+  # with their own credentials; refused for someone who isn't a user (T118).
   - label: "angband:e2e-me"
     profile: repo-rw
     runAs: labeller

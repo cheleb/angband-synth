@@ -176,7 +176,8 @@ there when the command starts.
 `GET /v1/runs/{name}/output?follow=true` is the run's output as plain text, streamed until the run ends. It waits up
 to a minute for the run's pod to start; until the first byte, an error is still a problem.
 
-**The organization's runs** (those a trigger starts with `runAs: federated`, which belong to no user) are asked for with
+**The organization's runs** (those a trigger started with `runAs: federated` before step 15d, which belong to no user; since,
+every run is its labeller's) are asked for with
 `?owner=organization`, on the three operations that read runs. They are for Angband's admins (`api.admins`); anyone else gets `403`
 (`forbidden`). Kubernetes decides, not the API: it still acts as the caller, and the chart gives the admins a Role in the shared
 agents' namespace (`angband-api-admins`: list the runs and their pods, read the output). No operation stops one; a cluster admin can, with

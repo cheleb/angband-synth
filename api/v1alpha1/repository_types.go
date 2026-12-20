@@ -11,11 +11,14 @@ import (
 type RunAs string
 
 const (
-	// RunAsFederated: the organization's, in the shared agents' namespace.
+	// Since step 15d every run is its labeller's, who must be a user: in their namespace. RunAs says which access it uses.
+
+	// RunAsFederated: the organization's access, which an admin must have granted the labeller on the repository's
+	// organization, for runs (before 15d: no one's, in the shared agents' namespace).
 	RunAsFederated RunAs = "federated"
-	// RunAsLabeller: the label's author, who must be a user: in their namespace, with their own default credentials.
+	// RunAsLabeller (the default): the labeller's own choices, else the cluster's defaults (their subscription).
 	RunAsLabeller RunAs = "labeller"
-	// RunAsLabellerOrFederated: the label's author if they're a user, else federated.
+	// RunAsLabellerOrFederated: the same as labeller since 15d (before: federated for a labeller who isn't a user).
 	RunAsLabellerOrFederated RunAs = "labeller-or-federated"
 )
 
@@ -100,7 +103,7 @@ type RepositoryTrigger struct {
 	Command []string `json:"command"`
 
 	// +optional
-	// +kubebuilder:default=federated
+	// +kubebuilder:default=labeller
 	RunAs RunAs `json:"runAs,omitempty"`
 }
 
