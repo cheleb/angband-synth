@@ -1289,7 +1289,7 @@ controller (a labeller's run) and angband-authz (any grant in a user's namespace
 - **A check on a person's grant has to follow the grant.** Taking access back should stop a running agent, not only
   the next start: angband-authz watches the `User`s and re-checks every grant when one's `federated` changes (T150c).
 - **Cut where the tests would have to change for another reason.** The plan's 15b also ended the runs that run as no
-  one (`runAs: federated`), but most trigger tests use them; that part moved to 15c, which changes the triggers'
+  one (`runAs: federated`), but most trigger tests use them; that part moved to 15d, which changes the triggers'
   default anyway. The e2e users get their grants at the start of the run, so every older test keeps its meaning.
 
 ## 81. Ready doesn't mean a pod's NetworkPolicies are in force (2026-12-20)
