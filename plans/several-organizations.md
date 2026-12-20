@@ -148,7 +148,7 @@ organization. Not in scope at all: several Angbands on one cluster.
       run is its labeller's: in their namespace, on their subscription. This reverses today's defaults
       (`agents.credentials.anthropic.default: federated`, triggers' `runAs: federated`), and it settles decision 7 of
       `plans/claude-subscription.md` (unattended runs on a subscription): **its terms are to be confirmed before
-      15c**. `controller.allowPersonal` stays the operator's switch: off, a run needs the grant below.
+      `allowPersonal` is turned on** (15d). `controller.allowPersonal` stays the operator's switch: off, a run needs the grant below.
     - **An admin may grant a user `federated` per organization, for agents, for runs, or both:** on the `User`
       (`spec.federated: {<owner>: {agents: true, runs: true}}`, the owner as GitHub spells it, ignoring case).
       Without it, `federated` is refused for that organization's repositories, and their runs use the labeller's
@@ -156,7 +156,7 @@ organization. Not in scope at all: several Angbands on one cluster.
     - **No subscription and no grant:** refused, with what to do (`angband secrets set CLAUDE_OAUTH`, or ask an
       admin for `federated` on `<owner>`). A labeller who isn't a user: refused, as `runAs: labeller` does today.
 
-    **Three pull requests**, so nobody is locked out:
+    **Four pull requests**, so nobody is locked out:
 
     - **15a, the grant** (`api/v1alpha1`, `internal/api`, the web UI's admin module). *Done 2026-12-19, as planned,
       but:* `PUT /v1/users/{user}/federated/{owner}` with `{agents, runs}` (one left out is `false`, neither takes it
@@ -170,9 +170,9 @@ organization. Not in scope at all: several Angbands on one cluster.
     - **15b, the grant is required** (`internal/api`, `internal/controller`, `internal/authz`). *Done 2026-12-20, but:*
       the choice the values mark `byGrant: true` is the organization's (angband-api, the controller); for
       angband-authz, any `anthropic-wif` secret, in a user's namespace only (the shared one is the operator's until
-      15c); a grant names its repository (annotation `angband.io/repo`, held to its scopes), and `extend` adds it to
-      one from before; angband-authz watches the `User`s. **Runs as no one go with 15c**, not here: most trigger tests
-      use them, and 15c changes the triggers' default anyway. The e2e users Alice and Bob get the grant at the start
+      15d); a grant names its repository (annotation `angband.io/repo`, held to its scopes), and `extend` adds it to
+      one from before; angband-authz watches the `User`s. **Runs as no one go with 15d**, not here: most trigger tests
+      use them, and 15d changes the triggers' default anyway. The e2e users Alice and Bob get the grant at the start
       of the run; the subscription a run falls back to is unit-tested (the e2e values keep `allowPersonal` off). As
       planned: angband-api refuses
       `federated` at `up` and `extend` without the grant for the repository's owner; the controller picks the
@@ -184,16 +184,40 @@ organization. Not in scope at all: several Angbands on one cluster.
         what to do (planned: uses his subscription, which needs `allowPersonal`); Carol, with no grant, is refused
         `federated`; a grant written by hand with the federated secret for an ungranted user isn't accepted, and is
         once she's granted; Bob's grant taken back stops his running agent and `extend`.
-    - **15c, the new defaults** (the chart, the values, the docs, the controller: the runs as no one go, from 15b). `agents.credentials.anthropic.default: personal`;
+    - **15c, the text that runs is the text the labeller vouched for** (`internal/controller`, the fake GitHub; asked
+      2026-12-20). A run's command takes the issue's title and body (`{{.Task}}`, never its comments), and the label
+      is the labeller's word for that text: it runs on their access, and after 15d on their subscription. But the
+      controller polls, so the text can change between the label and the run, by the issue's author or any writer.
+      Not asked: that the labeller be the issue's author (a maintainer labelling someone's report is the common case,
+      and the label is already their confirmation), nor who updated the issue last (`updated_at` moves with every
+      comment, label and reaction).
+      - **Edited after the label: refused.** Before starting, the controller compares the label event's time with the
+        body's last edit (GraphQL `lastEditedAt`) and the title's (the issue's `renamed` events). Anything later,
+        whoever edited it, the labeller included: not started, the label removed, and a comment: "the issue was edited
+        after the label was put on: read it again, and put the label on again". Edited before: as today.
+      - **What ran, said:** the "Started" comment gives the time of the text's last edit and a short hash of the title
+        and body as the run got them (SHA-256, 12 hex digits), so anyone can tell afterwards what the labeller
+        vouched for. The run's Job carries the same hash (annotation `angband.io/task-sha256`).
+      - **For every trigger** (`federated`, `labeller` and `labeller-or-federated` alike), with no setting to turn it
+        off. A trigger option to wait for the labeller's confirmation when the issue isn't theirs (`confirm: others`,
+        a comment `/angband run`) is left for later, if a repository labels in bulk without reading.
+      - **The fake GitHub** gains `lastEditedAt` (GraphQL) and `renamed` events, and a way for a test to edit an
+        issue as someone.
+      - Docs: guide page 13 (*What a label means*), `learnings.md`.
+      - **e2e, T151:** an issue edited after the label (its body by its author, then its title) is refused with that
+        comment, and runs once labelled again; an issue edited before the label runs, and its "Started" comment
+        gives the hash of its text.
+    - **15d, the new defaults** (the chart, the values, the docs, the controller: the runs as no one go, from 15b). `agents.credentials.anthropic.default: personal`;
       triggers run as the labeller; `controller.allowPersonal: true` where the terms allow it. Docs: guide pages 6,
       12, 13 and 14, `learnings.md`.
-      - **e2e, T151:** with no `--anthropic`, an agent and a run use their user's subscription; a user with no
+      - **e2e, T152:** with no `--anthropic`, an agent and a run use their user's subscription; a user with no
         subscription is told what to do.
 
     **On OrbStack, by hand** (recorded in `docs/installation.md`): after 15a, the grants given to today's users on
     `AngbandSpikeOrg` (agents and runs), so 15b changes nothing for them; after 15b, a user without a grant tried
-    with `federated`; 15c only once the terms are confirmed. **Rolling back** 15c is the old defaults in the values;
-    15b, its pull request reverted (the grants stay, unread).
+    with `federated`; after 15c, an issue edited after its label, refused; 15d's `allowPersonal` only once the terms
+    are confirmed. **Rolling back** 15d is the old defaults in the values; 15c and 15b, their pull requests reverted
+    (the grants stay, unread).
 
 ## Safety, step by step
 

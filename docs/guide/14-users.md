@@ -207,7 +207,7 @@ angband users                                                            # FEDER
     taken back stops a running agent's access within seconds. A grant from before 15b names no repository: an
     `angband extend` or `angband up` adds it.
 - **Not yet:** the trigger's `runAs: federated` and `labeller-or-federated` (runs as no one, in the shared namespace)
-  still run on the organization's access until 15c, which also makes a person's own subscription the default.
+  still run on the organization's access until 15d, which also makes a person's own subscription the default.
 
 ## Adding a user
 
