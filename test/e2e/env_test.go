@@ -162,7 +162,9 @@ func TestNetworkPolicyProbe(t *testing.T) {
 	E.waitReady(t, pod.Name)
 	reach := func() bool { return E.sh(t, pod.Name, fmt.Sprintf("nc -z -w 4 %s %d", ip, port)).exit == 0 }
 
-	if reach() {
+	// A new pod's policies may be enforced a moment after it is Ready (the CNI programs them on its own time): wait for
+	// it, as for the allow policy below. Never closed within the wait: not enforced.
+	if !eventually(30*time.Second, 2*time.Second, func() bool { return !reach() }) {
 		t.Fatalf("the probe reaches the API server (%s:%d) under the agents' policies: NetworkPolicy isn't enforced", ip, port)
 	}
 	np := &networkingv1.NetworkPolicy{
