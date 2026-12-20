@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -179,6 +181,30 @@ func TestController(t *testing.T) {
 			s := E.waitIssue(t, n, time.Minute, "refused", func(s issueState) bool { return hasComment(s, "Not started") })
 			if len(s.labels) != 0 || !hasComment(s, "@angband-triager") || !hasComment(s, "`read` permission") || len(E.issueJobs(t, n)) != 0 {
 				t.Fatalf("labels %v, comments %q, jobs %d", s.labels, s.comments, len(E.issueJobs(t, n)))
+			}
+		})
+
+		t.Run("T151 what ran is the text vouched for, and the comment says which", func(t *testing.T) {
+			t.Parallel()
+			const title = "T151 the text vouched for"
+			n := E.newIssue(t, title)
+			const body = "the text it runs"
+			E.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", E.repo, n), map[string]string{"body": body})
+			time.Sleep(1100 * time.Millisecond) // GitHub's times are to the second: an edit in the label's second counts
+			// Edited after the label, by its author: refused (T110), and labelled again, it runs.
+			E.labelIssue(t, owner, n, "angband:e2e-fail")
+			E.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", E.repo, n), map[string]string{"title": title + "!"})
+			E.waitIssue(t, n, time.Minute, "refused", func(s issueState) bool { return hasComment(s, "edited after the label") })
+			time.Sleep(1100 * time.Millisecond)
+			E.labelIssue(t, owner, n, "angband:e2e-fail")
+			s := E.waitIssue(t, n, 2*time.Minute, "started", func(s issueState) bool { return hasComment(s, "Started run `") })
+			sum := sha256.Sum256([]byte(title + "!\n\n" + body))
+			task := hex.EncodeToString(sum[:])
+			if !hasComment(s, "; SHA-256 `"+task[:12]+"`)") || !hasComment(s, "(last edited 20") {
+				t.Errorf("the Started comment doesn't give the text's hash %s and its last edit: %q", task[:12], s.comments)
+			}
+			if j := E.issueJobs(t, n); len(j) != 1 || j[0].Annotations["angband.io/task-sha256"] != task {
+				t.Errorf("the run's Job: %d, want one with the text's hash %s", len(j), task)
 			}
 		})
 

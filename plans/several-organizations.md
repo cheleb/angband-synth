@@ -185,7 +185,10 @@ organization. Not in scope at all: several Angbands on one cluster.
         `federated`; a grant written by hand with the federated secret for an ungranted user isn't accepted, and is
         once she's granted; Bob's grant taken back stops his running agent and `extend`.
     - **15c, the text that runs is the text the labeller vouched for** (`internal/controller`, the fake GitHub; asked
-      2026-12-20). A run's command takes the issue's title and body (`{{.Task}}`, never its comments), and the label
+      2026-12-20). *Done 2026-12-20, but:* **the refusal of an issue edited after its label was there already**
+      (phase 7d, `lastEditedAt` and `renamed` events, T110), and the fake GitHub already had both: what 15c added is
+      what ran, said (the comment's last edit and hash, the Job's annotation), and T151 (an edit of the title by the
+      issue's author, refused, then labelled again: the comment and the Job's hash). As planned: A run's command takes the issue's title and body (`{{.Task}}`, never its comments), and the label
       is the labeller's word for that text: it runs on their access, and after 15d on their subscription. But the
       controller polls, so the text can change between the label and the run, by the issue's author or any writer.
       Not asked: that the labeller be the issue's author (a maintainer labelling someone's report is the common case,

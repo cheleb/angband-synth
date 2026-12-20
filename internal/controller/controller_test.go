@@ -3,6 +3,8 @@ package controller
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -230,9 +232,16 @@ func TestLabelledByWriter(t *testing.T) {
 	if l := w.labels(n); !slices.Equal(l, []string{LabelRunning}) {
 		t.Errorf("labels %v, want only %s", l, LabelRunning)
 	}
+	// What ran, said (step 15c): the text's hash, in the comment and on the Job, and that it was never edited.
+	sum := sha256.Sum256([]byte("Add a test\n\nfor $(rm -rf /) and `this`"))
+	task := hex.EncodeToString(sum[:])
 	if c := w.comments(n); len(c) != 1 || !strings.Contains(c[0], "Started run `angband-spike-run1`") || !strings.Contains(c[0], "@angband-e2e") ||
-		!strings.Contains(c[0], "for the organization") || !strings.Contains(c[0], "`angband output angband-spike-run1 -f --organization`") {
+		!strings.Contains(c[0], "for the organization") || !strings.Contains(c[0], "`angband output angband-spike-run1 -f --organization`") ||
+		!strings.Contains(c[0], "(never edited; SHA-256 `"+task[:12]+"`)") {
 		t.Errorf("comments %q", c)
+	}
+	if got := w.runs.starts[0].Annotations[AnnotationTask]; got != task {
+		t.Errorf("the run's %s: %q, want %q", AnnotationTask, got, task)
 	}
 	w.poll() // still running: nothing new
 	if len(w.runs.started) != 1 || len(w.comments(n)) != 1 {
@@ -293,11 +302,14 @@ func TestEditedAfterLabel(t *testing.T) {
 			if c := w.comments(n); len(c) != 1 || !strings.Contains(c[0], "edited after the label") {
 				t.Errorf("comments %q", c)
 			}
-			// The control: labelled again, it runs.
+			// The control: labelled again, it runs, and says when the text it got was last edited.
 			w.label("ghp_owner", n, "angband:implement")
 			w.poll()
 			if len(w.runs.started) != 1 {
-				t.Error("the control: labelled again after the edit, nothing started")
+				t.Fatal("the control: labelled again after the edit, nothing started")
+			}
+			if c := w.comments(n); len(c) != 2 || !strings.Contains(c[1], "; SHA-256 `") || !strings.Contains(c[1], "(last edited 20") {
+				t.Errorf("comments %q", c)
 			}
 		})
 	}
