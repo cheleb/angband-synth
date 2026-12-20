@@ -44,7 +44,7 @@ api:
   webLogin: {callbackUrl: "https://angband-web.k8s.orb.local/login/callback"}   # the OAuth app's callback URL too
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
-  image: {digest: sha256:80bc051515bfade4ba9705e158bb97696051fe0bc5516b5a462030014ceae5f2}   # pinned like the others
+  image: {digest: sha256:abfe68b22f98d3b7bdb89d50aa685c9a31095cb6341bef160ea0abe0aa855502}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
@@ -67,7 +67,7 @@ cache:
 # people onboard them on the web UI (docs/guide/16-web.md, "Your repositories"), or with angband repositories.
 controller:
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:81ffb621514d24d689e822e836699b2c22d8bc00915bdfa37792b227184ca3e6}
+  image: {pullPolicy: Always, digest: sha256:89476a8b638d2b2f6683189501418b9128a9ab312143b3f40ec2ac306e478f2a}
   # What their triggers may use: a profile's "Triggers may use it", on the web UI (Admin → Profiles).
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
