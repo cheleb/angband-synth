@@ -166,6 +166,12 @@ func TestSignUp(t *testing.T) {
 		if r := alice.run(t, "", "users", "approve", "e2e-dan"); r.code != 0 || state() != "active" {
 			t.Fatalf("approve: %s", r)
 		}
+		// The organization's access, the default credential, is the grant's (step 15b): an admin gives it with the
+		// approval.
+		owner, _, _ := strings.Cut(E.repo, "/")
+		if r := alice.run(t, "", "users", "federated", "e2e-dan", owner, "agents"); r.code != 0 {
+			t.Fatalf("grant: %s", r)
+		}
 		// The same login: no need to log in again.
 		var r cliResult
 		if !eventually(60*time.Second, time.Second, func() bool { r = dan.run(t, "", "status"); return r.code == 0 }) {
