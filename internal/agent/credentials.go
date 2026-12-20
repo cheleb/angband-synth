@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -30,6 +31,32 @@ type Credential struct {
 	Secret string            `json:"secret"`
 	Env    map[string]string `json:"env"` // variable → placeholder
 	Hosts  []string          `json:"hosts"`
+	// ByGrant marks the organization's access (plans/several-organizations.md, step 15): only for a user an admin
+	// granted it on the repository's organization (User spec.federated), for agents or for runs.
+	ByGrant bool `json:"byGrant,omitempty"`
+}
+
+// Chosen is each provider's choice as an agent or a run gets it: the one asked for, else the provider's default.
+func (cs Credentials) Chosen(asked map[string]string) map[string]string {
+	out := map[string]string{}
+	for prov, pr := range cs {
+		out[prov] = cmp.Or(asked[prov], pr.Default)
+	}
+	return out
+}
+
+// ByGrantSecrets are the secrets of the choices marked byGrant: the organization's access.
+func (cs Credentials) ByGrantSecrets() []string {
+	var out []string
+	for _, pr := range cs {
+		for _, c := range pr.Choices {
+			if c.ByGrant && !slices.Contains(out, c.Secret) {
+				out = append(out, c.Secret)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (cs Credentials) check() error {

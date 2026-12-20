@@ -195,8 +195,19 @@ angband users                                                            # FEDER
   ([page 16](16-web.md#the-users-for-the-admins)); a user sees their own in `GET /v1/me`.
 - **Not for a pending user:** approve them first. **An admin may grant themselves:** they may already give any trigger
   the organization's access; their own state stays out of their reach.
-- **Nothing reads it yet (15a).** With 15b, `federated` needs it, and a user without it uses their own subscription;
-  with 15c, their own subscription becomes the default.
+- **It is required (15b).** The credential choice the values mark `byGrant: true` (`federated`, the organization's) is
+  refused without it, three times over:
+  - **angband-api**, at `up` (asked or as the default, before anything is made) and at `extend`, for the repository's
+    organization, for agents: `403`, with what to do (`--anthropic personal`, or ask an admin).
+  - **The controller**, for a labeller's run: without the grant for runs, the labeller's subscription instead (then
+    `controller.allowPersonal` decides), or refused with what to do in the issue's comment.
+  - **angband-authz**, for any grant in a user's namespace holding an `anthropic-wif` secret: `FederatedNotGranted`
+    unless that user has the grant on the organization the grant names (its annotation `angband.io/repo`, which its
+    scopes must agree with), for agents, or for runs if the controller wrote it. It watches the `User`s: a grant
+    taken back stops a running agent's access within seconds. A grant from before 15b names no repository: an
+    `angband extend` or `angband up` adds it.
+- **Not yet:** the trigger's `runAs: federated` and `labeller-or-federated` (runs as no one, in the shared namespace)
+  still run on the organization's access until 15c, which also makes a person's own subscription the default.
 
 ## Adding a user
 
@@ -260,6 +271,9 @@ context. Then the environment's old value can go: `scripts/store.sh delete --env
 | T123b | angband-api may act as the active users, and as no one else |
 | T149a | An admin grants a user the organization's Claude access in one organization, the user sees it, the admin takes it back |
 | T149b | Only an admin grants it, themselves included, never with their own state; the API can't create a user with it; an entry that covers nothing is refused |
+| T150a | A user with no grant: `federated` refused at `up` before anything is made, with what to do |
+| T150b | A grant written by hand with the federated secret for a user without the grant isn't accepted (`FederatedNotGranted`), and is once an admin grants it |
+| T150c | A user granted for agents only: their agent works, their labelled run is refused with what to do; the grant taken back: their running agent's grant no longer accepted, `extend` refused |
 | T123c | angband-users can't put anyone else in that list, nor write another ClusterRole |
 | T123d | Suspended: refused, and off the list |
 | T124a | `angband signup`: pending, with no namespace, and refused everything but who they are |

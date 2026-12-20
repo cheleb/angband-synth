@@ -44,6 +44,7 @@ angband-authz writes the result to **`status.conditions[Accepted]`**:
 | `False` / `UnknownSecret` | a secret isn't in the catalog. The message names it (T60). |
 | `False` / `ScopeNotAllowed` | a repository is outside the secret's ceiling, or the secret can't be scoped (T65) |
 | `False` / `ScopeRequired` | a `github-app` secret without a scope, which the catalog doesn't mark `installation: true` (T144) |
+| `False` / `FederatedNotGranted` | in a user's namespace, an `anthropic-wif` secret (the organization's access) and no admin's grant to that user on the organization the grant names (`angband.io/repo`), for agents, or for runs if the controller wrote it ([page 14](14-users.md#the-organizations-claude-access-by-grant), T150) |
 | `False` / `NoCatalog` | no catalog loaded |
 
 A refused grant **denies everything** for its agent. The deny log says `grant for agent X not accepted (Reason)`. The status is rewritten whenever the catalog changes, since acceptance depends on it.

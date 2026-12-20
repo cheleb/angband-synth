@@ -113,7 +113,29 @@ func setup() (*env, error) {
 	if err := e.applyFile(ctx, "manifests/agentgrants.yaml"); err != nil {
 		return nil, fmt.Errorf("grants: %w", err)
 	}
+	if !e.real {
+		// OrbStack's users have theirs by hand (docs/installation.md).
+		if err := e.federatedBaseline(ctx); err != nil {
+			return nil, fmt.Errorf("the users' grants of the organization's access: %w", err)
+		}
+	}
 	return e, nil
+}
+
+// federatedBaseline gives Alice and Bob, and only them, the organization's access on the test repository's
+// organization, for agents and runs (step 15b: without it, the default credential, federated, is refused): exactly
+// that, whatever a test left. Carol has none.
+func (e *env) federatedBaseline(ctx context.Context) error {
+	owner, _, _ := strings.Cut(e.repo, "/")
+	for _, id := range []string{aliceID, bobID} {
+		for _, p := range []string{`{"spec":{"federated":null}}`,
+			fmt.Sprintf(`{"spec":{"federated":{%q:{"agents":true,"runs":true}}}}`, strings.ToLower(owner))} {
+			if _, err := e.dyn.Resource(userGVR).Patch(ctx, id, types.MergePatchType, []byte(p), metav1.PatchOptions{}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // probeOK: the NetworkPolicy probe passed. Every test needs it (agent() checks): on a cluster that doesn't

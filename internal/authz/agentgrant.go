@@ -3,8 +3,11 @@ package authz
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/cheleb/angband-synth/api/v1alpha1"
 )
 
 // AgentGrantSpec is the spec of an AgentGrant (CRD angband.io/v1alpha1): what one agent may do.
@@ -30,7 +33,21 @@ type AgentGrant struct {
 	// User is the user its namespace belongs to ("" for none), set from the namespace's label by whoever holds the
 	// grant, never from the grant itself: its personal secrets take this user's values.
 	User string
+	// Federated is that user's grants of the organization's access, by organization (lower-cased), from their User
+	// object, set like User.
+	Federated map[string]v1alpha1.FederatedAccess
+	// Repo is the repository the grant is for (owner/repo, its annotation angband.io/repo), and CreatedBy who wrote
+	// it (its label angband.io/created-by: angband-api for an agent, angband-controller for a run). Only angband-api,
+	// the controller and an admin write grants in a user's namespace (their admission policies).
+	Repo, CreatedBy string
 }
+
+// Who wrote a grant (the label), and what it names (the annotation).
+const (
+	LabelCreatedBy  = "angband.io/created-by"
+	AnnotationRepo  = "angband.io/repo"
+	ControllerGrant = "angband-controller" // a run's: the organization's access needs the grant for runs
+)
 
 // Reasons for the Accepted condition.
 const (
@@ -39,6 +56,10 @@ const (
 	ReasonScopeNotAllowed = "ScopeNotAllowed"
 	ReasonNoPersonalValue = "NoPersonalValue"
 	ReasonScopeRequired   = "ScopeRequired"
+	// ReasonFederatedNotGranted: the organization's access (an anthropic-wif secret) in a user's namespace, and an
+	// admin hasn't granted that user it on the grant's repository's organization (plans/several-organizations.md,
+	// step 15b).
+	ReasonFederatedNotGranted = "FederatedNotGranted"
 )
 
 // CheckGrant says whether a grant is acceptable for the current catalog: every secret exists, every github-app secret
@@ -66,6 +87,9 @@ func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 				return false, ReasonNoPersonalValue, fmt.Sprintf("no %s for user %s: store it with angband secrets set %s (an admin: scripts/store.sh put --env <env> --user %s %s -)", n, g.User, n, g.User, n)
 			}
 		}
+	}
+	if ok, msg := federatedGranted(byName, g); !ok {
+		return false, ReasonFederatedNotGranted, msg
 	}
 	// A github-app secret reaches the repositories its grant names, never the whole installation by default
 	// (decision 33): only one the catalog marks installation: true may go unscoped.
@@ -96,6 +120,46 @@ func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 		}
 	}
 	return true, ReasonValid, "all secrets known, scopes within their ceilings"
+}
+
+// federatedGranted checks the organization's access (any anthropic-wif secret) in a user's namespace: their grant on
+// the repository's organization, for agents, or for runs if the controller wrote it. The repository is the grant's
+// annotation, which its scopes must agree with. The shared namespace (no user) is the operator's: not checked here.
+func federatedGranted(byName map[string]*Secret, g *AgentGrant) (bool, string) {
+	if g.User == "" {
+		return true, ""
+	}
+	wif := ""
+	for _, n := range g.Spec.Secrets {
+		if byName[n].Kind == "anthropic-wif" {
+			wif = n
+			break
+		}
+	}
+	if wif == "" {
+		return true, ""
+	}
+	owner, repo, ok := strings.Cut(g.Repo, "/")
+	if !ok || owner == "" || repo == "" {
+		return false, fmt.Sprintf("%s is the organization's access, and the grant names no repository (annotation %s): start the agent again", wif, AnnotationRepo)
+	}
+	for n, sc := range g.Spec.Scopes {
+		for _, r := range sc.Repositories {
+			if !strings.EqualFold(r, repo) && !strings.EqualFold(r, g.Repo) {
+				return false, fmt.Sprintf("the grant is for %s, and its scope for %s names %s", g.Repo, n, r)
+			}
+		}
+	}
+	a, what := g.Federated[strings.ToLower(owner)], "agents"
+	granted := a.Agents
+	if g.CreatedBy == ControllerGrant {
+		granted, what = a.Runs, "runs"
+	}
+	if granted {
+		return true, ""
+	}
+	return false, fmt.Sprintf("%s is the organization's access, and no admin granted user %s it on %s for %s (angband users federated <who> %s %s)",
+		wif, g.User, owner, what, owner, what)
 }
 
 // Authorize decides one request: deny unless a known agent, with an accepted and unexpired grant, calls a host
@@ -152,6 +216,8 @@ type GrantStore struct {
 	// UserOf names the user of a namespace (nil: none). Get and All return the grants with User set from it, so a
 	// namespace's user is always the current one, never one stored with the grant.
 	UserOf func(namespace string) string
+	// FederatedOf is a user's grants of the organization's access (nil: none), set with User.
+	FederatedOf func(user string) map[string]v1alpha1.FederatedAccess
 }
 
 func NewGrantStore() *GrantStore { return &GrantStore{m: map[string]*AgentGrant{}} }
@@ -163,6 +229,9 @@ func (s *GrantStore) withUser(g *AgentGrant) *AgentGrant {
 	}
 	c := *g
 	c.User = s.UserOf(g.Namespace)
+	if s.FederatedOf != nil && c.User != "" {
+		c.Federated = s.FederatedOf(c.User)
+	}
 	return &c
 }
 

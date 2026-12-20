@@ -301,6 +301,19 @@ catalog and applying it again.
 | 3 | `scripts/render-grants.sh orbstack \| kubectl apply -f -` | `kubectl -n angband-egress get cm angband-grants -o jsonpath='{.data.grants\.yaml}' \| grep -c 'repositories:'` is `0`; every grant `Accepted=True` (`kubectl get agentgrants -A`) | |
 | 4 | `angband up` on a repository of the installation, from the web UI or the CLI | the agent starts; `angband exec <agent> -- git ls-remote origin` works | |
 
+## P. The organization's Claude access, by grant, on OrbStack
+
+Step 15 ([plans/several-organizations.md](../plans/several-organizations.md)): 15a lets an admin grant a user the
+organization's Claude access (`federated`) per GitHub organization; 15b makes it required. **The grants come first**,
+so 15b changes nothing for today's users. **Rolling back** 15b is its pull request reverted (the grants stay, unread).
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | After 15a is live: for each user who starts agents or puts trigger labels on, `angband users federated <handle> AngbandSpikeOrg both` (or the web UI's *Admin*, *Users*) | `angband users`: their `FEDERATED` is `angbandspikeorg(agents,runs)` | |
+| 2 | Merge 15b and its digests | ArgoCD Synced and Healthy; `kubectl auth can-i list users.angband.io --as system:serviceaccount:angband-egress:angband-authz` is `yes` | |
+| 3 | The running agents: `kubectl get agentgrants -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,REASON:.status.conditions[0].reason`. A grant from before 15b, in a user's namespace with `ANTHROPIC_FEDERATED`, names no repository: `angband extend <agent> --ttl 8h` adds it | every grant `Valid` (but those already refused for another reason) | |
+| 4 | A user without the grant tries `federated`: an admin takes one user's grant back (`... none`), that user runs `angband up <repo>`, then gets it back (`... both`) | refused before anything is made, with what to do; after, `up` works | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

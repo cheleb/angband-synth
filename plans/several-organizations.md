@@ -167,16 +167,24 @@ organization. Not in scope at all: several Angbands on one cluster.
       sets and clears it (admins only, as approving), and shows it to the user; nothing reads it yet.
       - **e2e, T149:** Alice (an admin) grants Bob `federated` on `org-a` for agents only; Bob sees it; Bob can't
         grant himself; clearing it works.
-    - **15b, the grant is required** (`internal/api`, `internal/controller`, `internal/authz`). angband-api refuses
+    - **15b, the grant is required** (`internal/api`, `internal/controller`, `internal/authz`). *Done 2026-12-20, but:*
+      the choice the values mark `byGrant: true` is the organization's (angband-api, the controller); for
+      angband-authz, any `anthropic-wif` secret, in a user's namespace only (the shared one is the operator's until
+      15c); a grant names its repository (annotation `angband.io/repo`, held to its scopes), and `extend` adds it to
+      one from before; angband-authz watches the `User`s. **Runs as no one go with 15c**, not here: most trigger tests
+      use them, and 15c changes the triggers' default anyway. The e2e users Alice and Bob get the grant at the start
+      of the run; the subscription a run falls back to is unit-tested (the e2e values keep `allowPersonal` off). As
+      planned: angband-api refuses
       `federated` at `up` and `extend` without the grant for the repository's owner; the controller picks the
       labeller's `federated` only with the grant for runs, else their subscription; angband-authz refuses a grant
       holding the federated secret whose user lacks it (`FederatedNotGranted`), checked on the grant's repository
       owner and on who wrote it (angband-api: agents; the controller: runs). Admins' `federated` runs as no one,
       and `labeller-or-federated`, go: a run is always a user's.
-      - **e2e, T150:** Bob, granted for agents only, starts a federated agent and his labelled run uses his
-        subscription; Carol, with no grant, is refused `federated`; a grant written by hand with the federated
-        secret for an ungranted user isn't accepted.
-    - **15c, the new defaults** (the chart, the values, the docs). `agents.credentials.anthropic.default: personal`;
+      - **e2e, T150:** Bob, granted for agents only, starts a federated agent and his labelled run is refused with
+        what to do (planned: uses his subscription, which needs `allowPersonal`); Carol, with no grant, is refused
+        `federated`; a grant written by hand with the federated secret for an ungranted user isn't accepted, and is
+        once she's granted; Bob's grant taken back stops his running agent and `extend`.
+    - **15c, the new defaults** (the chart, the values, the docs, the controller: the runs as no one go, from 15b). `agents.credentials.anthropic.default: personal`;
       triggers run as the labeller; `controller.allowPersonal: true` where the terms allow it. Docs: guide pages 6,
       12, 13 and 14, `learnings.md`.
       - **e2e, T151:** with no `--anthropic`, an agent and a run use their user's subscription; a user with no

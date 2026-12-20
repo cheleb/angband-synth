@@ -228,7 +228,7 @@ func (c *Controller) consider(ctx context.Context, t *trigger.Trigger, is trigge
 		return refuse("the issue was edited after the label was put on; put it on again to run what it says now")
 	}
 	// Whose identity the run acts with (plans/phase-7g-users.md, decision 10).
-	as, why, err := c.runAs(ctx, t, labelled.Actor)
+	as, why, err := c.runAs(ctx, t, labelled.Actor, o)
 	if err != nil {
 		return false, err
 	}
@@ -286,7 +286,7 @@ type target struct {
 
 // runAs is a trigger's policy applied to the label's author: the run's target, or why it is refused (a comment on the
 // issue). An error is the cluster's (tried again at the next poll).
-func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor string) (target, string, error) {
+func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor, owner string) (target, string, error) {
 	if t.RunAs == v1alpha1.RunAsFederated {
 		return target{}, "", nil
 	}
@@ -314,10 +314,30 @@ func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor string
 		if choice == "" {
 			choice = pr.Default
 		}
+		// The organization's access only with an admin's grant on the repository's organization, for runs (step
+		// 15b); else the labeller's own subscription.
+		ask := ""
+		if pr.Choices[choice].ByGrant && !u.Federated[strings.ToLower(owner)].Runs {
+			ask = fmt.Sprintf(", or an admin grants @%s the organization's access on %s for runs (angband users federated %s %s runs)",
+				actor, owner, u.GitHub, owner)
+			personal := ""
+			for _, n := range slices.Sorted(maps.Keys(pr.Choices)) {
+				if pr.Choices[n].Secret == SubscriptionSecret {
+					personal = n
+					break
+				}
+			}
+			if personal == "" {
+				return target{}, fmt.Sprintf("@%s's credential is %s=%s, the organization's access, which no admin granted them "+
+					"on %s for runs, and this cluster has no subscription to use instead: an admin grants it (angband users "+
+					"federated %s %s runs)", actor, prov, choice, owner, u.GitHub, owner), nil
+			}
+			choice = personal
+		}
 		creds[prov] = choice
 		if pr.Choices[choice].Secret == SubscriptionSecret && !c.Cfg.AllowPersonal {
 			return target{}, fmt.Sprintf("@%s's credential is %s=%s, a personal subscription, and this cluster doesn't let a "+
-				"triggered run use one (controller.allowPersonal)", actor, prov, choice), nil
+				"triggered run use one (controller.allowPersonal)%s", actor, prov, choice, ask), nil
 		}
 	}
 	return target{namespace: ns, user: u, credentials: creds}, "", nil

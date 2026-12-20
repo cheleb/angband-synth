@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/api/gen"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 // GitHub is the source of trust for repositories (plans/phase-8-api-and-web.md, decision 33, step 13a): someone's
@@ -176,6 +178,39 @@ func (s *Server) extendAccess(ctx context.Context, st agent.Status) error {
 	m, _, _ := unstructured.NestedMap(g.Object, "spec", "scopes")
 	_, err = s.mayReach(ctx, st.Repo, slices.Sorted(maps.Keys(m)))
 	return err
+}
+
+// extendFederated refuses to extend an agent holding the organization's access (a choice marked byGrant) for a user
+// whose grant on its repository's organization was taken back (step 15b).
+func (s *Server) extendFederated(ctx context.Context, st agent.Status) error {
+	ss := sessionOf(ctx)
+	cfg, err := agent.LoadConfig(ctx, ss.agents.KC, ss.agents.Dyn, ss.agents.Namespace)
+	if err != nil {
+		return err
+	}
+	owner, _, _ := strings.Cut(st.Repo, "/")
+	for _, prov := range slices.Sorted(maps.Keys(cfg.Credentials)) {
+		pr := cfg.Credentials[prov]
+		for _, choice := range slices.Sorted(maps.Keys(pr.Choices)) {
+			if c := pr.Choices[choice]; c.ByGrant && slices.Contains(st.Secrets, c.Secret) {
+				if err := mayUseFederated(ss.user, owner, prov, choice); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// mayUseFederated refuses the organization's access (a choice marked byGrant) to a user an admin hasn't granted it,
+// for their agents, on the repository's organization: with what to do instead.
+func mayUseFederated(u userdir.User, owner, prov, choice string) error {
+	if u.Federated[strings.ToLower(owner)].Agents {
+		return nil
+	}
+	return forbidden("%s=%s is the organization's access, and an admin hasn't granted it to you on %s for your agents: "+
+		"use your own subscription (--anthropic personal, after angband secrets set CLAUDE_OAUTH), or ask an admin "+
+		"(angband users federated %s %s agents)", prov, choice, owner, u.GitHub, owner)
 }
 
 func unavailable(format string, a ...any) *Problem {

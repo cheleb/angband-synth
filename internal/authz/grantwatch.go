@@ -35,7 +35,8 @@ func grantFromUnstructured(u *unstructured.Unstructured) (*AgentGrant, error) {
 			spec.Scopes[k] = Scope{Repositories: v.Repositories}
 		}
 	}
-	return &AgentGrant{Namespace: obj.Namespace, Name: obj.Name, Generation: obj.Generation, Spec: spec}, nil
+	return &AgentGrant{Namespace: obj.Namespace, Name: obj.Name, Generation: obj.Generation, Spec: spec,
+		Repo: obj.Annotations[AnnotationRepo], CreatedBy: obj.Labels[LabelCreatedBy]}, nil
 }
 
 // acceptedCondition is the Accepted condition currently on the object (empty map if none).
@@ -57,6 +58,8 @@ type StatusWriter struct {
 	Policy func() *Policy
 	Now    func() time.Time
 	UserOf func(namespace string) string // the namespace's user, for personal secrets (nil: none)
+	// FederatedOf is a user's grants of the organization's access (nil: none).
+	FederatedOf func(user string) map[string]v1alpha1.FederatedAccess
 }
 
 func (w *StatusWriter) Sync(u *unstructured.Unstructured) {
@@ -67,6 +70,9 @@ func (w *StatusWriter) Sync(u *unstructured.Unstructured) {
 	} else {
 		if w.UserOf != nil {
 			g.User = w.UserOf(g.Namespace)
+		}
+		if w.FederatedOf != nil && g.User != "" {
+			g.Federated = w.FederatedOf(g.User)
 		}
 		ok, reason, msg = CheckGrant(w.Policy(), g)
 	}
