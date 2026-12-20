@@ -66,6 +66,7 @@ cache:
 # angband-controller (phase 7d): a label on an issue starts a run. Which repositories, and their triggers, aren't here:
 # people onboard them on the web UI (docs/guide/16-web.md, "Your repositories"), or with angband repositories.
 controller:
+  allowPersonal: true
   enabled: true
   image: {pullPolicy: Always, digest: sha256:dd6eaa042247ed04c66f60b1ea28feafe6ee0e3b884943281a7ac1778dfadddd}
   # What their triggers may use: a profile's "Triggers may use it", on the web UI (Admin → Profiles).
