@@ -1291,3 +1291,13 @@ controller (a labeller's run) and angband-authz (any grant in a user's namespace
 - **Cut where the tests would have to change for another reason.** The plan's 15b also ended the runs that run as no
   one (`runAs: federated`), but most trigger tests use them; that part moved to 15d, which changes the triggers'
   default anyway. The e2e users get their grants at the start of the run, so every older test keeps its meaning.
+
+## 81. Ready doesn't mean a pod's NetworkPolicies are in force (2026-12-20)
+
+#234's CI: the NetworkPolicy probe reached the API server from its brand-new pod once, right after the pod was Ready,
+and every lockdown test after it refused to run. The rerun passed; nothing in the change touched a policy.
+
+- **The CNI programs a pod's policies on its own time**, after the kubelet reports the pod Ready. A check made at
+  once can see the pod still open.
+- **Wait for the state you expect, with a bound**, as the probe already did for its allow policy to open and to
+  close: up to 30 s for the pod to be closed. A cluster that never enforces policies still fails, only later.

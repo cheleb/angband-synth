@@ -88,6 +88,7 @@ The helpers encode the rules below, so a new test gets them for free:
 | Go: `t.Context()` is cancelled **before** the cleanups run, so a cleanup's API calls fail with `context canceled` | the e2e helpers use `bg(t)` (`context.WithoutCancel`) |
 | Server-side apply on a CRD list marked `listType: set` merges items owned by other managers: re-applying a fixture didn't remove a repository a patch had added | restore by replacing the spec (`restoreGrants`) |
 | NetworkPolicies are additive: a deny-all next to an allow blocks nothing | the probe adds an **allow** and checks that it opens, then closes |
+| A new pod's policies may be enforced a moment after it is Ready (CI, #234) | the probe waits up to 30 s for its pod to be closed, as it waits for the allow to open it |
 | git on a laptop: the macOS keychain helper stored a fake test credential for `github.com:<port>` | `-c credential.helper=` for any git test against a fake; remove a stored one with `git credential reject` |
 | Editing a shell script while it runs (bash reads as it goes) | don't; wait for the run to end |
 | `kubectl exec -- sh -c '…'` quoting | expand variables inside the pod (`\$VAR`) so placeholders stay placeholders |
