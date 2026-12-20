@@ -309,10 +309,10 @@ so 15b changes nothing for today's users. **Rolling back** 15b is its pull reque
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | After 15a is live: for each user who starts agents or puts trigger labels on, `angband users federated <handle> AngbandSpikeOrg both` (or the web UI's *Admin*, *Users*) | `angband users`: their `FEDERATED` is `angbandspikeorg(agents,runs)` | |
-| 2 | Merge 15b and its digests | ArgoCD Synced and Healthy; `kubectl auth can-i list users.angband.io --as system:serviceaccount:angband-egress:angband-authz` is `yes` | |
-| 3 | The running agents: `kubectl get agentgrants -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,REASON:.status.conditions[0].reason`. A grant from before 15b, in a user's namespace with `ANTHROPIC_FEDERATED`, names no repository: `angband extend <agent> --ttl 8h` adds it | every grant `Valid` (but those already refused for another reason) | |
-| 4 | A user without the grant tries `federated`: an admin takes one user's grant back (`... none`), that user runs `angband up <repo>`, then gets it back (`... both`) | refused before anything is made, with what to do; after, `up` works | |
+| 1 | After 15a is live: for each user who starts agents or puts trigger labels on, `angband users federated <handle> AngbandSpikeOrg both` (or the web UI's *Admin*, *Users*) | `angband users`: their `FEDERATED` is `angbandspikeorg(agents,runs)` | done: `cheleb`, `nullclaw-cheleb`, `AngbandSpike` have `angbandspikeorg(agents,runs)` (checked 2026-12-20) |
+| 2 | Merge 15b and its digests | ArgoCD Synced and Healthy; `kubectl auth can-i list users.angband.io --as system:serviceaccount:angband-egress:angband-authz` is `yes` | done 2026-12-20: Synced and Healthy; `can-i` is `yes` |
+| 3 | The running agents: `kubectl get agentgrants -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,REASON:.status.conditions[0].reason`. A grant from before 15b, in a user's namespace with `ANTHROPIC_FEDERATED`, names no repository: `angband extend <agent> --ttl 8h` adds it | every grant `Valid` (but those already refused for another reason) | done 2026-12-20: every grant `Valid` but `world-of-scala-app` (nullclaw-cheleb): `FederatedNotGranted`, a grant from before 15b with no repository, expired 2026-12-18, so `extend` can't help: delete or start the agent again |
+| 4 | A user without the grant tries `federated`: an admin takes one user's grant back (`... none`), that user runs `angband up <repo>`, then gets it back (`... both`) | refused before anything is made, with what to do; after, `up` works | not tried |
 
 ## Q. A person's own subscription by default, every run its labeller's, on OrbStack
 
@@ -326,10 +326,10 @@ becomes `personal` (the user's own subscription), and every triggered run is its
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Before merging: part P's grants are in place (`angband users`: `angbandspikeorg(agents,runs)` for whoever starts agents or puts labels on). For each of them who wants the organization's access by default: `kubectl -n angband-u-<id> create configmap angband-user --from-literal=anthropic=federated` (theirs to do, in their namespace). Or, once the terms are read and allow it, `controller.allowPersonal: true` in `deploy/values/orbstack.yaml` | the ConfigMaps exist, or the value is set | |
-| 2 | Merge 15d and its digests | ArgoCD Synced and Healthy; `kubectl -n angband-agents get cm angband-controller -o yaml` has no `credentials`; `kubectl get repositories.angband.io -o custom-columns=NAME:.metadata.name,RUNAS:.spec.triggers[*].runAs` | |
-| 3 | An agent with no `--anthropic`: `angband up <repo>` by a user with no preference | its grant holds `CLAUDE_OAUTH` (their stored subscription), or the refusal says `angband secrets set CLAUDE_OAUTH`; with the preference of step 1, `ANTHROPIC_FEDERATED` | |
-| 4 | A labelled run on `angband-scala` (orca) | "Started run … as @<handle>, in their namespace"; its Job in `angband-u-<id>`, not `angband-agents`; or, on a subscription with `allowPersonal` off, refused with what to do | |
+| 1 | Before merging: part P's grants are in place (`angband users`: `angbandspikeorg(agents,runs)` for whoever starts agents or puts labels on). For each of them who wants the organization's access by default: `kubectl -n angband-u-<id> create configmap angband-user --from-literal=anthropic=federated` (theirs to do, in their namespace). Or, once the terms are read and allow it, `controller.allowPersonal: true` in `deploy/values/orbstack.yaml` | the ConfigMaps exist, or the value is set | done 2026-12-20: `nullclaw-cheleb` prefers `federated`; `cheleb` prefers `personal` (so, with `allowPersonal` off, their labels are refused); `AngbandSpike` has none (the default, `personal`); `allowPersonal` not set |
+| 2 | Merge 15d and its digests | ArgoCD Synced and Healthy; `kubectl -n angband-agents get cm angband-controller -o yaml` has no `credentials`; `kubectl get repositories.angband.io -o custom-columns=NAME:.metadata.name,RUNAS:.spec.triggers[*].runAs` | done 2026-12-20: #240 and its digests (#241); Synced and Healthy; no `credentials`; `angbandspikeorg.angband-scala` is `labeller` |
+| 3 | An agent with no `--anthropic`: `angband up <repo>` by a user with no preference | its grant holds `CLAUDE_OAUTH` (their stored subscription), or the refusal says `angband secrets set CLAUDE_OAUTH`; with the preference of step 1, `ANTHROPIC_FEDERATED` | not tried |
+| 4 | A labelled run on `angband-scala` (orca) | "Started run … as @<handle>, in their namespace"; its Job in `angband-u-<id>`, not `angband-agents`; or, on a subscription with `allowPersonal` off, refused with what to do | not tried |
 
 ## What the full guide settled
 
