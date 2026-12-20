@@ -44,22 +44,22 @@ api:
   webLogin: {callbackUrl: "https://angband-web.k8s.orb.local/login/callback"}   # the OAuth app's callback URL too
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
-  image: {digest: sha256:abfe68b22f98d3b7bdb89d50aa685c9a31095cb6341bef160ea0abe0aa855502}   # pinned like the others
+  image: {digest: sha256:89446a886c83092f50db85520f4ead91d2854bb94bb410d8cca7865f59d61227}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
 web:
   enabled: true
   host: angband-web.k8s.orb.local
-  image: {digest: sha256:7a669c0f4f47af2a5507a2ffd35ae503067fb8bcc34139119826e6ebab9bdbfa}   # pinned like the others
+  image: {digest: sha256:6fcbff6e321da113fbba8eaca15104cf375609491add62b8b0496947bb7752aa}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:8a24224fdf4f81eaf16811790aa83d54f420549cf10d7d3e01c9d9bc655c73a0}
+  image: {pullPolicy: Always, digest: sha256:ad9d11f153c27055b5e9a925d20cd2c1a0c6aec1ad47da4f4f9764e5872a919a}
 reconciler:                              # angband-users
-  image: {digest: sha256:bc767eeee33fa64ff08907996be6c38b081bbe429fc26f00a3e861f3d52f1a2f}
+  image: {digest: sha256:a4f6b42cd275aee95fde75c0319e85f390b1b6352e99524d7f99fdb3b6666594}
 cache:
   image: {digest: sha256:aff3860853d1260c4d61db672e17065f9ed571943c86a803494f81450ac3a08f}
 
@@ -67,7 +67,7 @@ cache:
 # people onboard them on the web UI (docs/guide/16-web.md, "Your repositories"), or with angband repositories.
 controller:
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:89476a8b638d2b2f6683189501418b9128a9ab312143b3f40ec2ac306e478f2a}
+  image: {pullPolicy: Always, digest: sha256:dd6eaa042247ed04c66f60b1ea28feafe6ee0e3b884943281a7ac1778dfadddd}
   # What their triggers may use: a profile's "Triggers may use it", on the web UI (Admin → Profiles).
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
