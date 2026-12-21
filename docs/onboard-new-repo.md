@@ -13,8 +13,10 @@ An agent's grant then narrows the App's token to that one repository.
 
 ## 1. Create the repository
 
-Create it in the account the App is installed on (here, the `AngbandSpikeOrg` organization). It can be empty: an agent
-can push its first commit (`angband up` clones it all the same).
+Create it in an organization Angband is installed on (here, `AngbandSpikeOrg`). It can be empty: an agent can push
+its first commit (`angband up` clones it all the same). Another organization's repository goes in that
+organization's App's installation, the same way, once the organization is onboarded
+([another organization](onboard-organization.md#another-organization)); a name both have is told apart by its owner.
 
 ## 2. Add it to the App's installation
 
@@ -46,6 +48,7 @@ angband logs <agent>                             # angband-authz's decisions: an
 |---|---|
 | `angband up` is refused, naming the repository and your access on GitHub | your own access: a collaborator or a team on GitHub |
 | `angband up` says "Angband's GitHub App has no access to …" | step 2 (the installation) |
+| `angband up` says "Angband isn't installed on …" | the organization isn't onboarded, or its `GitHubInstallation` isn't accepted ([another organization](onboard-organization.md#another-organization)) |
 | The agent's grant isn't accepted: "outside … ceiling" in angband-authz's log | the catalog has a ceiling for that secret, without this repository |
 | `Resource not accessible by integration` on one call (a PR, say) | a permission, not the repository: the cheatsheet's "Give the GitHub App a new permission" |
 
@@ -71,6 +74,10 @@ triggers get no App token, or one that can't reach the moved repository.
    declared with `angband repositories`; remove the old ones.
 
 GitHub redirects the old names, which can hide a step that was missed.
+
+**Or keep both accounts:** onboard the new one as [another organization](onboard-organization.md#another-organization)
+(its own App and installation), and move repositories one at a time; each one's agents and `Repository` follow its
+new full name.
 
 ## For Orca
 

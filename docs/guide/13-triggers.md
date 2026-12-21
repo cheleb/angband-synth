@@ -68,7 +68,9 @@ spec:
   copy the list's spelling. A change to the catalog reaches them within 10 minutes (angband-users doesn't watch it).
   **Each organization's calls go through its own installation** (step 14c): for a repository the list names in full,
   the controller uses its owner's placeholder (`GITHUB_TOKEN` plus `__<OWNER>`), so a suspended or uninstalled
-  installation fails only its own organization's polls, and the others go on (decision 10).
+  installation fails only its own organization's polls, and the others go on (decision 10). Another organization's
+  repositories are declared as the first's, once it's onboarded
+  ([another organization](../onboard-organization.md#another-organization)); its labellers need `write` there too.
 
 - **A repository the App can't reach stops the others too.** GitHub refuses the whole token when one of its
   repositories was deleted, renamed, or taken off the App's installation. `Ready` can't say so: the controller's log

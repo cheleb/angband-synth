@@ -1393,3 +1393,19 @@ fixture could not express the case the step exists for.
 - **Where several things share one grant, one bad member stops them all.** angband-users leaves a repository whose
   installation isn't accepted out of the controller's grant, so the grant stays accepted for the other
   organizations' repositories.
+
+## 88. A setting one environment needs goes in its private file; a hand-written object gets a script (2026-12-21)
+
+Step 14d is a second organization by hand. It needs two settings: the catalog's `owner`, and an object for the new
+organization. The plan put the `owner` in `deploy/catalog/grants.yaml`, but the kind environments render that file
+too, against other Apps. And the object is an App's IDs, which stay out of git.
+
+- **Put a value that's one environment's in that environment's private file,** next to the other IDs it belongs
+  with: `GH_APP_OWNER` in `github-app.env`. A shared template stays the same for every environment, and applying it
+  changes nothing until the private file says so.
+- **When a hand step writes an object, give it a script that prints the object:**
+  `scripts/render-installation.sh <env> <owner> | kubectl apply -f -`. The script checks what the API server would
+  refuse (the login, the number), it derives the name and the key the same way every time, and a test can run it.
+  A YAML snippet in a page gets copied with its typos.
+- **Check that what a test's script reads cannot come from the machine running it:** both scripts take
+  `ANGBAND_CATALOG_DIR`, so the test never reads the real `~/.config`.

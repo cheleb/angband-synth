@@ -161,7 +161,7 @@ account's access to *its own* `angband-spike` never counts for the installation'
 repository's organization's installation** (step 14c): an accepted `GitHubInstallation`'s, with its own placeholder
 (`ANGBAND_PH_GITHUB_APP_CHECK__<OWNER>`), or the catalog's. An organization with no accepted installation is `409
 conflict` before GitHub is asked: "Angband isn't installed on `<owner>`", or "Angband's installation on `<owner>` isn't
-accepted (`<reason>`)". The same goes for declaring a repository. Without
+accepted (`<reason>`)" ([onboarding one](../onboard-organization.md#another-organization)). The same goes for declaring a repository. Without
 `api.repositories`, GitHub isn't asked: the App's installation is then the only limit, or a catalog ceiling if a
 secret has one.
 

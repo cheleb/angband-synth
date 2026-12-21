@@ -161,6 +161,15 @@ organization. Not in scope at all: several Angbands on one cluster.
       `GitHubInstallation` applied with `kubectl` (its IDs from `~/.config/angband-catalog/<context>/`, never in
       git). Docs: `onboard-organization.md` ("Another organization" becomes an App, a key and an object, not a
       second Angband), `onboard-new-repo.md`, guide pages 4, 5, 13 and 15, `learnings.md`.
+      *Done 2026-12-21, as planned, but:*
+        - **`scripts/render-installation.sh <env> <owner>`** prints the object from
+          `~/.config/angband-catalog/<context>/github-app_<owner>.env` (its name, its key's name, its fields checked
+          as the CRD would), so the step is one command and is tested (`test/chart`), not YAML copied from a page.
+        - **The catalog's `owner` is a private setting** (`GH_APP_OWNER` in `github-app.env`, which `render-grants.sh`
+          puts on every `github-app` secret), not a line in `deploy/catalog/grants.yaml`: the kind environments
+          render that file too, against other Apps.
+        - `store.sh import-app-key --owner` came with 14a. No image changes; wiremap unchanged (no new call: a
+          `GitHubInstallation` is read and checked as in 14a).
     - **14e, an admin onboards an organization from the web UI** (decisions 11 and 12). angband-api: start
       (the manifest, with a one-time `state`), the manifest's callback (the code exchanged, the key imported into
       Transit, the `GitHubInstallation` created without its installation ID), the setup callback (the installation
@@ -174,7 +183,8 @@ organization. Not in scope at all: several Angbands on one cluster.
         a replayed code or `state` is refused; the API can't import a version of an existing key, nor sign.
 
     **On OrbStack, by hand** (recorded in `docs/installation.md`), after 14a to 14c are live:
-    1. The catalog gains `owner: AngbandSpikeOrg` on its inline installation; then 14b's writers use full names.
+    1. The catalog gains `owner: AngbandSpikeOrg` on its inline installation (`GH_APP_OWNER`, from 14d); then 14b's
+       writers use full names.
     2. After 14d: a second test organization, its App (*Only on this account*), installed on a repository whose
        short name also exists in `AngbandSpikeOrg` (`angband-spike`); its key imported with `--owner`, its
        `GitHubInstallation` applied. Checks: an agent on each `angband-spike`, each reaching only its own; a
