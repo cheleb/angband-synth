@@ -44,7 +44,7 @@ api:
   webLogin: {callbackUrl: "https://angband-web.k8s.orb.local/login/callback"}   # the OAuth app's callback URL too
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
-  image: {digest: sha256:f77875db7c1efdc0ef959696ec2f286dc501ed3c441f0f61138db9c55d02de9b}   # pinned like the others
+  image: {digest: sha256:d2cdb3414aba4c9643982245d1cd341c761158b103b695176134ffe7e23e15d1}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
@@ -57,7 +57,7 @@ web:
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:460205865747649ca56148d402fa54a5a76b5afe8c2e3d584a0147c8dce3465f}
+  image: {pullPolicy: Always, digest: sha256:8ef39058c3291fbf2c9b2f4f9c7ce6a75657cfcd56055f94ea4e54a2c63eda50}
 reconciler:                              # angband-users
   image: {digest: sha256:b8c8d44c04266c8ff6f57feb95e80643ccb67133fa1cf70766d0bfb9477e198c}
 cache:
