@@ -1328,3 +1328,18 @@ hadn't said.
 - **A config field the binary reads strictly goes with the chart that renders it.** `controller.credentials` is
   gone from both at once, and the chart refuses it with why, rather than rendering a ConfigMap the new controller
   would refuse to start on.
+
+## 84. A configuration read once needs its checksum on the pod; a refusal names every way out (2026-12-20)
+
+On OrbStack, `controller.allowPersonal: true` was merged (#243), ArgoCD synced it, and the ConfigMap said `true`, yet
+a label was still refused: the controller reads its configuration once, at start, and nothing restarted it. The pod
+ran on the old value for 13 minutes, until `kubectl -n angband-agents rollout restart deployment/angband-controller`.
+
+- **Every pod that reads a file once at start carries a checksum of it in its template.** angband-users and
+  angband-cache already had one; the controller didn't. A chart test now checks that a changed value changes it.
+- **A synced ConfigMap is not a running configuration.** The check after a values change is the pod's start time
+  against the ConfigMap's change, or the behaviour itself, not ArgoCD's Synced.
+- **A refusal says what to do, for every case, not only the one the code was written for.** The subscription
+  refusal named the admin's grant only when it was missing; a labeller who had the grant got
+  `(controller.allowPersonal)` and nothing else. It now names both ways: an admin allows subscriptions, or the
+  labeller prefers the organization's access (granted first, when it isn't).

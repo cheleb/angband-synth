@@ -237,3 +237,21 @@ func keys[V any](m map[string]V) []string {
 	}
 	return out
 }
+
+// The controller reads its configuration once, at start: a new one must restart its pod, or a changed value (such as
+// allowPersonal) waits for the next restart, unseen (learning 84).
+func TestControllerRestartsOnNewConfig(t *testing.T) {
+	sum := func(extra ...string) string {
+		for _, o := range renderRaw(t, e2eValues, append([]string{"--set", "cluster.apiServer.ip=10.0.0.1"}, extra...)...) {
+			if o["kind"] == "Deployment" && dig(o, "metadata", "name") == "angband-controller" {
+				return str(dig(o, "spec", "template", "metadata", "annotations", "checksum/config"))
+			}
+		}
+		t.Fatal("no angband-controller Deployment")
+		return ""
+	}
+	on, off := sum(), sum("--set", "controller.allowPersonal=false")
+	if on == "" || on == off {
+		t.Errorf("checksum/config = %q with allowPersonal on, %q off: want two different values", on, off)
+	}
+}

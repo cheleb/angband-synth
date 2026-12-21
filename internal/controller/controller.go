@@ -332,11 +332,23 @@ func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor, owner
 			}
 		}
 		// The organization's access only with an admin's grant on the repository's organization, for runs (step
-		// 15b); else the labeller's own subscription.
+		// 15b); else the labeller's own subscription. A refusal on a subscription says what to do instead: an admin
+		// allows subscriptions, or the labeller prefers the organization's access (once granted it).
+		org := pick(pr, func(cr agent.Credential) bool { return cr.ByGrant })
+		prefer := fmt.Sprintf("@%s prefers the organization's access (%s=%s: Settings, on Angband's web UI)", actor, prov, org)
 		ask := ""
-		if pr.Choices[choice].ByGrant && !granted {
+		switch {
+		case org == "":
+		case pr.Choices[choice].ByGrant && !granted: // preferred, not granted: the grant is what's missing
 			ask = fmt.Sprintf(", or an admin grants @%s the organization's access on %s for runs (angband users federated %s %s runs)",
 				actor, owner, u.GitHub, owner)
+		case granted:
+			ask = fmt.Sprintf(", or %s, which an admin granted them on %s for runs", prefer, owner)
+		default:
+			ask = fmt.Sprintf(", or an admin grants @%s the organization's access on %s for runs (angband users federated %s %s runs) "+
+				"and %s", actor, owner, u.GitHub, owner, prefer)
+		}
+		if pr.Choices[choice].ByGrant && !granted {
 			personal := pick(pr, func(cr agent.Credential) bool { return cr.Secret == SubscriptionSecret })
 			if personal == "" {
 				return target{}, fmt.Sprintf("@%s's credential is %s=%s, the organization's access, which no admin granted them "+
@@ -347,7 +359,7 @@ func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor, owner
 		creds[prov] = choice
 		if pr.Choices[choice].Secret == SubscriptionSecret && !c.Cfg.AllowPersonal {
 			return target{}, fmt.Sprintf("@%s's credential is %s=%s, a personal subscription, and this cluster doesn't let a "+
-				"triggered run use one (controller.allowPersonal)%s", actor, prov, choice, ask), nil
+				"triggered run use one: an admin allows it (controller.allowPersonal)%s", actor, prov, choice, ask), nil
 		}
 	}
 	return target{namespace: ns, user: u, credentials: creds}, "", nil
