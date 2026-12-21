@@ -1457,3 +1457,16 @@ admins had no right on `GitHubInstallations` without it.
   to set, for every organizations call, before its admin check.
 - **Check a values change by its effect, not its sync:** `helm template … | grep` for what it should add (here the
   `angband-api-installations` policy) before merging.
+
+## 92. A handler that ends the server's wait must have written its answer first: Shutdown, not Close (2026-12-21)
+
+`angband organizations add` serves a page on `127.0.0.1` and waits for GitHub's redirect to `/installed`; that
+handler signals the wait, and the command then returned and called `srv.Close()`. Close cuts open connections,
+including the one still carrying the "Installed" page. In CI, Go's client saw its kept-alive connection die and
+retried the GET on a new one: `connection refused` (`TestOrganizations`, once, on Linux under `-race`; 60 local runs
+passed).
+
+- **Stop a server whose handlers end its own wait with `Shutdown`** (bounded by a timeout): it lets the handler's
+  response reach the browser before the listener goes.
+- **A retried idempotent request hides the first failure:** `connection refused` on a server that answered a moment
+  ago means the server was closed under a request, not that it never listened.
