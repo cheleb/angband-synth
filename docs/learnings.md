@@ -1378,3 +1378,18 @@ angband-users' list.
   installed on org-c" before anything is written).
 - **A grant from before is rewritten at its next write, not migrated.** `extend` turns a short name into the full
   one. Every grant that is never extended expires. Nothing has to walk the cluster.
+
+## 87. A fixture keyed by a short name can't test what a full name is for (2026-12-21)
+
+Step 14c's test needed Bob to write `angband-e2e/angband-spike` and have no access to `org-b/angband-spike`. The fake
+GitHub kept people's roles and admin rights by short name: one `angband-spike` key covered both repositories, so the
+fixture could not express the case the step exists for.
+
+- **Key a test fixture by what production keys by**: here `owner/repo`. Keep a short name as an alias, for the first
+  account only, so the older tests still read as they did.
+- **A failure the code must contain needs a switch in the fixture.** "An installation stops working" was a door on
+  the fake (suspend, resume) that refuses that account's old and new tokens. Deleting the installation, the only
+  way before, tests acceptance, not containment.
+- **Where several things share one grant, one bad member stops them all.** angband-users leaves a repository whose
+  installation isn't accepted out of the controller's grant, so the grant stays accepted for the other
+  organizations' repositories.

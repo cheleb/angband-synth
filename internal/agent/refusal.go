@@ -17,11 +17,12 @@ type Refusal struct {
 type RefusalKind int
 
 const (
-	Invalid     RefusalKind = iota + 1 // what was asked for is wrong: a name, a profile, a credential
-	Taken                              // the name belongs to another agent (another repository)
-	Refused                            // the cluster refused it: a grant not accepted, an image, a clone
-	Unavailable                        // a part of the cluster didn't answer (angband-authz)
-	TooSlow                            // it didn't happen in time: an agent not ready
+	Invalid      RefusalKind = iota + 1 // what was asked for is wrong: a name, a profile, a credential
+	Taken                               // the name belongs to another agent (another repository)
+	Refused                             // the cluster refused it: a grant not accepted, an image, a clone
+	Unavailable                         // a part of the cluster didn't answer (angband-authz)
+	TooSlow                             // it didn't happen in time: an agent not ready
+	NotInstalled                        // Angband isn't installed on the repository's owner (decision 8, step 14c)
 )
 
 func (r *Refusal) Error() string { return r.Msg }

@@ -75,9 +75,11 @@ type Controller struct {
 	// Repositories are what it watches, asked at each poll (KubeRepositories). With an error, those it could read.
 	Repositories func(ctx context.Context) ([]Repository, error)
 	// Running says on each repository which issues have a run going; nil: nowhere (some tests).
-	Running  Running
-	Users    *userdir.Dir // the active Users: who a label's author is
-	GitHub   *GitHub
+	Running Running
+	Users   *userdir.Dir // the active Users: who a label's author is
+	GitHub  *GitHub
+	// Named, if set, says at each poll which owners' calls use their own placeholder (GitHub.Named; KubeRuns.Named).
+	Named    func(ctx context.Context) (map[string]bool, error)
 	Runs     Runs
 	Log      *slog.Logger
 	Deadline time.Duration // 0: the agents' ConfigMap's
@@ -93,6 +95,14 @@ type Controller struct {
 func (c *Controller) Poll(ctx context.Context) error {
 	if c.waiting == nil {
 		c.waiting = map[string]bool{}
+	}
+	if c.Named != nil {
+		// Unread, the last poll's stay: a run's report needs them as much as a new label.
+		if named, err := c.Named(ctx); err != nil {
+			c.Log.Warn("the watched list: not read", "err", err)
+		} else {
+			c.GitHub.Named = named
+		}
 	}
 	runs, err := c.Runs.List(ctx)
 	if err != nil {

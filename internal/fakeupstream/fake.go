@@ -82,6 +82,9 @@ type Fake struct {
 	issues  map[string][]issue // by owner/repo (issues.go)
 	pulls   map[string][]pull
 	git     http.Handler
+	// suspended are installations' accounts whose tokens GitHub refuses, old and new (a suspended installation): the
+	// tests' door, suspend (github.go).
+	suspended map[string]bool
 }
 
 type issued struct {
@@ -101,7 +104,7 @@ func New(cfg Config) *Fake {
 	if cfg.Audience == "" {
 		cfg.Audience = "https://api.anthropic.com"
 	}
-	f := &Fake{cfg: cfg, tokens: map[string]issued{}, devices: map[string]*device{}, codes: map[string]*code{}, issues: map[string][]issue{}, pulls: map[string][]pull{}}
+	f := &Fake{cfg: cfg, tokens: map[string]issued{}, devices: map[string]*device{}, codes: map[string]*code{}, issues: map[string][]issue{}, pulls: map[string][]pull{}, suspended: map[string]bool{}}
 	if cfg.GitRoot != "" {
 		f.git = gitHandler(cfg.GitRoot)
 	}

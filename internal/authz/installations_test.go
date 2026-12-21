@@ -13,6 +13,8 @@ import (
 
 	"github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/fakeupstream"
+
+	"github.com/cheleb/angband-synth/internal/agent"
 )
 
 // orgs is a catalog over the fake GitHub's two installations (plans/several-organizations.md, step 14a): the catalog's
@@ -227,5 +229,14 @@ func TestInstallationCheck(t *testing.T) {
 	c.Signer = nil
 	if _, reason, _ := c.Check(context.Background(), spec("org-b", "43", "k")); reason != InstallationNoSigner {
 		t.Errorf("no store: %s", reason)
+	}
+}
+
+// angband-api and the controller write an owner's placeholder with agent.OwnerPlaceholder: it must be this one's.
+func TestOwnerPlaceholderAgrees(t *testing.T) {
+	for _, owner := range []string{"org-b", "Org-A", "x", "a-b-c"} {
+		if a, b := OwnerPlaceholder("ANGBAND_PH_GITHUB_APP_CHECK", owner), agent.OwnerPlaceholder("ANGBAND_PH_GITHUB_APP_CHECK", owner); a != b {
+			t.Errorf("%s: angband-authz %s, agent %s", owner, a, b)
+		}
 	}
 }

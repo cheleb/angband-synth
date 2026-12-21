@@ -80,7 +80,7 @@ func (s *Server) problemOf(path string, err error) *Problem {
 			return &Problem{Status: http.StatusBadRequest, Code: gen.Invalid, Detail: r.Msg}
 		case agent.Taken:
 			return &Problem{Status: http.StatusConflict, Code: gen.NameTaken, Detail: r.Msg}
-		case agent.Refused:
+		case agent.Refused, agent.NotInstalled:
 			return &Problem{Status: http.StatusConflict, Code: gen.Conflict, Detail: r.Msg}
 		case agent.Unavailable:
 			return &Problem{Status: http.StatusServiceUnavailable, Code: gen.Unavailable, Detail: r.Msg}

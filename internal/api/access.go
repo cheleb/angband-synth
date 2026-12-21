@@ -29,15 +29,29 @@ func reaches(have, need string) bool {
 }
 
 // onGitHub checks with GitHub that the App reaches the repository and that the caller has at least the permission
-// asked for, and returns owner/repo as GitHub spells it. Always the name GitHub gives: a scope holds the short name
-// only, so the caller's access to another owner's repository of the same name must never count for this one.
+// asked for, and returns owner/repo as GitHub spells it. Always the name GitHub gives: the caller's access to another
+// owner's repository of the same name must never count for this one. GitHub is asked through the repository's
+// owner's installation (step 14c): an accepted GitHubInstallation's, or the catalog's; an owner with none is refused
+// before GitHub is asked (decision 8).
 func (s *Server) onGitHub(ctx context.Context, repository, need string) (string, error) {
 	u := sessionOf(ctx).user
 	failed := func(err error) error {
 		s.Log.Error("GitHub: not asked", "repository", repository, "user", u.ID, "err", err)
 		return unavailable("GitHub couldn't be asked about %s: try again, or ask an admin", repository)
 	}
-	full, ok, err := s.Repositories.GitHub.Installed(ctx, repository)
+	owner, _, err := agent.ParseRepo(repository)
+	if err != nil {
+		return "", err
+	}
+	in, err := s.installations(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := in.NotInstalled(owner); err != nil {
+		return "", err
+	}
+	via := in.Via(owner)
+	full, ok, err := s.Repositories.GitHub.Installed(ctx, via, repository)
 	if err != nil {
 		return "", failed(err)
 	}
@@ -49,7 +63,7 @@ func (s *Server) onGitHub(ctx context.Context, repository, need string) (string,
 	if err != nil {
 		return "", err
 	}
-	p, err := s.Repositories.GitHub.PermissionOf(ctx, owner, repo, u.GitHubID)
+	p, err := s.Repositories.GitHub.PermissionOf(ctx, via, owner, repo, u.GitHubID)
 	if err != nil {
 		return "", failed(err)
 	}

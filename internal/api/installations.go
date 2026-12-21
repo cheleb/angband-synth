@@ -4,6 +4,7 @@ import (
 	"context"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
@@ -31,10 +32,13 @@ func (s *Server) installations(ctx context.Context) (*agent.Installations, error
 		s.Log.Warn("the GitHub installations: not read", "err", err)
 		return nil, unavailable("angband-api can't read the GitHub installations: try again, or tell an admin")
 	}
-	names := make([]string, len(l.Items))
+	objs := make([]v1alpha1.GitHubInstallation, len(l.Items))
 	for i := range l.Items {
-		names[i] = l.Items[i].GetName()
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(l.Items[i].Object, &objs[i]); err != nil {
+			s.Log.Warn("the GitHub installations: not read", "name", l.Items[i].GetName(), "err", err)
+			return nil, unavailable("angband-api can't read the GitHub installations: try again, or tell an admin")
+		}
 	}
-	in.Objects = agent.ObjectOwners(names)
+	in.AddObjects(objs)
 	return in, nil
 }

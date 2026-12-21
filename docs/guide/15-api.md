@@ -156,8 +156,12 @@ caller's own access to it is. A profile whose repository-scoped secrets may writ
 or `admin` on anything) needs `write`; one that only reads needs `read`; a catalog that can't be read counts as writing.
 Too little is `403 forbidden`, saying which access the caller has and which the agent needs. **`extend` asks again**,
 for the agent's grant's scoped secrets: someone who lost access on GitHub can't keep an agent going. GitHub not
-answering is `503 unavailable`, and nothing starts. The repository is always the name GitHub gives back: a scope holds
-the short name only, so an account's access to *its own* `angband-spike` never counts for the installation's. Without
+answering is `503 unavailable`, and nothing starts. The repository is always the name GitHub gives back, so an
+account's access to *its own* `angband-spike` never counts for the installation's. **GitHub is asked through the
+repository's organization's installation** (step 14c): an accepted `GitHubInstallation`'s, with its own placeholder
+(`ANGBAND_PH_GITHUB_APP_CHECK__<OWNER>`), or the catalog's. An organization with no accepted installation is `409
+conflict` before GitHub is asked: "Angband isn't installed on `<owner>`", or "Angband's installation on `<owner>` isn't
+accepted (`<reason>`)". The same goes for declaring a repository. Without
 `api.repositories`, GitHub isn't asked: the App's installation is then the only limit, or a catalog ceiling if a
 secret has one.
 

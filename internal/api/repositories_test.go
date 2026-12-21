@@ -29,9 +29,11 @@ type appGitHub struct {
 	// perms, where set for a repository, are its accounts' permissions: none for an account not there.
 	perms map[string]map[int64]string
 	err   error
+	vias  []string // through which installation each call asked ("" the catalog's)
 }
 
-func (g *appGitHub) Installed(_ context.Context, r string) (string, bool, error) {
+func (g *appGitHub) Installed(_ context.Context, via, r string) (string, bool, error) {
+	g.vias = append(g.vias, via)
 	for _, x := range g.repos {
 		if strings.EqualFold(x, r) {
 			return x, true, g.err
@@ -40,7 +42,8 @@ func (g *appGitHub) Installed(_ context.Context, r string) (string, bool, error)
 	return "", false, g.err
 }
 
-func (g *appGitHub) PermissionOf(_ context.Context, owner, repo string, id int64) (string, error) {
+func (g *appGitHub) PermissionOf(_ context.Context, via, owner, repo string, id int64) (string, error) {
+	g.vias = append(g.vias, via)
 	if m, ok := g.perms[owner+"/"+repo]; ok {
 		return cmp.Or(m[id], "none"), g.err
 	}

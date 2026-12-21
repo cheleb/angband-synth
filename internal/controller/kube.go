@@ -57,24 +57,51 @@ func (k *KubeRuns) Start(ctx context.Context, s Start) (string, error) {
 		Command: s.Command, Labels: s.Labels, Annotations: s.Annotations, Credentials: s.Credentials, Scoped: scoped})
 }
 
-// scoped is how a run's grant names its repository: as the watched list does (angband-users', the
-// <controller>-repositories ConfigMap its admission policy holds runs to), owner/repo or the short name (step 14b).
-// Not in the list: the short name, which the policy refuses, as before.
-func (k *KubeRuns) scoped(ctx context.Context, owner, repo string) (string, error) {
+// watched is the watched list (angband-users', the <controller>-repositories ConfigMap its admission policy holds
+// runs to): each repository as its grant names it, owner/repo or the short name (step 14b). Nil without one.
+func (k *KubeRuns) watched(ctx context.Context) ([]string, error) {
 	if k.Repositories == "" {
-		return "", nil
+		return nil, nil
 	}
 	cm, err := k.Agents.KC.CoreV1().ConfigMaps(k.Agents.Namespace).Get(ctx, k.Repositories, metav1.GetOptions{})
 	if err != nil {
-		return "", fmt.Errorf("the watched repositories (ConfigMap %s): %w", k.Repositories, err)
+		return nil, fmt.Errorf("the watched repositories (ConfigMap %s): %w", k.Repositories, err)
+	}
+	if cm.Data["repos"] == "" {
+		return nil, nil
+	}
+	return strings.Split(cm.Data["repos"], ","), nil
+}
+
+// scoped is how a run's grant names its repository: as the watched list does, spelling included. Not in the list:
+// the short name, which the policy refuses, as before.
+func (k *KubeRuns) scoped(ctx context.Context, owner, repo string) (string, error) {
+	list, err := k.watched(ctx)
+	if err != nil {
+		return "", err
 	}
 	full := owner + "/" + repo
-	for _, r := range strings.Split(cm.Data["repos"], ",") {
+	for _, r := range list {
 		if strings.EqualFold(r, full) {
 			return r, nil
 		}
 	}
 	return "", nil
+}
+
+// Named are the owners the watched list names in full, lower-cased: their calls use their own placeholder (step 14c).
+func (k *KubeRuns) Named(ctx context.Context) (map[string]bool, error) {
+	list, err := k.watched(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, r := range list {
+		if owner, _, ok := strings.Cut(r, "/"); ok {
+			out[strings.ToLower(owner)] = true
+		}
+	}
+	return out, nil
 }
 
 // Preferences are a user's own choices, in their namespace (the controller's Role there reads angband-user).

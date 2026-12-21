@@ -20,9 +20,9 @@ type User struct {
 	Login      string
 	Permission string   // admin, maintain, write, triage or read (the role); the API's permission field maps it
 	ID         int64    // the account's number (/user's id): what angband-api matches a login on
-	AdminOf    []string // repositories (short names) where they're admin, whatever Permission says
-	// Roles are their roles on some repositories (short names), instead of Permission: read, or none (decision 33's
-	// tests: someone the App's installation reaches who may not write).
+	AdminOf    []string // repositories where they're admin, whatever Permission says: owner/repo, or a short name of the first installation's
+	// Roles are their roles on some repositories (owner/repo, or a short name of the first installation's), instead of
+	// Permission: read, or none (decision 33's tests: someone the App's installation reaches who may not write).
 	Roles map[string]string
 }
 
@@ -254,10 +254,10 @@ func (f *Fake) issuesAPI(w http.ResponseWriter, r *http.Request, who caller, own
 			for _, u := range f.cfg.Users {
 				if u.Login == rest[1] {
 					role = u.Permission
-					if r, ok := u.Roles[repo]; ok {
+					if r, ok := u.Roles[f.repoKey(u.Roles, owner, repo)]; ok {
 						role = r
 					}
-					if slices.Contains(u.AdminOf, repo) {
+					if slices.Contains(u.AdminOf, full) || (owner == f.cfg.Owner && slices.Contains(u.AdminOf, repo)) {
 						role = "admin"
 					}
 				}
@@ -343,4 +343,13 @@ func allIn(want, have []string) bool {
 // unit tests): on the first installation, for these repositories, with these permissions, an hour long.
 func (f *Fake) InstallationToken(repos []string, perms map[string]string) string {
 	return f.mint("ghs_", issued{kind: "github", owner: f.cfg.Owner, repos: slices.Clone(repos), perms: perms, expires: f.cfg.Now().Add(time.Hour)})
+}
+
+// repoKey is the key of m that names owner/repo: owner/repo itself, else the short name for the first installation's
+// account (the tests from before several organizations name repositories short).
+func (f *Fake) repoKey(m map[string]string, owner, repo string) string {
+	if _, ok := m[owner+"/"+repo]; ok || owner != f.cfg.Owner {
+		return owner + "/" + repo
+	}
+	return repo
 }
