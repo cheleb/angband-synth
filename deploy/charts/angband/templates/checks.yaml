@@ -1,0 +1,12 @@
+{{- /*
+A dotted key in a values file is one key, not a path: `organizations.enabled: true` under api sets nothing the chart
+reads, silently (installation.md part V). The chart's own keys have no dot in their first two levels: refuse one there.
+*/ -}}
+{{- range $k, $v := .Values }}
+{{- if contains "." $k }}{{ fail (printf "values: %q is one key with a dot, not a path: nest it (%s: {…})" $k (splitList "." $k | first)) }}{{ end }}
+{{- if kindIs "map" $v }}
+{{- range $k2, $_ := $v }}
+{{- if contains "." $k2 }}{{ fail (printf "values: %s.%q is one key with a dot, not a path: nest it (%s: {%s: …})" $k $k2 (splitList "." $k2 | first) (splitList "." $k2 | rest | join ".")) }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -70,11 +70,16 @@ var (
 )
 
 func noOnboarding() error {
-	return &Problem{Status: http.StatusNotImplemented, Code: gen.NotImplemented, Detail: "onboarding an organization isn't set up here: its App's key would have nowhere to go"}
+	return &Problem{Status: http.StatusNotImplemented, Code: gen.NotImplemented, Detail: "onboarding organizations isn't on here: api.organizations.enabled, in the chart's values"}
 }
 
-// mayOnboard says whether the caller is an Angband admin for organizations: Kubernetes' RBAC is who knows.
+// mayOnboard says whether the caller is an Angband admin for organizations: Kubernetes' RBAC is who knows. Off
+// (api.organizations.enabled false), it says so first: the chart then gives admins no right on GitHubInstallations,
+// and a 403 would send them looking at who they are.
 func (s *Server) mayOnboard(ctx context.Context) error {
+	if s.Onboarding == nil {
+		return noOnboarding()
+	}
 	r, err := sessionOf(ctx).agents.KC.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authzv1.SelfSubjectAccessReview{
 		Spec: authzv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authzv1.ResourceAttributes{
 			Group: v1alpha1.GroupVersion.Group, Resource: v1alpha1.GitHubInstallationResource.Resource, Verb: "create"}}}, metav1.CreateOptions{})
@@ -230,9 +235,6 @@ func (s *Server) StartOrganization(ctx context.Context, req gen.StartOrganizatio
 	if err := s.mayOnboard(ctx); err != nil {
 		return nil, err
 	}
-	if s.Onboarding == nil {
-		return nil, noOnboarding()
-	}
 	b := req.Body
 	if b == nil || !ownerRE.MatchString(b.Owner) {
 		return nil, invalid("owner: a GitHub organization's login")
@@ -290,9 +292,6 @@ func (s *Server) StartOrganization(ctx context.Context, req gen.StartOrganizatio
 func (s *Server) FinishOrganizationApp(ctx context.Context, req gen.FinishOrganizationAppRequestObject) (gen.FinishOrganizationAppResponseObject, error) {
 	if err := s.mayOnboard(ctx); err != nil {
 		return nil, err
-	}
-	if s.Onboarding == nil {
-		return nil, noOnboarding()
 	}
 	b := req.Body
 	if b == nil || b.Code == "" || len(b.Code) > 256 {
