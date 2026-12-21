@@ -326,7 +326,7 @@ func TestAPISecrets(t *testing.T) {
 			t.Errorf("%s: %v %s", what, err, out)
 		}
 	}
-	off := apiObjects(t, append(noKeys, "--set", "web.enabled=false", "--set", "api.webLogin.callbackUrl=")...)
+	off := apiObjects(t, append(noKeys, "--set", "web.enabled=false", "--set", "api.webLogin.callbackUrl=", "--set", "api.organizations.enabled=false")...)
 	if env(off)["ANGBAND_WEB_CALLBACK"] != "" || env(off)["ANGBAND_STORE_ADDR"] != "" || toStore(off) || dig(off[ns], "metadata", "labels", "angband.io/store-ca") != nil {
 		t.Error("no personal secrets: the API still has the store's access")
 	}

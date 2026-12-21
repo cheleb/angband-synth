@@ -19,6 +19,8 @@ Everything else it does as the caller, so Kubernetes' RBAC stays the boundary.
 {{- if not (regexMatch "^https://[^/?#]+/[^?#]+$" $web) }}{{ fail (printf "api.webLogin.callbackUrl: %q: want https://<host>/<path>" $web) }}{{ end }}
 {{- if not (regexMatch "^[A-Z][A-Z0-9_]*$" $a.webLogin.secret) }}{{ fail (printf "api.webLogin.secret: %q is not a key (upper case, digits and _)" $a.webLogin.secret) }}{{ end }}
 {{- end }}
+{{- $orgs := $a.organizations.enabled -}}
+{{- if and $orgs (not (include "angband.transit" .)) }}{{ fail "api.organizations: an organization's App key goes into the store's Transit engine: secretStore.transit.enabled" }}{{ end }}
 {{- $sa := printf "system:serviceaccount:%s:%s" $ns $a.name -}}
 {{- $gh := include "angband.apiGitHubHosts" . | fromJsonArray }}
 apiVersion: v1
@@ -68,6 +70,9 @@ rules:
 - {apiGroups: [angband.io], resources: [profiles], verbs: [get, create, update, delete]}   # declared ones (step 12b; the policy below)
 {{- if $repos }}
 - {apiGroups: [angband.io], resources: [repositories], verbs: [get, update, delete]}
+{{- end }}
+{{- if $orgs }}
+- {apiGroups: [angband.io], resources: [githubinstallations], verbs: [get, create, patch, delete]}   # those it onboards (step 14e; the policy below)
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -187,6 +192,48 @@ metadata:
 spec:
   policyName: {{ $a.name }}-grants
   validationActions: [Deny]
+{{- if $orgs }}
+---
+# What an admin, through angband-api, may do to GitHubInstallation objects (step 14e): create one with no installation
+# yet, labelled as the API's, named after its owner, signed by github-app-<env>_<owner>; then set its installation,
+# and nothing else; and delete one of the API's. An operator's own (no label), and the catalog's, are neither's.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $a.name }}-installations
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [angband.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [githubinstallations]}
+  matchConditions:
+  - {name: through-the-api, expression: "request.userInfo.username == '{{ $sa }}' || request.userInfo.username.startsWith('angband:user:')"}
+  validations:
+  - expression: "request.operation == 'CREATE' || oldObject.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api'"
+    message: "only an organization onboarded through {{ $a.name }}"
+  - expression: "request.operation == 'DELETE' || object.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api'"
+    message: "the created-by label is angband-api"
+  - expression: >-
+      request.operation != 'CREATE' ||
+      !has(object.spec.installationId) && object.spec.signer.transit.key == '{{ printf "github-app-%s_" .Values.secretStore.env }}' + object.metadata.name
+    message: "a new organization has no installation yet, and its key is github-app-{{ .Values.secretStore.env }}_<owner>"
+  - expression: >-
+      request.operation != 'UPDATE' ||
+      object.spec.clientId == oldObject.spec.clientId && object.spec.signer == oldObject.spec.signer &&
+      object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
+      object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
+    message: "only its installation may change"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $a.name }}-installations
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $a.name }}-installations
+  validationActions: [Deny]
+{{- end }}
 {{- if $repos }}
 ---
 # What angband-api, and an admin it acts as, may do to Repository objects (decisions 23 and 24). The API itself, which
@@ -370,6 +417,12 @@ spec:
         - {name: ANGBAND_STORE_AUDIENCE, value: {{ $s.audience | quote }}}
         - {name: ANGBAND_STORE_CA, value: /var/run/angband/store/ca.crt}
         - {name: ANGBAND_STORE_TOKEN, value: /var/run/angband/store/token}
+        {{- end }}
+        {{- if $orgs }}
+        # Onboarding organizations (step 14e): their App keys go into Transit as github-app-<env>_<owner>, import only.
+        - {name: ANGBAND_STORE_ENV, value: {{ .Values.secretStore.env | quote }}}
+        - {name: ANGBAND_STORE_TRANSIT, value: {{ .Values.secretStore.transit.mount | quote }}}
+        - {name: ANGBAND_HOMEPAGE, value: "https://{{ if .Values.web.enabled }}{{ .Values.web.host }}{{ else }}{{ $a.host }}{{ end }}"}
         {{- end }}
         {{- if $web }}
         # Logging in with a browser (decision 27). Not in its configuration: an older image would refuse the fields.

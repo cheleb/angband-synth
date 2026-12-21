@@ -1422,3 +1422,24 @@ it never showed this.
 - **A refusal from angband-authz isn't JSON.** With an expired grant, `gh` printed `invalid character 'a' looking for
   beginning of value`: angband-authz's plain-text refusal, not GitHub's answer. Its log (`"deny"`, `reason`) says
   which.
+
+## 90. An OpenBao policy can't say "only new keys under this prefix" (2026-12-21)
+
+Step 14e wanted angband-api to create `github-app-<env>_*` Transit keys and nothing else. Transit's
+`keys/<name>/import` refuses a name that exists ("the import path cannot be used with an existing key"), so `import`
+alone is create-only; `import_version` is the swap to keep out. No policy says both:
+
+- **`*` only works at the end of a path, and `+` stands for one whole segment:** `transit/keys/github-app-e2e_*/import`
+  isn't a glob, it's a literal; `transit/keys/github-app-e2e_*` matches `…_org-c/import` and `…_org-c/import_version` alike.
+- **Among matching rules, the one whose first wildcard comes later wins,** not a deny: a deny on
+  `transit/keys/+/import_version` loses to an allow on `transit/keys/github-app-e2e_*`.
+
+So the API gets `transit/keys/+/import` (any new key) and `transit/wrapping_key`. What makes that safe is elsewhere: a
+key signs nothing until a `GitHubInstallation` names it, and the admission policy holds the API to
+`github-app-<env>_<name>` there.
+
+- **Read the policy-matching rules before designing a prefix rule:** priority goes by where the first wildcard is, then
+  by length; it's not "most specific deny wins".
+- **Look for a path that refuses by itself,** as `import` on an existing key does, and let the policy name that path.
+- **Test it as the role, in the store:** T148 logs in as the API's role in `openbao-0` and tries `import_version`,
+  `sign`, `read`, `delete` and an import over an existing key.

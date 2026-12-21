@@ -7,7 +7,9 @@
 // it; "" = directly, for development) and ANGBAND_EXTRA_ROOTS (TEST ONLY: CAs to trust besides the system's, the
 // fake GitHub's). ANGBAND_STORE_ADDR (the secret store, where the users' personal secrets go; "" = none), with
 // ANGBAND_STORE_ROLE, ANGBAND_STORE_PATH (where the users' values are, <env>/users), ANGBAND_STORE_MOUNT (its KV engine, default angband), ANGBAND_STORE_AUDIENCE (default openbao),
-// ANGBAND_STORE_CA and ANGBAND_STORE_TOKEN (files: its CA, our ServiceAccount token for it). ANGBAND_WEB_CALLBACK (where GitHub sends browsers back
+// ANGBAND_STORE_CA and ANGBAND_STORE_TOKEN (files: its CA, our ServiceAccount token for it). ANGBAND_STORE_ENV (the
+// environment's name: organizations may be onboarded, their App keys imported into the Transit engine
+// ANGBAND_STORE_TRANSIT, default transit, as github-app-<env>_<owner>), with ANGBAND_HOMEPAGE (their App's homepage). ANGBAND_WEB_CALLBACK (where GitHub sends browsers back
 // after a login; "" = none logs in with one), with ANGBAND_WEB_SECRET_PATH (the OAuth app's client secret, in the store's KV
 // engine). ANGBAND_GITHUB_TOKEN (the
 // placeholder of the App's read-only token; "" = no repository is declared through the API), with ANGBAND_GATEWAY
@@ -101,9 +103,19 @@ func run(log *slog.Logger) error {
 		if s.SecretsPath = os.Getenv("ANGBAND_STORE_PATH"); s.SecretsPath == "" {
 			return errors.New("ANGBAND_STORE_PATH is required with ANGBAND_STORE_ADDR")
 		}
-		s.Secrets = api.NewSecretStore(api.StoreConfig{Addr: addr, Mount: env("ANGBAND_STORE_MOUNT", "angband"),
+		sc := api.StoreConfig{Addr: addr, Mount: env("ANGBAND_STORE_MOUNT", "angband"),
 			Role: os.Getenv("ANGBAND_STORE_ROLE"), Audience: env("ANGBAND_STORE_AUDIENCE", "openbao"),
-			CAFile: env("ANGBAND_STORE_CA", "/var/run/angband/store/ca.crt"), TokenFile: env("ANGBAND_STORE_TOKEN", "/var/run/angband/store/token")})
+			CAFile: env("ANGBAND_STORE_CA", "/var/run/angband/store/ca.crt"), TokenFile: env("ANGBAND_STORE_TOKEN", "/var/run/angband/store/token")}
+		s.Secrets = api.NewSecretStore(sc)
+		// Onboarding organizations (step 14e): their App keys go into Transit, github-app-<env>_<owner>.
+		if e := os.Getenv("ANGBAND_STORE_ENV"); e != "" {
+			home := os.Getenv("ANGBAND_HOMEPAGE")
+			if !strings.HasPrefix(home, "https://") {
+				return errors.New("ANGBAND_HOMEPAGE (https://…, the App's homepage) is required with ANGBAND_STORE_ENV")
+			}
+			s.Onboarding = &api.Onboarding{KeyPrefix: "github-app-" + e + "_", Homepage: home,
+				Keys: api.NewKeyImporter(sc, env("ANGBAND_STORE_TRANSIT", "transit"))}
+		}
 	}
 	// Logging in with a browser (decision 27). The app's client secret is read when it's needed: a new one needs no restart.
 	s.AgentsNamespace = os.Getenv("ANGBAND_AGENTS_NAMESPACE")

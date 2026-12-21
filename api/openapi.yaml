@@ -42,6 +42,7 @@ tags:
 - {name: users, description: "Who the users are: an admin's."}
 - {name: catalog, description: "What a user may start agents with."}
 - {name: repositories, description: "The declared repositories: those whose labelled issues start runs."}
+- {name: organizations, description: "The GitHub organizations Angband works in: an admin's."}
 - {name: agents, description: "A user's agents: one per repository workspace, long-lived."}
 - {name: runs, description: "A user's runs: one command in a fresh agent, started by a trigger, ending on its own."}
 
@@ -457,6 +458,108 @@ paths:
         '204': {description: Removed.}
         default: {$ref: '#/components/responses/Problem'}
 
+  /organizations:
+    get:
+      tags: [organizations]
+      operationId: listOrganizations
+      summary: The GitHub organizations Angband works in, and whether each is ready (an admin's)
+      description: |
+        The configuration's own organization first (`managed: false`), then each other one, by name: those onboarded
+        here (`managed: true`) and those an operator added by hand (`managed: false`, changed by hand only).
+      responses:
+        '200':
+          description: The organizations.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [organizations]
+      operationId: startOrganization
+      summary: Start onboarding a GitHub organization (an admin's)
+      description: |
+        Angband describes the GitHub App it needs (a manifest): the client sends it to GitHub, as a form posted by
+        the browser to `formUrl`, with `manifest` as its one field. An owner of the organization confirms it there;
+        GitHub then sends the browser to `redirectUrl` with a `code` and the `state`, for
+        `POST /organizations/{owner}/app`. Everything must be done within the hour. `409` (`conflict`) for an
+        organization Angband works in already; `501` (`not_implemented`) where this server can't keep an App's key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OrganizationStart'}
+      responses:
+        '200':
+          description: What to post to GitHub.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationManifest'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /organizations/{owner}:
+    parameters:
+    - {$ref: '#/components/parameters/OrganizationOwner'}
+    delete:
+      tags: [organizations]
+      operationId: removeOrganization
+      summary: Stop working in an organization onboarded here (an admin's)
+      description: |
+        Its agents' and runs' access to GitHub stops at once. Its App's key stays in the secret store, and the App on
+        GitHub, for an operator to delete. `409` (`conflict`) for one this API didn't onboard; `404` (`not_found`) for
+        one it doesn't know.
+      responses:
+        '204': {description: Removed.}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /organizations/{owner}/app:
+    parameters:
+    - {$ref: '#/components/parameters/OrganizationOwner'}
+    post:
+      tags: [organizations]
+      operationId: finishOrganizationApp
+      summary: Keep the App GitHub created (an admin's, the one who started)
+      description: |
+        GitHub's `code` is exchanged for the App: its key goes into the secret store at once, and nothing else of it
+        is kept. Then install the App on the organization, at `installUrl`. `400` (`login_expired`) for a code GitHub
+        refuses (used, expired, or not this flow's), or a `state` that isn't this flow's; `409` (`conflict`) for an
+        App created on another account, or an organization onboarded meanwhile.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OrganizationApp'}
+      responses:
+        '201':
+          description: The organization, its App kept, not installed yet.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organization'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /organizations/{owner}/installation:
+    parameters:
+    - {$ref: '#/components/parameters/OrganizationOwner'}
+    put:
+      tags: [organizations]
+      operationId: setOrganizationInstallation
+      summary: Say where the App was installed (an admin's)
+      description: |
+        The `installation_id` GitHub gave the browser after the install. It is checked, not trusted: the organization
+        is `ready` only once GitHub says that installation is the App's, on this organization (`state` says why not).
+        `409` (`conflict`) for one this API didn't onboard.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OrganizationInstallation'}
+      responses:
+        '200':
+          description: The organization, being checked.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organization'}
+        default: {$ref: '#/components/responses/Problem'}
+
   /profiles:
     get:
       tags: [catalog]
@@ -820,6 +923,12 @@ components:
       in: path
       required: true
       schema: {$ref: '#/components/schemas/Name'}
+    OrganizationOwner:
+      name: owner
+      in: path
+      required: true
+      description: The organization's login (any case).
+      schema: {type: string, pattern: '^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$'}
 
   responses:
     Problem:
@@ -1090,6 +1199,73 @@ components:
         repositories:
           type: array
           items: {$ref: '#/components/schemas/DeclaredRepository'}
+
+    OrganizationState:
+      description: |
+        `ready`: Angband's App is installed on it and checked. `installing`: its App waits to be installed.
+        `checking`: being checked. `refused`: GitHub said no (`detail` says why).
+      type: string
+      enum: [ready, installing, checking, refused]
+
+    Organization:
+      type: object
+      required: [owner, managed, state]
+      properties:
+        owner: {type: string, description: "The organization's login, as GitHub spells it.", example: AngbandSpikeOrg}
+        managed: {type: boolean, description: "Onboarded through this API, which may remove it; else the configuration's or an operator's."}
+        state: {$ref: '#/components/schemas/OrganizationState'}
+        detail: {type: string, description: "Why it isn't ready."}
+        app: {type: string, description: "Its GitHub App's client ID."}
+        installationId: {type: string, description: "The App's installation on it."}
+        installUrl: {type: string, description: "Where to install its App, while it isn't installed (managed ones only)."}
+
+    OrganizationList:
+      type: object
+      required: [organizations]
+      properties:
+        organizations:
+          type: array
+          items: {$ref: '#/components/schemas/Organization'}
+
+    OrganizationStart:
+      type: object
+      required: [owner, redirectUrl]
+      additionalProperties: false
+      properties:
+        owner: {type: string, description: "The organization's login.", pattern: '^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$'}
+        redirectUrl:
+          type: string
+          description: Where GitHub sends the browser once the App is created (`https`, or `http` on the loopback for a command line).
+        setupUrl:
+          type: string
+          description: Where GitHub sends the browser once the App is installed, with its `installation_id`. Same rules.
+        appName:
+          type: string
+          description: The App's name on GitHub, unique there. Default `angband-<owner>`.
+          maxLength: 34
+
+    OrganizationManifest:
+      type: object
+      required: [formUrl, manifest, state]
+      properties:
+        formUrl: {type: string, description: "Where the browser posts the form."}
+        manifest: {type: string, description: "The form's `manifest` field: the App, as JSON."}
+        state: {type: string, description: "For `POST /organizations/{owner}/app`, as GitHub sends it back. Valid one hour."}
+
+    OrganizationApp:
+      type: object
+      required: [code, state]
+      additionalProperties: false
+      properties:
+        code: {type: string, description: "What GitHub gave the browser."}
+        state: {type: string}
+
+    OrganizationInstallation:
+      type: object
+      required: [installationId]
+      additionalProperties: false
+      properties:
+        installationId: {type: string, pattern: '^[0-9]{1,20}$'}
 
     PersonalSecret:
       description: "A personal secret, by name: never its value."

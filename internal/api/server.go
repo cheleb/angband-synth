@@ -51,6 +51,8 @@ type Server struct {
 	Web *WebLogin
 	// Catalog is where angband-api reads the catalog's secrets' names; nil where nothing says it.
 	Catalog *Catalog
+	// Onboarding is how an admin onboards a GitHub organization; nil where it can't be (no store to keep the key).
+	Onboarding *Onboarding
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)

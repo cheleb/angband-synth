@@ -8,7 +8,7 @@ service angband-api {
   on go at go.mod | go 1.27.5
   call angband-egress-gateway at cmd/angband-api/main.go | gh := &api.GitHubLogin{HTTP: egress.Client(via, base, 15*time.Second)}
   call angband-egress-gateway at deploy/charts/angband/values.yaml | internalService: angband-egress-internal
-  write openbao at cmd/angband-api/main.go | s.Secrets = api.NewSecretStore(api.StoreConfig{Addr: addr, Mount: env("ANGBAND_STORE_MOUNT", "angband"),
+  write openbao at cmd/angband-api/main.go | s.Secrets = api.NewSecretStore(sc)
   write openbao at deploy/charts/angband/values.yaml | server: https://openbao.openbao.svc:8200
 }
 service angband-authz {

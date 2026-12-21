@@ -135,6 +135,12 @@ api:
   repositories:
     enabled: false
     secret: GITHUB_APP_CHECK
+  # Onboarding GitHub organizations (plans/several-organizations.md, step 14e): an admin has Angband's App created on
+  # an organization through GitHub's manifest flow; angband-api imports its key into the store's Transit engine, as
+  # github-app-<env>_<owner>, and keeps nothing else. Needs secretStore.transit.enabled, and the store's API role
+  # allowed to import (scripts/store.sh setup, run again after 14e).
+  organizations:
+    enabled: false
   tokenTTL: 12h                         # how long an API token lasts (at least 1m)
   minClientVersions: {}                 # client name → the oldest version accepted, e.g. {angband-cli: 1.0.0}
   # The tokens' Ed25519 signing key: a Secret with key tls.key (PKCS #8), from cert-manager (pki.enabled), or made by

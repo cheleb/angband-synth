@@ -391,6 +391,24 @@ Below, `<Other>` is the second organization's login, `<other>` lower-cased. **Ro
 | 8 | A repository of `<Other>` declared from the web UI, with a trigger; a label on an issue in each organization | each `Repository` `Watched`; each label starts a run, in its labeller's namespace, its grant holding its full name || partly 2026-12-21: `worldofscala.angband-spike` `Watched`; the controller's grant `Valid` on both full names, polling with 120 calls an hour; `cheleb`'s label on issue 1 started `angband-spike-hfoyt` in their namespace, failed: the repository was empty (Orca needs a commit), then `angband-spike-2b9hi`, `angband:done`; its grant `WorldOfScala/angband-spike`, minted with key `8080e58edee97f42` (step 4). On `AngbandSpikeOrg`'s side, a label since the owner not tried (the last, `angband-scala-jnjl2`, at 14:20 UTC) |
 | 9 | Clean up whenever: the agents down; keep `<Other>` for 14e, or `kubectl delete ghi <other>`, the key and the App | | |
 
+## V. An organization onboarded through angband-api, on OrbStack
+
+Step 14e1 ([plans/several-organizations.md](../plans/several-organizations.md)): an admin onboards an organization
+with GitHub's App manifest flow, from the CLI until the web UI's page (14e2)
+([onboard-organization.md, through angband-api](onboard-organization.md#through-angband-api)). New angband-api and
+fake images; the API's part is off until step 2. Below, `<Third>` is a third test organization, `<third>`
+lower-cased. **Rolling back** is `api.organizations.enabled: false`; an object already made stays, as one made by
+hand.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | After the PR and its digests are synced: `scripts/store.sh setup --env orbstack --egress-namespace angband-egress` again, for angband-api's new rule | `bao policy read angband-orbstack-api` (root token) holds `transit/keys/+/import` and `transit/wrapping_key` | |
+| 2 | `api.organizations.enabled: true` in `deploy/values/orbstack.yaml` (a PR), synced; rebuild the CLI (`go install ./cmd/angband`) | angband-api's env has `ANGBAND_STORE_ENV=orbstack` and `ANGBAND_HOMEPAGE`; `kubectl get validatingadmissionpolicy angband-api-installations`; `angband organizations` lists `AngbandSpikeOrg` (not managed) and `worldofscala` (not managed), both `ready` | |
+| 3 | On GitHub: a third test organization, `<Third>`, with a private repository (a first commit in it). Then `angband organizations add <Third>`, and the page it prints opened in a browser signed in to GitHub as `<Third>`'s owner: *Create GitHub App*, then install it on that repository | the command ends with `<third>: ready`; `kubectl get ghi <third>` `Valid`, labelled `angband.io/created-by=angband-api`, its key `github-app-orbstack_<third>`; angband-api's log `organization: App kept` with the same fingerprint as angband-authz's next `github app token minted`; no `.pem` anywhere | |
+| 4 | `angband up <Third>/<repo>` (after `angband users federated <handle> <Third> both`, or with your subscription) | `angband exec <agent> -- gh api /installation/repositories --jq '.repositories[].full_name'` is `<Third>/<repo>` only | |
+| 5 | Refusals: `angband organizations remove WorldOfScala --yes`; `angband organizations add WorldOfScala` | `409`, "wasn't onboarded here"; `409`, "Angband knows worldofscala already" | |
+| 6 | Remove it: the agent down; `angband organizations remove <Third> --yes`; `scripts/store.sh delete-app-key --env orbstack --owner <Third>`; the App deleted on GitHub (its *Advanced* settings) | `kubectl get ghi` without `<third>`; `delete-app-key` prints `transit/keys/github-app-orbstack_<third>: deleted` | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

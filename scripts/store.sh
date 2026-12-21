@@ -31,6 +31,9 @@
 #                                            key, or a new version of it (a rotation). Not exportable; only signs.
 #                                            With --owner, another organization's App (a GitHubInstallation's):
 #                                            github-app-E_O, O lower-cased (plans/several-organizations.md, decision 9).
+#   scripts/store.sh delete-app-key --env E --owner O
+#                                            with the root token: delete github-app-E_O, another organization's App key,
+#                                            once its GitHubInstallation is gone (Angband never deletes a key)
 #   scripts/store.sh status [--env E [--user ID | --api | --web]]
 #                                            sealed or not, and the key names stored (never the values)
 #
@@ -191,9 +194,15 @@ setup)
   # angband-api writes and deletes the users' values, and reads when they were written (the metadata), not what they
   # are. +: one path segment each, the user's id and the key: not the environment's values, nor a list of the users.
   # It reads its own values, under E/api/, which no other role reads.
+  # And it imports an onboarded organization's App key (step 14e of plans/several-organizations.md): import only, which
+  # the store refuses for a key that exists, so it never replaces one (no import_version), and never signs. A policy
+  # can't hold a name to a prefix there (+ is a whole segment, * only ends a path): angband-api names the key
+  # github-app-<env>_<owner> itself.
   jq -n --arg p "path \"$MOUNT/data/$ENV/users/+/+\" { capabilities = [\"create\", \"update\"] }
 path \"$MOUNT/metadata/$ENV/users/+/+\" { capabilities = [\"read\", \"delete\"] }
-path \"$MOUNT/data/$ENV/api/+\" { capabilities = [\"read\"] }" '{policy: $p}' \
+path \"$MOUNT/data/$ENV/api/+\" { capabilities = [\"read\"] }
+path \"$TRANSIT/wrapping_key\" { capabilities = [\"read\"] }
+path \"$TRANSIT/keys/+/import\" { capabilities = [\"update\"] }" '{policy: $p}' \
     | api PUT "sys/policies/acl/angband-$ENV-api" "$ROOT" >/dev/null
   jq -n --arg sa "$API_SA" --arg ns "$API_NS" --arg pol "angband-$ENV-api" --arg aud "$AUDIENCE" \
     '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
@@ -233,7 +242,7 @@ path \"$TRANSIT/keys/github-app-${ENV}_*\" { capabilities = [\"read\"] }" '{poli
     | api POST "auth/kubernetes/role/angband-$ENV" "$ROOT" >/dev/null
   echo "policies angband-$ENV-read, -read-users, -read-web, -api, -write and -sign; role angband-$ENV: $EGRESS/$ROLE_SA, read-only;" \
     "role angband-$ENV-users: $USERS_NS/$ROLE_SA, reads $MOUNT/$ENV/users/ only;" \
-    "role angband-$ENV-api: $API_NS/$API_SA, writes $MOUNT/$ENV/users/, reads $MOUNT/$ENV/api/ only;" \
+    "role angband-$ENV-api: $API_NS/$API_SA, writes $MOUNT/$ENV/users/, reads $MOUNT/$ENV/api/ only, imports new Transit keys;" \
     "role angband-$ENV-web: $WEB_NS/$ROLE_SA, reads $MOUNT/$ENV/web/ only;" \
     "role angband-$ENV-authz: $EGRESS/$AUTHZ_SA, signs with $TRANSIT/keys/github-app-$ENV and github-app-${ENV}_*; audience $AUDIENCE"
   # A writer token for `put` (renewed by each use; 31 days without use and it expires: run setup again).
@@ -296,6 +305,19 @@ delete)
   api DELETE "$MOUNT/metadata/$PREFIX/$key" "$W" >/dev/null
   echo '{}' | api POST auth/token/renew-self "$W" >/dev/null
   echo "$PREFIX/$key: deleted, with all its versions"
+  ;;
+delete-app-key)
+  [[ -n $ENV && -n $OWNER && $# == 0 ]] || die "usage: delete-app-key --env E --owner O"
+  [[ $OWNER =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]] || die "--owner $OWNER: not a GitHub login"
+  [[ -s $ROOT ]] || die "no root token in $DIR"
+  key=github-app-${ENV}_$(tr '[:upper:]' '[:lower:]' <<<"$OWNER")
+  name=$(tr '[:upper:]' '[:lower:]' <<<"$OWNER")
+  if kubectl get githubinstallation "$name" >/dev/null 2>&1; then die "the GitHubInstallation $name still names it: delete it first"; fi
+  connect
+  api GET "$TRANSIT/keys/$key" "$ROOT" >/dev/null 2>&1 || die "$TRANSIT/keys/$key: not found"
+  echo '{"deletion_allowed": true}' | api POST "$TRANSIT/keys/$key/config" "$ROOT" >/dev/null
+  api DELETE "$TRANSIT/keys/$key" "$ROOT" >/dev/null
+  echo "$TRANSIT/keys/$key: deleted, with all its versions"
   ;;
 import-app-key)
   [[ -n $ENV && $# == 1 ]] || die "usage: import-app-key --env E [--owner O] FILE"
