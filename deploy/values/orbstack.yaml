@@ -40,10 +40,11 @@ api:
   enabled: true
   host: angband-api.k8s.orb.local     # OrbStack sends every name under k8s.orb.local to its LoadBalancers
   github: {clientId: "Ov23liHylqM5cep4xwEN"}
-  admins: [04514825-751c-41dc-a831-3b199576fa1e]
   webLogin: {callbackUrl: "https://angband-web.k8s.orb.local/login/callback"}   # the OAuth app's callback URL too
+  admins: [04514825-751c-41dc-a831-3b199576fa1e]
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
+  organizations: {enabled: true}      
   image: {digest: sha256:d2cdb3414aba4c9643982245d1cd341c761158b103b695176134ffe7e23e15d1}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
