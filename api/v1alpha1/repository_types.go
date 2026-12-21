@@ -113,6 +113,7 @@ const (
 	ReasonNoTriggers       = "NoTriggers"
 	ReasonInvalid          = "Invalid"
 	ReasonTooMany          = "TooMany"
+	ReasonNotInstalled     = "NotInstalled" // no installation names its owner (step 14b)
 	ReasonWaitingForGrant  = "WaitingForGrant"
 	ReasonGrantNotAccepted = "GrantNotAccepted"
 )

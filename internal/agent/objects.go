@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"regexp"
@@ -41,6 +42,8 @@ type Spec struct {
 	GatewayIP string // the gateway Service's ClusterIP, for hostAliases
 	// Credentials choose, per provider, the credential added to the profile (format 4; default: the provider's).
 	Credentials map[string]string
+	// Scoped is how the grant's scopes name the repository (Installations.ScopeName); "" is Repo, the short name.
+	Scoped string
 }
 
 var (
@@ -130,7 +133,7 @@ func Grant(c *Config, s Spec) (*v1alpha1.AgentGrant, error) {
 		if g.Spec.Scopes == nil {
 			g.Spec.Scopes = map[string]v1alpha1.Scope{}
 		}
-		g.Spec.Scopes[sec] = v1alpha1.Scope{Repositories: []string{s.Repo}}
+		g.Spec.Scopes[sec] = v1alpha1.Scope{Repositories: []string{cmp.Or(s.Scoped, s.Repo)}}
 	}
 	return g, nil
 }

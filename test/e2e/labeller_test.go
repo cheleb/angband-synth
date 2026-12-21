@@ -79,7 +79,7 @@ func TestLabeller(t *testing.T) {
 			u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "AgentGrant",
 				"metadata": map[string]any{"name": "t118-run-ab12c", "namespace": ns, "labels": labels},
 				"spec": map[string]any{"secrets": []any{"GITHUB_APP_RW"}, "hosts": []any{"api.github.com"}, "expiresAt": exp,
-					"scopes": map[string]any{"GITHUB_APP_RW": map[string]any{"repositories": []any{"angband-spike"}}}}}}
+					"scopes": map[string]any{"GITHUB_APP_RW": map[string]any{"repositories": []any{E.scoped(t, E.repo)}}}}}}
 			_, err := dyn.Resource(agent.GrantGVR).Namespace(ns).Create(bg(t), u, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
 			return err
 		}

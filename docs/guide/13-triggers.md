@@ -60,7 +60,12 @@ spec:
   | `WaitingForGrant` | Nothing: angband-authz answers within a second or two |
   | `GrantNotAccepted` | The controller has **one** grant for all its repositories, so one it can't have stops them all. The message names it: outside `GITHUB_APP_TRIGGERS`'s ceiling, if the catalog gives it one. Remove that list (decision 33), or that `Repository` |
   | `TooMany` | At most 32 are watched: the oldest ones |
+  | `NotInstalled` | The catalog names its installation's `owner`, and no installation names this repository's: Angband isn't installed on that organization (step 14b). A `GitHubInstallation` for it ([page 4](04-credential-sources.md#github-app-installation-tokens)), or remove that `Repository` |
   | `NoTriggers` (`True`) | Nothing: it has no trigger, so it isn't watched |
+
+- **The controller's grant names its repositories as its list does**: `owner/repo` when an installation names the
+  owner (the catalog's `owner`, or a `GitHubInstallation`), the short name otherwise (step 14b); its runs' grants
+  copy the list's spelling. A change to the catalog reaches them within 10 minutes (angband-users doesn't watch it).
 
 - **A repository the App can't reach stops the others too.** GitHub refuses the whole token when one of its
   repositories was deleted, renamed, or taken off the App's installation. `Ready` can't say so: the controller's log

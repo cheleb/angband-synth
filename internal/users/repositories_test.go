@@ -42,7 +42,7 @@ func TestJudge(t *testing.T) {
 	broken.Command = []string{"{{.Nope}}"}
 	repos := []v1alpha1.Repository{*repository("o/b", on("go", "orca")), *repository("o/a", on("go", "orca")), *repository("o/none"),
 		*repository("o/mirror", on("go", "mirror")), *repository("o/broken", broken)}
-	v, scope := Judge(repos, agents, []string{"orca"})
+	v, scope := Judge(repos, agents, []string{"orca"}, nil)
 	if !slices.Equal(scope, []string{"a", "b"}) {
 		t.Errorf("scope %v, want a and b", scope)
 	}
@@ -58,9 +58,29 @@ func TestJudge(t *testing.T) {
 	for i := range v1alpha1.MaxRepositories + 1 {
 		repos = append(repos, *repository(fmt.Sprintf("o/r%02d", i), on("go", "orca")))
 	}
-	v, scope = Judge(repos, agents, []string{"orca"})
+	v, scope = Judge(repos, agents, []string{"orca"}, nil)
 	if len(scope) != v1alpha1.MaxRepositories || v[v1alpha1.MaxRepositories].reason != v1alpha1.ReasonTooMany || !v[0].scoped {
 		t.Errorf("%d in the scope, the last one %+v", len(scope), v[v1alpha1.MaxRepositories])
+	}
+}
+
+// With installations (step 14b): full names where one names the owner; an owner none names, on a catalog that names
+// its own, is NotInstalled.
+func TestJudgeOrganizations(t *testing.T) {
+	agents := &agent.Config{Profiles: map[string]agent.Profile{"orca": {Secrets: []string{"GITHUB_APP_RW"}}}}
+	repos := []v1alpha1.Repository{*repository("Org-A/x", on("go", "orca")), *repository("org-b/x", on("go", "orca")),
+		*repository("org-c/y", on("go", "orca"))}
+	// Only the objects name owners: a catalog without its own keeps short names for the others.
+	_, scope := Judge(repos, agents, []string{"orca"}, &agent.Installations{Objects: []string{"org-b"}})
+	if want := []string{"org-b/x", "x", "y"}; !slices.Equal(scope, want) {
+		t.Errorf("scope %v, want %v", scope, want)
+	}
+	v, scope := Judge(repos, agents, []string{"orca"}, &agent.Installations{Catalog: []string{"org-a"}, Objects: []string{"org-b"}})
+	if want := []string{"Org-A/x", "org-b/x"}; !slices.Equal(scope, want) {
+		t.Errorf("scope %v, want %v", scope, want)
+	}
+	if v[2].scoped || v[2].reason != v1alpha1.ReasonNotInstalled || !strings.Contains(v[2].text, "isn't installed on org-c") {
+		t.Errorf("org-c/y: %+v", v[2])
 	}
 }
 

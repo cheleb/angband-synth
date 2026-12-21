@@ -346,6 +346,19 @@ request reverted (the CRD stays, unused).
 | 2 | Nothing else | every grant as before (`kubectl get agentgrants -A`); an agent's GitHub call works; `kubectl get ghi` is empty | |
 | 3 | Before 14d (not now): `scripts/store.sh setup --env orbstack --egress-namespace angband-egress` again, so angband-authz may sign with `github-app-orbstack_*` keys | `scripts/store.sh status` | |
 
+## S. Angband writes full names, on OrbStack
+
+Step 14b ([plans/several-organizations.md](../plans/several-organizations.md)): `up`, `extend`, angband-users and the
+controller write `owner/repo` in scopes when an installation names the owner. **OrbStack's catalog names no `owner`,
+so nothing changes** until it does, after 14c. **Rolling back** is the pull request reverted; with an `owner` in the
+catalog, the `owner` taken out first (the writers go back to short names).
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Merge 14b and its digests | ArgoCD Synced and Healthy; `kubectl auth can-i list githubinstallations.angband.io --as system:serviceaccount:angband-api:angband-api` and `--as system:serviceaccount:angband-egress:angband-users` are `yes` | |
+| 2 | Nothing else | `kubectl -n angband-agents get agentgrant angband-controller -o jsonpath='{.spec.scopes}'` and `kubectl -n angband-agents get cm angband-controller-repositories -o jsonpath='{.data.repos}'` still hold short names; every `Repository` `Watched`; an `up` and a label work as before | |
+| 3 | After 14c (not now): `owner: AngbandSpikeOrg` on the `github-app` secrets of `deploy/catalog/grants.yaml`, then `scripts/render-grants.sh orbstack \| kubectl apply -f -` | within 10 minutes, the list and the controller's grant hold `AngbandSpikeOrg/…`; a new agent's grant too; `angband extend` rewrites an older one | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

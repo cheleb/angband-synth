@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -15,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -86,6 +88,10 @@ func main() {
 		if repos.Secret == "" {
 			fatal("config", errors.New("ANGBAND_CONTROLLER needs ANGBAND_CONTROLLER_SECRET"))
 		}
+		// The catalog, namespace/name: it names its installation's owner, the grant names repositories in full.
+		if ns, n, ok := strings.Cut(os.Getenv("ANGBAND_CATALOG"), "/"); ok {
+			repos.Catalog = types.NamespacedName{Namespace: ns, Name: n}
+		}
 		// One AgentGrant, by name: all its Role lets it read.
 		byObject[&v1alpha1.AgentGrant{}] = cache.ByObject{Namespaces: map[string]cache.Config{
 			cfg.SharedNamespace: {FieldSelector: fields.OneTermEqualSelector("metadata.name", name)}}}
@@ -105,7 +111,7 @@ func main() {
 		fatal("reconciler", err)
 	}
 	if repos != nil {
-		repos.Client = mgr.GetClient()
+		repos.Client, repos.Reader = mgr.GetClient(), mgr.GetAPIReader()
 		if err := repos.SetupWithManager(mgr); err != nil {
 			fatal("repositories", err)
 		}

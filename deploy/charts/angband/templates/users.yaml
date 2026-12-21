@@ -73,6 +73,7 @@ rules:
 - {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch, create, update, patch, delete]}
 - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, watch, create, update, patch, delete]}
 - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [get, list, watch, create, update, patch, delete]}
+- {apiGroups: [angband.io], resources: [githubinstallations], verbs: [get, list, watch]}   # which owners the controller's grant names in full (step 14b)
 - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: {{ toJson $roles }}, verbs: [bind]}
 {{- if $api }}
 # Whom angband-api may act as: this one ClusterRole. escalate, because angband-users may not impersonate anyone itself;
@@ -325,6 +326,8 @@ spec:
         # Whose access to the Repositories it writes. Not in its configuration: an older image would refuse the field.
         - {name: ANGBAND_CONTROLLER, value: {{ $c.name }}}
         - {name: ANGBAND_CONTROLLER_SECRET, value: {{ $c.secret }}}
+        # The catalog names its installation's owner: the controller's grant then names repositories in full (step 14b).
+        - {name: ANGBAND_CATALOG, value: "{{ $egress }}/{{ .Values.authz.catalogConfigMap }}"}
         {{- end }}
         resources: {{- toYaml $r.resources | nindent 10 }}
         securityContext:

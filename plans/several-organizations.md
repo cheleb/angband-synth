@@ -113,6 +113,24 @@ organization. Not in scope at all: several Angbands on one cluster.
       names that owner** (the inline one's `owner`, or an object's), short names otherwise: on today's catalog,
       nothing changes. The admission policies (`angband-api-grants`, the controller's runs) accept both forms;
       `angband-controller-repositories` holds full names. Grants written before keep working (decision 5) and expire.
+      *Done 2026-12-21, as planned, but:*
+        - **A full name also when no installation names the owner, if the catalog names its own**: a short name would
+          then mean the catalog's organization's repository of that name. `up` and `extend` refuse it ("Angband isn't
+          installed on `<owner>`"), and angband-users marks such a `Repository` `NotInstalled`, out of the
+          controller's grant (one refused repository would stop them all). On a catalog with no `owner`, an owner no
+          installation names keeps the short name, as before.
+        - **Any `GitHubInstallation` names its owner, whatever its status**: a full name angband-authz doesn't accept
+          is refused (`UnknownInstallation`), never sent to the wrong organization.
+        - **The readers:** angband-api reads the catalog and lists the objects with its own identity, at every `up`
+          and `extend` (either unread: `503`). angband-users reads the catalog uncached (`ANGBAND_CATALOG`), watches
+          the objects, and reconciles every 10 minutes, so a catalog change reaches the controller's grant within 10
+          minutes. **The controller's runs name their repository as the watched list does** (it reads
+          `angband-controller-repositories`), so a run's grant and its admission policy always agree.
+        - **`extend` rewrites a short name** to the full one, so an agent from before doesn't keep it for good.
+        - The admission policies needed no change: none of them looked at a repository's form.
+        - **An image and the chart out of step:** a new angband-users with an older controller would list full names
+          its runs don't write, and their grants would be refused. Only once the catalog names its owner, which comes
+          after 14c (*On OrbStack*), with every image pinned.
       - **e2e, T146:** with an `owner` in the e2e catalog, Alice's agent's grant holds `org-a/angband-spike`, the
         controller's grant and its runs' hold full names, and a grant with a short name from before still works.
     - **14c, angband-api and the controller ask the right installation** (`internal/api`, `internal/controller`).

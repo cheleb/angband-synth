@@ -1360,3 +1360,21 @@ puzzling `401`, instead of a clear deny that names the owner.
 - **When an object's name is its key, the API server keeps it unique.** A `GitHubInstallation` is named after its
   owner, lower-cased (a CEL rule), and its owner can't change: two objects can't claim one organization, so the only
   duplicate left to check is against the catalog.
+
+## 86. When two writers must agree on a spelling, one decides and the other copies (2026-12-21)
+
+Step 14b made Angband name a repository `owner/repo` in a grant when an installation names its owner. Three writers
+do it: angband-api (the users' grants), angband-users (the controller's grant and the watched list), and the
+controller (its runs' grants). The runs' admission policy compares each run's repository, **as a string**, with
+angband-users' list.
+
+- **The controller doesn't decide the form; it copies the list's entry** for the repository, spelling included. Had it
+  read the catalog and the `GitHubInstallation` objects too, any moment when the two read different states (a
+  catalog just changed, an object just made) would refuse runs. And the case of `Org-A/x` versus `org-a/x` would be
+  a second way to disagree.
+- **When the short form is ambiguous, unknown means "refuse", not "short".** Once the catalog names its owner, a
+  short name means that organization's repository. Writing `x` for `org-c/x`, an organization nobody installed,
+  would reach `org-a/x`. A full name nobody accepts is refused instead (`UnknownInstallation`, or "Angband isn't
+  installed on org-c" before anything is written).
+- **A grant from before is rewritten at its next write, not migrated.** `extend` turns a short name into the full
+  one. Every grant that is never extended expires. Nothing has to walk the cluster.

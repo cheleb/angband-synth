@@ -59,10 +59,11 @@ func TestRepositoryObjects(t *testing.T) {
 		return s
 	}
 	short := strings.SplitN(E.repo, "/", 2)[1]
+	watched, watchedOther := E.scoped(t, E.repo), E.scoped(t, E.repo+"-other") // as the grant names them (step 14b)
 
 	t.Run("T126a the chart's repository is watched, and only it", func(t *testing.T) {
 		ready(t, v1alpha1.RepositoryName(E.repo), "Watched")
-		if s := scope(t); !slices.Equal(s, []string{short}) {
+		if s := scope(t); !slices.Equal(s, []string{watched}) {
 			t.Errorf("the controller's grant is for %v", s)
 		}
 	})
@@ -72,7 +73,7 @@ func TestRepositoryObjects(t *testing.T) {
 			t.Fatal(err)
 		}
 		ready(t, name, "Invalid")
-		if s := scope(t); !slices.Equal(s, []string{short}) {
+		if s := scope(t); !slices.Equal(s, []string{watched}) {
 			t.Errorf("the controller's grant is for %v", s)
 		}
 	})
@@ -88,7 +89,7 @@ func TestRepositoryObjects(t *testing.T) {
 		}
 		ready(t, name, "Watched")
 		ready(t, v1alpha1.RepositoryName(E.repo), "Watched")
-		if s := scope(t); !slices.Equal(s, []string{short, short + "-other"}) {
+		if s := scope(t); !slices.Equal(s, []string{watched, watchedOther}) {
 			t.Errorf("the controller's grant is for %v", s)
 		}
 		// The controls: each repository with the other's label.
@@ -113,7 +114,7 @@ func TestRepositoryObjects(t *testing.T) {
 		if err := repos.Delete(bg(t), name, metav1.DeleteOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		if !eventually(30*time.Second, 500*time.Millisecond, func() bool { return slices.Equal(scope(t), []string{short}) }) {
+		if !eventually(30*time.Second, 500*time.Millisecond, func() bool { return slices.Equal(scope(t), []string{watched}) }) {
 			t.Errorf("the controller's grant is still for %v", scope(t))
 		}
 	})
@@ -125,7 +126,7 @@ func TestRepositoryObjects(t *testing.T) {
 		}
 		write := func(name string, change func(spec map[string]any)) error {
 			spec := map[string]any{"secrets": []any{"GITHUB_APP_TRIGGERS"}, "hosts": []any{"api.github.com"},
-				"scopes": map[string]any{"GITHUB_APP_TRIGGERS": map[string]any{"repositories": []any{short}}}}
+				"scopes": map[string]any{"GITHUB_APP_TRIGGERS": map[string]any{"repositories": []any{watched}}}}
 			change(spec)
 			g := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "AgentGrant",
 				"metadata": map[string]any{"name": name, "namespace": E.ns}, "spec": spec}}

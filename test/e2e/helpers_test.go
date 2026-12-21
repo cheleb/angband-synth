@@ -22,6 +22,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
+
+	"github.com/cheleb/angband-synth/internal/agent"
 )
 
 const (
@@ -55,6 +57,25 @@ func eventually(d, every time.Duration, f func() bool) bool {
 }
 
 // --- angband-authz: the catalog, its settings, restarts ---
+
+// scoped is how a grant names the repository full (owner/repo) on this cluster (step 14b): in full when the catalog
+// names its installation's owner (the e2e catalog does), the short name otherwise (OrbStack's, until it does).
+func (e *env) scoped(t *testing.T, full string) string {
+	t.Helper()
+	cm, err := e.kc.CoreV1().ConfigMaps(e.egress).Get(bg(t), catalogCM, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners, err := agent.CatalogOwners(cm.Data["grants.yaml"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owners) > 0 {
+		return full
+	}
+	_, short, _ := strings.Cut(full, "/")
+	return short
+}
 
 // editCatalog changes the secret catalog (ConfigMap angband-grants) and returns a function putting it back.
 // angband-authz watches it: callers wait for the effect, not for a fixed time.

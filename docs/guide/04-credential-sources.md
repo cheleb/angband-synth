@@ -135,6 +135,12 @@ With Transit, angband-authz logs in to the store with a short ServiceAccount tok
   | `NoSigner`, `NoCatalog`, `Unreachable` | no store to sign with, no `github-app` secret to say where GitHub is, GitHub not reached (tried again every 10 minutes) |
 - **The grant's scope picks the installation**, never the request: a short name is the first installation, `owner/repo`
   that owner's. Each owner's repositories get their own token, from their own installation.
+- **Angband's writers name a repository in full when an installation names its owner** (step 14b, T146): angband-api in
+  the users' grants (`up`, and `extend`, which rewrites a short name from before), angband-users in the controller's,
+  the controller's runs as its watched list does. They read the catalog's `owner`s and the `GitHubInstallation`
+  objects. Once the catalog names its own, a repository of an owner nothing names is refused rather than written
+  short: a short name would be the catalog's organization's repository of that name. A catalog with no `owner`
+  changes nothing.
 - **A placeholder per owner:** `ANGBAND_PH_<NAME>__<OWNER>` (the owner upper-cased, `-` as `_`). The plain placeholder
   means the scope's only owner; with several owners it's denied (`ambiguous_installation`). An owner outside the
   scope is denied (`owner_not_in_scope`). Unscoped, an `installation: true` secret's plain placeholder is the first

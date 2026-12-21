@@ -56,6 +56,9 @@ func (s *Server) UpAgent(ctx context.Context, req gen.UpAgentRequestObject) (gen
 		return nil, err
 	}
 	ss := sessionOf(ctx)
+	if ss.agents.Installations, err = s.installations(ctx); err != nil {
+		return nil, err
+	}
 	// The organization's access only with an admin's grant on the repository's organization (step 15b).
 	o.Granted = func(prov, choice string) error { return mayUseFederated(ss.user, o.Owner, prov, choice) }
 	if strings.Contains(ss.req.Header.Get("Accept"), "text/event-stream") {
@@ -129,7 +132,11 @@ func (s *Server) ExtendAgent(ctx context.Context, req gen.ExtendAgentRequestObje
 	if err := s.extendFederated(ctx, st); err != nil {
 		return nil, err
 	}
-	at, err := sessionOf(ctx).agents.Extend(ctx, req.Agent, ttl)
+	ac := sessionOf(ctx).agents
+	if ac.Installations, err = s.installations(ctx); err != nil {
+		return nil, err
+	}
+	at, err := ac.Extend(ctx, req.Agent, ttl)
 	if err != nil {
 		return nil, err
 	}

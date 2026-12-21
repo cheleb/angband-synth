@@ -1,0 +1,40 @@
+package api
+
+import (
+	"context"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
+	"github.com/cheleb/angband-synth/internal/agent"
+)
+
+// installations are how the grants angband-api writes name a repository (step 14b): the catalog's owners and the
+// GitHubInstallation objects', read with its own identity. Nil without a catalog to read (short names, as before 14b).
+// Either one unread refuses the start or the extension: a short name could mean another organization's repository.
+func (s *Server) installations(ctx context.Context) (*agent.Installations, error) {
+	if s.Catalog == nil {
+		return nil, nil
+	}
+	cm, err := s.Own.CoreV1().ConfigMaps(s.Catalog.Namespace).Get(ctx, s.Catalog.Name, metav1.GetOptions{})
+	if err != nil {
+		s.Log.Warn("the catalog: not read", "configmap", s.Catalog.Namespace+"/"+s.Catalog.Name, "err", err)
+		return nil, unavailable("angband-api can't read the catalog: try again, or tell an admin")
+	}
+	in := &agent.Installations{}
+	if in.Catalog, err = agent.CatalogOwners(cm.Data["grants.yaml"]); err != nil {
+		s.Log.Warn("the catalog: not read", "err", err)
+		return nil, unavailable("angband-api can't read the catalog: try again, or tell an admin")
+	}
+	l, err := s.OwnDyn.Resource(v1alpha1.GitHubInstallationResource).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		s.Log.Warn("the GitHub installations: not read", "err", err)
+		return nil, unavailable("angband-api can't read the GitHub installations: try again, or tell an admin")
+	}
+	names := make([]string, len(l.Items))
+	for i := range l.Items {
+		names[i] = l.Items[i].GetName()
+	}
+	in.Objects = agent.ObjectOwners(names)
+	return in, nil
+}

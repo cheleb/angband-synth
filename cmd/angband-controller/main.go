@@ -89,10 +89,11 @@ func main() {
 		Running:      controller.KubeRunning{Dyn: dyn},
 		Users:        users,
 		GitHub:       &controller.GitHub{BaseURL: env("ANGBAND_GITHUB_API", "https://api.github.com"), Token: os.Getenv("GITHUB_TOKEN"), HTTP: httpc},
-		Runs:         &controller.KubeRuns{Agents: &agent.Client{KC: kc, Dyn: dyn, REST: rc, Namespace: ns}, Users: users, Log: log},
-		Log:          log,
-		Deadline:     deadline,
-		Credentials:  agents.Credentials,
+		Runs: &controller.KubeRuns{Agents: &agent.Client{KC: kc, Dyn: dyn, REST: rc, Namespace: ns}, Users: users, Log: log,
+			Repositories: os.Getenv("ANGBAND_REPOSITORIES_CONFIGMAP")},
+		Log:         log,
+		Deadline:    deadline,
+		Credentials: agents.Credentials,
 	}
 
 	// One replica polls at a time (a Lease): two would double the API calls, though the label claim keeps runs single.
