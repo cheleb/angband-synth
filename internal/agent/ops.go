@@ -46,6 +46,9 @@ type Client struct {
 	// GrantLabels go on every grant it writes. Unset, the grants are written with Dyn, as the rest.
 	Grants      dynamic.Interface
 	GrantLabels map[string]string
+	// Installations, if set, say how the grants name the repository (step 14b): up and extend write owner/repo when an
+	// installation names the owner. Unset, the short name, as before.
+	Installations *Installations
 }
 
 // grants is where the grants are written.
@@ -150,12 +153,16 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 			}
 		}
 	}
+	if err := c.Installations.NotInstalled(o.Owner); err != nil {
+		return err
+	}
 	gw, err := c.KC.CoreV1().Services(cfg.Gateway.Namespace).Get(ctx, cfg.Gateway.Name, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("the egress gateway's Service (its address goes in the agent's hostAliases): %w", err)
 	}
 	spec := Spec{Name: o.Name, Namespace: c.Namespace, Owner: o.Owner, Repo: o.Repo, Profile: o.Profile,
-		ExpiresAt: time.Now().Add(o.TTL), GatewayIP: gw.Spec.ClusterIP, Credentials: o.Credentials}
+		ExpiresAt: time.Now().Add(o.TTL), GatewayIP: gw.Spec.ClusterIP, Credentials: o.Credentials,
+		Scoped: c.Installations.ScopeName(o.Owner, o.Repo)}
 	grant, err := Grant(cfg, spec)
 	if err != nil {
 		return err
@@ -339,6 +346,13 @@ func (c *Client) Extend(ctx context.Context, name string, ttl time.Duration) (ti
 		if set, err := c.KC.AppsV1().StatefulSets(c.Namespace).Get(ctx, StatefulSetName(name), metav1.GetOptions{}); err == nil {
 			if r := set.Annotations[AnnotationRepo]; r != "" {
 				patch["metadata"] = map[string]any{"annotations": map[string]any{AnnotationRepo: r}}
+				scopes, err := c.renamedScopes(ctx, name, r)
+				if err != nil {
+					return time.Time{}, err
+				}
+				if len(scopes) > 0 {
+					patch["spec"].(map[string]any)["scopes"] = scopes
+				}
 			}
 		}
 	}
@@ -346,6 +360,36 @@ func (c *Client) Extend(ctx context.Context, name string, ttl time.Duration) (ti
 		return time.Time{}, err
 	}
 	return at, nil
+}
+
+// renamedScopes are the grant's scopes on its repository whose name changes with Installations (step 14b): a grant
+// from before them, with the short name, gets the full one at its extension. Nil when nothing changes, or without
+// Installations.
+func (c *Client) renamedScopes(ctx context.Context, name, repository string) (map[string]any, error) {
+	if c.Installations == nil {
+		return nil, nil
+	}
+	owner, repo, err := ParseRepo(repository)
+	if err != nil {
+		return nil, nil
+	}
+	if err := c.Installations.NotInstalled(owner); err != nil {
+		return nil, err
+	}
+	want := c.Installations.ScopeName(owner, repo)
+	g, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil, nil // the patch says it
+	}
+	scopes, _, _ := unstructured.NestedMap(g.Object, "spec", "scopes")
+	out := map[string]any{}
+	for k, v := range scopes {
+		repos, _, _ := unstructured.NestedStringSlice(map[string]any{"s": v}, "s", "repositories")
+		if len(repos) == 1 && repos[0] != want && (strings.EqualFold(repos[0], repo) || strings.EqualFold(repos[0], repository)) {
+			out[k] = map[string]any{"repositories": []any{want}}
+		}
+	}
+	return out, nil
 }
 
 // Status is one agent's state.

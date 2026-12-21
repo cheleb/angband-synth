@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -38,7 +39,14 @@ type RepositoryReconciler struct {
 	Namespace  string // the shared agents' namespace
 	Controller string // angband-controller's name: its grant's, and what its ConfigMaps' names start with
 	Secret     string // its catalog secret (GITHUB_APP_TRIGGERS)
+	// Catalog is angband-authz's catalog, read through Reader (not in the cache): when it names its installation's
+	// owner, the grant names repositories in full (step 14b). Empty: short names, as before.
+	Catalog types.NamespacedName
+	Reader  client.Reader
 }
+
+// recheck is how soon a catalog change reaches the grant: the catalog isn't watched (it isn't in the cache).
+const recheck = 10 * time.Minute
 
 // PolicyConfigMap is the chart's part of the controller's admission policies' parameters; its key profiles are those
 // triggers may use.
@@ -76,7 +84,11 @@ func (r *RepositoryReconciler) Reconcile(ctx context.Context, _ reconcile.Reques
 	if err := r.limits(ctx, Limits(policy, agents, profiles)); err != nil {
 		return reconcile.Result{}, err
 	}
-	verdicts, scope := Judge(repos, agents, profiles)
+	in, err := r.installations(ctx)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	verdicts, scope := Judge(repos, agents, profiles, in)
 	granted, why, err := r.access(ctx, scope)
 	if err != nil {
 		return reconcile.Result{}, err
@@ -86,7 +98,37 @@ func (r *RepositoryReconciler) Reconcile(ctx context.Context, _ reconcile.Reques
 			return reconcile.Result{}, err
 		}
 	}
-	return reconcile.Result{}, nil
+	if r.Catalog.Name == "" {
+		return reconcile.Result{}, nil
+	}
+	return reconcile.Result{RequeueAfter: recheck}, nil
+}
+
+// installations are the owners the catalog and the GitHubInstallation objects name (step 14b); nil without a catalog
+// (short names). An error is tried again: a short name could mean another organization's repository.
+func (r *RepositoryReconciler) installations(ctx context.Context) (*agent.Installations, error) {
+	if r.Catalog.Name == "" {
+		return nil, nil
+	}
+	var cm corev1.ConfigMap
+	if err := r.Reader.Get(ctx, r.Catalog, &cm); err != nil {
+		return nil, fmt.Errorf("the catalog %s: %w", r.Catalog, err)
+	}
+	in := &agent.Installations{}
+	var err error
+	if in.Catalog, err = agent.CatalogOwners(cm.Data["grants.yaml"]); err != nil {
+		return nil, err
+	}
+	var l v1alpha1.GitHubInstallationList
+	if err := r.Client.List(ctx, &l); err != nil {
+		return nil, fmt.Errorf("the GitHub installations: %w", err)
+	}
+	names := make([]string, len(l.Items))
+	for i := range l.Items {
+		names[i] = l.Items[i].Name
+	}
+	in.Objects = agent.ObjectOwners(names)
+	return in, nil
 }
 
 // cluster is what triggers are checked against: the agents' profiles, and which of them triggers may use. An error is
@@ -154,9 +196,10 @@ func (r *RepositoryReconciler) limits(ctx context.Context, data map[string]strin
 	return apply(ctx, r.Client, cm)
 }
 
-// Judge checks each Repository, and says which repositories the controller gets access to (their short names, sorted:
-// the App has one installation, so one account).
-func Judge(repos []v1alpha1.Repository, agents *agent.Config, profiles []string) ([]verdict, []string) {
+// Judge checks each Repository, and says which repositories the controller gets access to, sorted: as its grant names
+// them (Installations.ScopeName: owner/repo when an installation names the owner, the short name otherwise). A
+// repository of an owner no installation names, on a catalog that names its own, is NotInstalled.
+func Judge(repos []v1alpha1.Repository, agents *agent.Config, profiles []string, in *agent.Installations) ([]verdict, []string) {
 	out := make([]verdict, len(repos))
 	var scope []string
 	for i := range repos {
@@ -164,11 +207,12 @@ func Judge(repos []v1alpha1.Repository, agents *agent.Config, profiles []string)
 		bad := func(reason string, err error) {
 			out[i] = verdict{status: metav1.ConditionFalse, reason: reason, text: err.Error()}
 		}
-		_, repo, err := agent.ParseRepo(x.Spec.Repository)
+		owner, short, err := agent.ParseRepo(x.Spec.Repository)
 		if err != nil {
 			bad(v1alpha1.ReasonInvalid, err)
 			continue
 		}
+		repo := in.ScopeName(owner, short)
 		ts, err := trigger.Of(&x.Spec)
 		if err == nil {
 			err = trigger.Check(ts, agents, profiles)
@@ -178,6 +222,8 @@ func Judge(repos []v1alpha1.Repository, agents *agent.Config, profiles []string)
 			bad(v1alpha1.ReasonInvalid, err)
 		case len(ts) == 0:
 			out[i] = verdict{status: metav1.ConditionTrue, reason: v1alpha1.ReasonNoTriggers, text: "no trigger: not watched"}
+		case in.NotInstalled(owner) != nil:
+			bad(v1alpha1.ReasonNotInstalled, in.NotInstalled(owner))
 		case !slices.Contains(scope, repo) && len(scope) == v1alpha1.MaxRepositories:
 			bad(v1alpha1.ReasonTooMany, fmt.Errorf("angband-controller watches at most %d repositories", v1alpha1.MaxRepositories))
 		default:
@@ -288,6 +334,7 @@ func (r *RepositoryReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).Named(Manager+"-repositories").
 		Watches(&v1alpha1.Repository{}, all).
 		Watches(&v1alpha1.Profile{}, all).
+		Watches(&v1alpha1.GitHubInstallation{}, all).
 		Watches(&corev1.ConfigMap{}, all, named(agent.ConfigMapName, r.PolicyConfigMap(), r.RepositoriesConfigMap(), r.LimitsConfigMap())).
 		Watches(&v1alpha1.AgentGrant{}, all, named(r.Controller)).
 		Complete(r)

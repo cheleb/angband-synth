@@ -82,6 +82,8 @@ The agent's first request is then allowed, with 0 denies (T63). `angband up` doe
 - **A scope's repository is a short name or `owner/repo`** (step 14a). A short name means the catalog's installation
   (decision 5 of [plans/several-organizations.md](../../plans/several-organizations.md)), now and later, so grants
   written before keep working; `owner/repo` means that owner's installation ([page 4](04-credential-sources.md#github-app-installation-tokens)).
+  Angband writes `owner/repo` itself when an installation names the owner (step 14b): the catalog's `owner`, or a
+  `GitHubInstallation`.
 - **A `github-app` secret must be scoped** (decision 33, step 13c): a grant that holds one without a scope is
   `ScopeRequired`, so no grant reaches the whole installation by default. The one exception is a secret the catalog
   marks **`installation: true`** (in its `source`): `GITHUB_APP_CHECK` only, with which angband-api lists the

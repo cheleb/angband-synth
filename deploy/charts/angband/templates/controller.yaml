@@ -105,7 +105,7 @@ rules:
 - {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch, create, update, patch, delete]}
 - {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, patch, delete]}
 - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
-- {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents], verbs: [get]}
+- {apiGroups: [""], resources: [configmaps], resourceNames: [angband-agents, {{ $c.name }}-repositories], verbs: [get]}   # the watched list: how its runs name a repository (step 14b)
 - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create]}
 - {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [{{ $c.name }}], verbs: [get, update]}
 ---
@@ -202,6 +202,8 @@ spec:
         - {name: ANGBAND_GATEWAY, value: "{{ .Values.gateway.service }}.{{ $egress }}.svc.cluster.local:443"}
         - {name: ANGBAND_CA, value: /etc/angband/ca.crt}
         - {name: ANGBAND_AGENTS_NAMESPACE, value: {{ $ns }}}
+        # The watched list (angband-users'): its runs' grants name their repository as it does (step 14b).
+        - {name: ANGBAND_REPOSITORIES_CONFIGMAP, value: {{ $c.name }}-repositories}
         - {name: ANGBAND_CONTROLLER_CONFIG, value: /etc/angband-controller/config.yaml}
         - name: POD_NAME
           valueFrom: {fieldRef: {fieldPath: metadata.name}}

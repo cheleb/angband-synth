@@ -276,7 +276,7 @@ func TestController(t *testing.T) {
 			}
 			return u
 		}
-		rw := map[string]any{"GITHUB_APP_RW": map[string]any{"repositories": []any{"angband-spike"}}}
+		rw := map[string]any{"GITHUB_APP_RW": map[string]any{"repositories": []any{E.scoped(t, E.repo)}}} // as the watched list names it
 		create := func(d dynamic.Interface, u *unstructured.Unstructured) error {
 			_, err := d.Resource(agent.GrantGVR).Namespace(E.ns).Create(bg(t), u.DeepCopy(), metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
 			return err
