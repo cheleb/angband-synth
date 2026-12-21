@@ -98,7 +98,7 @@ How to run it, and what the runs found: angband-orca's README, its plan 1, and
 |---|---|---|
 | `base` | The contract: user 10001, `git`, `gh`, `curl`, the contract file and label | other images, as a model to copy |
 | `e2e` | `base` + the tests' probes (`nc`, `dig`, `nslookup`, `jq`, `openssl`) | stage 1 of the end-to-end tests |
-| `claude` | `e2e` + `claude` (its native binary) and `ripgrep` | agents (OrbStack: `make agent-image`), stage 2 |
+| `claude` | `e2e` + `claude` (its native binary, behind a wrapper that marks its first-run setup done: `claude-wrapper.sh`) and `ripgrep` | agents (OrbStack: `make agent-image`), stage 2 |
 | `broken-*` | `e2e` with one rule broken | the negative controls (T88) |
 
 ## Changing the contract

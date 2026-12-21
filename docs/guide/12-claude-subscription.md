@@ -64,6 +64,15 @@ angband-authz only catches *placeholders* sent where they may not go, and lets r
 unchanged. So an agent led astray by a prompt could push that token to GitHub, which its grant allows, and nothing
 would notice. The login happens on your machine instead, and the token goes straight into the store.
 
+**Nor `claude`'s first-run setup.** Started interactively with a fresh HOME, `claude` runs it even with
+`CLAUDE_CODE_OAUTH_TOKEN` set, and its login step calls `platform.claude.com`, which no agent may reach: the session
+ended with `Failed to connect to platform.claude.com`, on the subscription all the same (angband-authz had let its
+calls to `api.anthropic.com` through). The agent image's `claude` is a wrapper
+([`images/agent/claude-wrapper.sh`](../../images/agent/claude-wrapper.sh)) that sets `hasCompletedOnboarding: true`
+in `~/.claude.json`, keeping the rest, before it runs the real one. `claude -p` never had the problem. In an agent
+started from an older image: `angband exec <agent> -- sh -c 'jq ".hasCompletedOnboarding = true" ~/.claude.json >
+/tmp/c && cat /tmp/c > ~/.claude.json'`.
+
 ## Setting it up
 
 Once per environment, by the person whose subscription it is:

@@ -1470,3 +1470,17 @@ passed).
   response reach the browser before the listener goes.
 - **A retried idempotent request hides the first failure:** `connection refused` on a server that answered a moment
   ago means the server was closed under a request, not that it never listened.
+
+## 93. An interactive harness may run its own setup, and call home, whatever its credential (2026-12-22)
+
+On OrbStack, `claude` started interactively in an agent ended with `Failed to connect to platform.claude.com`. The
+subscription was fine: its calls to `api.anthropic.com` were allowed with `CLAUDE_OAUTH`. With a fresh HOME,
+`claude` runs its first-run setup even when `CLAUDE_CODE_OAUTH_TOKEN` is set, and that setup's login step goes to
+`platform.claude.com`, a host no agent may reach. Nothing in angband-authz's log showed it: the lockdown refuses an
+unknown host before angband-authz is asked. The tests only ran `claude -p`, which skips the setup.
+
+- **Test a harness the way people start it,** interactively too, not only its batch mode.
+- **A failure with no deny in angband-authz's log is a host outside every grant:** look for the name in the error,
+  not in the grant.
+- **A harness's state goes where its settings go: the image.** The agent image's `claude` is a wrapper that marks
+  the setup done in `~/.claude.json`, keeping the rest (`TestClaudeWrapper`); the pod spec stays harness-free.
