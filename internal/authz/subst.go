@@ -28,6 +28,9 @@ type Secret struct {
 	Scopable     bool              // github-app: an AgentGrant may narrow it to some repositories
 	Ceiling      []string          // github-app: the repositories any agent may get (empty: the whole installation)
 	Installation bool              // github-app: a grant may hold it unscoped (the catalog's installation: true)
+	Owner        string            // github-app: the catalog's installation's account ("": only short names mean it)
+	APIURL       string            // github-app: the API it calls ("": GitHub's)
+	Ambiguous    string            // non-empty: the plain placeholder of a scope over several owners (why it's denied)
 	Inject       *InjectSpec       // non-nil: no placeholder; set as this header for granted agents on its hosts
 	Personal     bool              // scope user: the value is the agent's user's, from PerUser (Value is unused)
 	PerUser      map[string]string // a personal secret's values, by user id; never logged
@@ -93,6 +96,10 @@ const (
 	DenySecretWrongHeader     = "secret_wrong_header"
 	DenyUnknownPlaceholder    = "unknown_placeholder"
 	DenyCredentialUnavailable = "credential_unavailable"
+	// A github-app secret's plain placeholder when its scope spans several owners: which installation is unsaid.
+	DenyAmbiguousInstallation = "ambiguous_installation"
+	// A github-app secret's placeholder for an owner its grant's scope doesn't name.
+	DenyOwnerNotInScope = "owner_not_in_scope"
 )
 
 func deny(code string, leak bool, format string, a ...any) Decision {
@@ -160,6 +167,12 @@ func Decide(headers map[string]string, host string, known []*Secret, granted map
 		}
 	}
 	secrets = withPH
+	// The placeholders by their core (ANGBAND_PH_…), to tell an owner's placeholder (…__<OWNER>) not given to this
+	// caller from an unknown one.
+	cores := map[string]*Secret{}
+	for _, s := range secrets {
+		cores[anyPlaceholder.FindString(s.Placeholder)] = s
+	}
 
 	for _, name := range names {
 		value := headers[name]
@@ -172,6 +185,19 @@ func Decide(headers map[string]string, host string, known []*Secret, granted map
 		}
 		if !anyPlaceholder.MatchString(scan) {
 			continue
+		}
+		for _, tok := range anyPlaceholder.FindAllString(scan, -1) {
+			if cores[tok] != nil {
+				continue
+			}
+			for core, s := range cores {
+				if strings.HasPrefix(tok, core+"__") && !strings.Contains(core, "__") {
+					if !granted[s.Name] {
+						return leakOf(DenySecretNotGranted, s.Name, "secret %s not granted to this caller", s.Name)
+					}
+					return leakOf(DenyOwnerNotInScope, s.Name, "secret %s: %s names an owner outside its grant's scope", s.Name, tok)
+				}
+			}
 		}
 
 		replaced := scan
@@ -186,6 +212,8 @@ func Decide(headers map[string]string, host string, known []*Secret, granted map
 				return leakOf(DenySecretWrongHost, s.Name, "secret %s not allowed for host %s", s.Name, host)
 			case !contains(s.Surfaces, name):
 				return leakOf(DenySecretWrongHeader, s.Name, "secret %s not allowed in header %s", s.Name, name)
+			case s.Ambiguous != "":
+				return deny(DenyAmbiguousInstallation, false, "secret %s: %s", s.Name, s.Ambiguous)
 			}
 			v, err := s.resolve()
 			if err != nil {

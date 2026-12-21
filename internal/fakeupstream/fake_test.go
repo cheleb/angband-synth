@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -353,5 +354,61 @@ func TestMessages(t *testing.T) {
 	}
 	if n := strings.Count(body, "event: content_block_delta"); n != 20 {
 		t.Fatalf("%d deltas, want 20", n)
+	}
+}
+
+// Two installations, each its own App and key on its own account, with a repository of the same name (step 14a): an
+// App's JWT buys tokens only on its own installation, says whose installation it is, and a token reads only its own
+// account's repository.
+func TestTwoInstallations(t *testing.T) {
+	bKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+	f := New(Config{PAT: "ghp_fakepat", AppClientID: "Iv1.fakeclient", AppPublicKey: &appKey.PublicKey, InstallationID: "42",
+		Owner: "angband-e2e", Repos: []string{"repo-a", "repo-b"},
+		Installations: []Installation{{ID: "43", ClientID: "Iv1.orgb", PublicKey: &bKey.PublicKey, Owner: "org-b", Repos: []string{"repo-a"}}}})
+	a, b := appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), appJWT(t, bKey, "Iv1.orgb", 9*time.Minute)
+	for name, c := range map[string]struct {
+		jwt, id string
+		want    int
+		login   string
+	}{
+		"the first App, its installation": {a, "42", 200, "angband-e2e"},
+		"the other App, its installation": {b, "43", 200, "org-b"},
+		"the first App, the other's":      {a, "43", 404, ""},
+		"the other App, the first's":      {b, "42", 404, ""},
+		"the other App, the first's key":  {appJWT(t, appKey, "Iv1.orgb", 9*time.Minute), "43", 401, ""},
+	} {
+		code, out := do(t, f, "GET", "https://api.github.com/app/installations/"+c.id, "Bearer "+c.jwt, nil)
+		acct, _ := out["account"].(map[string]any)
+		login, _ := acct["login"].(string)
+		if code != c.want || login != c.login {
+			t.Errorf("%s: %d %v, want %d %s", name, code, out, c.want, c.login)
+		}
+	}
+	token := func(jwt, id string) string {
+		code, out := do(t, f, "POST", "https://api.github.com/app/installations/"+id+"/access_tokens", "Bearer "+jwt,
+			map[string]any{"repositories": []string{"repo-a"}})
+		if code != 201 {
+			t.Fatalf("token on %s: %d %v", id, code, out)
+		}
+		return out["token"].(string)
+	}
+	ta, tb := token(a, "42"), token(b, "43")
+	for name, c := range map[string]struct {
+		tok, url string
+		want     int
+	}{
+		"the first's token, its repo-a":   {ta, "angband-e2e/repo-a", 200},
+		"the first's token, org-b's":      {ta, "org-b/repo-a", 404},
+		"org-b's token, its repo-a":       {tb, "org-b/repo-a", 200},
+		"org-b's token, the first's":      {tb, "angband-e2e/repo-a", 404},
+		"a repository org-b doesn't have": {"ghp_fakepat", "org-b/repo-b", 404},
+	} {
+		if code, out := do(t, f, "GET", "https://api.github.com/repos/"+c.url, "token "+c.tok, nil); code != c.want {
+			t.Errorf("%s: %d %v, want %d", name, code, out, c.want)
+		}
+	}
+	if code, out := do(t, f, "GET", "https://api.github.com/installation/repositories", "token "+tb, nil); code != 200 ||
+		!strings.Contains(fmt.Sprint(out["repositories"]), "org-b/repo-a") {
+		t.Errorf("org-b's installation's repositories: %d %v", code, out)
 	}
 }

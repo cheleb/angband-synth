@@ -71,6 +71,7 @@ catalog:
         type: github-app
         clientId: Iv1.e2etest
         installationId: "4242"
+        owner: angband-e2e   # its account: owner/repo of it means this installation (step 14a)
         signer: {transit: {key: github-app-e2e}}
         repositories: [angband-spike, angband-spike-other]   # an optional ceiling, kept on this one secret (T65); the others have none (decision 33)
         permissions: {contents: read}
@@ -82,6 +83,7 @@ catalog:
         type: github-app
         clientId: Iv1.e2etest
         installationId: "4242"
+        owner: angband-e2e   # its account: owner/repo of it means this installation (step 14a)
         signer: {transit: {key: github-app-e2e}}
         permissions: {contents: write, pull_requests: write}   # as on OrbStack: triggered runs open PRs (T108)
     # angband-controller's own (phase 7d): it reads and labels issues, comments, and lists PRs.
@@ -93,6 +95,7 @@ catalog:
         type: github-app
         clientId: Iv1.e2etest
         installationId: "4242"
+        owner: angband-e2e   # its account: owner/repo of it means this installation (step 14a)
         signer: {transit: {key: github-app-e2e}}
         permissions: {issues: write, pull_requests: read}
     # angband-api's (phase 8, step 7b): whether the App reaches a repository, and who its admins are.
@@ -104,6 +107,7 @@ catalog:
         type: github-app
         clientId: Iv1.e2etest
         installationId: "4242"
+        owner: angband-e2e   # its account: owner/repo of it means this installation (step 14a)
         signer: {transit: {key: github-app-e2e}}
         permissions: {metadata: read}
         installation: true   # the only App secret a grant may hold unscoped (decision 33)

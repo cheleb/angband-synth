@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -36,9 +37,36 @@ type GitHubAppConfig struct {
 	// Installation lets a grant hold the secret unscoped, for the whole installation (decision 33): GITHUB_APP_CHECK
 	// only, which lists the installation's repositories with metadata: read. Without it, a grant must scope it.
 	Installation bool `json:"installation,omitempty"`
+	// Owner is the installation's account (an organization's login): a scope's owner/repo means this installation
+	// when the owner is this one, another's GitHubInstallation otherwise (plans/several-organizations.md, decision 5).
+	// Optional: without it, only short names mean it.
+	Owner string `json:"owner,omitempty"`
 }
 
 const defaultGitHubAPI = "https://api.github.com"
+
+// OwnerLogin is a GitHub account's login: letters, digits and dashes, neither first nor last (39 at most).
+var OwnerLogin = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
+
+// Installation is an organization's GitHub App installation from a GitHubInstallation that angband-authz accepted:
+// the catalog's github-app secrets reach that organization through it, each with its own permissions.
+type Installation struct {
+	Owner          string // as GitHub spells it
+	ClientID       string
+	InstallationID string
+	Key            string // the Transit key that signs for its App
+}
+
+// ownerKey is how owners are compared: GitHub logins are case-insensitive.
+func ownerKey(owner string) string { return strings.ToLower(owner) }
+
+// splitRepo reads a scope's repository: owner/repo, or a short name (owner "").
+func splitRepo(r string) (owner, name string) {
+	if o, n, ok := strings.Cut(r, "/"); ok {
+		return o, n
+	}
+	return "", r
+}
 
 // SignerConfig says where the App's key is when it isn't a file: in the store's Transit engine, which signs the App's
 // JWTs itself. angband-authz never holds the key.
@@ -91,7 +119,7 @@ func (t *TransitSigner) SignRS256(ctx context.Context, in []byte) ([]byte, strin
 }
 
 func (c GitHubAppConfig) isZero() bool {
-	return c.ClientID == "" && c.InstallationID == "" && c.PrivateKey == "" && c.Signer == nil &&
+	return c.ClientID == "" && c.Owner == "" && c.InstallationID == "" && c.PrivateKey == "" && c.Signer == nil &&
 		len(c.Repositories) == 0 && len(c.Permissions) == 0 && c.APIURL == ""
 }
 
@@ -101,6 +129,9 @@ func (c GitHubAppConfig) validate() error {
 	}
 	if c.InstallationID == "" || strings.Trim(c.InstallationID, "0123456789") != "" {
 		return fmt.Errorf("installationId must be a number (not configured?)")
+	}
+	if c.Owner != "" && !OwnerLogin.MatchString(c.Owner) {
+		return fmt.Errorf("owner %q is not a GitHub login", c.Owner)
 	}
 	transit := c.Signer != nil && c.Signer.Transit != nil
 	switch {
@@ -159,6 +190,26 @@ type GitHubAppFamily struct {
 	Cfg    GitHubAppConfig
 	Signer AppSigner
 	Get    func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource
+	// Transit signs for another organization's App (nil: no store, so no other installation).
+	Transit func(key string) AppSigner
+}
+
+// ForInstallation is the same secret (its permissions, its API) through another organization's installation: its
+// App, its installation, its key. nil when this process can't sign with a Transit key.
+func (f *GitHubAppFamily) ForInstallation(in Installation) ScopedSource {
+	if f.Transit == nil {
+		return nil
+	}
+	c := f.Cfg
+	c.Owner, c.ClientID, c.InstallationID = in.Owner, in.ClientID, in.InstallationID
+	c.PrivateKey, c.Signer = "", &SignerConfig{Transit: &TransitSignerConfig{Key: in.Key}}
+	c.Repositories = nil // the catalog's ceiling is checked by CheckGrant, by full name; the token asks for its scope
+	return &GitHubAppFamily{Name: f.Name, Cfg: c, Signer: f.Transit(in.Key), Get: f.Get, Transit: f.Transit}
+}
+
+// InstallationSource is a source that other organizations' installations can take (github-app).
+type InstallationSource interface {
+	ForInstallation(in Installation) ScopedSource
 }
 
 func (f *GitHubAppFamily) Value(ctx context.Context) (string, error) {
@@ -276,5 +327,5 @@ func (g *GitHubAppSource) exchange(ctx context.Context) (string, time.Duration, 
 		perms = append(perms, p+":"+l)
 	}
 	sort.Strings(perms)
-	return t.Token, ttl, []any{"key", keyID, "repository_selection", t.RepositorySelection, "repositories", repos, "permissions", perms}, nil
+	return t.Token, ttl, []any{"owner", g.cfg.Owner, "installation", g.cfg.InstallationID, "key", keyID, "repository_selection", t.RepositorySelection, "repositories", repos, "permissions", perms}, nil
 }

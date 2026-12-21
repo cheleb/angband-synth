@@ -88,6 +88,11 @@ if [[ ! -s $CREDS/github-app.pem ]]; then
   (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CREDS/github-app.pem" 2>/dev/null)
 fi
 openssl pkey -in "$CREDS/github-app.pem" -pubout -out "$CREDS/github-app.pub.pem" 2>/dev/null
+# Another organization's App, its own key (step 14a, T145): the fake's org-b installation.
+if [[ ! -s $CREDS/github-app-org-b.pem ]]; then
+  (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CREDS/github-app-org-b.pem" 2>/dev/null)
+fi
+openssl pkey -in "$CREDS/github-app-org-b.pem" -pubout -out "$CREDS/github-app-org-b.pub.pem" 2>/dev/null
 # A week's CA: made again when it has less than a day left (the fake's certificates, the gateway's and the API's
 # trust of it, all restarted below).
 if [[ ! -s $CREDS/test-ca.key ]] || ! openssl x509 -checkend 86400 -noout -in "$CREDS/test-ca.crt" >/dev/null 2>&1; then
@@ -113,6 +118,7 @@ kubectl -n $FAKE_NS create secret tls angband-fake-upstream-ca --cert="$CREDS/te
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n $FAKE_NS create secret generic angband-fake-upstream-creds --from-file=pat="$CREDS/github-token" \
   --from-file=api-key="$CREDS/anthropic-api-key" --from-file=claude-oauth-alice="$CREDS/claude-oauth-alice" --from-file=claude-oauth-bob="$CREDS/claude-oauth-bob" --from-file=app-public-key.pem="$CREDS/github-app.pub.pem" \
+  --from-file=app-public-key-org-b.pem="$CREDS/github-app-org-b.pub.pem" \
   --from-file=oauth-client-secret="$CREDS/oauth-client-secret" --from-file=mirror-read="$CREDS/mirror-read" --from-file=triage-token="$CREDS/triage-token" \
   --from-file=writer-token-e2e-alice="$CREDS/writer-token-e2e-alice" --from-file=writer-token-e2e-bob="$CREDS/writer-token-e2e-bob" \
   --from-file=writer-token-e2e-carol="$CREDS/writer-token-e2e-carol" --from-file=writer-token-e2e-dan="$CREDS/writer-token-e2e-dan" \
@@ -162,6 +168,7 @@ scripts/store.sh put --env e2e E2E_MIRROR_READ "$CREDS/mirror-read"
 scripts/store.sh put --env e2e --api GITHUB_OAUTH_CLIENT_SECRET "$CREDS/oauth-client-secret"
 scripts/store.sh put --env e2e --web DATABASE_PASSWORD "$CREDS/web-db-password"
 scripts/store.sh import-app-key --env e2e "$CREDS/github-app.pem"
+scripts/store.sh import-app-key --env e2e --owner org-b "$CREDS/github-app-org-b.pem"   # github-app-e2e_org-b
 
 step "Angband (the chart, with helm: deploy/values/e2e.yaml)"
 kubectl apply --server-side -f deploy/crds/

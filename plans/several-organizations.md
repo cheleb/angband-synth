@@ -96,6 +96,18 @@ organization. Not in scope at all: several Angbands on one cluster.
         same name, and the reverse; an owner placeholder outside the scope is denied; the plain placeholder, with
         two owners in the scope, is denied; a grant naming an owner with no installation isn't accepted; every test
         before T145 passes unchanged (one installation).
+      - *Done 2026-12-21, but:*
+        - **The object's name is its owner, lower-cased** (a CEL rule), and its owner never changes: two objects
+          can't name one organization, so `Duplicate` is only an object naming the catalog's own owner.
+        - **angband-authz checks an installation with `GET /app/installations/{id}`** as the App, not by minting a
+          token: GitHub answers with the account, and a JWT the App's key didn't sign is refused (`Unauthorized`), an
+          installation that isn't the App's is `NotFound`. Every installation is checked again every 10 minutes.
+        - **A ceiling of short names is the first installation's**: another organization's repositories are outside
+          it. (No catalog has one since 13d, but for `GITHUB_APP_RO` in e2e.)
+        - **`store.sh import-app-key --owner`** (planned for 14d) came now: T145 needs org-b's key in Transit.
+          `store.sh setup` gives angband-authz `sign` on `github-app-<env>_*` and the writer `import` there.
+        - The chart refuses an environment name that isn't `^[a-z0-9-]+$` (decision 9).
+        - **T145** a–g: also an installation deleted: its grants stop being accepted (`UnknownInstallation`).
     - **14b, the writers use full names** (`internal/agent`, `internal/api`, `internal/users`, the chart's
       policies). `up`, `extend` and the controller's reconciler write `owner/repo` in scopes **when an installation
       names that owner** (the inline one's `owner`, or an object's), short names otherwise: on today's catalog,

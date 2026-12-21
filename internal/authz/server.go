@@ -6,10 +6,12 @@ import (
 	"crypto/x509"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -410,6 +412,47 @@ func Run(ctx context.Context, c Config) error {
 		},
 	})
 
+	// Other organizations' installations (plans/several-organizations.md, step 14a): every replica reads their status
+	// and decides with the accepted ones; the elected replica checks each against GitHub and writes it. An accepted one
+	// that comes or goes is a new look at the grants (UnknownInstallation).
+	installs := NewInstallationStore()
+	var catalog atomic.Pointer[Policy] // the catalog alone; srv.policy is it with the accepted installations
+	compose := func() { srv.policy.Store(catalog.Load().WithInstallations(installs.Accepted())) }
+	checker := &InstallationChecker{Dyn: dyn, Log: log, Policy: catalog.Load, Signer: sources.Transit, Client: tokenClient, Now: time.Now}
+	checks := newPending() // installations to check, by name (the elected replica's)
+	checkAll := func() {
+		for _, n := range installs.Names() {
+			checks.add(n)
+		}
+	}
+	instInf := grantFactory.ForResource(v1alpha1.GitHubInstallationResource).Informer()
+	upsertInstall := func(o any) {
+		u, ok := o.(*unstructured.Unstructured)
+		if !ok {
+			return
+		}
+		if installs.Upsert(u) {
+			log.Info("organization installations changed", "accepted", slices.Sorted(maps.Keys(installs.Accepted())))
+			compose()
+			resyncStatus()
+		}
+		checks.add(u.GetName())
+	}
+	instInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    upsertInstall,
+		UpdateFunc: func(_, o any) { upsertInstall(o) },
+		DeleteFunc: func(o any) {
+			if t, ok := o.(cache.DeletedFinalStateUnknown); ok {
+				o = t.Obj
+			}
+			if u, ok := o.(*unstructured.Unstructured); ok && installs.Delete(u.GetName()) {
+				log.Info("organization installation removed", "installation", u.GetName())
+				compose()
+				resyncStatus()
+			}
+		},
+	})
+
 	// The grants ConfigMap → the secret catalog (swapped in one step; a bad file keeps the previous one).
 	// One load at a time: the ConfigMap's events, the files' and the personal Secrets' each cause one, and the last to
 	// finish must have read the newest values.
@@ -434,10 +477,12 @@ func Run(ctx context.Context, c Config) error {
 				log.Info("personal secret", "secret", sec.Name, "users", len(sec.PerUser))
 			}
 		}
-		srv.policy.Store(p)
+		catalog.Store(p)
+		compose()
 		initSeries(p)
 		log.Info("secret catalog loaded", "secrets", len(p.Secrets), "resourceVersion", cm.ResourceVersion)
 		resyncStatus() // acceptance depends on the catalog (known secrets, ceilings)
+		checkAll()     // and the installations' (its owners, its API)
 	}
 	cmFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(grantsNS),
 		informers.WithTweakListOptions(func(o *metav1.ListOptions) { o.FieldSelector = "metadata.name=" + grantsCM }))
@@ -446,14 +491,15 @@ func Run(ctx context.Context, c Config) error {
 		AddFunc:    load,
 		UpdateFunc: func(_, o any) { load(o) },
 		DeleteFunc: func(any) {
-			srv.policy.Store(nil)
+			catalog.Store(nil)
+			compose()
 			log.Warn("secret catalog deleted: denying everything")
 			resyncStatus()
 		},
 	})
 
 	// The personal secrets, in their own namespace (phase 8, step 5b): a user's new value is picked up as it appears.
-	synced := []cache.InformerSynced{nsInf.HasSynced, podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced, userInf.HasSynced}
+	synced := []cache.InformerSynced{nsInf.HasSynced, podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced, userInf.HasSynced, instInf.HasSynced}
 	changed := newPending()
 	startPersonal := func(<-chan struct{}) {}
 	if c.PersonalNamespace != "" {
@@ -525,7 +571,7 @@ func Run(ctx context.Context, c Config) error {
 		ctx, cancel := context.WithTimeout(run, 60*time.Second)
 		defer cancel()
 		if !cache.WaitForCacheSync(ctx.Done(), synced...) {
-			err := fmt.Errorf("cache sync (are the AgentGrant and User CRDs installed? may it read the personal secrets' namespace?): %w", ctx.Err())
+			err := fmt.Errorf("cache sync (are the AgentGrant, User and GitHubInstallation CRDs installed? may it read the personal secrets' namespace?): %w", ctx.Err())
 			syncErr.Store(&err)
 			g.Stop()
 			return
@@ -542,6 +588,30 @@ func Run(ctx context.Context, c Config) error {
 			}
 		}()
 		resyncStatus()
+		// The installations' checks, one at a time (each asks GitHub), and all of them again every 10 minutes: one
+		// suspended or reinstalled meanwhile shows.
+		go func() {
+			every := time.NewTicker(10 * time.Minute)
+			defer every.Stop()
+			for {
+				select {
+				case <-run.Done():
+					return
+				case <-every.C:
+					checkAll()
+				case <-checks.wake:
+					for _, n := range checks.take() {
+						if !leading.Load() {
+							continue
+						}
+						if o, ok, _ := instInf.GetStore().GetByKey(n); ok {
+							checker.Sync(run, o.(*unstructured.Unstructured))
+						}
+					}
+				}
+			}
+		}()
+		checkAll()
 		hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 		serving.Store(sigterm.Err() == nil) // not if SIGTERM came first
 		log.Info("caches synced, serving")
@@ -558,7 +628,7 @@ func Run(ctx context.Context, c Config) error {
 		lease = StatusLeaseName
 	}
 	go RunLeaderElection(ctx, LeaderConfig{Client: client, Namespace: grantsNS, Name: lease, Identity: id, Log: log},
-		func() { leading.Store(true); resyncStatus() },
+		func() { leading.Store(true); resyncStatus(); checkAll() },
 		func() { leading.Store(false) })
 
 	drain := c.Drain

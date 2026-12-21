@@ -29,6 +29,8 @@ spec:
         - {name: FAKE_REPOS, value: "angband-spike,angband-spike-other"}
         - {name: FAKE_APP_CLIENT_ID, value: Iv1.e2etest}           # = deploy/values/e2e.yaml
         - {name: FAKE_INSTALLATION_ID, value: "4242"}
+        # Another organization (step 14a, T145): its own App and key, and a repository of the same name.
+        - {name: FAKE_INSTALLATIONS, value: "org-b:4343:Iv1.e2eorgb:angband-spike"}
         - {name: FAKE_FEDERATION_RULE_ID, value: fdrl_e2etest0001}
         - {name: FAKE_ORGANIZATION_ID, value: e2e-org-0001}
         - {name: FAKE_ISSUER, value: "__ISSUER__"}

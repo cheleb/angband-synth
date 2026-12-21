@@ -316,7 +316,7 @@ func (f *Fake) graphql(w http.ResponseWriter, r *http.Request, who caller) {
 	full := v.Owner + "/" + v.Name
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if v.Owner != f.cfg.Owner || !slices.Contains(f.cfg.Repos, v.Name) || !who.sees(v.Name) || v.Number < 1 || v.Number > len(f.issues[full]) ||
+	if !f.hasRepo(v.Owner, v.Name) || !who.sees(v.Owner, v.Name) || v.Number < 1 || v.Number > len(f.issues[full]) ||
 		!who.can("issues", "read") {
 		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"repository": nil},
 			"errors": []map[string]string{{"type": "NOT_FOUND", "message": "Could not resolve to a Repository"}}})
@@ -340,7 +340,7 @@ func allIn(want, have []string) bool {
 }
 
 // InstallationToken mints an installation token for tests that don't go through the App's JWT (angband-controller's
-// unit tests): for these repositories, with these permissions, an hour long.
+// unit tests): on the first installation, for these repositories, with these permissions, an hour long.
 func (f *Fake) InstallationToken(repos []string, perms map[string]string) string {
-	return f.mint("ghs_", issued{kind: "github", repos: slices.Clone(repos), perms: perms, expires: f.cfg.Now().Add(time.Hour)})
+	return f.mint("ghs_", issued{kind: "github", owner: f.cfg.Owner, repos: slices.Clone(repos), perms: perms, expires: f.cfg.Now().Add(time.Hour)})
 }

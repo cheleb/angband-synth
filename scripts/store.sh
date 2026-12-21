@@ -26,9 +26,11 @@
 #                                            the web UI's: its database's password (DATABASE_PASSWORD)
 #   scripts/store.sh delete --env E [--user ID | --api | --web] KEY
 #                                            remove KEY and all its versions (a value no longer used)
-#   scripts/store.sh import-app-key --env E FILE
+#   scripts/store.sh import-app-key --env E [--owner O] FILE
 #                                            the GitHub App's private key (PEM) into Transit as github-app-E: a new
 #                                            key, or a new version of it (a rotation). Not exportable; only signs.
+#                                            With --owner, another organization's App (a GitHubInstallation's):
+#                                            github-app-E_O, O lower-cased (plans/several-organizations.md, decision 9).
 #   scripts/store.sh status [--env E [--user ID | --api | --web]]
 #                                            sealed or not, and the key names stored (never the values)
 #
@@ -111,11 +113,12 @@ api() {
 health() { curl -sS --cacert "$work/ca.crt" "$URL/v1/sys/health?sealedcode=200&uninitcode=200"; }
 
 env_args() {
-  ENV= EGRESS= USER_ID= OWN= USERS_NS=angband-user-secrets API_NS=angband-api WEB_NS=angband-web
+  ENV= EGRESS= USER_ID= OWN= OWNER= USERS_NS=angband-user-secrets API_NS=angband-api WEB_NS=angband-web
   while (($#)); do
     case $1 in
       --env) ENV=$2; shift 2 ;;
       --user) USER_ID=$2; shift 2 ;;
+      --owner) OWNER=$2; shift 2 ;;
       --api|--web) [[ -z $OWN || $OWN == "${1#--}" ]] || die "--api or --web, not both"
         OWN=${1#--}; shift ;;
       --egress-namespace) EGRESS=$2; shift 2 ;;
@@ -209,11 +212,16 @@ path \"$MOUNT/metadata/$ENV\" { capabilities = [\"list\"] }
 path \"$TRANSIT/wrapping_key\" { capabilities = [\"read\"] }
 path \"$TRANSIT/keys/github-app-$ENV\" { capabilities = [\"read\"] }
 path \"$TRANSIT/keys/github-app-$ENV/import\" { capabilities = [\"update\"] }
-path \"$TRANSIT/keys/github-app-$ENV/import_version\" { capabilities = [\"update\"] }" '{policy: $p}' \
+path \"$TRANSIT/keys/github-app-$ENV/import_version\" { capabilities = [\"update\"] }
+path \"$TRANSIT/keys/github-app-${ENV}_*\" { capabilities = [\"read\", \"update\"] }" '{policy: $p}' \
     | api PUT "sys/policies/acl/angband-$ENV-write" "$ROOT" >/dev/null
-  # angband-authz signs with the App key and reads its public half (the fingerprint it logs); nothing else.
+  # angband-authz signs with the App keys and reads their public halves (the fingerprint it logs); nothing else. The
+  # other organizations' keys are github-app-<env>_<owner>: no environment's name holds _, so the glob reaches no
+  # other environment's key (decision 9).
   jq -n --arg p "path \"$TRANSIT/sign/github-app-$ENV/sha2-256\" { capabilities = [\"update\"] }
-path \"$TRANSIT/keys/github-app-$ENV\" { capabilities = [\"read\"] }" '{policy: $p}' \
+path \"$TRANSIT/keys/github-app-$ENV\" { capabilities = [\"read\"] }
+path \"$TRANSIT/sign/github-app-${ENV}_*\" { capabilities = [\"update\"] }
+path \"$TRANSIT/keys/github-app-${ENV}_*\" { capabilities = [\"read\"] }" '{policy: $p}' \
     | api PUT "sys/policies/acl/angband-$ENV-sign" "$ROOT" >/dev/null
   jq -n --arg sa "$AUTHZ_SA" --arg ns "$EGRESS" --arg pol "angband-$ENV-sign" --arg aud "$AUDIENCE" \
     '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
@@ -227,7 +235,7 @@ path \"$TRANSIT/keys/github-app-$ENV\" { capabilities = [\"read\"] }" '{policy: 
     "role angband-$ENV-users: $USERS_NS/$ROLE_SA, reads $MOUNT/$ENV/users/ only;" \
     "role angband-$ENV-api: $API_NS/$API_SA, writes $MOUNT/$ENV/users/, reads $MOUNT/$ENV/api/ only;" \
     "role angband-$ENV-web: $WEB_NS/$ROLE_SA, reads $MOUNT/$ENV/web/ only;" \
-    "role angband-$ENV-authz: $EGRESS/$AUTHZ_SA, signs with $TRANSIT/keys/github-app-$ENV; audience $AUDIENCE"
+    "role angband-$ENV-authz: $EGRESS/$AUTHZ_SA, signs with $TRANSIT/keys/github-app-$ENV and github-app-${ENV}_*; audience $AUDIENCE"
   # A writer token for `put` (renewed by each use; 31 days without use and it expires: run setup again).
   w=$(writer "$ENV")
   if [[ ! -s $w ]] || ! api GET auth/token/lookup-self "$w" >/dev/null 2>&1; then
@@ -290,12 +298,16 @@ delete)
   echo "$PREFIX/$key: deleted, with all its versions"
   ;;
 import-app-key)
-  [[ -n $ENV && $# == 1 ]] || die "usage: import-app-key --env E FILE"
+  [[ -n $ENV && $# == 1 ]] || die "usage: import-app-key --env E [--owner O] FILE"
   file=$1
   [[ -s $file ]] || die "$file is empty or missing"
   need go
   w=$(writer "$ENV"); [[ -s $w ]] || die "no writer token for $ENV: run setup"
   key=github-app-$ENV
+  if [[ -n $OWNER ]]; then
+    [[ $OWNER =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]] || die "--owner $OWNER: not a GitHub login"
+    key=github-app-${ENV}_$(tr '[:upper:]' '[:lower:]' <<<"$OWNER")
+  fi
   connect
   api GET "$TRANSIT/wrapping_key" "$w" | jq -r .data.public_key > "$work/wrapping.pem"
   # The key is wrapped here, in memory, for the store only: the ciphertext goes to the store through a pipe.

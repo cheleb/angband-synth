@@ -1343,3 +1343,20 @@ ran on the old value for 13 minutes, until `kubectl -n angband-agents rollout re
   refusal named the admin's grant only when it was missing; a labeller who had the grant got
   `(controller.allowPersonal)` and nothing else. It now names both ways: an admin allows subscriptions, or the
   labeller prefers the organization's access (granted first, when it isn't).
+
+## 85. A placeholder is a whole token, not a prefix; an object named by its key needs no duplicate check (2026-12-21)
+
+Step 14a gave `github-app` secrets a placeholder per organization, `ANGBAND_PH_<NAME>__<OWNER>`. angband-authz found
+placeholders with `strings.Contains`, longest first. That was enough while no placeholder was another's prefix, but an
+owner placeholder the grant doesn't have (`ANGBAND_PH_GITHUB_APP_RW__ORG_C`) contains the plain one: it would have been
+swapped for the plain secret's token, with `__ORG_C` left after it, and sent to GitHub: a broken credential and a
+puzzling `401`, instead of a clear deny that names the owner.
+
+- **Read each placeholder as a whole token** (the regexp's longest match), and refuse one that is a known
+  placeholder plus `__…` when that owner isn't the caller's (`owner_not_in_scope`). Swapping a prefix out of a longer
+  token is never right; it only looked right because no secret's name began with another's.
+- **A new variant of an old name is a new way for the old matching to go wrong.** The unit test for an owner outside
+  the scope is the one that would have caught it; write it before trusting the matcher.
+- **When an object's name is its key, the API server keeps it unique.** A `GitHubInstallation` is named after its
+  owner, lower-cased (a CEL rule), and its owner can't change: two objects can't claim one organization, so the only
+  duplicate left to check is against the catalog.

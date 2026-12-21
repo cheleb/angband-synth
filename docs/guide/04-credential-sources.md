@@ -113,6 +113,33 @@ With Transit, angband-authz logs in to the store with a short ServiceAccount tok
 | A push with `contents:read` | `403` (T43) |
 | An unknown installation | `404` at minting time (T47) |
 
+**Other organizations** ([plans/several-organizations.md](../../plans/several-organizations.md), step 14a; T145):
+- The catalog's `github-app` secrets say **what** a token may do (permissions, `installation: true`); their
+  `clientId`, `installationId` and key are **one** installation, the first. `owner` names its account (optional: with
+  it, `owner/repo` of that account means this installation).
+- Another organization is a cluster object, a **`GitHubInstallation`** named after its owner (lower-cased): its App's
+  `clientId`, its `installationId`, and its key in Transit (`github-app-<env>_<owner>`). The catalog's secrets apply to
+  it, with their own permissions.
+- **angband-authz checks it:** it asks GitHub, as that App (a JWT signed with the object's key), `GET
+  /app/installations/{id}`, and accepts it only if the installation's account is the owner. Its
+  `status.conditions[Accepted]` says why not:
+
+  | Reason | Meaning |
+  |--------|---------|
+  | `Valid` | GitHub says the installation is the owner's |
+  | `WrongAccount` | it's another account's |
+  | `NotFound` | the App has no such installation |
+  | `Unauthorized` | GitHub refused the JWT: the key isn't that App's |
+  | `Duplicate` | the owner is the catalog's own installation |
+  | `NotInstalled` | no `installationId` yet |
+  | `NoSigner`, `NoCatalog`, `Unreachable` | no store to sign with, no `github-app` secret to say where GitHub is, GitHub not reached (tried again every 10 minutes) |
+- **The grant's scope picks the installation**, never the request: a short name is the first installation, `owner/repo`
+  that owner's. Each owner's repositories get their own token, from their own installation.
+- **A placeholder per owner:** `ANGBAND_PH_<NAME>__<OWNER>` (the owner upper-cased, `-` as `_`). The plain placeholder
+  means the scope's only owner; with several owners it's denied (`ambiguous_installation`). An owner outside the
+  scope is denied (`owner_not_in_scope`). Unscoped, an `installation: true` secret's plain placeholder is the first
+  installation, and each accepted organization's placeholder its whole installation.
+
 **Clients:**
 - `git` takes the token as the password, with username `x-access-token`;
 - `gh api` works;
