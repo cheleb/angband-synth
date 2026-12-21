@@ -45,6 +45,7 @@ angband-authz writes the result to **`status.conditions[Accepted]`**:
 | `False` / `ScopeNotAllowed` | a repository is outside the secret's ceiling, or the secret can't be scoped (T65) |
 | `False` / `ScopeRequired` | a `github-app` secret without a scope, which the catalog doesn't mark `installation: true` (T144) |
 | `False` / `FederatedNotGranted` | in a user's namespace, an `anthropic-wif` secret (the organization's access) and no admin's grant to that user on the organization the grant names (`angband.io/repo`), for agents, or for runs if the controller wrote it ([page 14](14-users.md#the-organizations-claude-access-by-grant), T150) |
+| `False` / `UnknownInstallation` | a scope names `owner/repo` of an organization Angband has no accepted installation on: neither the catalog's `owner` nor an accepted `GitHubInstallation` ([page 4](04-credential-sources.md#github-app-installation-tokens), T145) |
 | `False` / `NoCatalog` | no catalog loaded |
 
 A refused grant **denies everything** for its agent. The deny log says `grant for agent X not accepted (Reason)`. The status is rewritten whenever the catalog changes, since acceptance depends on it.
@@ -76,7 +77,11 @@ The agent's first request is then allowed, with 0 denies (T63). `angband up` doe
   user may reach the repository before it writes the grant ([page 15](15-api.md)), and the App's installation is the
   limit of every token.
 - A `github-app` secret may still have `repositories` in the catalog, as a **ceiling**: a grant's
-  `scopes.<SECRET>.repositories` must then be a **subset**, or the grant is `ScopeNotAllowed`.
+  `scopes.<SECRET>.repositories` must then be a **subset**, or the grant is `ScopeNotAllowed`. A short name in it is the
+  first installation's repository, so another organization's are outside it.
+- **A scope's repository is a short name or `owner/repo`** (step 14a). A short name means the catalog's installation
+  (decision 5 of [plans/several-organizations.md](../../plans/several-organizations.md)), now and later, so grants
+  written before keep working; `owner/repo` means that owner's installation ([page 4](04-credential-sources.md#github-app-installation-tokens)).
 - **A `github-app` secret must be scoped** (decision 33, step 13c): a grant that holds one without a scope is
   `ScopeRequired`, so no grant reaches the whole installation by default. The one exception is a secret the catalog
   marks **`installation: true`** (in its `source`): `GITHUB_APP_CHECK` only, with which angband-api lists the

@@ -15,7 +15,7 @@ func TestFederatedNotGranted(t *testing.T) {
 	p := &Policy{Secrets: []*Secret{
 		{Name: "ANTHROPIC_FEDERATED", Kind: "anthropic-wif"},
 		{Name: "CLAUDE_OAUTH", Kind: "file"},
-		{Name: "GITHUB_APP_RW", Kind: "github-app", Scopable: true, Installation: false},
+		{Name: "GITHUB_APP_RW", Kind: "github-app", Scopable: true, Installation: false, Owner: "org-a"}, // the catalog names its owner (14a)
 	}}
 	agents := map[string]v1alpha1.FederatedAccess{"org-a": {Agents: true}}
 	runs := map[string]v1alpha1.FederatedAccess{"org-a": {Runs: true}}

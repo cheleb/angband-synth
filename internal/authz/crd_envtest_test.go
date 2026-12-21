@@ -17,6 +17,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	"github.com/cheleb/angband-synth/api/v1alpha1"
 )
 
 // The CRD generated from api/v1alpha1 must behave like the spike's hand-written one. Both are installed in a real
@@ -98,8 +100,9 @@ var crdCases = []crdCase{
 	{"scope with no repository", with(func(_, s map[string]any) {
 		s["scopes"] = map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []any{}}}
 	}), false},
-	{"repository with a slash", with(func(_, s map[string]any) {
-		s["scopes"] = map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []any{"owner/repo"}}}
+	// owner/repo (one slash) is the generated CRD's since step 14a, not the spike's: TestCRDFullNames.
+	{"repository with two slashes", with(func(_, s map[string]any) {
+		s["scopes"] = map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []any{"owner/repo/x"}}}
 	}), false},
 	{"33 repositories", with(func(_, s map[string]any) {
 		s["scopes"] = map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": strs("r", 33)}}
@@ -212,5 +215,88 @@ func TestCRDStatusWrite(t *testing.T) {
 		if c["status"] != want[0] || c["reason"] != want[1] {
 			t.Errorf("%s: condition %v, want status %s reason %s (was the status write rejected?)", name, c, want[0], want[1])
 		}
+	}
+}
+
+// Several organizations (plans/several-organizations.md, step 14a): a scope may name owner/repo (decision 5), and a
+// GitHubInstallation is named after its owner, which never changes; angband-authz's status write passes its schema.
+func TestCRDFullNames(t *testing.T) {
+	root := repoRoot(t)
+	env := &envtest.Environment{CRDInstallOptions: envtest.CRDInstallOptions{Paths: []string{
+		filepath.Join(root, "deploy", "crds", "angband.io_agentgrants.yaml"),
+		filepath.Join(root, "deploy", "crds", "angband.io_githubinstallations.yaml")}}, ErrorIfCRDPathMissing: true}
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("KUBEBUILDER_ASSETS not set: the CRD tests must run in CI")
+		}
+		t.Skip("KUBEBUILDER_ASSETS not set (run through the Makefile)")
+	}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.Stop() })
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dry := metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}
+	grants := dyn.Resource(AgentGrantGVR).Namespace("default")
+	for repo, ok := range map[string]bool{"org-b/repo": true, "Org-B/repo.x": true, "repo": true, "/repo": false,
+		"-org/repo": false, "org-/repo": false, "org_b/repo": false, strings.Repeat("o", 39) + "/" + strings.Repeat("r", 100): true} {
+		g := with(func(_, s map[string]any) {
+			s["scopes"] = map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []any{repo}}}
+		})()
+		if _, err := grants.Create(ctx, &unstructured.Unstructured{Object: g}, dry); (err == nil) != ok {
+			t.Errorf("scope %q: accepted=%v, want %v (%v)", repo, err == nil, ok, err)
+		}
+	}
+	installs := dyn.Resource(v1alpha1.GitHubInstallationResource)
+	inst := func(name, owner, id string) *unstructured.Unstructured {
+		spec := map[string]any{"owner": owner, "clientId": "Iv23.x", "signer": map[string]any{"transit": map[string]any{"key": "github-app-e2e_" + strings.ToLower(owner)}}}
+		if id != "" {
+			spec["installationId"] = id
+		}
+		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "GitHubInstallation",
+			"metadata": map[string]any{"name": name}, "spec": spec}}
+	}
+	for name, c := range map[string]struct {
+		u  *unstructured.Unstructured
+		ok bool
+	}{
+		"named after its owner":       {inst("org-b", "org-b", "43"), true},
+		"its owner as GitHub spells":  {inst("org-b", "Org-B", "43"), true},
+		"not installed yet":           {inst("org-b", "org-b", ""), true},
+		"named after another":         {inst("org-c", "org-b", "43"), false},
+		"not a login":                 {inst("org_b", "org_b", "43"), false},
+		"an installation not numeric": {inst("org-b", "org-b", "x43"), false},
+	} {
+		if _, err := installs.Create(ctx, c.u, dry); (err == nil) != c.ok {
+			t.Errorf("%s: accepted=%v, want %v (%v)", name, err == nil, c.ok, err)
+		}
+	}
+	created, err := installs.Create(ctx, inst("org-b", "Org-B", "43"), metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := created.DeepCopy()
+	_ = unstructured.SetNestedField(changed.Object, "org-b", "spec", "owner")
+	if _, err := installs.Update(ctx, changed, metav1.UpdateOptions{}); err == nil {
+		t.Error("its owner changed")
+	}
+	c := &InstallationChecker{Dyn: dyn, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now,
+		Policy: func() *Policy { return nil }}
+	c.Sync(ctx, created)
+	got, err := installs.Get(ctx, "org-b", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cond := acceptedCondition(got); cond["status"] != "False" || cond["reason"] != InstallationNoCatalog {
+		t.Errorf("status %v (was the status write rejected?)", cond)
+	}
+	store := NewInstallationStore()
+	if store.Upsert(got) || len(store.Accepted()) != 0 {
+		t.Errorf("a refused installation is accepted: %v", store.Accepted())
 	}
 }

@@ -64,20 +64,42 @@ func run(log *slog.Logger) error {
 		}
 		return strings.TrimSpace(string(b))
 	}
-	var appKey *rsa.PublicKey
-	if p := read("app-public-key.pem"); p != "" {
+	publicKey := func(name string) (*rsa.PublicKey, error) {
+		p := read(name)
+		if p == "" {
+			return nil, nil
+		}
 		blk, _ := pem.Decode([]byte(p))
 		if blk == nil {
-			return errors.New("app-public-key.pem: no PEM block")
+			return nil, fmt.Errorf("%s: no PEM block", name)
 		}
 		k, err := x509.ParsePKIXPublicKey(blk.Bytes)
 		if err != nil {
-			return fmt.Errorf("app-public-key.pem: %w", err)
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		var ok bool
-		if appKey, ok = k.(*rsa.PublicKey); !ok {
-			return errors.New("app-public-key.pem: not RSA")
+		rk, ok := k.(*rsa.PublicKey)
+		if !ok {
+			return nil, fmt.Errorf("%s: not RSA", name)
 		}
+		return rk, nil
+	}
+	appKey, err := publicKey("app-public-key.pem")
+	if err != nil {
+		return err
+	}
+	// More installations (step 14a): owner:installationId:clientId:repo+repo, each App's public key in
+	// app-public-key-<owner>.pem.
+	var more []fakeupstream.Installation
+	for _, spec := range strings.Fields(strings.ReplaceAll(os.Getenv("FAKE_INSTALLATIONS"), ",", " ")) {
+		f := strings.Split(spec, ":")
+		if len(f) != 4 {
+			return fmt.Errorf("FAKE_INSTALLATIONS: %q is not owner:installationId:clientId:repo+repo", spec)
+		}
+		k, err := publicKey("app-public-key-" + f[0] + ".pem")
+		if err != nil || k == nil {
+			return fmt.Errorf("FAKE_INSTALLATIONS: %s's App key: %v", f[0], err)
+		}
+		more = append(more, fakeupstream.Installation{Owner: f[0], ID: f[1], ClientID: f[2], PublicKey: k, Repos: strings.Split(f[3], "+")})
 	}
 	owner, repos := env("FAKE_OWNER", "angband-e2e"), strings.Split(env("FAKE_REPOS", "repo-a,repo-b"), ",")
 	gitRoot := env("FAKE_GIT_ROOT", "/tmp/git")
@@ -85,9 +107,16 @@ func run(log *slog.Logger) error {
 		log.Warn("git repositories not seeded: no git service", "err", err)
 		gitRoot = ""
 	}
+	for _, in := range more {
+		if gitRoot != "" {
+			if err := seedRepos(gitRoot, in.Owner, in.Repos); err != nil {
+				return fmt.Errorf("seeding %s's repositories: %w", in.Owner, err)
+			}
+		}
+	}
 	cfg := fakeupstream.Config{
 		PAT: read("pat"), AppClientID: os.Getenv("FAKE_APP_CLIENT_ID"), AppPublicKey: appKey,
-		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot,
+		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot, Installations: more,
 		APIKey: read("api-key"), Subscriptions: subscriptions(secrets), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
 		Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
 		MirrorCredential: read("mirror-read"), OAuthClientID: os.Getenv("FAKE_OAUTH_CLIENT_ID"),

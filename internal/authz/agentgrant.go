@@ -1,7 +1,9 @@
 package authz
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -60,6 +62,9 @@ const (
 	// admin hasn't granted that user it on the grant's repository's organization (plans/several-organizations.md,
 	// step 15b).
 	ReasonFederatedNotGranted = "FederatedNotGranted"
+	// ReasonUnknownInstallation: a scope names owner/repo of an organization with no accepted installation (neither
+	// the catalog's owner nor an accepted GitHubInstallation's).
+	ReasonUnknownInstallation = "UnknownInstallation"
 )
 
 // CheckGrant says whether a grant is acceptable for the current catalog: every secret exists, every github-app secret
@@ -111,11 +116,15 @@ func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 		if len(sc.Repositories) == 0 {
 			return false, ReasonScopeNotAllowed, fmt.Sprintf("scope for %s has no repositories", n)
 		}
-		if len(s.Ceiling) > 0 {
-			for _, r := range sc.Repositories {
-				if !slices.Contains(s.Ceiling, r) {
-					return false, ReasonScopeNotAllowed, fmt.Sprintf("repository %s is outside %s's ceiling %v", r, n, s.Ceiling)
+		for _, r := range sc.Repositories {
+			if owner, _ := splitRepo(r); owner != "" && !s.ownOwner(owner) {
+				if _, ok := p.installs[ownerKey(owner)]; !ok {
+					return false, ReasonUnknownInstallation, fmt.Sprintf("repository %s: Angband has no accepted installation on %s "+
+						"(the catalog's %s is %s; another organization needs its GitHubInstallation)", r, owner, n, cmp.Or(s.Owner, "unnamed"))
 				}
+			}
+			if len(s.Ceiling) > 0 && !slices.ContainsFunc(s.Ceiling, func(c string) bool { return s.sameRepo(c, r) }) {
+				return false, ReasonScopeNotAllowed, fmt.Sprintf("repository %s is outside %s's ceiling %v", r, n, s.Ceiling)
 			}
 		}
 	}
@@ -190,23 +199,127 @@ func Authorize(p *Policy, g *AgentGrant, now time.Time, agent, host string, head
 	for _, s := range g.Spec.Secrets {
 		granted[s] = true
 	}
-	secrets := p.Secrets
-	if len(g.Spec.Scopes) > 0 || p.personal {
-		// Copy the scoped secrets with a source narrowed to this agent's repositories, and the personal ones with
-		// its user's value.
-		secrets = make([]*Secret, 0, len(p.Secrets))
-		for _, s := range p.Secrets {
-			sc, scoped := g.Spec.Scopes[s.Name]
-			ss, canScope := s.Source.(ScopedSource)
-			if scoped && canScope && s.Unavailable == "" {
-				c := *s
-				c.Source = ss.Scoped(sc.Repositories)
-				s = &c
-			}
-			secrets = append(secrets, s.forUser(g.User))
+	// The scoped secrets get a source narrowed to this agent's repositories, through each one's installation, with a
+	// placeholder per owner; the personal ones get its user's value.
+	secrets := make([]*Secret, 0, len(p.Secrets))
+	for _, s := range p.Secrets {
+		sc, scoped := g.Spec.Scopes[s.Name]
+		if _, canScope := s.Source.(ScopedSource); canScope && s.Unavailable == "" && granted[s.Name] {
+			secrets = append(secrets, p.byInstallation(s, sc.Repositories, scoped)...)
+			continue
 		}
+		secrets = append(secrets, s.forUser(g.User))
 	}
 	return Decide(headers, host, secrets, granted)
+}
+
+// ownOwner is whether owner is the catalog's own installation of this github-app secret.
+func (s *Secret) ownOwner(owner string) bool {
+	return s.Owner != "" && ownerKey(owner) == ownerKey(s.Owner)
+}
+
+// installOf is the installation a scope's repository goes through: "" for the catalog's own (a short name, or its
+// owner), else the owner, lower-cased, and the repository's short name.
+func (s *Secret) installOf(r string) (install, name string) {
+	owner, name := splitRepo(r)
+	if owner == "" || s.ownOwner(owner) {
+		return "", name
+	}
+	return ownerKey(owner), name
+}
+
+// sameRepo is whether two of this secret's repository names are the same repository (a short name and its owner's).
+func (s *Secret) sameRepo(a, b string) bool {
+	ia, na := s.installOf(a)
+	ib, nb := s.installOf(b)
+	return ia == ib && na == nb
+}
+
+// OwnerPlaceholder is the placeholder of a github-app secret for one owner (decision 7): ANGBAND_PH_<NAME>__<OWNER>,
+// the owner upper-cased with - as _ (logins have no _, and are case-insensitive: one-to-one). A prefix (ghp_) stays.
+func OwnerPlaceholder(placeholder, owner string) string {
+	loc := anyPlaceholder.FindStringIndex(placeholder)
+	if loc == nil {
+		return placeholder
+	}
+	return placeholder[:loc[1]] + "__" + strings.ToUpper(strings.ReplaceAll(owner, "-", "_")) + placeholder[loc[1]:]
+}
+
+// byInstallation is a granted github-app secret as this grant uses it (decisions 6 and 7): its plain placeholder for
+// the scope's only owner (the catalog's installation when unscoped), denied with several; and a placeholder per owner
+// it may use, each through that owner's installation, narrowed to that owner's repositories of the scope. Unscoped
+// (installation: true), every accepted installation, whole.
+func (p *Policy) byInstallation(s *Secret, repos []string, scoped bool) []*Secret {
+	type via struct {
+		owner string // as the placeholder spells it ("": the catalog's installation has no owner, so no placeholder)
+		src   CredentialSource
+		why   string // non-empty: unavailable
+	}
+	through := func(install string) (ScopedSource, string, string) {
+		if install == "" {
+			return s.Source.(ScopedSource), s.Owner, ""
+		}
+		in := p.installs[install]
+		if is, ok := s.Source.(InstallationSource); ok {
+			if src := is.ForInstallation(in); src != nil {
+				return src, in.Owner, ""
+			}
+		}
+		return nil, in.Owner, "github-app: no secret store in this process to sign for " + in.Owner + "'s App"
+	}
+	var vias []via
+	if scoped {
+		byInstall := map[string][]string{}
+		for _, r := range repos {
+			i, name := s.installOf(r)
+			byInstall[i] = append(byInstall[i], name)
+		}
+		for _, i := range slices.Sorted(maps.Keys(byInstall)) {
+			src, owner, why := through(i)
+			v := via{owner: owner, why: why}
+			if src != nil {
+				v.src = src.Scoped(byInstall[i])
+			}
+			vias = append(vias, v)
+		}
+	} else {
+		vias = append(vias, via{owner: s.Owner, src: s.Source})
+		for _, i := range slices.Sorted(maps.Keys(p.installs)) {
+			src, owner, why := through(i)
+			v := via{owner: owner, why: why}
+			if src != nil {
+				v.src = src
+			}
+			vias = append(vias, v)
+		}
+	}
+	with := func(v via, placeholder string) *Secret {
+		c := *s
+		c.Placeholder, c.Source = placeholder, v.src
+		if v.why != "" {
+			c.Unavailable = v.why
+		}
+		return &c
+	}
+	var out []*Secret
+	if !scoped || len(vias) == 1 {
+		out = append(out, with(vias[0], s.Placeholder))
+	} else {
+		c := *s
+		owners := make([]string, 0, len(vias))
+		for _, v := range vias {
+			owners = append(owners, cmp.Or(v.owner, "the catalog's"))
+		}
+		c.Source, c.Ambiguous = nil, fmt.Sprintf("its scope spans %s: name the owner (%s)",
+			strings.Join(owners, ", "), OwnerPlaceholder(s.Placeholder, "<OWNER>"))
+		out = append(out, &c)
+	}
+	for _, v := range vias {
+		if v.owner != "" {
+			out = append(out, with(v, OwnerPlaceholder(s.Placeholder, v.owner)))
+		}
+	}
+	return out
 }
 
 // GrantStore holds the AgentGrants by namespace/name (fed by the informer).

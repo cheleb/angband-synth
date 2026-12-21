@@ -332,6 +332,20 @@ becomes `personal` (the user's own subscription), and every triggered run is its
 | 4 | A labelled run on `angband-scala` (orca) | "Started run … as @<handle>, in their namespace"; its Job in `angband-u-<id>`, not `angband-agents`; or, on a subscription with `allowPersonal` off, refused with what to do | done 2026-12-20, on a subscription (after step 5): `cheleb`'s label on issue 24 started `angband-scala-2tu1v` in their namespace, its grant `Valid` with `GITHUB_APP_RW` and `CLAUDE_OAUTH`. Before step 5 it was refused, the comment saying only `(controller.allowPersonal)`: it now says what to do (#244) |
 | 5 | Once the terms are read and allow it: `controller.allowPersonal: true` in `deploy/values/orbstack.yaml`, merged; then, until the controller restarts on a new configuration by itself (#244), `kubectl -n angband-agents rollout restart deployment/angband-controller` | `kubectl -n angband-agents get cm angband-controller -o yaml` has `allowPersonal: true`; the controller's pod started after it changed (`kubectl -n angband-agents get pods -o custom-columns=NAME:.metadata.name,START:.status.startTime`); a label by someone on their subscription starts a run | done 2026-12-20: #243; the ConfigMap changed at 20:50 UTC while the pod, started at 20:03, kept `false` until restarted by hand at 21:03 |
 
+## R. angband-authz understands organizations, on OrbStack
+
+Step 14a ([plans/several-organizations.md](../plans/several-organizations.md)): the `GitHubInstallation` CRD, which
+angband-authz reads and checks, and scopes that may name `owner/repo`. **With no `GitHubInstallation` and no `owner` in
+the catalog, nothing changes**: a short name still means the catalog's installation. The catalog's `owner` comes after
+14b and 14c are live (this plan's *On OrbStack*), and a second organization with 14d. **Rolling back** is the pull
+request reverted (the CRD stays, unused).
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Merge 14a and its digests | ArgoCD Synced and Healthy (`angband-crds` too); `kubectl get crd githubinstallations.angband.io`; `kubectl auth can-i watch githubinstallations.angband.io --as system:serviceaccount:angband-egress:angband-authz` is `yes`; angband-authz's log has `caches synced, serving` | |
+| 2 | Nothing else | every grant as before (`kubectl get agentgrants -A`); an agent's GitHub call works; `kubectl get ghi` is empty | |
+| 3 | Before 14d (not now): `scripts/store.sh setup --env orbstack --egress-namespace angband-egress` again, so angband-authz may sign with `github-app-orbstack_*` keys | `scripts/store.sh status` | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

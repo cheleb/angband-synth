@@ -14,6 +14,8 @@ rules:
 - {apiGroups: [angband.io], resources: [agentgrants], verbs: [get, list, watch]}
 - {apiGroups: [angband.io], resources: [agentgrants/status], verbs: [update]}
 - {apiGroups: [angband.io], resources: [users], verbs: [get, list, watch]}   # their grants of the organization's access (step 15b)
+- {apiGroups: [angband.io], resources: [githubinstallations], verbs: [get, list, watch]}   # other organizations (step 14a)
+- {apiGroups: [angband.io], resources: [githubinstallations/status], verbs: [update]}     # it checks them against GitHub
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

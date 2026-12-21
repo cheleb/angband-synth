@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -95,6 +96,52 @@ var httpToken = regexp.MustCompile(`^[a-z0-9!#$%&'*+.^_|~-]+$`)
 type Policy struct {
 	Secrets  []*Secret
 	personal bool // some secret is personal: each request takes its user's values
+	// installs are the other organizations' accepted installations, by owner (lower-cased): GitHubInstallations,
+	// not the catalog. Set with WithInstallations; the catalog's own is each github-app secret's (Secret.Owner).
+	installs map[string]Installation
+}
+
+// WithInstallations is the same catalog with these accepted installations (by owner, lower-cased): a new snapshot,
+// the receiver unchanged. One whose owner is a github-app secret's own is left out: the catalog's comes first.
+func (p *Policy) WithInstallations(in map[string]Installation) *Policy {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	c.installs = map[string]Installation{}
+	for k, v := range in {
+		if !p.catalogOwner(k) {
+			c.installs[ownerKey(k)] = v
+		}
+	}
+	return &c
+}
+
+// catalogOwner is whether an owner is a github-app secret's own installation.
+func (p *Policy) catalogOwner(owner string) bool {
+	if p == nil {
+		return false
+	}
+	for _, s := range p.Secrets {
+		if s.Kind == "github-app" && s.Owner != "" && ownerKey(s.Owner) == ownerKey(owner) {
+			return true
+		}
+	}
+	return false
+}
+
+// GitHubAPI is the API the catalog's github-app secrets call (the first one's, by name): where angband-authz checks a
+// GitHubInstallation. "" when there is none.
+func (p *Policy) GitHubAPI() string {
+	if p == nil {
+		return ""
+	}
+	for _, s := range p.Secrets {
+		if s.Kind == "github-app" {
+			return cmp.Or(s.APIURL, defaultGitHubAPI)
+		}
+	}
+	return ""
 }
 
 // ParseGrants builds a Policy. readValue returns the real value of a secret by name.
@@ -192,7 +239,7 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 			cfg := spec.Source.GitHubAppConfig
 			// Scopable even when unavailable: a grant's meaning doesn't depend on the key being there (its requests
 			// are denied meanwhile).
-			sec.Scopable, sec.Ceiling, sec.Installation = true, cfg.Repositories, cfg.Installation
+			sec.Scopable, sec.Ceiling, sec.Installation, sec.Owner, sec.APIURL = true, cfg.Repositories, cfg.Installation, cfg.Owner, cfg.APIURL
 			if err := cfg.validate(); err != nil {
 				sec.Unavailable = "github-app: " + err.Error()
 			} else if err := checkTokenEndpoint(cfg.APIURL, src.ExtraTokenHosts); err != nil {
@@ -211,6 +258,10 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 				sec.Unavailable = "github-app: private key " + cfg.PrivateKey + ": " + err.Error()
 			} else {
 				sec.Source = src.GitHubApp(n, cfg, &LocalSigner{Key: key})
+			}
+			// Other organizations' installations sign with their own Transit keys (decision 9).
+			if f, ok := sec.Source.(*GitHubAppFamily); ok {
+				f.Transit = src.Transit
 			}
 		default:
 			return nil, fmt.Errorf("secret %s: unsupported source type %q", n, typ)

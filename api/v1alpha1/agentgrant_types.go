@@ -62,12 +62,14 @@ type AgentGrantSpec struct {
 
 // Scope narrows a github-app secret for one agent.
 type Scope struct {
+	// Repositories by name: owner/repo, or a short name, which means the catalog's own installation (decision 5 of
+	// plans/several-organizations.md). An owner/repo of another organization goes through its GitHubInstallation.
 	// +required
 	// +listType=set
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=32
-	// +kubebuilder:validation:items:MaxLength=100
-	// +kubebuilder:validation:items:Pattern=`^[A-Za-z0-9._-]+$`
+	// +kubebuilder:validation:items:MaxLength=140
+	// +kubebuilder:validation:items:Pattern=`^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/)?[A-Za-z0-9._-]+$`
 	Repositories []string `json:"repositories"`
 }
 

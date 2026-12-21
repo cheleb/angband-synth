@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,10 +27,12 @@ type Config struct {
 	InstallationID string
 	Owner          string   // the installation's account
 	Repos          []string // the installation's repositories (names, without owner)
-	GitRoot        string   // bare repositories: <GitRoot>/<owner>/<repo>.git ("" = no git)
-	OAuthClientID  string   // the OAuth app angband-api logs people in with (oauth.go)
-	OAuthSecret    string   // its client secret (the browser's login)
-	OAuthCallback  string   // its callback URL
+	// More installations, each its own App and key on another account (plans/several-organizations.md, step 14a).
+	Installations []Installation
+	GitRoot       string // bare repositories: <GitRoot>/<owner>/<repo>.git ("" = no git)
+	OAuthClientID string // the OAuth app angband-api logs people in with (oauth.go)
+	OAuthSecret   string // its client secret (the browser's login)
+	OAuthCallback string // its callback URL
 	// Anthropic
 	APIKey           string            // the static key (ANTHROPIC_API_KEY)
 	Subscriptions    map[string]string // Claude subscriptions' tokens (CLAUDE_OAUTH), as Bearer → whose (count_tokens says)
@@ -42,6 +45,31 @@ type Config struct {
 	Now              func() time.Time
 	// A corporate repository manager (angband-cache's external backend, phase 7f)
 	MirrorCredential string // user:password it requires (Basic); "" = it refuses everything
+}
+
+// Installation is one of the fake's GitHub App installations: an App (its client ID and key) on an account.
+type Installation struct {
+	ID        string
+	ClientID  string
+	PublicKey *rsa.PublicKey
+	Owner     string
+	Repos     []string
+}
+
+// installations are the first (Config's own fields) and the others.
+func (f *Fake) installations() []Installation {
+	first := Installation{ID: f.cfg.InstallationID, ClientID: f.cfg.AppClientID, PublicKey: f.cfg.AppPublicKey, Owner: f.cfg.Owner, Repos: f.cfg.Repos}
+	return append([]Installation{first}, f.cfg.Installations...)
+}
+
+// hasRepo is whether owner/repo exists (an installation's account and one of its repositories).
+func (f *Fake) hasRepo(owner, repo string) bool {
+	for _, in := range f.installations() {
+		if in.Owner == owner && slices.Contains(in.Repos, repo) {
+			return true
+		}
+	}
+	return false
 }
 
 // Fake is the handler for every name it serves; it routes by Host.
@@ -58,6 +86,7 @@ type Fake struct {
 
 type issued struct {
 	kind    string // "github", "oauth" (a person's, from the device flow) or "anthropic"
+	owner   string // a github token's installation's account
 	login   string // an oauth token's person
 	repos   []string
 	perms   map[string]string
