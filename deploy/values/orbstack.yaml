@@ -44,7 +44,7 @@ api:
   webLogin: {callbackUrl: "https://angband-web.k8s.orb.local/login/callback"}   # the OAuth app's callback URL too
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
-  image: {digest: sha256:81369a9bc297c17225e185915d405098d6d490ff66dacb28f0b2e58917aed022}   # pinned like the others
+  image: {digest: sha256:9c84c720c296ba2d4507b46a291302ac094ffceff2ed82d87a24e9fe5393e38d}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
@@ -57,9 +57,9 @@ web:
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:6946745741f344f0610ae9331b2f8389c4cee6d232eb92ca6d2250bd8b1f670f}
+  image: {pullPolicy: Always, digest: sha256:460205865747649ca56148d402fa54a5a76b5afe8c2e3d584a0147c8dce3465f}
 reconciler:                              # angband-users
-  image: {digest: sha256:5ffd5844dfd97ea43003353a2f35907cf0daa6fb0c5adb5cb0a20166e82078fa}
+  image: {digest: sha256:8e69183a51dcb7af5c51a8d58bdbc5b25759aa659601a28abdc0571fe928b43a}
 cache:
   image: {digest: sha256:aff3860853d1260c4d61db672e17065f9ed571943c86a803494f81450ac3a08f}
 
@@ -68,7 +68,7 @@ cache:
 controller:
   allowPersonal: true
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:9241397a929ac1966d4f012c7a2ccf956c0672fca84ae3ba37aceb518c6ab199}
+  image: {pullPolicy: Always, digest: sha256:177044e708d5b9a178bdbef5c0d1960356acfc3f40f8785ef808e601a28da120}
   # What their triggers may use: a profile's "Triggers may use it", on the web UI (Admin → Profiles).
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
