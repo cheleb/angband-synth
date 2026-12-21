@@ -65,7 +65,7 @@ organization. Not in scope at all: several Angbands on one cluster.
 | 6 | **Who decides which installation a token comes from** | **The grant's scope, never the request.** angband-authz doesn't read GitHub's URL paths to guess the owner (`/installation/repositories`, `/graphql` and `/search` have none). A token for `OrgB/api` comes only from `OrgB`'s installation, narrowed to `api`. |
 | 7 | **Callers that span organizations** (angband-api, angband-controller) | **A placeholder per owner:** `ANGBAND_PH_<NAME>__<OWNER>`, the owner's login upper-cased with `-` as `_` (logins have no `_`, and are case-insensitive, so this is one-to-one). The plain placeholder means the scope's only owner, or the first installation for an unscoped `installation: true` secret; **with several owners, the plain placeholder is denied** (`ambiguous_installation`). An owner outside the grant's scope is denied. **Agents don't change:** a grant scoped to one repository has one owner, so their `GITHUB_TOKEN` keeps its plain placeholder. |
 | 8 | **Which organizations are allowed** | **Those with an accepted installation.** A repository whose owner has none is refused at `up` and at declaring, with a message that says so. Within an installation, decision 33 decides (the App's installation, then the user's access on GitHub). |
-| 9 | **The App keys in the store** | **One Transit key per installation:** `github-app-<env>` stays the first; the others are `github-app-<env>-org-<owner>` (lower-cased), a prefix no other environment's name can produce if environment names may not contain `-org-`. angband-authz may **sign** with any of them; angband-api may **create** one (`import` on a name that doesn't exist yet) and nothing else: not sign, not `import_version` (replace), not read, not delete. So an API taken over can add an organization, never swap the key of one that exists. |
+| 9 | **The App keys in the store** | **One Transit key per installation:** `github-app-<env>` stays the first; the others are `github-app-<env>_<owner>` (the owner lower-cased). **The separator is `_`, which no environment name (`[a-z0-9-]`, checked by `store.sh setup` and, from 14a, by the chart's `secretStore.env`) nor GitHub owner (letters, digits, `-`) can hold**, so `github-app-<env>_*` can never reach another environment's key in a shared store: not sign with it, not create it before that environment is set up (decided 2026-12-20, in place of `-org-`, which needed a rule on names). angband-authz may **sign** with any of them; angband-api may **create** one (`import` on a name that doesn't exist yet) and nothing else: not sign, not `import_version` (replace), not read, not delete. So an API taken over can add an organization, never swap the key of one that exists. |
 | 10 | **The controller across organizations** | **Still one grant**, its scope the watched repositories' full names, and the owner placeholders for its calls. An installation that fails (suspended, uninstalled) stops only its own repositories' calls; each `Repository`'s status says why. Today, one repository outside the scope stops them all: that stays true **within** an organization, not across. |
 | 11 | **How an admin onboards an organization** | **GitHub's App manifest flow,** from the web UI's admin module. Angband describes the App (its name, the permissions of `onboard-organization.md` step 1, no webhook, *Only on this account*, a setup URL back to the web UI); the admin, or an owner of the organization they send the link to, confirms it on GitHub; GitHub returns a one-time code; **angband-api exchanges it for the App's ID and key, imports the key into Transit at once, and keeps neither**. Then the admin installs the App on the organization, and GitHub's setup redirect gives the installation's ID. Nobody downloads a `.pem`, and the App has exactly the permissions Angband asks for. |
 | 12 | **Who may onboard** | **An Angband admin** (`api.admins`), and on GitHub an owner of the organization (or one of its *App managers*): GitHub asks that person, not Angband. Removing an organization is an admin's too: its `GitHubInstallation` deleted, its grants stop being accepted at once; its Transit key is deleted by hand (the API has no delete, decision 9). |
@@ -88,7 +88,7 @@ organization. Not in scope at all: several Angbands on one cluster.
         (`UnknownInstallation`).
       - A token per (installation, repositories, permissions); its log line names the owner.
       - The owner placeholders (decision 7), and their denies: `ambiguous_installation`, an owner outside the scope.
-      - The store's policy for angband-authz: sign with `github-app-<env>` and the `-org-` keys (decision 9).
+      - The store's policy for angband-authz: sign with `github-app-<env>` and the `github-app-<env>_*` keys (decision 9).
       - The fake GitHub serves **two installations**, each with its own App and key, and a repository of the same
         short name in both.
       - **e2e, T145:** a `GitHubInstallation` for `org-b` is accepted, one whose installation belongs to another
@@ -113,14 +113,14 @@ organization. Not in scope at all: several Angbands on one cluster.
         own; Bob, with access on `org-a` only, is refused on `org-b`'s; a repository of an owner with no
         installation is refused with its message; a label on an issue in each organization starts a run; the
         `org-b` installation made unreachable (the fake refuses its tokens) leaves `org-a`'s repositories watched.
-    - **14d, a second organization by hand.** `store.sh import-app-key --owner` (the `-org-` key); a
+    - **14d, a second organization by hand.** `store.sh import-app-key --owner` (the `github-app-<env>_<owner>` key); a
       `GitHubInstallation` applied with `kubectl` (its IDs from `~/.config/angband-catalog/<context>/`, never in
       git). Docs: `onboard-organization.md` ("Another organization" becomes an App, a key and an object, not a
       second Angband), `onboard-new-repo.md`, guide pages 4, 5, 13 and 15, `learnings.md`.
     - **14e, an admin onboards an organization from the web UI** (decisions 11 and 12). angband-api: start
       (the manifest, with a one-time `state`), the manifest's callback (the code exchanged, the key imported into
       Transit, the `GitHubInstallation` created without its installation ID), the setup callback (the installation
-      ID, checked by angband-authz's status), list, remove. Its store role gains `import` on new `-org-` keys only;
+      ID, checked by angband-authz's status), list, remove. Its store role gains `import` on new `github-app-<env>_*` keys only;
       an admission policy holds what it writes (an object it didn't create can't be changed; `owner`, `clientId`
       and the key's name never change). The web UI's admin module: *Organizations*, with each one's status.
       **Wiremap:** angband-api's calls to GitHub's manifest conversion and to the store's Transit (Update mode, then
@@ -261,5 +261,10 @@ organization. Not in scope at all: several Angbands on one cluster.
 
 - **The web UI:** filter repositories and agents by organization? Not needed to work; useful past a few.
 - **Rate limits** are per installation: the controller's warning past half (page 13) should name the owner.
-- **Environment names:** decision 9 needs `-org-` to be impossible in one; today they're free-form
-  (`deploy/values/<env>.yaml`). Checked by `store.sh setup`, or a different separator.
+- ~~**Environment names:** decision 9 needs `-org-` to be impossible in one.~~ Settled 2026-12-20: the separator is `_`
+  (decision 9), which no environment name can hold. 14a adds the chart's check of `secretStore.env`
+  (`^[a-z0-9-]+$`, as `store.sh setup` has), so the two agree.
+- **Store roles have the same overlap, already:** `angband-<env>` and `angband-<env>-api` (and `-authz`, `-users`…)
+  mean an environment named `orbstack-api` would get orbstack's API role name, and its `setup` would overwrite it.
+  Only the root token runs `setup`, so it's an operator's mistake, not an attack. The same separator
+  (`angband-<env>_api`) would fix it, with a migration of every environment's roles: not in step 14.
