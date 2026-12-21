@@ -127,8 +127,14 @@ func TestOnboarding(t *testing.T) {
 		return m
 	}
 
-	if r := api(alice, "POST", "/v1/organizations", `{"owner":"org-c","redirectUrl":"http://127.0.0.1:5555/cb"}`); r.st != 501 {
-		t.Errorf("no store for the key: %d %s, want 501", r.st, detail(r))
+	// Off, every call says so, to anyone: not a 403 an admin would read as about them.
+	for _, c := range [][3]string{{"POST", "/v1/organizations", `{"owner":"org-c","redirectUrl":"http://127.0.0.1:5555/cb"}`},
+		{"GET", "/v1/organizations", ""}, {"DELETE", "/v1/organizations/org-b", ""}} {
+		for _, who := range []string{alice, bob} {
+			if r := api(who, c[0], c[1], c[2]); r.st != 501 || !strings.Contains(detail(r), "api.organizations.enabled") {
+				t.Errorf("off, %s %s: %d %s, want 501", c[0], c[1], r.st, detail(r))
+			}
+		}
 	}
 	s.Onboarding = &Onboarding{KeyPrefix: "github-app-test_", Keys: keys, Homepage: "https://web.example"}
 

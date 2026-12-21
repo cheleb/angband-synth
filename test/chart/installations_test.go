@@ -1,7 +1,9 @@
 package chart
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -175,5 +177,24 @@ func TestOnboardingOrganizations(t *testing.T) {
 		"--set", "cluster.apiServer.ip=10.0.0.1", "--set", "secretStore.transit.enabled=false").CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "api.organizations") {
 		t.Errorf("without Transit: want refused on api.organizations, got %v %.300s", err, out)
+	}
+}
+
+// A dotted key in a values file is one key, which the chart never reads: `organizations.enabled: true` under api left
+// onboarding off on OrbStack, silently (installation.md part V). The chart refuses one in its first two levels.
+func TestDottedValuesRefused(t *testing.T) {
+	for what, c := range map[string][2]string{
+		"second level": {"api:\n  organizations.enabled: true\n", `api."organizations.enabled" is one key with a dot`},
+		"first level":  {"api.organizations: {enabled: true}\n", `"api.organizations" is one key with a dot`},
+	} {
+		f := filepath.Join(t.TempDir(), "dotted.yaml")
+		if err := os.WriteFile(f, []byte(c[0]), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", e2eValues,
+			"--set", "cluster.apiServer.ip=10.0.0.1", "-f", f).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), c[1]) {
+			t.Errorf("%s: %v %s", what, err, string(out))
+		}
 	}
 }

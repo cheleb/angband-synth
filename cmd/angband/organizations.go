@@ -143,7 +143,13 @@ func (c *cli) onboard(ctx context.Context, a api, owner, appName string) (gen.Or
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
-	defer func() { _ = srv.Close() }()
+	// Shutdown, not Close: the handler that ends the wait is still writing its page to the browser, which Close would
+	// cut (and Go's client then retries on a new connection, refused).
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
 	fmt.Fprintf(c.stdout, "Open %s/ in a browser signed in to GitHub as an owner of %s (within the hour).\n", base, owner)
 	select {
 	case <-ctx.Done():

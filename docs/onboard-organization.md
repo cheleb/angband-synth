@@ -367,5 +367,6 @@ angband-authz's log has GitHub's answer: `kubectl -n angband-egress logs deploy/
 | `organizations add`: `GitHub created the App on X, not Y` | the browser's GitHub account chose another account on GitHub's page: the App is on X now, delete it there |
 | `organizations add`: `the secret store has a key named github-app-<env>_<other> already` (`409`) | an earlier onboarding's: `scripts/store.sh delete-app-key`, then again |
 | `organizations add`: `GitHub refused the code` | it was used, or the hour passed: start again (and delete the App GitHub made, if any) |
+| `onboarding organizations isn't on here` (`501`) | `api.organizations: {enabled: true}` in the values (nested: a dotted key is refused) |
 | `organizations add`: `only an Angband admin manages organizations` (`403`) | not in `api.admins` |
 | `organizations add`: `angband-api failed: see its logs`, `permission denied` there | the store's policy predates 14e: `store.sh setup` again |

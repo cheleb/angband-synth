@@ -402,8 +402,8 @@ func TestAuthzTransit(t *testing.T) {
 		t.Errorf("the store's NetworkPolicy doesn't admit angband-authz (pod labels %v, namespace labels %v)", podLabels, nsLabels)
 	}
 
-	// Off: no store env.
-	for _, o := range renderRaw(t, "../../deploy/values/orbstack.yaml", "--set", "secretStore.transit.enabled=false") {
+	// Off: no store env (organizations need Transit: off with it).
+	for _, o := range renderRaw(t, "../../deploy/values/orbstack.yaml", "--set", "secretStore.transit.enabled=false", "--set", "api.organizations.enabled=false") {
 		if o["kind"] == "Deployment" && dig(o, "metadata", "name") == "angband-authz" {
 			if b, _ := yaml.Marshal(o); bytes.Contains(b, []byte("ANGBAND_STORE_ADDR")) {
 				t.Error("Transit env without secretStore.transit.enabled")

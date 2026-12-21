@@ -1443,3 +1443,30 @@ key signs nothing until a `GitHubInstallation` names it, and the admission polic
 - **Look for a path that refuses by itself,** as `import` on an existing key does, and let the policy name that path.
 - **Test it as the role, in the store:** T148 logs in as the API's role in `openbao-0` and tries `import_version`,
   `sign`, `read`, `delete` and an import over an existing key.
+
+## 91. A dotted key in a values file is one key, and Helm ignores it silently (2026-12-21)
+
+`organizations.enabled: true` under `api:` in OrbStack's values looked like `--set api.organizations.enabled=true`.
+In YAML it's one key named `organizations.enabled`, which no template reads: ArgoCD synced it, the chart rendered as
+before, and the first sign was angband-api's `403` ("only an Angband admin manages organizations"), since the
+admins had no right on `GitHubInstallations` without it.
+
+- **Refuse what the chart can't mean:** `templates/checks.yaml` fails on a dotted key in the values' first two levels
+  (the chart's own have none), naming the nesting to write.
+- **A feature that is off should say so, before saying who you aren't:** angband-api now answers `501` with the value
+  to set, for every organizations call, before its admin check.
+- **Check a values change by its effect, not its sync:** `helm template … | grep` for what it should add (here the
+  `angband-api-installations` policy) before merging.
+
+## 92. A handler that ends the server's wait must have written its answer first: Shutdown, not Close (2026-12-21)
+
+`angband organizations add` serves a page on `127.0.0.1` and waits for GitHub's redirect to `/installed`; that
+handler signals the wait, and the command then returned and called `srv.Close()`. Close cuts open connections,
+including the one still carrying the "Installed" page. In CI, Go's client saw its kept-alive connection die and
+retried the GET on a new one: `connection refused` (`TestOrganizations`, once, on Linux under `-race`; 60 local runs
+passed).
+
+- **Stop a server whose handlers end its own wait with `Shutdown`** (bounded by a timeout): it lets the handler's
+  response reach the browser before the listener goes.
+- **A retried idempotent request hides the first failure:** `connection refused` on a server that answered a moment
+  ago means the server was closed under a request, not that it never listened.
