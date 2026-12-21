@@ -58,8 +58,11 @@ RUN set -eu; \
     apt-get update; \
     apt-get install -y --no-install-recommends ripgrep; \
     rm -rf /var/lib/apt/lists/*
-COPY --from=claude-build /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude
-RUN claude --version && test ! -e /etc/ssl/certs/ca-certificates.crt
+COPY --from=claude-build /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/lib/angband/claude
+# claude on the PATH is a wrapper: it marks claude's first-run setup done, whose login step would call a host agents
+# can't reach (claude-wrapper.sh).
+COPY --chmod=755 claude-wrapper.sh /usr/local/bin/claude
+RUN /usr/local/lib/angband/claude --version && sh -n /usr/local/bin/claude && test ! -e /etc/ssl/certs/ca-certificates.crt
 # claude's settings that don't depend on the cluster: no update checks or telemetry, the system ripgrep.
 ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1 USE_BUILTIN_RIPGREP=0
 USER 10001
