@@ -264,7 +264,7 @@ placeholder, and the controller, its grant then spanning two installations, has 
    GH_APP_INSTALLATION_ID=87654321
    ```
 
-4. **The object**, printed from those IDs and applied (a cluster admin's; from step 14e, the web UI's *Admin*):
+4. **The object**, printed from those IDs and applied (a cluster admin's; or all of this through angband-api, below):
 
    ```sh
    scripts/render-installation.sh <env> <Other> | kubectl apply -f -
@@ -301,6 +301,50 @@ organization ([page 14](guide/14-users.md#the-organizations-claude-access-by-gra
 (`UnknownInstallation`), its declared repositories become `NotInstalled`. Then, by hand, the key
 (`github-app-<env>_<other>`, the store's root token: Angband never deletes one), the IDs file, and the App on GitHub.
 
+## Through angband-api
+
+With `api.organizations.enabled: true`, an Angband admin onboards an organization without a `.pem`, an IDs file or
+`kubectl` ([plans/several-organizations.md](../plans/several-organizations.md), step 14e; the web UI's page comes
+later). It's GitHub's [App manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest):
+Angband describes the App, GitHub creates it, and the key goes from GitHub to angband-api to the store, never to a
+person.
+
+```sh
+angband organizations add <Other>        # --app-name: the App's name on GitHub (default angband-<other>, 34 characters at most)
+```
+
+It prints a page on this machine to open (`http://127.0.0.1:<port>/`), **in a browser signed in to GitHub as an owner
+of `<Other>`** (or one of its App managers), within the hour:
+
+1. The page posts Angband's manifest to GitHub: the App's name, the permissions of step 1, no webhook, *Only on this
+   account*. GitHub shows it; **Create GitHub App**.
+2. GitHub sends the browser back with a one-time code. angband-api exchanges it for the App, **imports its key into
+   Transit as `github-app-<env>_<other>`**, keeps no copy, and creates the `GitHubInstallation` `<other>` (no
+   installation yet). The browser goes on to the App's installation page.
+3. **Install** it on the repositories Angband may reach. GitHub sends the browser back with the installation's ID;
+   angband-api writes it, angband-authz checks it (step 5 above), and the command prints `<other>: ready`.
+
+`angband organizations` lists them all, each with its state: `ready`; `installing`, the App made but not installed
+(the command was stopped before step 3: install it from the address the API gives, `installUrl` in `GET
+/v1/organizations`, then `PUT /v1/organizations/<other>/installation` with its ID); `checking`; or `refused`, with
+angband-authz's reason. **`angband
+organizations remove <Other>`** deletes the object (its agents and runs lose GitHub at once). angband-api changes and
+removes only what it created (label `angband.io/created-by: angband-api`): an object applied by hand, and the
+catalog's own organization, stay a cluster admin's.
+
+**What it needs, once:**
+- the store's policy for angband-api: `scripts/store.sh setup --env <env> --egress-namespace angband-egress` again
+  (from 14e it may **create** a Transit key, `import` on a name that doesn't exist yet, and nothing else: not a new
+  version of one, not sign, not read, not delete; so an API taken over can add an organization, never swap the key of
+  one that exists);
+- `api.organizations.enabled: true` in the environment's values (it needs `secretStore.transit.enabled`); the App's
+  homepage is the web UI's address, or the API's.
+
+**Removing it all:** `angband organizations remove <Other>`, then the key, with the store's root token:
+`scripts/store.sh delete-app-key --env <env> --owner <Other>` (it refuses while the object is there), then the App on
+GitHub (its *Advanced* settings). A key left behind blocks a new onboarding of the same organization (`409`: the
+message gives the command).
+
 ## When it doesn't work
 
 angband-authz's log has GitHub's answer: `kubectl -n angband-egress logs deploy/angband-authz | grep '"deny"'`, its `detail`.
@@ -320,3 +364,8 @@ angband-authz's log has GitHub's answer: `kubectl -n angband-egress logs deploy/
 | The controller's grant isn't accepted (`GrantNotAccepted`) | a repository outside `GITHUB_APP_TRIGGERS`'s ceiling, if it has one: it stops them all |
 | `Angband isn't installed on <owner>` (`409`), or a `Repository` `NotInstalled` | no accepted installation names that organization: its `GitHubInstallation` (`kubectl get ghi`), or the catalog's `owner` |
 | `agent … already exists, for …: choose another name with --name` | two organizations each have a repository of that name |
+| `organizations add`: `GitHub created the App on X, not Y` | the browser's GitHub account chose another account on GitHub's page: the App is on X now, delete it there |
+| `organizations add`: `the secret store has a key named github-app-<env>_<other> already` (`409`) | an earlier onboarding's: `scripts/store.sh delete-app-key`, then again |
+| `organizations add`: `GitHub refused the code` | it was used, or the hour passed: start again (and delete the App GitHub made, if any) |
+| `organizations add`: `only an Angband admin manages organizations` (`403`) | not in `api.admins` |
+| `organizations add`: `angband-api failed: see its logs`, `permission denied` there | the store's policy predates 14e: `store.sh setup` again |

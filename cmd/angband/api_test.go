@@ -29,6 +29,9 @@ type fakeAPI struct {
 	seen  []string // method path, and the Angband-Client header
 	// changed is the last change to a user: method, path, state
 	changed string
+	// org-c's onboarding (organizations_test.go)
+	orgState gen.OrganizationState
+	orgStart gen.OrganizationStart
 }
 
 const fakeDan = "da400000-0000-4000-8000-000000000004"
@@ -193,6 +196,7 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 		_ = conn.WriteMessage(websocket.BinaryMessage, append([]byte{execproto.Exit}, b...))
 		_, _, _ = conn.ReadMessage()
 	}))
+	f.organizations(mux, auth)
 	f.Server = httptest.NewTLSServer(mux)
 	t.Cleanup(f.Close)
 	return f

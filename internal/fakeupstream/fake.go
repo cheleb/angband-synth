@@ -29,6 +29,9 @@ type Config struct {
 	Repos          []string // the installation's repositories (names, without owner)
 	// More installations, each its own App and key on another account (plans/several-organizations.md, step 14a).
 	Installations []Installation
+	// Accounts are organizations Angband's App isn't installed on yet, with their repositories: an App made from a
+	// manifest there and installed gets them (manifest.go, step 14e).
+	Accounts      map[string][]string
 	GitRoot       string // bare repositories: <GitRoot>/<owner>/<repo>.git ("" = no git)
 	OAuthClientID string // the OAuth app angband-api logs people in with (oauth.go)
 	OAuthSecret   string // its client secret (the browser's login)
@@ -59,7 +62,9 @@ type Installation struct {
 // installations are the first (Config's own fields) and the others.
 func (f *Fake) installations() []Installation {
 	first := Installation{ID: f.cfg.InstallationID, ClientID: f.cfg.AppClientID, PublicKey: f.cfg.AppPublicKey, Owner: f.cfg.Owner, Repos: f.cfg.Repos}
-	return append([]Installation{first}, f.cfg.Installations...)
+	f.dmu.Lock()
+	defer f.dmu.Unlock()
+	return slices.Concat([]Installation{first}, f.cfg.Installations, f.installed)
 }
 
 // hasRepo is whether owner/repo exists (an installation's account and one of its repositories).
@@ -85,6 +90,12 @@ type Fake struct {
 	// suspended are installations' accounts whose tokens GitHub refuses, old and new (a suspended installation): the
 	// tests' door, suspend (github.go).
 	suspended map[string]bool
+	// Apps made from manifests, their codes, and their installations (manifest.go), under dmu.
+	dmu           sync.Mutex
+	apps          []*createdApp
+	manifestCodes map[string]manifestCode
+	installed     []Installation
+	nextApp       int64
 }
 
 type issued struct {
@@ -104,7 +115,7 @@ func New(cfg Config) *Fake {
 	if cfg.Audience == "" {
 		cfg.Audience = "https://api.anthropic.com"
 	}
-	f := &Fake{cfg: cfg, tokens: map[string]issued{}, devices: map[string]*device{}, codes: map[string]*code{}, issues: map[string][]issue{}, pulls: map[string][]pull{}, suspended: map[string]bool{}}
+	f := &Fake{cfg: cfg, tokens: map[string]issued{}, devices: map[string]*device{}, codes: map[string]*code{}, issues: map[string][]issue{}, pulls: map[string][]pull{}, suspended: map[string]bool{}, manifestCodes: map[string]manifestCode{}}
 	if cfg.GitRoot != "" {
 		f.git = gitHandler(cfg.GitRoot)
 	}

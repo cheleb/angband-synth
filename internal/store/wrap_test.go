@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"testing"
 )
 
@@ -43,9 +44,21 @@ func TestWrapKWPVectors(t *testing.T) {
 // unwrapKWP is RFC 5649's unwrapping, for the round trip below (the store does this on import).
 func unwrapKWP(t *testing.T, kek, c []byte) []byte {
 	t.Helper()
-	block, err := aes.NewCipher(kek)
+	p, err := unwrapKWPForTest(kek, c)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return p
+}
+
+// unwrapKWPForTest is RFC 5649's unwrap, for the tests' fake stores.
+func unwrapKWPForTest(kek, c []byte) ([]byte, error) {
+	block, err := aes.NewCipher(kek)
+	if err != nil {
+		return nil, err
+	}
+	if len(c) < 16 || len(c)%8 != 0 {
+		return nil, errors.New("kwp: bad length")
 	}
 	n := len(c)/8 - 1
 	var a [8]byte
@@ -65,13 +78,13 @@ func unwrapKWP(t *testing.T, kek, c []byte) []byte {
 		}
 	}
 	if binary.BigEndian.Uint32(a[:4]) != kwpIV {
-		t.Fatal("kwp: integrity check failed")
+		return nil, errors.New("kwp: integrity check failed")
 	}
 	var p []byte
 	for i := range r {
 		p = append(p, r[i][:]...)
 	}
-	return p[:binary.BigEndian.Uint32(a[4:])]
+	return p[:binary.BigEndian.Uint32(a[4:])], nil
 }
 
 // The import ciphertext unwraps, with the wrapping key's private half, to the original key.

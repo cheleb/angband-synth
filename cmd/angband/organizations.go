@@ -1,0 +1,182 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html/template"
+	"net"
+	"net/http"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/cheleb/angband-synth/internal/api/gen"
+)
+
+// organizationsArgs checks angband organizations' arguments: none (the list), add or remove and an organization.
+func organizationsArgs(pos []string) bool {
+	return len(pos) == 0 || len(pos) == 2 && (pos[0] == "add" || pos[0] == "remove")
+}
+
+// organizations lists the GitHub organizations Angband works in, onboards one, or removes one onboarded here: an
+// admin's, through angband-api (plans/several-organizations.md, step 14e).
+func (c *cli) organizations(ctx context.Context, b backend, pos []string, appName string, yes bool) int {
+	a, ok := b.(api)
+	if !ok {
+		return c.fail(errors.New("angband organizations goes through angband-api (angband login); with a kubeconfig: kubectl get githubinstallations"))
+	}
+	switch {
+	case len(pos) == 0:
+		l, err := a.Organizations(ctx)
+		if err != nil {
+			return c.fail(err)
+		}
+		w := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "ORGANIZATION\tSTATE\tMANAGED\tAPP\tINSTALLATION\tDETAIL")
+		for _, o := range l {
+			fmt.Fprintf(w, "%s\t%s\t%v\t%s\t%s\t%s\n", o.Owner, o.State, o.Managed, deref(o.App, "-"), deref(o.InstallationId, "-"), deref(o.Detail, ""))
+		}
+		_ = w.Flush()
+		return 0
+	case pos[0] == "remove":
+		if !yes && !c.confirm(fmt.Sprintf("remove %s? Its agents and runs lose GitHub at once; its App's key stays in the store", pos[1])) {
+			fmt.Fprintln(c.stderr, "angband: nothing changed")
+			return 1
+		}
+		c.target(b)
+		if err := a.RemoveOrganization(ctx, pos[1]); err != nil {
+			return c.fail(err)
+		}
+		fmt.Fprintf(c.stdout, "%s: removed. Its App's key stays in the store (scripts/store.sh delete-app-key), and the App on GitHub\n", pos[1])
+		return 0
+	}
+	c.target(b)
+	o, err := c.onboard(ctx, a, pos[1], appName)
+	if err != nil {
+		return c.fail(err)
+	}
+	fmt.Fprintf(c.stdout, "%s: %s%s\n", o.Owner, o.State, map[bool]string{true: " (" + deref(o.Detail, "") + ")", false: ""}[o.Detail != nil])
+	if o.State != gen.OrganizationStateReady {
+		return 1
+	}
+	return 0
+}
+
+func deref(s *string, def string) string {
+	if s == nil {
+		return def
+	}
+	return *s
+}
+
+// formPage posts Angband's manifest to GitHub from the browser, as GitHub's manifest flow wants.
+var formPage = template.Must(template.New("form").Parse(`<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Angband: onboard {{.Owner}}</title></head>
+<body onload="document.forms[0].submit()">
+<p>Creating Angband's GitHub App on {{.Owner}}, on GitHub…</p>
+<form action="{{.FormURL}}" method="post"><input type="hidden" name="manifest" value="{{.Manifest}}">
+<noscript><button type="submit">Create it on GitHub</button></noscript></form>
+</body></html>`))
+
+// onboard runs GitHub's manifest flow through a browser on this machine: a page here posts the manifest to GitHub,
+// GitHub sends the browser back here with the code, then to the App's installation, then back here once installed.
+// Then it waits for angband-authz's check.
+func (c *cli) onboard(ctx context.Context, a api, owner, appName string) (gen.Organization, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return gen.Organization{}, err
+	}
+	defer ln.Close()
+	base := "http://" + ln.Addr().String()
+	start := gen.OrganizationStart{Owner: owner, RedirectUrl: base + "/created", SetupUrl: ptrTo(base + "/installed")}
+	if appName != "" {
+		start.AppName = &appName
+	}
+	m, err := a.StartOrganization(ctx, start)
+	if err != nil {
+		return gen.Organization{}, err
+	}
+	done := make(chan error, 1)
+	finish := func(err error) {
+		select {
+		case done <- err:
+		default:
+		}
+	}
+	page := func(w http.ResponseWriter, msg string) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintln(w, msg)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_ = formPage.Execute(w, map[string]string{"Owner": owner, "FormURL": m.FormUrl, "Manifest": m.Manifest})
+	})
+	mux.HandleFunc("GET /created", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("state") != m.State {
+			page(w, "Not this onboarding's: start again with angband organizations add.")
+			return
+		}
+		o, err := a.FinishOrganizationApp(r.Context(), owner, r.URL.Query().Get("code"), m.State)
+		if err != nil {
+			page(w, "Angband didn't keep the App: "+err.Error())
+			finish(err)
+			return
+		}
+		fmt.Fprintf(c.stdout, "%s: the App is created, its key in the store. Now install it on %s, in the browser.\n", owner, owner)
+		if o.InstallUrl == nil {
+			finish(errors.New("angband-api gave no address to install the App at"))
+			return
+		}
+		http.Redirect(w, r, *o.InstallUrl, http.StatusFound)
+	})
+	mux.HandleFunc("GET /installed", func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("installation_id")
+		if _, err := a.SetOrganizationInstallation(r.Context(), owner, id); err != nil {
+			page(w, "Angband didn't take the installation: "+err.Error())
+			finish(err)
+			return
+		}
+		page(w, "Installed: Angband checks it now. You may close this page; the command line says when it's ready.")
+		finish(nil)
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
+	fmt.Fprintf(c.stdout, "Open %s/ in a browser signed in to GitHub as an owner of %s (within the hour).\n", base, owner)
+	select {
+	case <-ctx.Done():
+		return gen.Organization{}, ctx.Err()
+	case <-time.After(time.Hour):
+		return gen.Organization{}, errors.New("the hour is over: start again")
+	case err := <-done:
+		if err != nil {
+			return gen.Organization{}, err
+		}
+	}
+	// angband-authz checks the installation within seconds.
+	var last gen.Organization
+	for range 30 {
+		l, err := a.Organizations(ctx)
+		if err != nil {
+			return gen.Organization{}, err
+		}
+		for _, o := range l {
+			if strings.EqualFold(o.Owner, owner) {
+				last = o
+			}
+		}
+		if last.State == gen.OrganizationStateReady || last.State == gen.OrganizationStateRefused {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return last, ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return last, nil
+}
+
+func ptrTo[T any](v T) *T { return &v }

@@ -478,3 +478,33 @@ func DecisionOf(d gen.Decision) agent.Decision {
 	}
 	return agent.Decision{Time: d.Time, Record: rec}
 }
+
+// Organizations are the GitHub organizations Angband works in (an admin's).
+func (c *Client) Organizations(ctx context.Context) ([]gen.Organization, error) {
+	var l gen.OrganizationList
+	err := c.call(ctx, http.MethodGet, "/organizations", nil, nil, &l)
+	return l.Organizations, err
+}
+
+// StartOrganization starts onboarding one: what the browser posts to GitHub (an admin's).
+func (c *Client) StartOrganization(ctx context.Context, s gen.OrganizationStart) (gen.OrganizationManifest, error) {
+	var out gen.OrganizationManifest
+	return out, c.call(ctx, http.MethodPost, "/organizations", nil, s, &out)
+}
+
+// FinishOrganizationApp hands GitHub's code over: the App's key goes into the store.
+func (c *Client) FinishOrganizationApp(ctx context.Context, owner, code, state string) (gen.Organization, error) {
+	var out gen.Organization
+	return out, c.call(ctx, http.MethodPost, "/organizations/"+url.PathEscape(owner)+"/app", nil, gen.OrganizationApp{Code: code, State: state}, &out)
+}
+
+// SetOrganizationInstallation says where the App was installed; angband-authz checks it.
+func (c *Client) SetOrganizationInstallation(ctx context.Context, owner, id string) (gen.Organization, error) {
+	var out gen.Organization
+	return out, c.call(ctx, http.MethodPut, "/organizations/"+url.PathEscape(owner)+"/installation", nil, gen.OrganizationInstallation{InstallationId: id}, &out)
+}
+
+// RemoveOrganization stops working in an organization onboarded through the API.
+func (c *Client) RemoveOrganization(ctx context.Context, owner string) error {
+	return c.call(ctx, http.MethodDelete, "/organizations/"+url.PathEscape(owner), nil, nil, nil)
+}

@@ -80,7 +80,7 @@ angband-cache
 {{/* "true" when angband-authz signs the GitHub App's JWTs with the store's Transit engine. */}}
 {{/* angband-api stores the users' personal secrets in the secret store (phase 8, step 6b). */}}
 {{- define "angband.apiSecrets" -}}
-{{- if and .Values.api.enabled .Values.secretStore.enabled (or (include "angband.personalKeys" . | fromJsonArray) .Values.api.webLogin.callbackUrl) }}true{{ end }}
+{{- if and .Values.api.enabled .Values.secretStore.enabled (or (include "angband.personalKeys" . | fromJsonArray) .Values.api.webLogin.callbackUrl .Values.api.organizations.enabled) }}true{{ end }}
 {{- end -}}
 
 {{- define "angband.transit" -}}

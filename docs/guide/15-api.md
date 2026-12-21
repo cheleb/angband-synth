@@ -256,6 +256,34 @@ repositories). Agents already running keep the grant they were given.
 parameters, the ConfigMap `angband-controller-limits`: the chart's floor (`angband-controller-policy`: its
 credentials' secrets, its own triggers' profiles, the deadline) and each such Profile's secrets and image.
 
+## Organizations, onboarded by an admin (step 14e)
+
+With `api.organizations.enabled`, an admin adds a GitHub organization through GitHub's App manifest flow (the how-to:
+[onboard-organization.md](../onboard-organization.md#through-angband-api); the decisions: [plans/several-organizations.md](../../plans/several-organizations.md),
+11 and 12). Five calls, **admins only** (a `SelfSubjectAccessReview` for creating `githubinstallations`):
+
+| Call | What it does |
+|---|---|
+| `POST /v1/organizations` `{owner, redirectUrl, setupUrl?, appName?}` | the manifest and where the browser posts it (`formUrl`, GitHub's `…/organizations/<owner>/settings/apps/new?state=…`), and a `state`: the owner, the admin and an expiry an hour away, signed with the API's own token key. Refused with `409` for an organization Angband knows already |
+| `POST /v1/organizations/{owner}/app` `{code, state}` | GitHub's code, exchanged once (`POST /app-manifests/{code}/conversions`, no credential: the code is it) for the App and its key. The App must be on `owner`. The API creates the `GitHubInstallation` (claiming the name), **imports the key into Transit** as `github-app-<env>_<owner>`, and keeps neither the key nor the client secret; if the import fails the object is deleted. `201`, with `installUrl` |
+| `PUT /v1/organizations/{owner}/installation` `{installationId}` | where it was installed, from GitHub's setup redirect. GitHub's `installation_id` there [can be spoofed](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url): it's only a claim, angband-authz checks it as for any object (decision 3) |
+| `GET /v1/organizations` | the catalog's organization, then each object: `ready`, `installing`, `checking` or `refused` with angband-authz's reason |
+| `DELETE /v1/organizations/{owner}` | the object, `204`. Never the key |
+
+**The state is the API's word, not a session.** Nothing is kept between the calls: a replay of `/app` finds the object
+there (`409`) or GitHub refuses the used code; a state from another admin, for another organization, expired, or an
+access token in its place is `login_expired`.
+
+**Kubernetes holds what the API writes**, as for profiles: it writes as the admin (impersonated), the ClusterRole
+`angband-api-admins` gets `githubinstallations` (get, create, patch, delete), and the admission policy
+`angband-api-installations` holds that an object it creates carries `angband.io/created-by: angband-api`, no
+installation yet, and the key `github-app-<env>_<name>`; that it changes and deletes only objects with that label;
+and that `clientId`, `signer`, labels and annotations never change. **The store holds the rest:** its policy for
+the API has `transit/keys/+/import` (create a key, refused for one that exists) and `transit/wrapping_key`, nothing
+else in Transit. OpenBao can't hold it to `github-app-<env>_*` and still refuse `import_version` (a `+` matches a
+whole segment, and a rule with a later wildcard wins: learning 90), so any new key name is allowed; a key it makes
+signs nothing until an object names it, which the policy above holds.
+
 ## Tested
 
 **T130** (e2e, `api.internal`): on the public port, the API's name is refused in the handshake, and a request for it under the web UI's name gets a
@@ -282,6 +310,14 @@ API answers.
 refused a read-write agent there, with both accesses named; a repository of the same name under her own account is
 refused as outside the installation; neither leaves an agent. The unit tests (`internal/api/access_test.go`, envtest)
 add a read-only profile, an extension after losing write, GitHub down, and `api.repositories` off.
+
+**T148** (e2e, step 14e): Alice onboards `org-c` on the fake GitHub's manifest flow (the test is the browser): Bob is
+refused at each call (`403`), `org-b`, made by hand, can't be onboarded again (`409`); GitHub's code is exchanged
+once, the object accepted once installed, and her agent on `org-c/angband-spike` reads it and not `org-a`'s; as the
+API, the store refuses a new version of `org-b`'s key, signing, reading or deleting `org-c`'s, and importing over an
+existing key; the API won't change or delete `org-b`; removed, `up` on `org-c` is refused. The unit tests
+(`internal/api/onboard_test.go`, envtest) add a forged state, another owner's, an access token as state, an App made
+on another account, and an import that fails (no object left).
 
 **T143** (e2e, step 13b): Alice can't create a grant in her own namespace; `up` and `extend` through the API still
 work, and the grant carries the API's and Alice's labels and the StatefulSet as its owner; as the API, a grant in the

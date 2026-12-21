@@ -211,3 +211,45 @@ func (g *GitHubLogin) User(ctx context.Context, gh GitHub, token string) (GitHub
 	}
 	return u, nil
 }
+
+// CreatedApp is a GitHub App made from Angband's manifest (step 14e of plans/several-organizations.md), as GitHub
+// gives it once: its key is in PEM, and its secrets angband-api doesn't keep aren't read.
+type CreatedApp struct {
+	ID       int64  `json:"id"`
+	Slug     string `json:"slug"`
+	ClientID string `json:"client_id"`
+	HTMLURL  string `json:"html_url"`
+	PEM      string `json:"pem"`
+	Owner    struct {
+		Login string `json:"login"`
+	} `json:"owner"`
+}
+
+// ConvertManifest exchanges a manifest flow's code for the App GitHub created: anyone holding the code may, once,
+// within the hour. A code GitHub doesn't know (used, expired, never) is CodeError("bad_code").
+func (g *GitHubLogin) ConvertManifest(ctx context.Context, gh GitHub, code string) (CreatedApp, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, gh.APIURL+"/app-manifests/"+url.PathEscape(code)+"/conversions", nil)
+	if err != nil {
+		return CreatedApp{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := g.client().Do(req)
+	if err != nil {
+		return CreatedApp{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch {
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnprocessableEntity:
+		return CreatedApp{}, CodeError("bad_code")
+	case resp.StatusCode != http.StatusCreated:
+		return CreatedApp{}, fmt.Errorf("github: the App's manifest conversion: %s", resp.Status)
+	}
+	var a CreatedApp
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&a); err != nil {
+		return CreatedApp{}, err
+	}
+	if a.ClientID == "" || a.PEM == "" || a.Owner.Login == "" {
+		return CreatedApp{}, errors.New("github: the App's manifest conversion: no client_id, pem or owner")
+	}
+	return a, nil
+}

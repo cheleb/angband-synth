@@ -188,6 +188,19 @@ There is no backup of a key that can't be exported. If the store is lost, genera
 2. `scripts/store.sh import-app-key --env <env> <new.pem>`: a new version; Transit signs with it from then on.
 3. Wait for `github app token minted` with the new fingerprint, then delete the old key on GitHub, and the new `.pem`.
 
+**Other organizations' keys** are `github-app-<env>_<owner>` (the owner lower-cased): `import-app-key --owner <Owner>`
+by hand, or angband-api when an admin onboards one (`api.organizations.enabled`, step 14e). For that, `setup` gives
+angband-api's policy `transit/keys/+/import` and `transit/wrapping_key`: **it may create a key, never a new version of
+one** (Transit's `import` refuses a name that exists), nor sign, read or delete. OpenBao can't narrow that rule to
+the `github-app-<env>_` prefix ([learning 90](../../docs/learnings.md)); a key the API makes signs nothing until a
+`GitHubInstallation` names it, and the chart's admission policy holds the API to its own name there.
+
+**Deleting one** (an organization removed; Angband never deletes a key), with the root token, once its
+`GitHubInstallation` is gone:
+```sh
+scripts/store.sh delete-app-key --env <env> --owner <Owner>
+```
+
 ## Day to day
 
 | Task | How |

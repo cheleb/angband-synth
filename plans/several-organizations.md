@@ -181,6 +181,24 @@ organization. Not in scope at all: several Angbands on one cluster.
       - **e2e, T148:** Alice (an admin) onboards `org-c` against the fake GitHub's manifest flow: the key lands in
         Transit, the object is accepted, an agent on `org-c`'s repository works; Bob (not an admin) gets `403`;
         a replayed code or `state` is refused; the API can't import a version of an existing key, nor sign.
+      - *14e1 done 2026-12-21, but:*
+        - **Two pull requests:** 14e1, angband-api, the store's rule, the admission policy, the fake GitHub's manifest
+          flow, the CLI (`angband organizations`, add, remove) and T148; **14e2, the web UI's *Organizations* page**,
+          later. The CLI plays the web UI's part meanwhile: a page on `127.0.0.1` posts the manifest, and GitHub's
+          redirects come back to it.
+        - **The store's rule is `transit/keys/+/import`, any new key, not `github-app-<env>_*`:** OpenBao can't hold
+          a prefix to `import` and still refuse `import_version` (learning 90). `import` on a name that exists is
+          refused by Transit itself, so the API still can't swap a key; the prefix is held where it signs: the
+          admission policy fixes the object's key to `github-app-<env>_<name>`.
+        - **The `state` is stateless:** the owner, the admin and an expiry, signed with the API's token key (prefix
+          `angorg1.`, so an access token isn't one). A replay is refused because the object exists, or GitHub refuses
+          the used code; nothing to clean up.
+        - **The object first, then the key:** creating it claims the name (two admins at once: one gets `409`); if the
+          import fails, the object is deleted. A key left by an earlier onboarding is a `409` naming
+          `scripts/store.sh delete-app-key`, the operator's (root token) command, new here.
+        - `api.organizations.enabled` (off by default, on in e2e); the App's homepage is the web UI's address.
+        - **Wiremap:** no new edge. The conversion goes through angband-api's existing call to the egress gateway (to
+          `api.github.com`), the import through its `write openbao`; one anchor moved.
 
     **On OrbStack, by hand** (recorded in `docs/installation.md`), after 14a to 14c are live:
     1. The catalog gains `owner: AngbandSpikeOrg` on its inline installation (`GH_APP_OWNER`, from 14d); then 14b's

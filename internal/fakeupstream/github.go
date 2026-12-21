@@ -40,6 +40,10 @@ func (f *Fake) githubAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if r.Method == http.MethodPost && len(seg) == 3 && seg[0] == "app-manifests" && seg[2] == "conversions" {
+		f.convertManifest(w, seg[1]) // the code is the credential
+		return
+	}
 	if r.Method == http.MethodGet && len(seg) == 2 && seg[0] == "users" {
 		f.person(w, r, seg[1])
 		return
@@ -200,6 +204,15 @@ func (f *Fake) appInstallation(w http.ResponseWriter, r *http.Request, id string
 			break
 		}
 	}
+	if app == nil { // an App made from a manifest, not installed yet (manifest.go)
+		f.dmu.Lock()
+		for _, a := range f.apps {
+			if a.clientID == iss {
+				app = &Installation{ClientID: a.clientID, PublicKey: &a.key.PublicKey}
+			}
+		}
+		f.dmu.Unlock()
+	}
 	c, err := verifyRS256(credential(r), func(string) (*rsa.PublicKey, error) {
 		if app == nil {
 			return nil, errors.New("no such App")
@@ -280,7 +293,7 @@ func ghError(msg string) map[string]string {
 
 // githubWeb is github.com: git's smart HTTP (clone, fetch, push) behind the same credentials as the API.
 func (f *Fake) githubWeb(w http.ResponseWriter, r *http.Request) {
-	if f.deviceFlow(w, r) {
+	if f.deviceFlow(w, r) || f.manifestWeb(w, r) {
 		return
 	}
 	seg := strings.SplitN(strings.Trim(r.URL.Path, "/"), "/", 3)

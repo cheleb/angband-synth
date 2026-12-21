@@ -101,6 +101,15 @@ func run(log *slog.Logger) error {
 		}
 		more = append(more, fakeupstream.Installation{Owner: f[0], ID: f[1], ClientID: f[2], PublicKey: k, Repos: strings.Split(f[3], "+")})
 	}
+	// Accounts Angband isn't installed on yet (step 14e): owner:repo+repo, an App made there from a manifest gets them.
+	accounts := map[string][]string{}
+	for _, spec := range strings.Fields(strings.ReplaceAll(os.Getenv("FAKE_ACCOUNTS"), ",", " ")) {
+		o, rs, ok := strings.Cut(spec, ":")
+		if !ok || o == "" || rs == "" {
+			return fmt.Errorf("FAKE_ACCOUNTS: %q is not owner:repo+repo", spec)
+		}
+		accounts[o] = strings.Split(rs, "+")
+	}
 	owner, repos := env("FAKE_OWNER", "angband-e2e"), strings.Split(env("FAKE_REPOS", "repo-a,repo-b"), ",")
 	gitRoot := env("FAKE_GIT_ROOT", "/tmp/git")
 	if err := seedRepos(gitRoot, owner, repos); err != nil {
@@ -114,9 +123,16 @@ func run(log *slog.Logger) error {
 			}
 		}
 	}
+	for o, rs := range accounts {
+		if gitRoot != "" {
+			if err := seedRepos(gitRoot, o, rs); err != nil {
+				return fmt.Errorf("seeding %s's repositories: %w", o, err)
+			}
+		}
+	}
 	cfg := fakeupstream.Config{
 		PAT: read("pat"), AppClientID: os.Getenv("FAKE_APP_CLIENT_ID"), AppPublicKey: appKey,
-		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot, Installations: more,
+		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot, Installations: more, Accounts: accounts,
 		APIKey: read("api-key"), Subscriptions: subscriptions(secrets), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
 		Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
 		MirrorCredential: read("mirror-read"), OAuthClientID: os.Getenv("FAKE_OAUTH_CLIENT_ID"),

@@ -125,3 +125,55 @@ func TestWritersReadInstallations(t *testing.T) {
 		}
 	}
 }
+
+// Onboarding organizations (step 14e): the admins may write GitHubInstallations through the API, held by a policy to
+// those the API onboards; angband-api gets the environment's name, the Transit mount and its App's homepage. Off, none
+// of it; on without Transit, refused.
+func TestOnboardingOrganizations(t *testing.T) {
+	objs := renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1")
+	got := rulesOf(objs, "ClusterRole", "angband-api-admins")
+	for _, w := range []string{"githubinstallations:get", "githubinstallations:create", "githubinstallations:patch", "githubinstallations:delete"} {
+		if !slices.Contains(got, w) {
+			t.Errorf("the admins may not %s (they may %v)", w, got)
+		}
+	}
+	if slices.Contains(rulesOf(objs, "ClusterRole", "angband-api"), "githubinstallations:create") {
+		t.Error("angband-api itself may create GitHubInstallations: only as an admin")
+	}
+	var policy map[string]any
+	env := map[string]string{}
+	for _, o := range objs {
+		if o["kind"] == "ValidatingAdmissionPolicy" && dig(o, "metadata", "name") == "angband-api-installations" {
+			policy = o
+		}
+		if o["kind"] == "Deployment" && dig(o, "metadata", "name") == "angband-api" {
+			for _, e := range dig(o, "spec", "template", "spec", "containers").([]any)[0].(map[string]any)["env"].([]any) {
+				m := e.(map[string]any)
+				env[str(m["name"])] = str(m["value"])
+			}
+		}
+	}
+	if policy == nil || !strings.Contains(str(dig(policy, "spec", "validations").([]any)[2].(map[string]any)["expression"]), "'github-app-e2e_' + object.metadata.name") {
+		t.Errorf("the policy on what the admins write: %v", policy)
+	}
+	for k, want := range map[string]string{"ANGBAND_STORE_ENV": "e2e", "ANGBAND_STORE_TRANSIT": "transit", "ANGBAND_HOMEPAGE": "https://web.angband-e2e.test", "ANGBAND_STORE_ROLE": "angband-e2e-api"} {
+		if env[k] != want {
+			t.Errorf("angband-api's %s: %q, want %q", k, env[k], want)
+		}
+	}
+
+	objs = renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "api.organizations.enabled=false")
+	if slices.Contains(rulesOf(objs, "ClusterRole", "angband-api-admins"), "githubinstallations:create") {
+		t.Error("off: the admins may still create GitHubInstallations")
+	}
+	for _, o := range objs {
+		if dig(o, "metadata", "name") == "angband-api-installations" {
+			t.Error("off: the policy is still there")
+		}
+	}
+	out, err := exec.Command("helm", "template", "angband", "../../deploy/charts/angband", "-f", e2eValues,
+		"--set", "cluster.apiServer.ip=10.0.0.1", "--set", "secretStore.transit.enabled=false").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "api.organizations") {
+		t.Errorf("without Transit: want refused on api.organizations, got %v %.300s", err, out)
+	}
+}

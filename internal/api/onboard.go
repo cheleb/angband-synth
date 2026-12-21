@@ -1,0 +1,442 @@
+package api
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	authzv1 "k8s.io/api/authorization/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+
+	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
+	"github.com/cheleb/angband-synth/internal/api/gen"
+	"github.com/cheleb/angband-synth/internal/store"
+)
+
+// Onboarding an organization (plans/several-organizations.md, step 14e, decisions 11 and 12): GitHub's App manifest
+// flow. Angband describes the App; an owner of the organization confirms it on GitHub; angband-api exchanges GitHub's
+// one-time code for the App, imports its key into the store's Transit engine at once and keeps nothing else; then the
+// App is installed, and angband-authz checks the installation. The GitHubInstallation is written as the admin
+// (impersonation): Kubernetes' RBAC says who is one, and an admission policy what the API may write
+// (angband-api-installations): only objects it created, whose owner, App and key never change.
+
+// Onboarding is how organizations are onboarded here; nil where the API can't keep an App's key.
+type Onboarding struct {
+	// KeyPrefix names an organization's key in Transit: github-app-<env>_, then the owner lower-cased (decision 9).
+	KeyPrefix string
+	// Keys imports a key into Transit, as a new key only.
+	Keys KeyImporter
+	// Homepage is the App's homepage on GitHub: the web UI's address, or the API's.
+	Homepage string
+}
+
+// KeyImporter is the store's Transit engine (store.Client): import only.
+type KeyImporter interface {
+	ImportKey(ctx context.Context, name string, privateKeyPEM []byte) (fingerprint string, err error)
+}
+
+// Labels and annotations of the objects the API writes.
+const (
+	createdByLabel  = "angband.io/created-by"
+	appURLAnno      = "angband.io/app-url"
+	onboardedByAnno = "angband.io/onboarded-by"
+	statePrefix     = "angorg1."
+	stateTTL        = time.Hour
+)
+
+// manifestPermissions are what Angband's App asks for (docs/onboard-organization.md, step 1): no Workflows, on purpose.
+var manifestPermissions = map[string]string{"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"}
+
+var (
+	ownerRE        = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
+	installationRE = regexp.MustCompile(`^[0-9]{1,20}$`)
+)
+
+func noOnboarding() error {
+	return &Problem{Status: http.StatusNotImplemented, Code: gen.NotImplemented, Detail: "onboarding an organization isn't set up here: its App's key would have nowhere to go"}
+}
+
+// mayOnboard says whether the caller is an Angband admin for organizations: Kubernetes' RBAC is who knows.
+func (s *Server) mayOnboard(ctx context.Context) error {
+	r, err := sessionOf(ctx).agents.KC.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authzv1.SelfSubjectAccessReview{
+		Spec: authzv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authzv1.ResourceAttributes{
+			Group: v1alpha1.GroupVersion.Group, Resource: v1alpha1.GitHubInstallationResource.Resource, Verb: "create"}}}, metav1.CreateOptions{})
+	if err != nil {
+		s.Log.Error("organizations: who may onboard", "err", err)
+		return unavailable("angband-api can't tell whether you're an admin: try again")
+	}
+	if !r.Status.Allowed {
+		return forbidden("only an Angband admin manages organizations")
+	}
+	return nil
+}
+
+// asAdmin writes GitHubInstallations as the caller.
+func asAdmin(ctx context.Context) dynamic.ResourceInterface {
+	return sessionOf(ctx).agents.Dyn.Resource(v1alpha1.GitHubInstallationResource)
+}
+
+// orgState is the onboarding's state, signed by the API: who started it, for which organization, until when. Its
+// prefix keeps it from ever being taken for a token.
+type orgState struct {
+	Owner   string `json:"o"` // lower-cased
+	User    string `json:"u"`
+	Expires int64  `json:"e"`
+	Nonce   string `json:"n"`
+}
+
+func (t *Tokens) signState(st orgState) string {
+	payload, _ := json.Marshal(st)
+	signed := statePrefix + base64.RawURLEncoding.EncodeToString(payload)
+	return signed + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(t.key, []byte(signed)))
+}
+
+func (t *Tokens) verifyState(s string) (orgState, bool) {
+	rest, ok := strings.CutPrefix(s, statePrefix)
+	if !ok {
+		return orgState{}, false
+	}
+	p64, s64, ok := strings.Cut(rest, ".")
+	if !ok {
+		return orgState{}, false
+	}
+	sig, err := b64.DecodeString(s64)
+	if err != nil || !ed25519.Verify(t.key.Public().(ed25519.PublicKey), []byte(statePrefix+p64), sig) {
+		return orgState{}, false
+	}
+	payload, err := b64.DecodeString(p64)
+	var st orgState
+	if err != nil || json.Unmarshal(payload, &st) != nil || !t.now().Before(time.Unix(st.Expires, 0)) {
+		return orgState{}, false
+	}
+	return st, true
+}
+
+// browserURL is where GitHub may send the browser back: https, or http on the loopback (a command line's).
+func browserURL(field, raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
+		return "", invalid("%s: an absolute URL", field)
+	}
+	switch h := u.Hostname(); {
+	case u.Scheme == "https":
+	case u.Scheme == "http" && (h == "localhost" || net.ParseIP(h) != nil && net.ParseIP(h).IsLoopback()):
+	default:
+		return "", invalid("%s: https, or http on the loopback", field)
+	}
+	return u.String(), nil
+}
+
+// known is what already names an organization: the catalog's own, and the GitHubInstallation objects (by name).
+func (s *Server) known(ctx context.Context) (catalog []string, objs []v1alpha1.GitHubInstallation, err error) {
+	if s.Catalog != nil {
+		in, err := s.installations(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		catalog = in.Catalog
+	}
+	l, err := s.OwnDyn.Resource(v1alpha1.GitHubInstallationResource).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		s.Log.Warn("organizations: the GitHub installations not read", "err", err)
+		return nil, nil, unavailable("angband-api can't read the organizations: try again, or tell an admin")
+	}
+	objs = make([]v1alpha1.GitHubInstallation, len(l.Items))
+	for i := range l.Items {
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(l.Items[i].Object, &objs[i]); err != nil {
+			return nil, nil, unavailable("angband-api can't read the organizations: try again, or tell an admin")
+		}
+	}
+	slices.SortFunc(objs, func(a, b v1alpha1.GitHubInstallation) int { return strings.Compare(a.Name, b.Name) })
+	return catalog, objs, nil
+}
+
+// organizationOf is an object as the API says it.
+func organizationOf(o *v1alpha1.GitHubInstallation) gen.Organization {
+	managed := o.Labels[createdByLabel] == "angband-api"
+	org := gen.Organization{Owner: o.Spec.Owner, Managed: managed, App: ptr(o.Spec.ClientID)}
+	if o.Spec.InstallationID != "" {
+		org.InstallationId = ptr(o.Spec.InstallationID)
+	}
+	c := meta.FindStatusCondition(o.Status.Conditions, "Accepted")
+	switch {
+	case o.Spec.InstallationID == "":
+		org.State = gen.OrganizationStateInstalling
+	case c == nil || c.ObservedGeneration != o.Generation:
+		org.State = gen.OrganizationStateChecking
+	case c.Status == metav1.ConditionTrue:
+		org.State = gen.OrganizationStateReady
+	default:
+		org.State, org.Detail = gen.OrganizationStateRefused, ptr(c.Reason+": "+c.Message)
+	}
+	if u := o.Annotations[appURLAnno]; managed && org.State != gen.OrganizationStateReady && strings.HasPrefix(u, "https://") {
+		org.InstallUrl = ptr(strings.TrimSuffix(u, "/") + "/installations/new")
+	}
+	return org
+}
+
+// ListOrganizations is every organization Angband works in.
+func (s *Server) ListOrganizations(ctx context.Context, _ gen.ListOrganizationsRequestObject) (gen.ListOrganizationsResponseObject, error) {
+	if err := s.mayOnboard(ctx); err != nil {
+		return nil, err
+	}
+	catalog, objs, err := s.known(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ListOrganizations200JSONResponse{Organizations: []gen.Organization{}}
+	for _, o := range catalog {
+		out.Organizations = append(out.Organizations, gen.Organization{Owner: o, Managed: false, State: gen.OrganizationStateReady})
+	}
+	for i := range objs {
+		out.Organizations = append(out.Organizations, organizationOf(&objs[i]))
+	}
+	return out, nil
+}
+
+// taken refuses an organization Angband works in already.
+func taken(owner string, catalog []string, objs []v1alpha1.GitHubInstallation) error {
+	o := strings.ToLower(owner)
+	if slices.Contains(catalog, o) {
+		return conflict("Angband works in %s already: it's the configuration's own organization", owner)
+	}
+	for _, x := range objs {
+		if x.Name == o {
+			return conflict("Angband knows %s already: remove it first, to onboard it again", owner)
+		}
+	}
+	return nil
+}
+
+// StartOrganization describes the App for GitHub, and signs the onboarding's state.
+func (s *Server) StartOrganization(ctx context.Context, req gen.StartOrganizationRequestObject) (gen.StartOrganizationResponseObject, error) {
+	if err := s.mayOnboard(ctx); err != nil {
+		return nil, err
+	}
+	if s.Onboarding == nil {
+		return nil, noOnboarding()
+	}
+	b := req.Body
+	if b == nil || !ownerRE.MatchString(b.Owner) {
+		return nil, invalid("owner: a GitHub organization's login")
+	}
+	redirect, err := browserURL("redirectUrl", b.RedirectUrl)
+	if err != nil {
+		return nil, err
+	}
+	manifest := map[string]any{
+		"url":                      s.Onboarding.Homepage,
+		"hook_attributes":          map[string]any{"url": s.Onboarding.Homepage, "active": false},
+		"redirect_url":             redirect,
+		"public":                   false,
+		"default_permissions":      manifestPermissions,
+		"default_events":           []string{},
+		"request_oauth_on_install": false,
+		"setup_on_update":          false,
+		"description":              "Angband's agents and runs reach this organization's repositories through this App, never holding its key.",
+	}
+	if b.SetupUrl != nil {
+		setup, err := browserURL("setupUrl", *b.SetupUrl)
+		if err != nil {
+			return nil, err
+		}
+		manifest["setup_url"] = setup
+	}
+	name := strings.TrimRight(("angband-" + strings.ToLower(b.Owner))[:min(len(b.Owner)+8, 34)], "-")
+	if b.AppName != nil {
+		name = strings.TrimSpace(*b.AppName)
+	}
+	if name == "" || len(name) > 34 {
+		return nil, invalid("appName: 1 to 34 characters")
+	}
+	manifest["name"] = name
+	catalog, objs, err := s.known(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := taken(b.Owner, catalog, objs); err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, 16)
+	_, _ = rand.Read(nonce)
+	state := s.Tokens.signState(orgState{Owner: strings.ToLower(b.Owner), User: sessionOf(ctx).user.ID,
+		Expires: s.Tokens.now().Add(stateTTL).Unix(), Nonce: base64.RawURLEncoding.EncodeToString(nonce)})
+	m, _ := json.Marshal(manifest)
+	gh := s.Config.Get().GitHub
+	s.Log.Info("organization: onboarding started", "owner", b.Owner, "by", sessionOf(ctx).user.ID, "app", name)
+	return gen.StartOrganization200JSONResponse{
+		FormUrl:  gh.URL + "/organizations/" + url.PathEscape(b.Owner) + "/settings/apps/new?" + url.Values{"state": {state}}.Encode(),
+		Manifest: string(m), State: state}, nil
+}
+
+// FinishOrganizationApp exchanges GitHub's code for the App, keeps its key in the store, and writes the organization.
+func (s *Server) FinishOrganizationApp(ctx context.Context, req gen.FinishOrganizationAppRequestObject) (gen.FinishOrganizationAppResponseObject, error) {
+	if err := s.mayOnboard(ctx); err != nil {
+		return nil, err
+	}
+	if s.Onboarding == nil {
+		return nil, noOnboarding()
+	}
+	b := req.Body
+	if b == nil || b.Code == "" || len(b.Code) > 256 {
+		return nil, invalid("code: what GitHub gave the browser")
+	}
+	owner := strings.ToLower(req.Owner)
+	st, ok := s.Tokens.verifyState(b.State)
+	if !ok || st.Owner != owner || st.User != sessionOf(ctx).user.ID {
+		return nil, &Problem{Status: http.StatusBadRequest, Code: gen.LoginExpired, Detail: "this onboarding is over, or isn't yours: start again"}
+	}
+	catalog, objs, err := s.known(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := taken(req.Owner, catalog, objs); err != nil {
+		return nil, err
+	}
+	app, err := s.GitHub.ConvertManifest(ctx, s.Config.Get().GitHub, b.Code)
+	var refused CodeError
+	switch {
+	case errors.As(err, &refused):
+		return nil, &Problem{Status: http.StatusBadRequest, Code: gen.LoginExpired, Detail: "GitHub refused the code: used already, or over an hour old. Start again"}
+	case err != nil:
+		s.Log.Error("organization: the manifest's conversion", "owner", owner, "err", err)
+		return nil, unavailable("GitHub didn't answer: try again within the hour")
+	}
+	pem := []byte(app.PEM)
+	app.PEM = ""
+	defer clear(pem)
+	if strings.ToLower(app.Owner.Login) != owner {
+		s.Log.Warn("organization: the App was created on another account", "want", owner, "got", app.Owner.Login, "app", app.ClientID)
+		return nil, conflict("GitHub created the App on %s, not %s: delete it there (%s), and start again from %s's settings", app.Owner.Login, req.Owner, app.HTMLURL, req.Owner)
+	}
+	if _, err := store.ParseRSAPrivateKey(pem); err != nil {
+		s.Log.Error("organization: GitHub's key", "owner", owner, "err", err)
+		return nil, unavailable("GitHub's key for the App isn't one Angband can use")
+	}
+	key := s.Onboarding.KeyPrefix + owner
+	obj := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": v1alpha1.GroupVersion.String(), "kind": "GitHubInstallation",
+		"metadata": map[string]any{"name": owner,
+			"labels":      map[string]any{createdByLabel: "angband-api"},
+			"annotations": map[string]any{appURLAnno: app.HTMLURL, onboardedByAnno: sessionOf(ctx).user.ID}},
+		"spec": map[string]any{"owner": app.Owner.Login, "clientId": app.ClientID,
+			"signer": map[string]any{"transit": map[string]any{"key": key}}},
+	}}
+	// The object first: it claims the name, so two admins at once make one. Without an installation, nothing signs yet.
+	created, err := asAdmin(ctx).Create(ctx, obj, metav1.CreateOptions{})
+	switch {
+	case apierrors.IsAlreadyExists(err):
+		return nil, conflict("Angband knows %s already: remove it first, to onboard it again", req.Owner)
+	case err != nil:
+		return nil, s.orgFailure("create", owner, err)
+	}
+	fp, err := s.Onboarding.Keys.ImportKey(ctx, key, pem)
+	if err != nil {
+		if derr := asAdmin(ctx).Delete(ctx, owner, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: ptr(created.GetUID())}}); derr != nil && !apierrors.IsNotFound(derr) {
+			s.Log.Error("organization: the object left without its key", "owner", owner, "err", derr)
+		}
+		if errors.Is(err, store.ErrKeyExists) {
+			s.Log.Warn("organization: a key of that name is in the store", "owner", owner, "key", key)
+			return nil, conflict("the secret store has a key named %s already: an operator deletes it (scripts/store.sh delete-app-key), then start again", key)
+		}
+		s.Log.Error("organization: the App's key into the store", "owner", owner, "key", key, "err", err)
+		return nil, unavailable("the secret store didn't take the App's key: start again, or tell an admin")
+	}
+	s.Log.Info("organization: App kept", "owner", app.Owner.Login, "app", app.ClientID, "key", key, "fingerprint", fp, "by", sessionOf(ctx).user.ID)
+	var o v1alpha1.GitHubInstallation
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(created.Object, &o); err != nil {
+		return nil, s.orgFailure("read", owner, err)
+	}
+	return gen.FinishOrganizationApp201JSONResponse(organizationOf(&o)), nil
+}
+
+// managedOne is an organization this API onboarded, read as the admin.
+func (s *Server) managedOne(ctx context.Context, owner string) (*v1alpha1.GitHubInstallation, error) {
+	u, err := asAdmin(ctx).Get(ctx, strings.ToLower(owner), metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil, &Problem{Status: http.StatusNotFound, Code: gen.NotFound, Detail: fmt.Sprintf("Angband doesn't know %s", owner)}
+	case err != nil:
+		return nil, s.orgFailure("read", owner, err)
+	}
+	var o v1alpha1.GitHubInstallation
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &o); err != nil {
+		return nil, s.orgFailure("read", owner, err)
+	}
+	if o.Labels[createdByLabel] != "angband-api" {
+		return nil, conflict("%s wasn't onboarded here: an operator changes it by hand", owner)
+	}
+	return &o, nil
+}
+
+// SetOrganizationInstallation records the installation GitHub named; angband-authz checks it.
+func (s *Server) SetOrganizationInstallation(ctx context.Context, req gen.SetOrganizationInstallationRequestObject) (gen.SetOrganizationInstallationResponseObject, error) {
+	if err := s.mayOnboard(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil || !installationRE.MatchString(req.Body.InstallationId) {
+		return nil, invalid("installationId: GitHub's number")
+	}
+	o, err := s.managedOne(ctx, req.Owner)
+	if err != nil {
+		return nil, err
+	}
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": o.ResourceVersion},
+		"spec": map[string]any{"installationId": req.Body.InstallationId}})
+	u, err := asAdmin(ctx).Patch(ctx, o.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+	if err != nil {
+		if apierrors.IsConflict(err) {
+			return nil, conflict("%s changed meanwhile: try again", req.Owner)
+		}
+		return nil, s.orgFailure("update", req.Owner, err)
+	}
+	var out v1alpha1.GitHubInstallation
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &out); err != nil {
+		return nil, s.orgFailure("read", req.Owner, err)
+	}
+	s.Log.Info("organization: installation set", "owner", o.Spec.Owner, "installation", req.Body.InstallationId, "by", sessionOf(ctx).user.ID)
+	return gen.SetOrganizationInstallation200JSONResponse(organizationOf(&out)), nil
+}
+
+// RemoveOrganization deletes an organization this API onboarded. Its key stays, for an operator.
+func (s *Server) RemoveOrganization(ctx context.Context, req gen.RemoveOrganizationRequestObject) (gen.RemoveOrganizationResponseObject, error) {
+	if err := s.mayOnboard(ctx); err != nil {
+		return nil, err
+	}
+	o, err := s.managedOne(ctx, req.Owner)
+	if err != nil {
+		return nil, err
+	}
+	if err := asAdmin(ctx).Delete(ctx, o.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: ptr(o.UID)}}); err != nil && !apierrors.IsNotFound(err) {
+		return nil, s.orgFailure("delete", req.Owner, err)
+	}
+	s.Log.Info("organization: removed", "owner", o.Spec.Owner, "key", o.Spec.Signer.Transit.Key, "by", sessionOf(ctx).user.ID)
+	return gen.RemoveOrganization204Response{}, nil
+}
+
+// orgFailure is Kubernetes refusing the admin, or failing: a refusal is the admission policy's, said as it is.
+func (s *Server) orgFailure(op, owner string, err error) error {
+	if apierrors.IsForbidden(err) || apierrors.IsInvalid(err) {
+		s.Log.Warn("organization: refused", "op", op, "owner", owner, "err", err)
+		return forbidden("%s", err.Error())
+	}
+	s.Log.Error("organization", "op", op, "owner", owner, "err", err)
+	return &Problem{Status: http.StatusInternalServerError, Code: gen.Internal, Detail: "angband-api failed: see its logs"}
+}
