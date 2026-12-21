@@ -119,7 +119,9 @@ With Transit, angband-authz logs in to the store with a short ServiceAccount tok
   it, `owner/repo` of that account means this installation).
 - Another organization is a cluster object, a **`GitHubInstallation`** named after its owner (lower-cased): its App's
   `clientId`, its `installationId`, and its key in Transit (`github-app-<env>_<owner>`). The catalog's secrets apply to
-  it, with their own permissions.
+  it, with their own permissions. **Adding one by hand** (step 14d): its key with `scripts/store.sh import-app-key
+  --owner`, its object from `scripts/render-installation.sh <env> <owner>`
+  ([another organization](../onboard-organization.md#another-organization)).
 - **angband-authz checks it:** it asks GitHub, as that App (a JWT signed with the object's key), `GET
   /app/installations/{id}`, and accepts it only if the installation's account is the owner. Its
   `status.conditions[Accepted]` says why not:

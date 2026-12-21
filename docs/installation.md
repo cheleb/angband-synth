@@ -342,9 +342,9 @@ request reverted (the CRD stays, unused).
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Merge 14a and its digests | ArgoCD Synced and Healthy (`angband-crds` too); `kubectl get crd githubinstallations.angband.io`; `kubectl auth can-i watch githubinstallations.angband.io --as system:serviceaccount:angband-egress:angband-authz` is `yes`; angband-authz's log has `caches synced, serving` | |
-| 2 | Nothing else | every grant as before (`kubectl get agentgrants -A`); an agent's GitHub call works; `kubectl get ghi` is empty | |
-| 3 | Before 14d (not now): `scripts/store.sh setup --env orbstack --egress-namespace angband-egress` again, so angband-authz may sign with `github-app-orbstack_*` keys | `scripts/store.sh status` | |
+| 1 | Merge 14a and its digests | ArgoCD Synced and Healthy (`angband-crds` too); `kubectl get crd githubinstallations.angband.io`; `kubectl auth can-i watch githubinstallations.angband.io --as system:serviceaccount:angband-egress:angband-authz` is `yes`; angband-authz's log has `caches synced, serving` | done (checked 2026-12-21): Synced and Healthy, the CRD there, `can-i` `yes`, `caches synced, serving` |
+| 2 | Nothing else | every grant as before (`kubectl get agentgrants -A`); an agent's GitHub call works; `kubectl get ghi` is empty | checked 2026-12-21: every grant `Valid` but `world-of-scala-app` (part P step 3); `ghi` empty; an agent's GitHub call not tried |
+| 3 | Before 14d (part U): `scripts/store.sh setup --env orbstack --egress-namespace angband-egress` again, so angband-authz may sign with `github-app-orbstack_*` keys | `scripts/store.sh status` | |
 
 ## S. Angband writes full names, on OrbStack
 
@@ -355,9 +355,9 @@ catalog, the `owner` taken out first (the writers go back to short names).
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Merge 14b and its digests | ArgoCD Synced and Healthy; `kubectl auth can-i list githubinstallations.angband.io --as system:serviceaccount:angband-api:angband-api` and `--as system:serviceaccount:angband-egress:angband-users` are `yes` | |
-| 2 | Nothing else | `kubectl -n angband-agents get agentgrant angband-controller -o jsonpath='{.spec.scopes}'` and `kubectl -n angband-agents get cm angband-controller-repositories -o jsonpath='{.data.repos}'` still hold short names; every `Repository` `Watched`; an `up` and a label work as before | |
-| 3 | After 14c (not now): `owner: AngbandSpikeOrg` on the `github-app` secrets of `deploy/catalog/grants.yaml`, then `scripts/render-grants.sh orbstack \| kubectl apply -f -` | within 10 minutes, the list and the controller's grant hold `AngbandSpikeOrg/…`; a new agent's grant too; `angband extend` rewrites an older one | |
+| 1 | Merge 14b and its digests | ArgoCD Synced and Healthy; `kubectl auth can-i list githubinstallations.angband.io --as system:serviceaccount:angband-api:angband-api` and `--as system:serviceaccount:angband-egress:angband-users` are `yes` | done (checked 2026-12-21): both `yes` |
+| 2 | Nothing else | `kubectl -n angband-agents get agentgrant angband-controller -o jsonpath='{.spec.scopes}'` and `kubectl -n angband-agents get cm angband-controller-repositories -o jsonpath='{.data.repos}'` still hold short names; every `Repository` `Watched`; an `up` and a label work as before | checked 2026-12-21: the grant's scope `[angband-scala]`, the list `angband-scala`, `angbandspikeorg.angband-scala` `Watched`; an `up` and a label not tried |
+| 3 | After 14c, as part U step 2: the catalog's `owner: AngbandSpikeOrg` (`GH_APP_OWNER` in `github-app.env`, from 14d), then `scripts/render-grants.sh orbstack \| kubectl apply -f -` | within 10 minutes, the list and the controller's grant hold `AngbandSpikeOrg/…`; a new agent's grant too; `angband extend` rewrites an older one | |
 
 ## T. angband-api and the controller ask the right installation, on OrbStack
 
@@ -367,9 +367,29 @@ placeholders, as before. **Rolling back** is the pull request reverted.
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Merge 14c and its digests | ArgoCD Synced and Healthy | |
-| 2 | Nothing else | an `up` works; a label starts a run; every `Repository` `Watched`; the controller's log has no `isn't installed` | |
+| 1 | Merge 14c and its digests | ArgoCD Synced and Healthy | done 2026-12-21: #251 and its digests (#252); Synced and Healthy, angband-api and the controller restarted at 14:05 UTC |
+| 2 | Nothing else | an `up` works; a label starts a run; every `Repository` `Watched`; the controller's log has no `isn't installed` | checked 2026-12-21: `Watched`, no `isn't installed`, the controller watching `AngbandSpikeOrg/angband-scala`; an `up` and a label not tried |
 | 3 | Part S step 3: the catalog's `owner` (then 14d) | as there | |
+
+## U. A second organization, by hand, on OrbStack
+
+Step 14d ([plans/several-organizations.md](../plans/several-organizations.md)): another organization is its own App,
+its key in Transit, and a `GitHubInstallation`
+([onboard-organization.md, another organization](onboard-organization.md#another-organization)). No new image.
+Below, `<Other>` is the second organization's login, `<other>` lower-cased. **Rolling back** is `kubectl delete ghi
+<other>` (its grants stop being accepted), then the catalog's `owner` taken out (writers go back to short names).
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Part R step 3: `scripts/store.sh setup --env orbstack --egress-namespace angband-egress` again | `scripts/store.sh status` | |
+| 2 | Part S step 3, the catalog's `owner`: `GH_APP_OWNER=AngbandSpikeOrg` in `~/.config/angband-catalog/orbstack/github-app.env`, then `scripts/render-grants.sh orbstack \| kubectl apply -f -` | `kubectl -n angband-egress get cm angband-grants -o jsonpath='{.data.grants\.yaml}' \| grep -c 'owner: AngbandSpikeOrg'` is `4`; within 10 minutes, `kubectl -n angband-agents get agentgrant angband-controller -o jsonpath='{.spec.scopes}'` holds `AngbandSpikeOrg/angband-scala`, the controller's log `watching` it, the `Repository` still `Watched`; a new agent's grant holds `AngbandSpikeOrg/…`; `angband extend` rewrites an older one | |
+| 3 | On GitHub: a second test organization, `<Other>`; a repository named `angband-spike` in it (the name `AngbandSpikeOrg` has too); its App, **Only on this account**, the permissions of onboard-organization.md step 1, installed on that repository. Its Client ID, installation ID, and a private key | the repository's *Settings*, *GitHub Apps*, lists the App | |
+| 4 | `scripts/store.sh import-app-key --env orbstack --owner <Other> <its .pem>` | it prints `github-app-orbstack_<other>` and a fingerprint; `scripts/store.sh status` | |
+| 5 | `~/.config/angband-catalog/orbstack/github-app_<other>.env` (mode 600): `GH_APP_CLIENT_ID=…`, `GH_APP_INSTALLATION_ID=…`; then `scripts/render-installation.sh orbstack <Other> \| kubectl apply -f -` | `kubectl get ghi <other> -o jsonpath='{.status.conditions[0].reason}'` is `Valid` | |
+| 6 | For each user who uses the organization's Claude access there: `angband users federated <handle> <Other> both` | `angband users`: `<other>(agents,runs)` too | |
+| 7 | `angband up <Other>/angband-spike --name spike-other` and `angband up AngbandSpikeOrg/angband-spike` | each grant holds its full name; `angband exec spike-other -- gh api repos/<Other>/angband-spike --jq .full_name` works, `… repos/AngbandSpikeOrg/angband-spike` is `404`, and the reverse from the other agent | |
+| 8 | A repository of `<Other>` declared from the web UI, with a trigger; a label on an issue in each organization | each `Repository` `Watched`; each label starts a run, in its labeller's namespace, its grant holding its full name | |
+| 9 | Clean up whenever: the agents down; keep `<Other>` for 14e, or `kubectl delete ghi <other>`, the key and the App | | |
 
 ## What the full guide settled
 
