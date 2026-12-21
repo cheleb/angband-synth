@@ -82,6 +82,16 @@ func TestJudgeOrganizations(t *testing.T) {
 	if v[2].scoped || v[2].reason != v1alpha1.ReasonNotInstalled || !strings.Contains(v[2].text, "isn't installed on org-c") {
 		t.Errorf("org-c/y: %+v", v[2])
 	}
+	// Step 14c (decision 10): an installation angband-authz hasn't accepted leaves its owner's repositories out of the
+	// grant, NotInstalled with why; the other organizations' stay.
+	in := &agent.Installations{Catalog: []string{"org-a"}, Objects: []string{"org-b"}, Refused: map[string]string{"org-b": "NotFound: gone"}}
+	v, scope = Judge(repos, agents, []string{"orca"}, in)
+	if want := []string{"Org-A/x"}; !slices.Equal(scope, want) {
+		t.Errorf("scope %v, want %v", scope, want)
+	}
+	if v[1].scoped || v[1].reason != v1alpha1.ReasonNotInstalled || !strings.Contains(v[1].text, "isn't accepted (NotFound: gone)") {
+		t.Errorf("org-b/x: %+v", v[1])
+	}
 }
 
 // TestRepositories runs the reconciler against a real API server, the test answering for angband-authz.

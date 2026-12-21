@@ -411,4 +411,47 @@ func TestTwoInstallations(t *testing.T) {
 		!strings.Contains(fmt.Sprint(out["repositories"]), "org-b/repo-a") {
 		t.Errorf("org-b's installation's repositories: %d %v", code, out)
 	}
+	// Suspended (step 14c's tests): org-b's tokens refused, old and new; the first installation's unchanged.
+	if code, _ := do(t, f, "POST", "https://api.github.com/_fake/suspended/org-b", "token ghp_fakepat", nil); code != 200 {
+		t.Fatalf("suspend: %d", code)
+	}
+	if code, _ := do(t, f, "GET", "https://api.github.com/repos/org-b/repo-a", "token "+tb, nil); code != 403 {
+		t.Errorf("suspended, an old token: %d, want 403", code)
+	}
+	if code, _ := do(t, f, "POST", "https://api.github.com/app/installations/43/access_tokens", "Bearer "+b, nil); code != 403 {
+		t.Errorf("suspended, a new token: %d, want 403", code)
+	}
+	if code, _ := do(t, f, "GET", "https://api.github.com/repos/angband-e2e/repo-a", "token "+ta, nil); code != 200 {
+		t.Errorf("the other installation, while org-b is suspended: %d", code)
+	}
+	if code, _ := do(t, f, "POST", "https://api.github.com/_fake/suspended/org-b", "token "+ta, nil); code == 200 {
+		t.Error("an installation token suspended one: only the PAT may")
+	}
+	if code, _ := do(t, f, "DELETE", "https://api.github.com/_fake/suspended/org-b", "token ghp_fakepat", nil); code != 200 {
+		t.Fatalf("resume: %d", code)
+	}
+	if code, _ := do(t, f, "GET", "https://api.github.com/repos/org-b/repo-a", "token "+tb, nil); code != 200 {
+		t.Errorf("resumed: %d", code)
+	}
+}
+
+// Roles and admins per organization: owner/repo, or a short name for the first installation's account only.
+func TestRolesPerOrganization(t *testing.T) {
+	f := New(Config{PAT: "ghp_fakepat", Owner: "angband-e2e", Repos: []string{"x"},
+		Installations: []Installation{{ID: "43", Owner: "org-b", Repos: []string{"x"}}},
+		Users: map[string]User{"tb": {Login: "bob", Permission: "write", Roles: map[string]string{"org-b/x": "none"}},
+			"ta": {Login: "alice", Permission: "write", AdminOf: []string{"org-b/x"}},
+			"tc": {Login: "carol", Permission: "write", Roles: map[string]string{"x": "read"}}}})
+	for who, want := range map[string]map[string]string{
+		"bob":   {"angband-e2e/x": "write", "org-b/x": "none"},
+		"alice": {"angband-e2e/x": "write", "org-b/x": "admin"},
+		"carol": {"angband-e2e/x": "read", "org-b/x": "write"},
+	} {
+		for repo, perm := range want {
+			_, out := do(t, f, "GET", "https://api.github.com/repos/"+repo+"/collaborators/"+who+"/permission", "token ghp_fakepat", nil)
+			if out["permission"] != perm {
+				t.Errorf("%s on %s: %v, want %s", who, repo, out["permission"], perm)
+			}
+		}
+	}
 }

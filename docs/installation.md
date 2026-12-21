@@ -359,6 +359,18 @@ catalog, the `owner` taken out first (the writers go back to short names).
 | 2 | Nothing else | `kubectl -n angband-agents get agentgrant angband-controller -o jsonpath='{.spec.scopes}'` and `kubectl -n angband-agents get cm angband-controller-repositories -o jsonpath='{.data.repos}'` still hold short names; every `Repository` `Watched`; an `up` and a label work as before | |
 | 3 | After 14c (not now): `owner: AngbandSpikeOrg` on the `github-app` secrets of `deploy/catalog/grants.yaml`, then `scripts/render-grants.sh orbstack \| kubectl apply -f -` | within 10 minutes, the list and the controller's grant hold `AngbandSpikeOrg/…`; a new agent's grant too; `angband extend` rewrites an older one | |
 
+## T. angband-api and the controller ask the right installation, on OrbStack
+
+Step 14c ([plans/several-organizations.md](../plans/several-organizations.md)): each organization's calls to GitHub go
+through its own installation. **With no `GitHubInstallation`, nothing changes**: every call uses the plain
+placeholders, as before. **Rolling back** is the pull request reverted.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Merge 14c and its digests | ArgoCD Synced and Healthy | |
+| 2 | Nothing else | an `up` works; a label starts a run; every `Repository` `Watched`; the controller's log has no `isn't installed` | |
+| 3 | Part S step 3: the catalog's `owner` (then 14d) | as there | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

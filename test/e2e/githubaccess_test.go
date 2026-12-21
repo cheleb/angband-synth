@@ -41,6 +41,11 @@ func TestGitHubAccess(t *testing.T) {
 		if owner == "e2e-carol" {
 			t.Fatal("the test's owner is Carol's account")
 		}
-		refused(t, "t142b", "has no access to e2e-carol/"+short, "e2e-carol/"+short)
+		// A catalog that names its owner refuses another owner before GitHub is asked (step 14c, decision 8).
+		want := "has no access to e2e-carol/" + short
+		if E.scoped(t, E.repo) == E.repo {
+			want = "Angband isn't installed on e2e-carol"
+		}
+		refused(t, "t142b", want, "e2e-carol/"+short)
 	})
 }

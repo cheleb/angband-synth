@@ -141,6 +141,11 @@ With Transit, angband-authz logs in to the store with a short ServiceAccount tok
   objects. Once the catalog names its own, a repository of an owner nothing names is refused rather than written
   short: a short name would be the catalog's organization's repository of that name. A catalog with no `owner`
   changes nothing.
+- **angband-api and the controller ask GitHub through the right installation** (step 14c, T147): angband-api with an
+  accepted organization's own `GITHUB_APP_CHECK` placeholder (refusing, with `409`, an organization with no accepted
+  installation), the controller with each watched organization's `GITHUB_APP_TRIGGERS` placeholder. **Add the
+  catalog's `owner` before a second organization**: without it, the catalog's own repositories have no owner
+  placeholder, and the controller's grant, spanning two installations, has no plain one.
 - **A placeholder per owner:** `ANGBAND_PH_<NAME>__<OWNER>` (the owner upper-cased, `-` as `_`). The plain placeholder
   means the scope's only owner; with several owners it's denied (`ambiguous_installation`). An owner outside the
   scope is denied (`owner_not_in_scope`). Unscoped, an `installation: true` secret's plain placeholder is the first

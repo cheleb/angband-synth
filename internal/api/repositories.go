@@ -30,12 +30,13 @@ import (
 // admin on GitHub; who changes one declared it. An Angband admin changes anyone's, as themselves. An admission policy
 // holds both: the API can't declare in no one's name, nor give a user's triggers the organization's access.
 
-// RepositoryGitHub is what declaring a repository asks GitHub, with the App's read-only token.
+// RepositoryGitHub is what declaring a repository asks GitHub, with the App's read-only token. via is the owner whose
+// installation answers (its own placeholder, step 14c); "" is the catalog's (the plain placeholder).
 type RepositoryGitHub interface {
 	// Installed finds a repository among those the App reaches, and spells it as GitHub does.
-	Installed(ctx context.Context, repository string) (fullName string, ok bool, err error)
+	Installed(ctx context.Context, via, repository string) (fullName string, ok bool, err error)
 	// PermissionOf is an account's permission on a repository: admin, write, read or none.
-	PermissionOf(ctx context.Context, owner, repo string, githubID int64) (string, error)
+	PermissionOf(ctx context.Context, via, owner, repo string, githubID int64) (string, error)
 }
 
 // Repositories is the setting of these operations; nil where repositories can't be declared through the API.
@@ -55,23 +56,23 @@ type GatewayGitHub struct {
 	CAFile  string
 }
 
-func (g GatewayGitHub) with(f func(*controller.GitHub) error) error {
+func (g GatewayGitHub) with(via string, f func(*controller.GitHub) error) error {
 	c, err := controller.GatewayClient(g.Gateway, g.CAFile)
 	if err != nil {
 		return err
 	}
 	defer c.CloseIdleConnections()
 	c.Timeout = 15 * time.Second
-	return f(&controller.GitHub{BaseURL: g.URL, Token: g.Token, HTTP: c})
+	return f(&controller.GitHub{BaseURL: g.URL, Token: agent.OwnerPlaceholder(g.Token, via), HTTP: c})
 }
 
-func (g GatewayGitHub) Installed(ctx context.Context, repository string) (name string, ok bool, err error) {
-	err = g.with(func(c *controller.GitHub) (err error) { name, ok, err = c.Installed(ctx, repository); return })
+func (g GatewayGitHub) Installed(ctx context.Context, via, repository string) (name string, ok bool, err error) {
+	err = g.with(via, func(c *controller.GitHub) (err error) { name, ok, err = c.Installed(ctx, repository); return })
 	return
 }
 
-func (g GatewayGitHub) PermissionOf(ctx context.Context, owner, repo string, id int64) (p string, err error) {
-	err = g.with(func(c *controller.GitHub) (err error) { p, err = c.PermissionOf(ctx, owner, repo, id); return })
+func (g GatewayGitHub) PermissionOf(ctx context.Context, via, owner, repo string, id int64) (p string, err error) {
+	err = g.with(via, func(c *controller.GitHub) (err error) { p, err = c.PermissionOf(ctx, owner, repo, id); return })
 	return
 }
 

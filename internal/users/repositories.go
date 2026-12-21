@@ -123,11 +123,7 @@ func (r *RepositoryReconciler) installations(ctx context.Context) (*agent.Instal
 	if err := r.Client.List(ctx, &l); err != nil {
 		return nil, fmt.Errorf("the GitHub installations: %w", err)
 	}
-	names := make([]string, len(l.Items))
-	for i := range l.Items {
-		names[i] = l.Items[i].Name
-	}
-	in.Objects = agent.ObjectOwners(names)
+	in.AddObjects(l.Items)
 	return in, nil
 }
 

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/trigger"
 )
 
@@ -24,6 +25,18 @@ type GitHub struct {
 	BaseURL string // https://api.github.com
 	Token   string // GITHUB_TOKEN: a placeholder
 	HTTP    *http.Client
+	// Named, if set, says which owners' calls use their own placeholder (plans/several-organizations.md, step 14c):
+	// those the watched list names in full. A grant whose scope spans several owners has no plain placeholder, and
+	// each owner's calls go through its own installation, so one that fails stops only its own. Lower-cased.
+	Named map[string]bool
+}
+
+// token is the placeholder for a call on owner's repositories.
+func (g *GitHub) token(owner string) string {
+	if owner != "" && g.Named[strings.ToLower(owner)] {
+		return agent.OwnerPlaceholder(g.Token, owner)
+	}
+	return g.Token
 }
 
 // apiError is GitHub's answer to a failed call.
@@ -34,7 +47,18 @@ type apiError struct {
 
 func (e *apiError) Error() string { return fmt.Sprintf("github: %d %s", e.Status, e.Msg) }
 
+// do is a call on GitHub; a path under /repos/{owner}/ is that owner's (doAs, for one that doesn't say it).
 func (g *GitHub) do(ctx context.Context, method, path string, in, out any) error {
+	var owner string
+	if rest, ok := strings.CutPrefix(path, "/repos/"); ok {
+		owner, _, _ = strings.Cut(rest, "/")
+		owner, _ = url.PathUnescape(owner)
+	}
+	return g.doAs(ctx, owner, method, path, in, out)
+}
+
+// doAs is a call on owner's repositories, with its placeholder.
+func (g *GitHub) doAs(ctx context.Context, owner, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -47,7 +71,7 @@ func (g *GitHub) do(ctx context.Context, method, path string, in, out any) error
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+g.Token)
+	req.Header.Set("Authorization", "Bearer "+g.token(owner))
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	if in != nil {
@@ -142,7 +166,7 @@ func (g *GitHub) LastEdited(ctx context.Context, owner, repo string, n int) (tim
 		}
 		Errors []struct{ Message string }
 	}
-	if err := g.do(ctx, http.MethodPost, "/graphql", in, &out); err != nil {
+	if err := g.doAs(ctx, owner, http.MethodPost, "/graphql", in, &out); err != nil {
 		return time.Time{}, err
 	}
 	if len(out.Errors) > 0 || out.Data.Repository == nil || out.Data.Repository.Issue == nil {
@@ -198,7 +222,7 @@ func (g *GitHub) Installed(ctx context.Context, repository string) (string, bool
 // renamed, then taken by someone else.
 func (g *GitHub) PermissionOf(ctx context.Context, owner, repo string, id int64) (string, error) {
 	var u struct{ Login string }
-	if err := g.do(ctx, http.MethodGet, fmt.Sprintf("/user/%d", id), nil, &u); err != nil {
+	if err := g.doAs(ctx, owner, http.MethodGet, fmt.Sprintf("/user/%d", id), nil, &u); err != nil {
 		return "", err
 	}
 	var out struct {

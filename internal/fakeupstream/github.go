@@ -44,7 +44,20 @@ func (f *Fake) githubAPI(w http.ResponseWriter, r *http.Request) {
 		f.person(w, r, seg[1])
 		return
 	}
+	// The tests' door (with the PAT): POST /_fake/suspended/{owner} suspends that account's installation, DELETE
+	// resumes it.
+	if len(seg) == 3 && seg[0] == "_fake" && seg[1] == "suspended" && credential(r) == f.cfg.PAT && f.cfg.PAT != "" {
+		f.mu.Lock()
+		f.suspended[seg[2]] = r.Method == http.MethodPost
+		f.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"owner": seg[2], "suspended": r.Method == http.MethodPost})
+		return
+	}
 	who, ok := f.githubCaller(r)
+	if ok && who.app && f.isSuspended(who.owner) {
+		writeJSON(w, http.StatusForbidden, ghError("This installation has been suspended"))
+		return
+	}
 	if !ok {
 		if credential(r) == "" && len(seg) >= 3 && seg[0] == "repos" {
 			writeJSON(w, http.StatusNotFound, ghError("Not Found")) // anonymous: private repositories don't exist
@@ -213,6 +226,10 @@ func (f *Fake) installationToken(w http.ResponseWriter, r *http.Request, id stri
 	if !ok {
 		return
 	}
+	if f.isSuspended(inst.Owner) {
+		writeJSON(w, http.StatusForbidden, ghError("This installation has been suspended"))
+		return
+	}
 	var in struct {
 		Repositories []string          `json:"repositories"`
 		Permissions  map[string]string `json:"permissions"`
@@ -289,6 +306,8 @@ func (f *Fake) githubWeb(w http.ResponseWriter, r *http.Request) {
 	}
 	push := r.URL.Query().Get("service") == "git-receive-pack" || strings.HasSuffix(r.URL.Path, "/git-receive-pack")
 	switch {
+	case who.app && f.isSuspended(who.owner):
+		http.Error(w, "This installation has been suspended", http.StatusForbidden)
 	case !who.sees(owner, repo):
 		http.NotFound(w, r)
 	case push && !who.can("contents", "write"):
@@ -301,4 +320,10 @@ func (f *Fake) githubWeb(w http.ResponseWriter, r *http.Request) {
 		r2.URL.Path = "/" + owner + "/" + repo + "/" + seg[2]
 		f.git.ServeHTTP(w, r2)
 	}
+}
+
+func (f *Fake) isSuspended(owner string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.suspended[owner]
 }

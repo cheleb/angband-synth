@@ -139,6 +139,20 @@ organization. Not in scope at all: several Angbands on one cluster.
       (decision 8). The controller uses each repository's owner placeholder, and reports a failing installation on
       that owner's `Repository` objects only (decision 10). angband-api's grant stays unscoped
       (`installation: true`, every installation).
+      *Done 2026-12-21, as planned, but:*
+        - **angband-api picks the installation per owner:** an accepted `GitHubInstallation`'s own placeholder, else
+          the plain one (the catalog's). An owner whose object isn't accepted, or none on a catalog that names its
+          own, is `409` before GitHub is asked ("isn't accepted (`<reason>`)" or "isn't installed on"). The same
+          check guards declaring.
+        - **The controller uses an owner's placeholder for every owner its watched list names in full** (read at
+          each poll), the catalog's included: a grant spanning two owners has no plain placeholder. A call that
+          doesn't name its owner in its path (GraphQL, an account by number) says it.
+        - **Decision 10's report is angband-users'**: a repository whose owner's `GitHubInstallation` isn't accepted
+          is `NotInstalled` with angband-authz's reason, and left out of the controller's grant, so the others' grant
+          stays accepted. A suspended installation (tokens refused, the object still `Valid`) fails only its own
+          organization's polls, in the controller's log.
+        - **A second organization needs the catalog's `owner` first** (page 4): written down, not enforced.
+        - The fake GitHub: roles and admins by `owner/repo`, and a door that suspends an installation.
       - **e2e, T147:** Alice starts agents on `org-a/angband-spike` and `org-b/angband-spike`, each reaching only its
         own; Bob, with access on `org-a` only, is refused on `org-b`'s; a repository of an owner with no
         installation is refused with its message; a label on an issue in each organization starts a run; the

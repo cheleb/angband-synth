@@ -39,8 +39,8 @@ spec:
         - {name: FAKE_OAUTH_CALLBACK, value: "https://web.angband-e2e.test/login/callback"}   # = api.webLogin.callbackUrl there
         # GitHub accounts' numbers (= deploy/values/e2e.yaml users[].githubId); e2e-dan is no user.
         - {name: FAKE_GITHUB_IDS, value: "e2e-alice=90001,e2e-bob=90002,e2e-carol=90003,e2e-dan=90004"}
-        - {name: FAKE_GITHUB_ADMINS, value: "e2e-bob=angband-spike-other"}   # who may declare it (T127)
-        - {name: FAKE_GITHUB_ROLES, value: "e2e-carol=angband-spike-other:read"}   # read only: no read-write agent there (T142)
+        - {name: FAKE_GITHUB_ADMINS, value: "e2e-bob=angband-spike-other,e2e-alice=org-b/angband-spike"}   # who may declare it (T127, T147)
+        - {name: FAKE_GITHUB_ROLES, value: "e2e-carol=angband-spike-other:read,e2e-bob=org-b/angband-spike:none"}   # read only: no read-write agent there (T142); Bob not on org-b (T147)
         ports: [{containerPort: 8443}]
         readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
         securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}

@@ -5,7 +5,11 @@ import (
 	"slices"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
+
+	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 )
 
 // Installations say how a grant names a repository (plans/several-organizations.md, step 14b): owner/repo when an
@@ -16,6 +20,8 @@ import (
 type Installations struct {
 	Catalog []string // the catalog's owners, lower-cased
 	Objects []string // the GitHubInstallation objects' owners, lower-cased
+	// Refused are the objects angband-authz hasn't accepted (step 14c), by owner: why, as their status says it.
+	Refused map[string]string
 }
 
 // Known says whether an installation names the owner (GitHub logins ignore case).
@@ -37,13 +43,44 @@ func (in *Installations) ScopeName(owner, repo string) string {
 	return owner + "/" + repo
 }
 
-// NotInstalled says why a repository can't be reached: no installation names its owner, and a short name would mean
-// the catalog's. Nil when one does, or when the catalog names no owner (the short name is the catalog's installation).
+// NotInstalled says why a repository can't be reached (decision 8): its owner's GitHubInstallation isn't accepted, or
+// no installation names its owner and a short name would mean the catalog's. Nil when an accepted one does, or when
+// the catalog names no owner and no object names this one (the short name is the catalog's installation).
 func (in *Installations) NotInstalled(owner string) error {
-	if in == nil || len(in.Catalog) == 0 || in.Known(owner) {
+	if in == nil {
 		return nil
 	}
-	return refuse(Invalid, "Angband isn't installed on %s", owner)
+	if why, ok := in.Refused[strings.ToLower(owner)]; ok {
+		return refuse(NotInstalled, "Angband's installation on %s isn't accepted (%s): an admin checks its GitHubInstallation", owner, why)
+	}
+	if len(in.Catalog) == 0 || in.Known(owner) {
+		return nil
+	}
+	return refuse(NotInstalled, "Angband isn't installed on %s", owner)
+}
+
+// Via is the owner whose own placeholder reaches the owner's installation, for a grant that spans every installation
+// (installation: true, unscoped; step 14c): an accepted GitHubInstallation's. "" for the plain placeholder: the
+// catalog's installation.
+func (in *Installations) Via(owner string) string {
+	o := strings.ToLower(owner)
+	if in == nil || !slices.Contains(in.Objects, o) || slices.Contains(in.Catalog, o) {
+		return ""
+	}
+	if _, refused := in.Refused[o]; refused {
+		return ""
+	}
+	return owner
+}
+
+// OwnerPlaceholder is a github-app secret's placeholder for one owner's installation (plans/several-organizations.md,
+// decision 7): ANGBAND_PH_<NAME>__<OWNER>, the owner upper-cased, - as _. It must stay angband-authz's
+// (authz.OwnerPlaceholder; a test holds them together).
+func OwnerPlaceholder(placeholder, owner string) string {
+	if owner == "" {
+		return placeholder
+	}
+	return placeholder + "__" + strings.ToUpper(strings.ReplaceAll(owner, "-", "_"))
 }
 
 // CatalogOwners are the owners the catalog's github-app secrets name (grants.yaml), lower-cased and sorted.
@@ -69,14 +106,28 @@ func CatalogOwners(grantsYAML string) ([]string, error) {
 	return out, nil
 }
 
-// ObjectOwners are the GitHubInstallation objects' owners (their names: the owner, lower-cased), sorted.
-func ObjectOwners(names []string) []string {
-	out := make([]string, 0, len(names))
-	for _, n := range names {
-		if o := strings.ToLower(n); !slices.Contains(out, o) {
-			out = append(out, o)
+// AddObjects records the GitHubInstallation objects: their owners (their names: the owner, lower-cased), and those
+// angband-authz hasn't accepted (Accepted True for their current generation), with why.
+func (in *Installations) AddObjects(objs []v1alpha1.GitHubInstallation) {
+	for _, o := range objs {
+		owner := strings.ToLower(o.Name)
+		if !slices.Contains(in.Objects, owner) {
+			in.Objects = append(in.Objects, owner)
+		}
+		c := meta.FindStatusCondition(o.Status.Conditions, "Accepted")
+		switch {
+		case c == nil || c.ObservedGeneration != o.Generation:
+			in.refuse(owner, "not checked yet")
+		case c.Status != metav1.ConditionTrue:
+			in.refuse(owner, c.Reason+": "+c.Message)
 		}
 	}
-	slices.Sort(out)
-	return out
+	slices.Sort(in.Objects)
+}
+
+func (in *Installations) refuse(owner, why string) {
+	if in.Refused == nil {
+		in.Refused = map[string]string{}
+	}
+	in.Refused[owner] = why
 }

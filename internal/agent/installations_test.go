@@ -10,6 +10,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kfake "k8s.io/client-go/kubernetes/fake"
+
+	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 )
 
 // Step 14b: how a grant names a repository.
@@ -53,8 +55,60 @@ func TestCatalogOwners(t *testing.T) {
 	if _, err := CatalogOwners("secrets: ["); err == nil {
 		t.Error("a broken catalog read")
 	}
-	if got := ObjectOwners([]string{"b", "A", "a"}); !slices.Equal(got, []string{"a", "b"}) {
-		t.Errorf("objects %v", got)
+}
+
+// Step 14c: which installation answers for an owner, and who is refused (decision 8).
+func TestInstallationsAccepted(t *testing.T) {
+	obj := func(name string, gen int64, c *metav1.Condition) v1alpha1.GitHubInstallation {
+		o := v1alpha1.GitHubInstallation{ObjectMeta: metav1.ObjectMeta{Name: name, Generation: gen}}
+		if c != nil {
+			o.Status.Conditions = []metav1.Condition{*c}
+		}
+		return o
+	}
+	cond := func(st metav1.ConditionStatus, reason string, gen int64) *metav1.Condition {
+		return &metav1.Condition{Type: "Accepted", Status: st, Reason: reason, Message: "m", ObservedGeneration: gen}
+	}
+	in := &Installations{Catalog: []string{"org-a"}}
+	in.AddObjects([]v1alpha1.GitHubInstallation{
+		obj("org-b", 1, cond(metav1.ConditionTrue, "Valid", 1)),
+		obj("org-c", 1, cond(metav1.ConditionFalse, "WrongAccount", 1)),
+		obj("org-d", 2, cond(metav1.ConditionTrue, "Valid", 1)), // an older generation's answer
+		obj("org-e", 1, nil),
+	})
+	if !slices.Equal(in.Objects, []string{"org-b", "org-c", "org-d", "org-e"}) {
+		t.Errorf("objects %v", in.Objects)
+	}
+	for owner, c := range map[string]struct{ via, refused string }{
+		"org-a": {"", ""},
+		"Org-B": {"Org-B", ""},
+		"org-c": {"", "isn't accepted (WrongAccount: m)"},
+		"org-d": {"", "isn't accepted (not checked yet)"},
+		"org-e": {"", "isn't accepted (not checked yet)"},
+		"org-z": {"", "Angband isn't installed on org-z"},
+	} {
+		if got := in.Via(owner); got != c.via {
+			t.Errorf("%s: via %q, want %q", owner, got, c.via)
+		}
+		err := in.NotInstalled(owner)
+		if (err == nil) != (c.refused == "") || (err != nil && !strings.Contains(err.Error(), c.refused)) {
+			t.Errorf("%s: %v, want %q", owner, err, c.refused)
+		}
+		if r, ok := RefusalOf(err); err != nil && (!ok || r.Kind != NotInstalled) {
+			t.Errorf("%s: %v isn't a NotInstalled refusal", owner, err)
+		}
+	}
+	// No catalog owner: an owner nothing names is the catalog's, still; a refused object, still refused.
+	none := &Installations{}
+	none.AddObjects([]v1alpha1.GitHubInstallation{obj("org-c", 1, cond(metav1.ConditionFalse, "NotFound", 1))})
+	if none.NotInstalled("org-z") != nil || none.NotInstalled("org-c") == nil {
+		t.Errorf("without a catalog owner: %v, %v", none.NotInstalled("org-z"), none.NotInstalled("org-c"))
+	}
+	if got := OwnerPlaceholder("ANGBAND_PH_X", "my-org"); got != "ANGBAND_PH_X__MY_ORG" {
+		t.Errorf("placeholder %s", got)
+	}
+	if got := OwnerPlaceholder("ANGBAND_PH_X", ""); got != "ANGBAND_PH_X" {
+		t.Errorf("no owner: %s", got)
 	}
 }
 
