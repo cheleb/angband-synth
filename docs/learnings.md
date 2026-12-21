@@ -1409,3 +1409,16 @@ too, against other Apps. And the object is an App's IDs, which stay out of git.
   A YAML snippet in a page gets copied with its typos.
 - **Check that what a test's script reads cannot come from the machine running it:** both scripts take
   `ANGBAND_CATALOG_DIR`, so the test never reads the real `~/.config`.
+
+## 89. Test isolation on a private repository: GitHub answers a public one for any token (2026-12-21)
+
+On OrbStack, the agent on the second organization's repository read the first organization's `angband-spike` with
+`200`, which looked like a leak. That repository is public: GitHub answers reads of public data for any token, even
+one from another installation, or none at all. The e2e fake GitHub answers `404` for anything outside the token, so
+it never showed this.
+
+- **Check isolation against something only the token's installation can reach:** a private repository, or the
+  token's own list (`gh api /installation/repositories`). A `200` on a public repository proves nothing.
+- **A refusal from angband-authz isn't JSON.** With an expired grant, `gh` printed `invalid character 'a' looking for
+  beginning of value`: angband-authz's plain-text refusal, not GitHub's answer. Its log (`"deny"`, `reason`) says
+  which.
