@@ -60,11 +60,11 @@ spec:
   | `WaitingForGrant` | Nothing: angband-authz answers within a second or two |
   | `GrantNotAccepted` | The controller has **one** grant for all its repositories, so one it can't have stops them all. The message names it: outside `GITHUB_APP_TRIGGERS`'s ceiling, if the catalog gives it one. Remove that list (decision 33), or that `Repository` |
   | `TooMany` | At most 32 are watched: the oldest ones |
-  | `NotInstalled` | Angband isn't installed on the repository's organization: its `GitHubInstallation` isn't accepted (the message gives angband-authz's reason, step 14c), or the catalog names its own `owner` and nothing names this one (step 14b). Only that organization's repositories are left out: the controller's grant keeps the others. Fix the `GitHubInstallation` ([page 4](04-credential-sources.md#github-app-installation-tokens)), or remove that `Repository` |
+  | `NotInstalled` | Angband isn't installed on the repository's organization: its `GitHubInstallation` isn't accepted (the message gives angband-authz's reason, step 14c), or nothing names this one (the catalog has no installation of its own since step 17; before, when it named its own `owner`, step 14b). Only that organization's repositories are left out: the controller's grant keeps the others. Fix the `GitHubInstallation` ([page 4](04-credential-sources.md#github-app-installation-tokens)), or remove that `Repository` |
   | `NoTriggers` (`True`) | Nothing: it has no trigger, so it isn't watched |
 
-- **The controller's grant names its repositories as its list does**: `owner/repo` when an installation names the
-  owner (the catalog's `owner`, or a `GitHubInstallation`), the short name otherwise (step 14b); its runs' grants
+- **The controller's grant names its repositories as its list does**: `owner/repo`, every organization a
+  `GitHubInstallation` since step 17 (a short name only on a catalog whose own installation names no owner, step 14b); its runs' grants
   copy the list's spelling. A change to the catalog reaches them within 10 minutes (angband-users doesn't watch it).
   **Each organization's calls go through its own installation** (step 14c): for a repository the list names in full,
   the controller uses its owner's placeholder (`GITHUB_TOKEN` plus `__<OWNER>`), so a suspended or uninstalled

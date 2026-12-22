@@ -93,6 +93,12 @@ providers' organizations (the Antigravity and OpenCode harnesses come next, and 
         minutes: CI's setup found it, and it would be `AngbandSpikeOrg`'s after part AA.
     - **17d, the docs.** Guides 4, 5, 14, 15, 16, `onboard-organization.md`, the cheatsheet, `docs/installation.md`
       part AA, a learning.
+      - *17d done 2026-12-23, as planned, but:* guides 14 to 16 were mostly done with 17b; guide 4 has a section
+        of its own (*A catalog with no organization of its own*), and guides 5, 9 and 13, `onboard-new-repo.md` and
+        the cheatsheet follow; learning 99. Part AA's step 4 differs: `wif.env` becomes `wif_cheleb.env` (the key
+        rotation then goes by name, `--apply cheleb`), and `github-app.env` stays (`--first` renders
+        `AngbandSpikeOrg`'s object from it). Not changed: `install-guides/helm`'s example catalog still has its
+        installation inline, which keeps working (the rollback's path); moved with the guides' next run.
     - **17e, Anthropic organizations from the web UI** (decision 7). `POST` and `DELETE
       /v1/anthropic-organizations` (IDs shown to admins only); `angband organizations anthropic add|remove`; the
       Organizations page adds one, shows its check (`Valid`, or `Refused` with Anthropic's answer), removes one

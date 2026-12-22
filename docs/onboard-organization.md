@@ -118,9 +118,13 @@ scripts/store.sh import-app-key --env <env> ~/Downloads/<app-name>.*.private-key
 - **Then delete the `.pem`**, once an agent has reached GitHub (step 8). There is no backup of a key that can't be exported: if the
   store is lost, generate another key on GitHub and import it. The App and its installation don't change.
 
-## 6. The catalog
+## 6. The catalog, and the organization
 
-Four secrets, the same App and installation, each asking for the least it needs. **No list of repositories:** the
+Since step 17 ([plans/catalog-free-organizations.md](../plans/catalog-free-organizations.md)) the catalog says what a
+token may do, and the organization is a cluster object, a `GitHubInstallation`, as every other one is
+([page 4](guide/04-credential-sources.md#a-catalog-with-no-organization-of-its-own)).
+
+**The catalog:** four secrets, for whichever organization's App, each asking for the least it needs. **No list of repositories:** the
 installation (step 4) is the limit, and angband-api asks GitHub whether the person starting an agent may reach its
 repository. Each agent's grant narrows the token to that one repository.
 
@@ -130,11 +134,7 @@ GITHUB_APP_RO:            # agents that only read
   hosts: [github.com, api.github.com]
   surfaces: [authorization]
   source:
-    type: github-app
-    owner: <org>                             # the organization, as GitHub spells it: needed before a second one
-    clientId: Iv23xxxxxxxxxxxxxxxx           # step 2
-    installationId: "12345678"               # step 4: a number, in quotes
-    signer: {transit: {key: github-app-<env>}}
+    type: github-app                         # no clientId, installationId, key or owner: the organizations'
     permissions: {contents: read}
 GITHUB_APP_RW:            # agents and runs: push, open PRs
   # the same, with:
@@ -151,7 +151,7 @@ GITHUB_APP_CHECK:         # angband-api, for declaring a repository and checking
 - **Every other App secret is scoped** in each grant, to one repository (decision 33): angband-authz refuses a grant
   that holds one unscoped (`ScopeRequired`). The profiles' `repoScoped` and the controller's grant do it.
 
-- **A `repositories` list is still possible**, as a ceiling, names without `<org>/`: a grant's scope must then be within
+- **A `repositories` list is still possible**, as a ceiling, names in full (`<org>/<repo>`): a grant's scope must then be within
   it. Don't give one to `GITHUB_APP_TRIGGERS` or `GITHUB_APP_CHECK`: a repository declared outside the controller's
   stops the controller for all of them ([page 13](guide/13-triggers.md)).
 - **Without triggers,** leave those two out, with `controller.enabled` and `api.repositories.enabled` at `false`.
@@ -161,18 +161,36 @@ GITHUB_APP_CHECK:         # angband-api, for declaring a repository and checking
 | Installed with | The catalog is | Applied by |
 |---|---|---|
 | [the install guide](../install-guides/helm/README.md) | `catalog.secrets` in your private values (`values.example.yaml`) | `helm upgrade`, or ArgoCD |
-| this repository's environments (OrbStack) | [`deploy/catalog/grants.yaml`](../deploy/catalog/grants.yaml), the IDs in `~/.config/angband-catalog/<kube context>/github-app.env` | hand: `scripts/render-grants.sh <env> \| kubectl apply -f -` |
-
-For the second, `github-app.env` (mode 600, never in git):
-
-```sh
-GH_APP_CLIENT_ID=Iv23xxxxxxxxxxxxxxxx
-GH_APP_INSTALLATION_ID=12345678
-GH_APP_SIGNER=transit:github-app-<env>
-GH_APP_OWNER=<org>                  # the catalog's owner, on every github-app secret
-```
+| this repository's environments (OrbStack) | [`deploy/catalog/grants.yaml`](../deploy/catalog/grants.yaml), no private ID | hand: `scripts/render-grants.sh <env> \| kubectl apply -f -` |
 
 angband-authz reloads the catalog by itself, with no restart.
+
+**The organization,** a `GitHubInstallation` named after it, lower-cased, with the key of step 5:
+
+```yaml
+apiVersion: angband.io/v1alpha1
+kind: GitHubInstallation
+metadata: {name: <org-lower-cased>}
+spec:
+  owner: <org>                               # as GitHub spells it
+  clientId: Iv23xxxxxxxxxxxxxxxx             # step 2
+  installationId: "12345678"                 # step 4: a number, in quotes
+  signer: {transit: {key: github-app-<env>}}
+  anthropic: <name>                          # optional: its Anthropic organization (page 4)
+```
+
+In this repository's environments, its IDs are in `~/.config/angband-catalog/<kube context>/github-app.env` (mode 600,
+never in git), and the script renders it:
+
+```sh
+# github-app.env: GH_APP_CLIENT_ID=Iv23…  GH_APP_INSTALLATION_ID=12345678  GH_APP_SIGNER=transit:github-app-<env>  GH_APP_OWNER=<org>
+scripts/render-installation.sh --first [--anthropic <name>] <env> <org> | kubectl apply -f -
+```
+
+angband-authz checks it with GitHub within seconds: `kubectl get ghi <org-lower-cased>` says `Valid`, or why not
+([another organization](#another-organization) has the reasons). A catalog with the installation in it (`clientId`,
+`installationId`, `signer`, `owner` on each secret: before step 17) still works, for the rollback
+(`scripts/render-grants.sh --with-ids <env>`).
 
 ## 7. The rest of the values
 
@@ -239,12 +257,11 @@ place of a second catalog ([plans/several-organizations.md](../plans/several-org
 repositories then work as the first organization's: GitHub's installation and each person's access decide. Below,
 `<Other>` is its login, as GitHub spells it, and `<other>` the same lower-cased.
 
-**First, the catalog's `owner`.** The first organization's secrets in the catalog name their account, `owner:
-<org>` next to `clientId` (step 6; in this repository's environments, `GH_APP_OWNER=<org>` in `github-app.env`, then
-the catalog rendered and applied again). Without it, the first organization's repositories have no owner
-placeholder, and the controller, its grant then spanning two installations, has no plain one to use
-([page 4](guide/04-credential-sources.md#github-app-installation-tokens)). With it, Angband writes every scope in full
-(`<org>/<repo>`); give it 10 minutes to rewrite the controller's grant.
+**On a catalog with an installation of its own** (before step 17), first its `owner`: the first organization's secrets
+name their account, `owner: <org>` next to `clientId` (`GH_APP_OWNER=<org>` in `github-app.env`, then `scripts/render-grants.sh
+--with-ids`). Without it, the first organization's repositories have no owner placeholder, and the controller, its
+grant then spanning two installations, has no plain one to use ([page 4](guide/04-credential-sources.md#github-app-installation-tokens)).
+Since step 17 there is nothing to do: the first organization is a `GitHubInstallation` too.
 
 1. **The App, on the other organization** (steps 1 to 4 above, as one of its owners): created at
    `https://github.com/organizations/<Other>/settings/apps/new`, **Only on this account**, with the same permissions,
@@ -336,8 +353,8 @@ and once installed shows `checking`, then `ready`. The page lists every organiza
 /v1/organizations`, then `PUT /v1/organizations/<other>/installation` with its ID); `checking`; or `refused`, with
 angband-authz's reason. **`angband
 organizations remove <Other>`** deletes the object (its agents and runs lose GitHub at once). angband-api changes and
-removes only what it created (label `angband.io/created-by: angband-api`): an object applied by hand, and the
-catalog's own organization, stay a cluster admin's.
+removes only what it created (label `angband.io/created-by: angband-api`): an object applied by hand (the first
+organization's included), and an old catalog's own organization, stay a cluster admin's.
 
 **Its Anthropic organization** (step 16c): a new organization has none, so no organization's Claude access
 (`federated`) there, only people's own subscriptions. An admin links it to one an operator added and that is ready:
@@ -363,7 +380,9 @@ angband-authz's log has GitHub's answer: `kubectl -n angband-egress logs deploy/
 
 | What you see | Why |
 |---|---|
-| `credential unavailable` for every GitHub secret, and the catalog still says `__GH_APP_…__` | `github-app.env` is missing, or the catalog wasn't applied after it (step 6) |
+| `UnknownInstallation` for every grant on the organization | its `GitHubInstallation` is missing, or not `Valid` (`kubectl get ghi`, step 6) |
+| `OwnerRequired`, the grant not accepted | a scope names a short repository name: since step 17 it's `<org>/<repo>` (`angband extend` rewrites an older grant) |
+| `credential unavailable` for every GitHub secret, and the catalog still says `__GH_APP_…__` | a catalog rendered `--with-ids` without `github-app.env` (the rollback, step 6) |
 | `Integration not found`, or `A JSON web token could not be decoded` | the client ID isn't this App's, or the key isn't its key (compare the fingerprints, step 8) |
 | GitHub refuses the App's JWT for its time (`exp`, `iat`) | the cluster's clock is off: the JWT is backdated 60 s, no more |
 | `404` when a token is minted | the installation ID isn't this App's installation, or it was uninstalled |

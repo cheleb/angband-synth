@@ -461,6 +461,23 @@ New angband-api and angband-web images, and the chart's admission policy and ang
 | 2 | Web UI, *Admin*, *Organizations*: `WorldOfScala`, *Its Anthropic organization* `none`, **Unlink**; then `cheleb`, **Link** | each shows at once; meanwhile `angband up WorldOfScala/angband-spike --anthropic federated` is refused, *linked to no Anthropic organization*, in words | Done: unlinked from the web UI (angband-api logged it, `anthropic` empty); the `up` in between changed nothing (`angband-spike`'s grant and pod as before: a refusal comes as an `error` event in a `200` stream) |
 | 3 | `angband organizations anthropic WorldOfScala cheleb` (if not linked again) | `kubectl get ghi worldofscala -o jsonpath='{.spec.anthropic}'` is `cheleb`; a federated agent there works (part Y) | Done: linked again from the CLI; `.spec.anthropic` is `cheleb`; `angband organizations` shows `cheleb (ready)` |
 
+## AA. Organizations without the catalog's, on OrbStack
+
+Step 17 ([plans/catalog-free-organizations.md](../plans/catalog-free-organizations.md)): `AngbandSpikeOrg` becomes a
+`GitHubInstallation` like `WorldOfScala`, linked to `cheleb`, and the catalog loses its installation and its Anthropic
+IDs ([page 4](guide/04-credential-sources.md#a-catalog-with-no-organization-of-its-own)). Same App, same installation,
+same Transit key (`github-app-orbstack`): nothing changes on GitHub or in the Anthropic Console. The images are 17a to
+17c's (#285, #287, #289 and their digests). **Rolling back:** `scripts/render-grants.sh --with-ids orbstack |
+kubectl apply -f -`, then `kubectl delete ghi angbandspikeorg`: the state before step 2.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 0 | Any time: the shared namespace's spike leftovers, `kubectl -n angband-agents delete agentgrant spike-1 spike-3 spike-4 spike-5 spike-6` and `kubectl -n angband-agents delete pod agent-nolabel` | `kubectl -n angband-agents get agentgrants`: `angband-controller` and the runs' only | |
+| 1 | After 17a to 17c and their digests are synced | nothing changes: `angband organizations` shows `AngbandSpikeOrg` with *the catalog's own installation, and the catalog's Anthropic organization* (17b's wording), `WorldOfScala` `cheleb (ready)`; agents and runs as before | |
+| 2 | In one apply, the catalog without its installation and IDs, and `AngbandSpikeOrg`'s object: `{ scripts/render-grants.sh orbstack; echo ---; scripts/render-installation.sh --first --anthropic cheleb orbstack AngbandSpikeOrg; } \| kubectl apply -f -` | `kubectl -n angband-egress get cm angband-grants -o jsonpath='{.data.grants\.yaml}' \| grep -cE 'clientId\|organizationId'` is `0`; within seconds `kubectl get ghi angbandspikeorg`: `True`, `Valid`, `.spec.anthropic` `cheleb`; angband-authz's log `anthropic-wif secret: linked organizations only` and `github-app secret: organizations' installations only` | |
+| 3 | Check | `kubectl get agentgrants -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,REASON:.status.conditions[0].reason`: no `OwnerRequired`, `UnknownInstallation` or `NoAnthropicOrganization` (an older agent's grant with a short name is `OwnerRequired`: `angband extend <it>` rewrites it); the `Repository` objects `Watched`; `angband-spike` and `lopoe` read their repositories (`angband exec <agent> -- gh api repos/<owner>/angband-spike --jq .full_name`); a federated agent on each organization answers (`angband up <Owner>/angband-spike --anthropic federated`, then `claude -p hi`); `angband organizations`: both `cheleb (ready)`, no *catalog's own* | |
+| 4 | After a week without a rollback: `mv ~/.config/angband-catalog/orbstack/wif.env ~/.config/angband-catalog/orbstack/wif_cheleb.env` (`cheleb`'s IDs, by its name: the key rotation is then `scripts/wif-rotate-jwks.sh --apply cheleb`, [page 9](guide/09-operations.md#the-clusters-signing-key-rotated)). `github-app.env` stays: `--first` renders `AngbandSpikeOrg`'s object from it, as `github-app_worldofscala.env` does `WorldOfScala`'s | `scripts/wif-rotate-jwks.sh` lists `cheleb` with its file, no `--catalog` | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:
