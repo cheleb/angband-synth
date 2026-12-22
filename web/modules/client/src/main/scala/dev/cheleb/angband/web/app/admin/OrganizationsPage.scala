@@ -130,8 +130,11 @@ object OrganizationsPage:
         )
       ),
       child <-- target.map {
-        case Some(href) => a(cls := "scene-button", com.raquo.laminar.api.L.href := href, "Continue on GitHub")
-        case None       => span(cls := "request-when", "A GitHub organization's login, then continue on GitHub.")
+        // The server's page, not one of the app's: frontroute's LinkHandler takes any same-origin link without a
+        // rel (or rel="replace") as a route of its own, and the router has no onboard/<org>.
+        case Some(href) =>
+          a(cls := "scene-button", com.raquo.laminar.api.L.href := href, rel := "noopener", "Continue on GitHub")
+        case None => span(cls := "request-when", "A GitHub organization's login, then continue on GitHub.")
       }
     )
 

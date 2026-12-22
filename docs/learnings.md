@@ -1498,3 +1498,15 @@ to `https://github.com`, would let any injected markup post to GitHub.
 - **Where the other site sends the browser back, a `SameSite=Strict` cookie isn't sent:** the redirect is a
   navigation from GitHub. So the page it lands on is a page of the app, and its own calls, from Angband's origin,
   carry the session. The code GitHub adds is one-time, and the page takes it out of the address at once.
+
+## 95. A link to a page the server serves apart must say so to the app's router (2026-12-22)
+
+On OrbStack, *Continue on GitHub* on the Organizations page showed the app's "Page not found": frontroute's
+`LinkHandler` takes every same-origin link without a `rel` (or with `rel="replace"`) as one of the app's routes,
+and the router has no `onboard/<org>`, a page the server serves with its own policy (learning 94). Reloading
+worked: the server was right, the browser never asked it. The server's tests and e2e play the browser's requests,
+not its scripts, so none saw it.
+
+- **A link to a server's document carries a `rel`** (`noopener`, as the terminal's has): the router leaves it to the
+  browser. Any link to a path outside `Pages.all`/`Pages.lists` needs one.
+- **A test that asks the server for a page doesn't show how the page gets there:** the way in is the client's.
