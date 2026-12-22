@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // A catalog with no Anthropic organization of its own and no installation of its own (plans/catalog-free-organizations.md,
@@ -195,5 +197,20 @@ func TestCatalogFreeGitHub(t *testing.T) {
 	}
 	if d := call(whole, "ANGBAND_PH_GITHUB_APP_CHECK"); d.Allow || !strings.Contains(d.Reason+d.Detail, "no installation of its own") {
 		t.Errorf("the plain placeholder: %v (%s %s)", d.Allow, d.Reason, d.Detail)
+	}
+}
+
+// 17c: an installation or an Anthropic organization GitHub or Anthropic couldn't be asked about is checked again soon;
+// one checked for an older generation, or with another answer, waits for its own turn.
+func TestUnreachableRetried(t *testing.T) {
+	obj := func(name string, gen int64, reason string, observed int64) any {
+		u := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": name}}}
+		u.SetGeneration(gen)
+		u.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Accepted", "reason": reason, "observedGeneration": observed}}}
+		return u
+	}
+	got := unreachable([]any{obj("a", 1, "Unreachable", 1), obj("b", 2, "Unreachable", 1), obj("c", 1, "Valid", 1), "not an object"}, "Unreachable")
+	if len(got) != 1 || got[0] != "a" {
+		t.Errorf("got %v, want [a]", got)
 	}
 }

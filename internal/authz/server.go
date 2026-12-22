@@ -642,9 +642,13 @@ func Run(ctx context.Context, c Config) error {
 		// The installations' checks, one at a time (each asks GitHub), and all of them again every 10 minutes: one
 		// suspended or reinstalled meanwhile shows. The Anthropic organizations' the same way (each asks Anthropic): a
 		// federation rule removed meanwhile shows.
+		// One GitHub or Anthropic couldn't be asked about (Unreachable: at a start, before the egress is up) is asked
+		// again soon, not 10 minutes later: until then, its organization has no GitHub, or no Claude.
 		go func() {
 			every := time.NewTicker(10 * time.Minute)
 			defer every.Stop()
+			soon := time.NewTicker(retryUnreachable)
+			defer soon.Stop()
 			for {
 				select {
 				case <-run.Done():
@@ -652,6 +656,13 @@ func Run(ctx context.Context, c Config) error {
 				case <-every.C:
 					checkAll()
 					checkOrgs()
+				case <-soon.C:
+					for _, n := range unreachable(instInf.GetStore().List(), InstallationUnreachable) {
+						checks.add(n)
+					}
+					for _, n := range unreachable(orgInf.GetStore().List(), AnthropicOrgUnreachable) {
+						orgChecks.add(n)
+					}
 				case <-orgChecks.wake:
 					for _, n := range orgChecks.take() {
 						if !leading.Load() {

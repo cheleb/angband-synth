@@ -87,7 +87,10 @@ providers' organizations (the Antigravity and OpenCode harnesses come next, and 
         namespace's grants name the test repository in full, and `spike-4` its repository (`angband.io/repo`), so
         its tokens are its organization's. T36 and T47 change the organization's objects, not the catalog; T146b
         expects `OwnerRequired` for a short name; T157 is now the first organization as an object, a grant naming no
-        repository, and the rollback. angband-authz says a disallowed token endpoint before missing IDs (T55).
+        repository, and the rollback. angband-authz says a disallowed token endpoint before missing IDs (T55), and an
+        `AnthropicOrganization`'s check names it. An installation or Anthropic organization angband-authz couldn't
+        ask about (`Unreachable`, at a start before the egress is up) is checked again within 20 seconds, not 10
+        minutes: CI's setup found it, and it would be `AngbandSpikeOrg`'s after part AA.
     - **17d, the docs.** Guides 4, 5, 14, 15, 16, `onboard-organization.md`, the cheatsheet, `docs/installation.md`
       part AA, a learning.
     - **17e, Anthropic organizations from the web UI** (decision 7). `POST` and `DELETE
