@@ -1,0 +1,16 @@
+# Dependabot: a pull request when the web client's npm packages have a new release (its package.json and
+# bun.lock). Only the client for now: the Go modules, sbt and the images are bumped by hand. An exception in
+# web/osv-scanner.toml (make web-vuln) waits on one of these releases: drop it with the bump that fixes it.
+version: 2
+updates:
+  - package-ecosystem: bun
+    directory: /web/modules/client
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      client-minor:           # one PR for every minor and patch release of the week; a major one has its own
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "web client"
