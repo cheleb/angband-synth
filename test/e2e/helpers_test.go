@@ -58,6 +58,12 @@ func eventually(d, every time.Duration, f func() bool) bool {
 
 // --- angband-authz: the catalog, its settings, restarts ---
 
+// full is a repository of the test repository's owner, by its full name (step 17: no short names).
+func (e *env) full(name string) string {
+	owner, _, _ := strings.Cut(e.repo, "/")
+	return owner + "/" + name
+}
+
 // scoped is how a grant names the repository full (owner/repo) on this cluster (step 14b): in full when the catalog
 // names its installation's owner or has none of its own (step 17), the short name otherwise (a catalog from before 14).
 func (e *env) scoped(t *testing.T, full string) string {
@@ -390,7 +396,7 @@ func (e *env) patchGrant(t *testing.T, name string, spec map[string]any) {
 // replaced, not applied: the CRD's lists are sets, and server-side apply would merge in another manager's items.
 func (e *env) restoreGrants(t *testing.T) {
 	t.Helper()
-	objs, err := readObjects("manifests/agentgrants.yaml")
+	objs, err := readObjects("manifests/agentgrants.yaml", e.repo)
 	if err != nil {
 		t.Fatal(err)
 	}

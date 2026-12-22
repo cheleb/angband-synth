@@ -242,6 +242,21 @@ func (p *Policy) GitHubAPI() string {
 
 // WIFEndpoint is where an AnthropicOrganization's tokens are exchanged (plans/anthropic-organizations.md): the token
 // endpoint and audience of the catalog's first anthropic-wif secret, by name. False with none.
+// wifUnavailable is why the catalog's anthropic-wif secrets have no endpoint (WIFEndpoint): the first one's, by name;
+// "" when it has none.
+func (p *Policy) wifUnavailable() string {
+	if p == nil {
+		return ""
+	}
+	var out, first string
+	for _, s := range p.Secrets {
+		if s.Kind == "anthropic-wif" && s.WIF == nil && s.Unavailable != "" && (first == "" || s.Name < first) {
+			out, first = s.Name+": "+s.Unavailable, s.Name
+		}
+	}
+	return out
+}
+
 func (p *Policy) WIFEndpoint() (WIFConfig, bool) {
 	if p == nil {
 		return WIFConfig{}, false
@@ -354,10 +369,11 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 				// Step 17: no Anthropic organization of its own. Its endpoint and audience are the defaults a
 				// repository's linked organization's tokens are minted with (federatedFor).
 				sec.LinkedOnly, sec.Unavailable = true, "anthropic-wif: "+linkedOnly
+			case checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts) != nil:
+				// First: without IDs, the endpoint is all there is to say about it.
+				sec.Unavailable = "anthropic-wif: " + checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts).Error()
 			case err != nil:
 				sec.Unavailable = "anthropic-wif: " + err.Error()
-			case checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts) != nil:
-				sec.Unavailable = "anthropic-wif: " + checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts).Error()
 			case src.WIF == nil:
 				sec.Unavailable = "anthropic-wif: not available in this process"
 			default:

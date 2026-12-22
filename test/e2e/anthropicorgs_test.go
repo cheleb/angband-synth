@@ -121,7 +121,7 @@ func TestAnthropicOrganizations(t *testing.T) {
 }
 
 // Step 16b (plans/anthropic-organizations.md, decision 4): a grant's federated tokens are its repository's
-// organization's Anthropic organization: the catalog's for the catalog's own, org-b's link for org-b's, none when
+// organization's Anthropic organization: the first organization's link for its own, org-b's for org-b's, none when
 // unlinked (T155). Alice, who writes both angband-spike repositories, is granted the organization's access on both.
 func TestAnthropicOrganizationOfRepository(t *testing.T) {
 	if E.real {
@@ -183,7 +183,7 @@ func TestAnthropicOrganizationOfRepository(t *testing.T) {
 			t.Fatalf("org-b's installation: %q", got)
 		}
 		for name, c := range map[string]struct{ repo, want string }{
-			"t155a": {E.repo, "e2e-org-0001"},                // the catalog's
+			"t155a": {E.repo, "e2e-org-0001"},                // the first organization's link
 			"t155b": {"org-b/angband-spike", "e2e-org-0002"}, // org-b's link
 		} {
 			top.Cleanup(func() { agentDown(top, aliceNS, name) }) // T155b uses them
@@ -206,7 +206,7 @@ func TestAnthropicOrganizationOfRepository(t *testing.T) {
 			t.Errorf("t155b, org-b unlinked: %s", got)
 		}
 		if got := E.acceptedIn(t, aliceNS, "t155a"); got != "True/Valid" {
-			t.Errorf("t155a, on the catalog's organization: %s", got)
+			t.Errorf("t155a, on the first organization: %s", got)
 		}
 		link(t, second)
 		eventually(30*time.Second, 500*time.Millisecond, func() bool { got = E.acceptedIn(t, aliceNS, "t155b"); return got == "True/Valid" })
@@ -240,6 +240,63 @@ func (e *env) linkedOrganization(t *testing.T, owner, anthropic string) {
 	if !eventually(30*time.Second, 500*time.Millisecond, func() bool { return e.anthropicAccepted(t, anthropic) == "True/Valid" }) {
 		t.Fatalf("%s: %q, want True/Valid", anthropic, e.anthropicAccepted(t, anthropic))
 	}
+}
+
+// firstAnthropic is the AnthropicOrganization the test repository's organization is linked to (step 17: e2e on kind).
+func (e *env) firstAnthropic(t *testing.T) string {
+	t.Helper()
+	owner, _, _ := strings.Cut(e.repo, "/")
+	u, err := e.dyn.Resource(installationGVR).Get(bg(t), strings.ToLower(owner), metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("%s's GitHubInstallation: %v", owner, err)
+	}
+	l, _, _ := unstructured.NestedString(u.Object, "spec", "anthropic")
+	if l == "" {
+		t.Fatalf("%s is linked to no Anthropic organization", owner)
+	}
+	return l
+}
+
+// editAnthropic merge-patches an AnthropicOrganization's spec, waits for its check, and returns a function putting it
+// back (checked again: Valid).
+func (e *env) editAnthropic(t *testing.T, name string, spec map[string]any) (restore func()) {
+	t.Helper()
+	res := e.dyn.Resource(v1alpha1.AnthropicOrganizationResource)
+	before, err := res.Get(bg(t), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("AnthropicOrganization %s: %v", name, err)
+	}
+	old, _, _ := unstructured.NestedMap(before.Object, "spec")
+	patch := func(spec map[string]any) {
+		b, _ := json.Marshal(map[string]any{"spec": spec})
+		if _, err := res.Patch(bg(t), name, types.MergePatchType, b, metav1.PatchOptions{}); err != nil {
+			t.Fatalf("AnthropicOrganization %s: %v", name, err)
+		}
+		eventually(30*time.Second, 500*time.Millisecond, func() bool { return e.anthropicAccepted(t, name) != "" })
+	}
+	patch(spec)
+	return func() {
+		patch(old)
+		if !eventually(30*time.Second, 500*time.Millisecond, func() bool { return e.anthropicAccepted(t, name) == "True/Valid" }) {
+			t.Errorf("AnthropicOrganization %s restored: %s", name, e.anthropicAccepted(t, name))
+		}
+	}
+}
+
+// anthropicMessage is an AnthropicOrganization's Accepted condition's message, for its current generation ("" if none).
+func (e *env) anthropicMessage(t *testing.T, name string) string {
+	t.Helper()
+	u, err := e.dyn.Resource(v1alpha1.AnthropicOrganizationResource).Get(bg(t), name, metav1.GetOptions{})
+	if err != nil {
+		return ""
+	}
+	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
+	for _, c := range conds {
+		if m, ok := c.(map[string]any); ok && m["type"] == "Accepted" && m["observedGeneration"] == u.GetGeneration() {
+			return fmt.Sprint(m["message"])
+		}
+	}
+	return ""
 }
 
 // anthropicAccepted is an AnthropicOrganization's Accepted condition as "Status/Reason" ("" if none yet).
@@ -313,7 +370,8 @@ func TestAnthropicLinksThroughTheAPI(t *testing.T) {
 		if r := alice.run(t, "", "organizations", "anthropic", "org-b", ready); r.code != 0 || link(t) != ready {
 			t.Fatalf("to a ready one: %s, linked %q", r, link(t))
 		}
-		if r := alice.run(t, "", "organizations"); r.code != 0 || !strings.Contains(r.stdout, ready+" (ready)") || !strings.Contains(r.stdout, "the catalog's own installation") {
+		if r := alice.run(t, "", "organizations"); r.code != 0 || !strings.Contains(r.stdout, ready+" (ready)") || !strings.Contains(r.stdout, E.firstAnthropic(t)+" (ready)") ||
+			strings.Contains(r.stdout, "the catalog's own installation") {
 			t.Errorf("the organizations: %s", r)
 		}
 		if r := alice.run(t, "", "organizations", "anthropic", "org-b", "none"); r.code != 0 || link(t) != "" {

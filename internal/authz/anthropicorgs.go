@@ -43,6 +43,9 @@ type AnthropicOrgChecker struct {
 func (c *AnthropicOrgChecker) Check(ctx context.Context, spec v1alpha1.AnthropicOrganizationSpec) (ok bool, reason, msg string) {
 	end, found := c.Policy().WIFEndpoint()
 	if !found {
+		if why := c.Policy().wifUnavailable(); why != "" {
+			return false, AnthropicOrgNoCatalog, "the catalog's anthropic-wif secret has no token endpoint to ask: " + why
+		}
 		return false, AnthropicOrgNoCatalog, "no anthropic-wif secret in the catalog: no token endpoint to ask"
 	}
 	// The catalog's endpoint and audience are the defaults; the object's own win (step 17, decision 2).

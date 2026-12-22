@@ -51,7 +51,9 @@ web:
   image: {repository: angband-web, tag: e2e, pullPolicy: Never}    # built and loaded into kind by setup.sh
   host: web.angband-e2e.test
 
-# The catalog, as on OrbStack, with the fake's made-up IDs (the fake checks them).
+# The catalog, as on OrbStack since step 17 (plans/catalog-free-organizations.md): no installation and no Anthropic
+# organization of its own. The first organization, angband-e2e, is a GitHubInstallation linked to the
+# AnthropicOrganization e2e, with the fake's made-up IDs (the fake checks them): setup.sh renders both with the scripts.
 catalog:
   create: true
   secrets:
@@ -63,18 +65,14 @@ catalog:
       placeholder: ANGBAND_PH_ANTHROPIC_FEDERATED
       hosts: [api.anthropic.com]
       surfaces: [authorization]
-      source: {type: anthropic-wif, federationRuleId: fdrl_e2etest0001, organizationId: e2e-org-0001, workspaceId: wrkspc_e2etest01}
+      source: {type: anthropic-wif}   # the endpoint and audience only: each organization's own IDs, linked
     GITHUB_APP_RO:
       placeholder: ANGBAND_PH_GITHUB_APP_RO
       hosts: [github.com, api.github.com]
       surfaces: [authorization]
       source:
         type: github-app
-        clientId: Iv1.e2etest
-        installationId: "4242"
-        owner: angband-e2e   # its account: owner/repo of it means this installation (step 14a)
-        signer: {transit: {key: github-app-e2e}}
-        repositories: [angband-spike, angband-spike-other]   # an optional ceiling, kept on this one secret (T65); the others have none (decision 33)
+        repositories: [angband-e2e/angband-spike, angband-e2e/angband-spike-other]   # an optional ceiling, kept on this one secret (T65); the others have none (decision 33)
         permissions: {contents: read}
     GITHUB_APP_RW:
       placeholder: ANGBAND_PH_GITHUB_APP_RW
@@ -82,10 +80,6 @@ catalog:
       surfaces: [authorization]
       source:
         type: github-app
-        clientId: Iv1.e2etest
-        installationId: "4242"
-        owner: angband-e2e   # its account: owner/repo of it means this installation (step 14a)
-        signer: {transit: {key: github-app-e2e}}
         permissions: {contents: write, pull_requests: write}   # as on OrbStack: triggered runs open PRs (T108)
     # angband-controller's own (phase 7d): it reads and labels issues, comments, and lists PRs.
     GITHUB_APP_TRIGGERS:
@@ -94,10 +88,6 @@ catalog:
       surfaces: [authorization]
       source:
         type: github-app
-        clientId: Iv1.e2etest
-        installationId: "4242"
-        owner: angband-e2e   # its account: owner/repo of it means this installation (step 14a)
-        signer: {transit: {key: github-app-e2e}}
         permissions: {issues: write, pull_requests: read}
     # angband-api's (phase 8, step 7b): whether the App reaches a repository, and who its admins are.
     GITHUB_APP_CHECK:
@@ -106,10 +96,6 @@ catalog:
       surfaces: [authorization]
       source:
         type: github-app
-        clientId: Iv1.e2etest
-        installationId: "4242"
-        owner: angband-e2e   # its account: owner/repo of it means this installation (step 14a)
-        signer: {transit: {key: github-app-e2e}}
         permissions: {metadata: read}
         installation: true   # the only App secret a grant may hold unscoped (decision 33)
     # Injected: no placeholder; angband-authz sets it for agents granted it, on the mirror's requests only.

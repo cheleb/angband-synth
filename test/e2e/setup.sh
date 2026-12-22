@@ -172,6 +172,15 @@ scripts/store.sh import-app-key --env e2e --owner org-b "$CREDS/github-app-org-b
 
 step "Angband (the chart, with helm: deploy/values/e2e.yaml)"
 kubectl apply --server-side -f deploy/crds/
+# The first organization (step 17): no longer the catalog's own, but objects, as an operator renders them on OrbStack
+# (docs/installation.md, part AA): its GitHubInstallation, with the catalog's Transit key, linked to the
+# AnthropicOrganization e2e, with the fake's made-up IDs.
+CATALOG_DIR=$E2E_DIR/catalog
+mkdir -p "$CATALOG_DIR" && chmod 700 "$CATALOG_DIR"
+printf 'GH_APP_CLIENT_ID=Iv1.e2etest\nGH_APP_INSTALLATION_ID=4242\nGH_APP_SIGNER=transit:github-app-e2e\nGH_APP_OWNER=angband-e2e\n' > "$CATALOG_DIR/github-app.env"
+printf 'WIF_ORG_ID=e2e-org-0001\nWIF_RULE_ID=fdrl_e2etest0001\nWIF_WORKSPACE_ID=wrkspc_e2etest01\n' > "$CATALOG_DIR/wif_e2e.env"
+ANGBAND_CATALOG_DIR=$CATALOG_DIR scripts/render-anthropic-organization.sh e2e | kubectl apply -f - >/dev/null
+ANGBAND_CATALOG_DIR=$CATALOG_DIR scripts/render-installation.sh --first --anthropic e2e e2e angband-e2e | kubectl apply -f - >/dev/null
 # The chart owns its namespaces (labels included): the shared agents' one, the egress one, the API's. They exist
 # already (the store and trust-manager needed them), so mark them for helm to adopt, as ArgoCD does.
 for n in $NS $EGRESS $API_NS $PERSONAL_NS $WEB_NS; do

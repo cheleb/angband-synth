@@ -120,19 +120,21 @@ func TestPhase8(t *testing.T) {
 		}
 	})
 
+	// Since step 17 the catalog's endpoint is every linked organization's: none is accepted, saying why.
 	t.Run("T55 a token endpoint on another host", func(t *testing.T) {
+		anthropic := E.firstAnthropic(t)
 		restore := E.editCatalog(t, func(s map[string]any) { source(s, "ANTHROPIC_FEDERATED")["tokenUrl"] = "https://example.com/collect" })
 		var h http
 		var l LogLine
-		if !eventually(20*time.Second, time.Second, func() bool {
+		if !eventually(30*time.Second, time.Second, func() bool {
 			h = E.bearer(t, fed)
 			l = E.lastDeny(t, h.at, "spike-4")
-			return h.code == 403 && l != nil && strings.Contains(l.Str("reason"), "credential unavailable")
+			return h.code == 403 && l != nil && strings.Contains(l.Str("reason"), "not accepted (NoAnthropicOrganization)")
 		}) {
 			t.Fatalf("→ %d, deny %v", h.code, l)
 		}
-		if !strings.Contains(l.Str("reason"), "credential unavailable") || !strings.Contains(l.Str("detail"), "example.com is not allowed") {
-			t.Fatalf("deny: %v", l)
+		if m := E.anthropicMessage(t, anthropic); !strings.Contains(m, "example.com is not allowed") {
+			t.Fatalf("%s: %q, want the endpoint refused", anthropic, m)
 		}
 		restore()
 		if !eventually(20*time.Second, time.Second, func() bool { return E.bearer(t, fed).code == 200 }) {

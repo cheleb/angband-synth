@@ -269,7 +269,7 @@ func TestAPIActions(t *testing.T) {
 
 	t.Run("T120f a run's output, followed; then stopped", func(t *testing.T) {
 		owner, repo, _ := strings.Cut(E.repo, "/")
-		run, err := aliceAgents.StartRun(bg(t), agent.RunOptions{Owner: owner, Repo: repo, Base: "t120",
+		run, err := aliceAgents.StartRun(bg(t), agent.RunOptions{Owner: owner, Repo: repo, Scoped: E.scoped(t, owner+"/"+repo), Base: "t120",
 			Command: []string{"sh", "-c", "echo first; sleep 3; echo last"}})
 		if err != nil {
 			t.Fatal(err)

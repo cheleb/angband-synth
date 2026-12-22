@@ -138,26 +138,29 @@ func TestPhase6b(t *testing.T) {
 
 	// T34 (refresh) is TestRenewal, with T45: one window with a short token cache for both.
 
+	// Since step 17 the organization is the repository's organization's AnthropicOrganization: angband-authz checks
+	// it with Anthropic, refuses it, and the grants spending it with it.
 	t.Run("T36 a wrong organization fails closed", func(t *testing.T) {
-		restore := E.editCatalog(t, func(s map[string]any) { source(s, "ANTHROPIC_FEDERATED")["organizationId"] = uuid.NewString() })
+		anthropic := E.firstAnthropic(t)
+		restore := E.editAnthropic(t, anthropic, map[string]any{"organizationId": uuid.NewString()})
+		if got := E.anthropicAccepted(t, anthropic); got != "False/Refused" {
+			t.Fatalf("%s with another organization ID: %s, want False/Refused", anthropic, got)
+		}
 		var h http
 		var l LogLine
 		if !eventually(20*time.Second, time.Second, func() bool {
 			h = E.bearer(t, fed)
 			l = E.lastDeny(t, h.at, "spike-4")
-			return h.code == 403 && l != nil && strings.Contains(l.Str("reason"), "credential unavailable")
+			return h.code == 403 && l != nil && strings.Contains(l.Str("reason"), "not accepted (NoAnthropicOrganization)")
 		}) {
 			t.Fatalf("→ %d, deny %v", h.code, l)
-		}
-		if !strings.Contains(l.Str("reason"), "credential unavailable") || !strings.Contains(l.Str("detail"), "HTTP 401") {
-			t.Fatalf("deny: %v", l)
 		}
 		if E.gatewayLine(t, h.at, "/v1/messages/count_tokens", "UAEX") == "" {
 			t.Error("forwarded? no UAEX in the gateway's log")
 		}
 		restore()
 		if !eventually(20*time.Second, time.Second, func() bool { return E.bearer(t, fed).code == 200 }) {
-			t.Fatal("T36r: not 200 after the catalog was restored")
+			t.Fatal("T36r: not 200 after the organization was restored")
 		}
 	})
 

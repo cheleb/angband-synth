@@ -40,6 +40,25 @@ func grantFromUnstructured(u *unstructured.Unstructured) (*AgentGrant, error) {
 }
 
 // acceptedCondition is the Accepted condition currently on the object (empty map if none).
+// retryUnreachable is how soon an object whose check couldn't reach GitHub or Anthropic is checked again.
+const retryUnreachable = 20 * time.Second
+
+// unreachable are the objects whose Accepted condition, for their current generation, says reason (Unreachable): those
+// to check again soon.
+func unreachable(objs []any, reason string) []string {
+	var out []string
+	for _, o := range objs {
+		u, ok := o.(*unstructured.Unstructured)
+		if !ok {
+			continue
+		}
+		if c := acceptedCondition(u); c["reason"] == reason && c["observedGeneration"] == u.GetGeneration() {
+			out = append(out, u.GetName())
+		}
+	}
+	return out
+}
+
 func acceptedCondition(u *unstructured.Unstructured) map[string]any {
 	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
 	for _, c := range conds {

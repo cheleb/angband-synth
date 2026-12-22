@@ -145,7 +145,7 @@ func firstNonEmpty(a, b string) string {
 
 // applyFile server-side applies every object of a YAML file (AgentGrants).
 func (e *env) applyFile(ctx context.Context, path string) error {
-	objs, err := readObjects(path)
+	objs, err := readObjects(path, e.repo)
 	if err != nil {
 		return err
 	}
@@ -157,14 +157,14 @@ func (e *env) applyFile(ctx context.Context, path string) error {
 	return nil
 }
 
-func readObjects(path string) ([]*unstructured.Unstructured, error) {
-	f, err := os.Open(path)
+// readObjects reads a manifest's objects, __REPO__ the test repository (owner/name: step 17, full names everywhere).
+func readObjects(path, repo string) ([]*unstructured.Unstructured, error) {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	var out []*unstructured.Unstructured
-	dec := utilyaml.NewYAMLOrJSONDecoder(f, 4096)
+	dec := utilyaml.NewYAMLOrJSONDecoder(strings.NewReader(strings.ReplaceAll(string(b), "__REPO__", repo)), 4096)
 	for {
 		u := &unstructured.Unstructured{}
 		if err := dec.Decode(&u.Object); errors.Is(err, io.EOF) {
