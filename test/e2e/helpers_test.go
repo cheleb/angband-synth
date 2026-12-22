@@ -396,7 +396,7 @@ func (e *env) patchGrant(t *testing.T, name string, spec map[string]any) {
 // replaced, not applied: the CRD's lists are sets, and server-side apply would merge in another manager's items.
 func (e *env) restoreGrants(t *testing.T) {
 	t.Helper()
-	objs, err := readObjects("manifests/agentgrants.yaml")
+	objs, err := readObjects("manifests/agentgrants.yaml", e.repo)
 	if err != nil {
 		t.Fatal(err)
 	}
