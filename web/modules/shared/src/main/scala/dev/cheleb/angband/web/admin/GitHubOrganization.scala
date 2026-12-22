@@ -7,7 +7,7 @@ import zio.json.JsonCodec
  * A GitHub organization Angband works in, as an admin sees it (step 14e).
  * `state` is angband-api's word (`ready`, `installing`, `checking`, `refused`),
  * kept as text. `managed`: onboarded through Angband, which may remove it; the
- * configuration's organization and those applied by hand stay an operator's.
+ * old catalog's own installation and those applied by hand stay an operator's.
  * `installUrl`: where to install its App, until it's installed. `anthropic`:
  * where its Claude access (`federated`) comes from (step 16c).
  */
@@ -25,8 +25,8 @@ final case class GitHubOrganization(
 
 /**
  * An organization's link to an Anthropic organization, as angband-api says it:
- * `configuration` (the configuration's own organization, with its own), `none`,
- * or the linked one's state (`ready`, `checking`, `refused`, `missing`).
+ * `none`, or the linked one's state (`ready`, `checking`, `refused`,
+ * `missing`). Absent for an old catalog's own installation (step 17).
  */
 final case class AnthropicLink(name: Option[String], state: String, detail: Option[String]) derives JsonCodec, Schema
 

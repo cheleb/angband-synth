@@ -75,4 +75,24 @@ func TestOrganizationsOnGitHub(t *testing.T) {
 			t.Errorf("%s: %d %s (GitHub asked %d times), want 409 %q, GitHub not asked", repo, st, detail, len(gh.vias), want)
 		}
 	}
+
+	// Step 17: a catalog with no installation of its own. The organization it named is no longer installed; an
+	// object's still is, through its own placeholder; the list has the objects only.
+	cm := must[*corev1.ConfigMap](t)(kc.CoreV1().ConfigMaps("default").Get(ctx, "catalog", metav1.GetOptions{}))
+	cm.Data["grants.yaml"] = strings.NewReplacer(`clientId: x, installationId: "1", owner: Org, privateKey: K, `, "",
+		`clientId: x, installationId: "1", privateKey: K, `, "").Replace(cm.Data["grants.yaml"])
+	must[*corev1.ConfigMap](t)(kc.CoreV1().ConfigMaps("default").Update(ctx, cm, metav1.UpdateOptions{}))
+	if strings.Contains(cm.Data["grants.yaml"], "installationId") {
+		t.Fatalf("the template catalog: %s", cm.Data["grants.yaml"])
+	}
+	if st, detail := up("Org/rw"); st != 409 || !strings.Contains(detail, "Angband isn't installed on Org") || len(gh.vias) != 0 {
+		t.Errorf("the catalog's former owner: %d %s", st, detail)
+	}
+	if st, detail := up("org-b/rw"); strings.Contains(detail, "installed") || len(gh.vias) != 2 || gh.vias[0] != "org-b" {
+		t.Errorf("org-b, with a template catalog: %d %s, via %q", st, detail, gh.vias)
+	}
+	// The list (an admin's: TestAnthropicLinks lists an old catalog's) has no catalog's own.
+	if in, objs, err := s.known(ctx); err != nil || len(catalogOwners(in)) != 0 || !in.Template || len(objs) != 2 {
+		t.Errorf("known, with a template catalog: %+v %d %v", in, len(objs), err)
+	}
 }

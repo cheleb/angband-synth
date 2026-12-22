@@ -464,8 +464,9 @@ paths:
       operationId: listOrganizations
       summary: The GitHub organizations Angband works in, and whether each is ready (an admin's)
       description: |
-        The configuration's own organization first (`managed: false`), then each other one, by name: those onboarded
-        here (`managed: true`) and those an operator added by hand (`managed: false`, changed by hand only).
+        Each organization, by name: those onboarded here (`managed: true`) and those an operator added by hand
+        (`managed: false`, changed by hand only). A catalog from before step 17, with an installation of its own, adds
+        that one first (`managed: false`, no `anthropic`, `detail` saying so), until an operator re-renders it.
       responses:
         '200':
           description: The organizations.
@@ -570,10 +571,10 @@ paths:
       description: |
         Its repositories' agents and runs with the organization's Claude access (`federated`) get their tokens from
         that Anthropic organization (plans/anthropic-organizations.md); with none, they have no such access there.
-        Any organization but the configuration's own, which uses the configuration's. Only to an Anthropic
-        organization that is `ready`: one that trusts this cluster, which an operator adds
-        (`GET /anthropic-organizations`). `404` (`not_found`) for an organization Angband doesn't know; `409`
-        (`conflict`) for the configuration's own, or an Anthropic organization that isn't ready.
+        Any organization, onboarded here or added by hand. Only to an Anthropic organization that is `ready`: one
+        that trusts this cluster, which an operator adds (`GET /anthropic-organizations`). `404` (`not_found`) for an
+        organization Angband doesn't know; `409` (`conflict`) for an Anthropic organization that isn't ready, or an old
+        catalog's own installation (an operator makes it an object first).
       requestBody:
         required: true
         content:
@@ -1253,9 +1254,9 @@ components:
       required: [owner, managed, state]
       properties:
         owner: {type: string, description: "The organization's login, as GitHub spells it.", example: AngbandSpikeOrg}
-        managed: {type: boolean, description: "Onboarded through this API, which may remove it; else the configuration's or an operator's."}
+        managed: {type: boolean, description: "Onboarded through this API, which may remove it; else an operator's."}
         state: {$ref: '#/components/schemas/OrganizationState'}
-        detail: {type: string, description: "Why it isn't ready."}
+        detail: {type: string, description: "Why it isn't ready; or what an old catalog's own installation is."}
         app: {type: string, description: "Its GitHub App's client ID."}
         installationId: {type: string, description: "The App's installation on it."}
         installUrl: {type: string, description: "Where to install its App, while it isn't installed (managed ones only)."}
@@ -1263,8 +1264,7 @@ components:
 
     AnthropicLink:
       description: |
-        Where an organization's Claude access (`federated`) comes from. `configuration`: the configuration's own
-        organization, with the configuration's Anthropic organization. `none`: no link, so no such access there.
+        Where an organization's Claude access (`federated`) comes from. `none`: no link, so no such access there.
         Linked (`name`): the Anthropic organization's state, `missing` when there is none of that name.
       type: object
       required: [state]
@@ -1272,7 +1272,7 @@ components:
         name: {type: string, description: "The linked Anthropic organization."}
         state:
           type: string
-          enum: [configuration, none, ready, checking, refused, missing]
+          enum: [none, ready, checking, refused, missing]
         detail: {type: string, description: "Why it isn't ready."}
 
     AnthropicOrganization:

@@ -763,10 +763,16 @@ object FakeAngbandApi:
   )
 
   /**
-   * The catalog's organization, and one a cluster admin applied by hand.
+   * An old catalog's own installation (step 17: no link, its detail says so),
+   * and one a cluster admin applied by hand.
    */
   val knownOrganizations = List(
-    Organization("angband-e2e", managed = false, "ready", anthropic = Some(AnthropicLink(state = "configuration"))),
+    Organization(
+      "angband-e2e",
+      managed = false,
+      "ready",
+      detail = Some("the catalog's own installation, and the catalog's Anthropic organization: an old catalog")
+    ),
     Organization(
       "org-b",
       managed = false,
@@ -900,9 +906,9 @@ object FakeAngbandApi:
 
     def linkOrganization(owner: String, name: Option[String]): (Either[Problem, Organization], State) =
       (known(owner), name.map(n => knownAnthropic.find(_.name == n))) match
-        case (None, _)                                                      => (Left(problem(404, "not_found", s"Angband doesn't know $owner")), this)
-        case (Some(o), _) if o.anthropic.exists(_.state == "configuration") =>
-          (Left(problem(409, "conflict", s"$owner is the configuration's own organization")), this)
+        case (None, _)                           => (Left(problem(404, "not_found", s"Angband doesn't know $owner")), this)
+        case (Some(o), _) if o.anthropic.isEmpty =>
+          (Left(problem(409, "conflict", s"$owner is the catalog's own installation")), this)
         case (_, Some(None)) =>
           (Left(problem(409, "conflict", s"Angband knows no Anthropic organization ${name.get}")), this)
         case (_, Some(Some(a))) if a.state != "ready" =>

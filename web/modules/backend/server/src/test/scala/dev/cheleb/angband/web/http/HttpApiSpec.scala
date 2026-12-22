@@ -1267,7 +1267,9 @@ object HttpApiSpec extends ZIOSpecDefault:
         linked.body
           .fromJson[GitHubOrganization]
           .exists(_.anthropic.exists(l => l.name.contains("acme") && l.state == "ready")),
-        listed.exists(o => o.owner == "angband-e2e" && o.anthropic.exists(_.state == "configuration")),
+        listed.exists(o =>
+          o.owner == "angband-e2e" && o.anthropic.isEmpty && o.detail.exists(_.contains("catalog's own"))
+        ),
         refused.status == 409,
         refused.body.contains("isn't ready"),
         own.status == 409,

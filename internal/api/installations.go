@@ -24,8 +24,8 @@ func (s *Server) installations(ctx context.Context) (*agent.Installations, error
 		s.Log.Warn("the catalog: not read", "configmap", s.Catalog.Namespace+"/"+s.Catalog.Name, "err", err)
 		return nil, unavailable("angband-api can't read the catalog: try again, or tell an admin")
 	}
-	in := &agent.Installations{}
-	if in.Catalog, err = agent.CatalogOwners(cm.Data["grants.yaml"]); err != nil {
+	in, err := agent.ReadCatalog(cm.Data["grants.yaml"])
+	if err != nil {
 		s.Log.Warn("the catalog: not read", "err", err)
 		return nil, unavailable("angband-api can't read the catalog: try again, or tell an admin")
 	}

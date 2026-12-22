@@ -92,6 +92,14 @@ func TestJudgeOrganizations(t *testing.T) {
 	if v[1].scoped || v[1].reason != v1alpha1.ReasonNotInstalled || !strings.Contains(v[1].text, "isn't accepted (NotFound: gone)") {
 		t.Errorf("org-b/x: %+v", v[1])
 	}
+	// Step 17: a catalog with no installation of its own. Only the objects' repositories, full; the others NotInstalled.
+	v, scope = Judge(repos, agents, []string{"orca"}, &agent.Installations{Template: true, Objects: []string{"org-b"}})
+	if want := []string{"org-b/x"}; !slices.Equal(scope, want) {
+		t.Errorf("scope %v, want %v", scope, want)
+	}
+	if v[0].reason != v1alpha1.ReasonNotInstalled || v[2].reason != v1alpha1.ReasonNotInstalled || !strings.Contains(v[0].text, "isn't installed on Org-A") {
+		t.Errorf("Org-A/x, org-c/y: %+v %+v", v[0], v[2])
+	}
 }
 
 // TestRepositories runs the reconciler against a real API server, the test answering for angband-authz.

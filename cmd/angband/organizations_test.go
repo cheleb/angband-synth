@@ -27,7 +27,7 @@ func (f *fakeAPI) organizations(mux *http.ServeMux, auth func(http.HandlerFunc) 
 	}
 	mux.HandleFunc("GET /v1/organizations", auth(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(gen.OrganizationList{Organizations: []gen.Organization{
-			{Owner: "angbandspikeorg", State: gen.OrganizationStateReady, Anthropic: &gen.AnthropicLink{State: gen.AnthropicLinkStateConfiguration}}, org()}})
+			{Owner: "angbandspikeorg", State: gen.OrganizationStateReady, Anthropic: &gen.AnthropicLink{Name: new("acme"), State: gen.AnthropicLinkStateReady}}, org()}})
 	}))
 	mux.HandleFunc("GET /v1/anthropic-organizations", auth(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(gen.AnthropicOrganizationList{AnthropicOrganizations: []gen.AnthropicOrganization{
@@ -107,7 +107,7 @@ func TestOrganizations(t *testing.T) {
 	if l := strings.Split(out, "\n"); code != 0 || !strings.HasPrefix(l[0], "ORGANIZATION") || !strings.HasPrefix(l[2], "org-c ") || !strings.Contains(l[2], "installing") {
 		t.Errorf("the list: %d %q", code, out)
 	}
-	if !strings.Contains(out, "ANTHROPIC") || !strings.Contains(out, "Angband's own") {
+	if !strings.Contains(out, "ANTHROPIC") || !strings.Contains(out, "acme (ready)") || strings.Contains(out, "Angband's own") {
 		t.Errorf("the list's Anthropic organizations: %q", out)
 	}
 	if code, out, _ := runCLI(t, "", "organizations", "anthropic"); code != 0 || !strings.Contains(out, "acme") || !strings.Contains(out, "Refused: no") {

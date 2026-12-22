@@ -144,7 +144,7 @@ func TestOnboarding(t *testing.T) {
 		want      string
 	}{
 		"Bob, no admin":        {bob, `{"owner":"org-c","redirectUrl":"https://web.example/cb"}`, 403, "only an Angband admin"},
-		"the catalog's own":    {alice, `{"owner":"ORG","redirectUrl":"https://web.example/cb"}`, 409, "configuration's own"},
+		"the catalog's own":    {alice, `{"owner":"ORG","redirectUrl":"https://web.example/cb"}`, 409, "the catalog's own installation"},
 		"one known already":    {alice, `{"owner":"org-b","redirectUrl":"https://web.example/cb"}`, 409, "knows org-b already"},
 		"plain http elsewhere": {alice, `{"owner":"org-c","redirectUrl":"http://web.example/cb"}`, 400, "redirectUrl"},
 		"a bad login":          {alice, `{"owner":"org_c","redirectUrl":"https://web.example/cb"}`, 400, "owner"},

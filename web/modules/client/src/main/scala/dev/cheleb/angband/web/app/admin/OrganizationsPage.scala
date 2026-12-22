@@ -106,10 +106,10 @@ object OrganizationsPage:
     )
 
   /**
-   * Where its Claude access (`federated`) comes from: Angband's own (the
-   * configuration's, set at installation) for its own organization; otherwise
-   * an Anthropic organization an admin links it to, among the ready ones, or
-   * none (step 16c).
+   * Where its Claude access (`federated`) comes from: an Anthropic organization
+   * an admin links it to, among the ready ones, or none (step 16c). An old
+   * catalog's own installation has no link (step 17): its detail says what it
+   * has, until an operator makes it an object like the others.
    */
   private def claude(
     o: GitHubOrganization,
@@ -117,34 +117,44 @@ object OrganizationsPage:
     load: RIO[BackendClient, Unit],
     error: Observer[Option[String]]
   ): HtmlElement =
-    val link    = o.anthropic.getOrElse(AnthropicLink(None, "none", None))
+    o.anthropic.fold(
+      div(
+        cls := "organization-anthropic",
+        p(cls := "request-when", "Claude, the organization's access: ", strong("the catalog's, as said above"))
+      )
+    )(link => linked(o, link, anthropic, load, error))
+
+  private def linked(
+    o: GitHubOrganization,
+    link: AnthropicLink,
+    anthropic: Signal[List[AnthropicOrganization]],
+    load: RIO[BackendClient, Unit],
+    error: Observer[Option[String]]
+  ): HtmlElement =
     val current = link.name.getOrElse("")
     val chosen  = Var(current)
     val text    = link.state match
-      case "configuration" => "Angband's own Anthropic organization (set at installation)"
-      case "none"          => "none: only people's own subscriptions here"
-      case state           => s"${link.name.getOrElse("")} ($state)" + link.detail.fold("")(d => s": $d")
+      case "none" => "none: only people's own subscriptions here"
+      case state  => s"${link.name.getOrElse("")} ($state)" + link.detail.fold("")(d => s": $d")
     div(
       cls := "organization-anthropic",
       p(cls := "request-when", "Claude, the organization's access: ", strong(text)),
-      Option.when(link.state != "configuration")(
-        div(
-          child <-- anthropic.map { all =>
-            val ready = all.filter(_.state == "ready").map(a => a.name -> a.name)
-            Forms.field(
-              "Its Anthropic organization",
-              Forms.choice(("" -> "none") :: ready, chosen)
-            )
-          },
-          child <-- chosen.signal.map { c =>
-            if c == current then emptyNode
-            else
-              ActionButton(
-                OrganizationEndpoint.anthropic((o.owner, AnthropicChoice(Option(c).filter(_.nonEmpty)))) *> load,
-                error
-              )(cls := "scene-button", if c.isEmpty then s"Unlink ${o.owner}" else s"Link ${o.owner} to $c")
-          }
-        )
+      div(
+        child <-- anthropic.map { all =>
+          val ready = all.filter(_.state == "ready").map(a => a.name -> a.name)
+          Forms.field(
+            "Its Anthropic organization",
+            Forms.choice(("" -> "none") :: ready, chosen)
+          )
+        },
+        child <-- chosen.signal.map { c =>
+          if c == current then emptyNode
+          else
+            ActionButton(
+              OrganizationEndpoint.anthropic((o.owner, AnthropicChoice(Option(c).filter(_.nonEmpty)))) *> load,
+              error
+            )(cls := "scene-button", if c.isEmpty then s"Unlink ${o.owner}" else s"Link ${o.owner} to $c")
+        }
       )
     )
 

@@ -19,6 +19,7 @@ func TestScopeName(t *testing.T) {
 	var none *Installations
 	objects := &Installations{Objects: []string{"org-b"}}
 	catalog := &Installations{Catalog: []string{"org-a"}, Objects: []string{"org-b"}}
+	template := &Installations{Template: true, Objects: []string{"org-b"}}
 	for _, c := range []struct {
 		in          *Installations
 		owner, want string
@@ -31,6 +32,10 @@ func TestScopeName(t *testing.T) {
 		{catalog, "ORG-A", "ORG-A/x", false},
 		{catalog, "org-b", "org-b/x", false},
 		{catalog, "org-c", "org-c/x", true}, // a short name would be org-a's x
+		// Step 17: no installation of its own, every name full, an owner no object names not installed.
+		{template, "Org-B", "Org-B/x", false},
+		{template, "org-a", "org-a/x", true},
+		{&Installations{Template: true}, "org-a", "org-a/x", true},
 	} {
 		if got := c.in.ScopeName(c.owner, "x"); got != c.want {
 			t.Errorf("%+v %s: %s, want %s", c.in, c.owner, got, c.want)
@@ -41,18 +46,28 @@ func TestScopeName(t *testing.T) {
 	}
 }
 
-func TestCatalogOwners(t *testing.T) {
-	got, err := CatalogOwners(`secrets:
-  A: {source: {type: github-app, owner: Org-A}}
+func TestReadCatalog(t *testing.T) {
+	got, err := ReadCatalog(`secrets:
+  A: {source: {type: github-app, owner: Org-A, clientId: c, installationId: "1", privateKey: K}}
   B: {source: {type: github-app, owner: org-a}}
-  C: {source: {type: github-app}}
+  C: {source: {type: github-app, clientId: c, installationId: "1", privateKey: K}}
   D: {source: {type: static, owner: nope}}
   E: {source: {type: github-app, owner: Zed}}
+  W: {source: {type: anthropic-wif, federationRuleId: r, organizationId: o}}
 `)
-	if err != nil || !slices.Equal(got, []string{"org-a", "zed"}) {
-		t.Errorf("%v %v", got, err)
+	if err != nil || !slices.Equal(got.Catalog, []string{"org-a", "zed"}) || got.Template || got.LinkedOnly {
+		t.Errorf("%+v %v", got, err)
 	}
-	if _, err := CatalogOwners("secrets: ["); err == nil {
+	// Step 17: no installation, no IDs of its own.
+	got, err = ReadCatalog(`secrets:
+  GH: {source: {type: github-app, permissions: {contents: read}}}
+  GS: {source: {type: github-app, signer: {transit: {key: k}}, clientId: c, installationId: "1"}}
+  W: {source: {type: anthropic-wif, tokenUrl: "https://api.anthropic.com/v1/oauth/token"}}
+`)
+	if err != nil || len(got.Catalog) != 0 || !got.Template || !got.LinkedOnly {
+		t.Errorf("%+v %v", got, err)
+	}
+	if _, err := ReadCatalog("secrets: ["); err == nil {
 		t.Error("a broken catalog read")
 	}
 }
@@ -192,6 +207,23 @@ func TestNoAnthropic(t *testing.T) {
 	}
 	if got := (&Installations{}).NoAnthropic("anyone"); got != "" {
 		t.Errorf("a catalog naming no owner: %q", got)
+	}
+	// Step 17: no fallback without the catalog's installation, or without its Anthropic organization.
+	for _, c := range []struct {
+		in          *Installations
+		owner, want string
+	}{
+		{&Installations{Template: true}, "anyone", "isn't installed on anyone"},
+		{&Installations{LinkedOnly: true}, "anyone", "isn't installed on anyone"},
+		{&Installations{Catalog: []string{"org-a"}, LinkedOnly: true}, "org-a", "the catalog's own installation"},
+	} {
+		if got := c.in.NoAnthropic(c.owner); !strings.Contains(got, c.want) || got == "" {
+			t.Errorf("%+v %s: %q, want %q", c.in, c.owner, got, c.want)
+		}
+	}
+	in.LinkedOnly = true
+	if got := in.NoAnthropic("org-b"); got != "" {
+		t.Errorf("a linked organization, LinkedOnly: %q", got)
 	}
 	if got := (*Installations)(nil).NoAnthropic("anyone"); got != "" {
 		t.Errorf("no catalog: %q", got)
