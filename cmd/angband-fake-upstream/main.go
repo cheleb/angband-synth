@@ -134,7 +134,7 @@ func run(log *slog.Logger) error {
 		PAT: read("pat"), AppClientID: os.Getenv("FAKE_APP_CLIENT_ID"), AppPublicKey: appKey,
 		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot, Installations: more, Accounts: accounts,
 		APIKey: read("api-key"), Subscriptions: subscriptions(secrets), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
-		Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
+		Federations: pairs(os.Getenv("FAKE_FEDERATIONS")), Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
 		MirrorCredential: read("mirror-read"), OAuthClientID: os.Getenv("FAKE_OAUTH_CLIENT_ID"),
 		OAuthSecret: read("oauth-client-secret"), OAuthCallback: os.Getenv("FAKE_OAUTH_CALLBACK"),
 	}
@@ -344,6 +344,17 @@ func subscriptions(dir string) map[string]string {
 		}
 		if b, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil && strings.TrimSpace(string(b)) != "" {
 			out[strings.TrimSpace(string(b))] = who
+		}
+	}
+	return out
+}
+
+// pairs reads "a:b c:d" (more organizations' federation rules: FAKE_FEDERATIONS="fdrl_…:org …").
+func pairs(s string) map[string]string {
+	out := map[string]string{}
+	for _, kv := range strings.Fields(s) {
+		if k, v, ok := strings.Cut(kv, ":"); ok {
+			out[k] = v
 		}
 	}
 	return out

@@ -154,6 +154,14 @@ func NewWIFSource(name string, cfg WIFConfig, mint TokenMinter, client *http.Cli
 	return w
 }
 
+// exchangeError is the token endpoint's refusal, with its HTTP status.
+type exchangeError struct {
+	status int
+	msg    string
+}
+
+func (e *exchangeError) Error() string { return e.msg }
+
 type tokenResponse struct {
 	AccessToken string `json:"access_token"`
 	TokenType   string `json:"token_type"`
@@ -192,7 +200,7 @@ func (w *WIFSource) exchange(ctx context.Context) (string, time.Duration, error)
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode != http.StatusOK {
 		// The body carries only an error type/message (never a token), but keep it short.
-		return "", 0, fmt.Errorf("token exchange: HTTP %d: %.200s", resp.StatusCode, raw)
+		return "", 0, &exchangeError{status: resp.StatusCode, msg: fmt.Sprintf("token exchange: HTTP %d: %.200s", resp.StatusCode, raw)}
 	}
 	var tr tokenResponse
 	if err := json.Unmarshal(raw, &tr); err != nil || tr.AccessToken == "" || tr.ExpiresIn <= 0 {

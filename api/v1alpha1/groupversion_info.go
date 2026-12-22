@@ -26,10 +26,14 @@ var ProfileResource = GroupVersion.WithResource("profiles")
 // GitHubInstallationResource is the (cluster-scoped) GitHubInstallation resource.
 var GitHubInstallationResource = GroupVersion.WithResource("githubinstallations")
 
+// AnthropicOrganizationResource is the (cluster-scoped) AnthropicOrganization resource.
+var AnthropicOrganizationResource = GroupVersion.WithResource("anthropicorganizations")
+
 // AddToScheme registers the types with a scheme.
 func AddToScheme(s *runtime.Scheme) error {
 	s.AddKnownTypes(GroupVersion, &AgentGrant{}, &AgentGrantList{}, &User{}, &UserList{},
-		&Repository{}, &RepositoryList{}, &Profile{}, &ProfileList{}, &GitHubInstallation{}, &GitHubInstallationList{})
+		&Repository{}, &RepositoryList{}, &Profile{}, &ProfileList{}, &GitHubInstallation{}, &GitHubInstallationList{},
+		&AnthropicOrganization{}, &AnthropicOrganizationList{})
 	metav1AddToGroupVersion(s)
 	return nil
 }

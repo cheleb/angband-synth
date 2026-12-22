@@ -144,6 +144,28 @@ func (p *Policy) GitHubAPI() string {
 	return ""
 }
 
+// WIFEndpoint is where an AnthropicOrganization's tokens are exchanged (plans/anthropic-organizations.md): the token
+// endpoint and audience of the catalog's first anthropic-wif secret, by name. False with none.
+func (p *Policy) WIFEndpoint() (WIFConfig, bool) {
+	if p == nil {
+		return WIFConfig{}, false
+	}
+	var names []string
+	byName := map[string]*Secret{}
+	for _, s := range p.Secrets {
+		if s.Kind == "anthropic-wif" && s.WIF != nil {
+			names = append(names, s.Name)
+			byName[s.Name] = s
+		}
+	}
+	if len(names) == 0 {
+		return WIFConfig{}, false
+	}
+	sort.Strings(names)
+	w := byName[names[0]].WIF
+	return WIFConfig{TokenURL: w.TokenURL, Audience: w.Audience}, true
+}
+
 // ParseGrants builds a Policy. readValue returns the real value of a secret by name.
 // Errors are returned rather than partially applied: the caller keeps the previous policy.
 func ParseGrants(data []byte, readValue func(name string) (string, error), src Sources) (*Policy, error) {
@@ -225,6 +247,10 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 				sec.Value = NormalizeValue(v)
 			}
 		case "anthropic-wif":
+			if checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts) == nil {
+				cfg := spec.Source.WIFConfig
+				sec.WIF = &cfg
+			}
 			switch err := spec.Source.WIFConfig.validate(); {
 			case err != nil:
 				sec.Unavailable = "anthropic-wif: " + err.Error()

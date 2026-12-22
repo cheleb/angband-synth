@@ -196,7 +196,8 @@ spec:
 ---
 # What an admin, through angband-api, may do to GitHubInstallation objects (step 14e): create one with no installation
 # yet, labelled as the API's, named after its owner, signed by github-app-<env>_<owner>; then set its installation,
-# and nothing else; and delete one of the API's. An operator's own (no label), and the catalog's, are neither's.
+# and nothing else; and delete one of the API's. An operator's own (no label), and the catalog's, are neither's. Its
+# link to an Anthropic organization (spec.anthropic, plans/anthropic-organizations.md) stays an operator's until 16c.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -216,11 +217,13 @@ spec:
     message: "the created-by label is angband-api"
   - expression: >-
       request.operation != 'CREATE' ||
-      !has(object.spec.installationId) && object.spec.signer.transit.key == '{{ printf "github-app-%s_" .Values.secretStore.env }}' + object.metadata.name
-    message: "a new organization has no installation yet, and its key is github-app-{{ .Values.secretStore.env }}_<owner>"
+      !has(object.spec.installationId) && !has(object.spec.anthropic) &&
+      object.spec.signer.transit.key == '{{ printf "github-app-%s_" .Values.secretStore.env }}' + object.metadata.name
+    message: "a new organization has no installation nor Anthropic organization yet, and its key is github-app-{{ .Values.secretStore.env }}_<owner>"
   - expression: >-
       request.operation != 'UPDATE' ||
       object.spec.clientId == oldObject.spec.clientId && object.spec.signer == oldObject.spec.signer &&
+      object.spec.?anthropic == oldObject.spec.?anthropic &&
       object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
       object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
     message: "only its installation may change"

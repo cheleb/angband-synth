@@ -64,6 +64,14 @@ spec:
               GitHubInstallationSpec says which App, installed where, and which key signs for it. None of it is secret: the key
               stays in the store.
             properties:
+              anthropic:
+                description: |-
+                  The AnthropicOrganization the organization's Claude access (federated) on the owner's repositories comes from
+                  (plans/anthropic-organizations.md, decision 2), by name. None: no federation on them, only people's own
+                  subscriptions. Read from step 16b.
+                maxLength: 63
+                pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                type: string
               clientId:
                 description: 'The App''s client ID (Iv23…), or its numeric App ID:
                   the App JWT''s issuer.'

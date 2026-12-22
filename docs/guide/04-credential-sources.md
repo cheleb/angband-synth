@@ -76,6 +76,35 @@ The agent's placeholder is sent as `Authorization: Bearer` (`ANTHROPIC_AUTH_TOKE
 - **IDs are validated more strictly than their prefix.** An invented `fdrl_…` is refused as **malformed** (`400`) before authentication. To test a real refusal, use a **wrong organization ID**: it's well-formed and gets the `401` (T36).
 - The `400` messages are explicit (for example "federation_rule_id is not a well-formed fdrl_ tagged ID"). Use them to catch configuration mistakes.
 
+### More Anthropic organizations
+
+The catalog's `anthropic-wif` secret names one organization. **Another one is an `AnthropicOrganization` object**
+(cluster-scoped, `kubectl get anthorg`; [plans/anthropic-organizations.md](../../plans/anthropic-organizations.md),
+step 16): its organization, federation rule, and optionally its workspace and service account. IDs only: the exchange
+needs no secret, and the token endpoint and audience are the catalog's.
+
+```yaml
+apiVersion: angband.io/v1alpha1
+kind: AnthropicOrganization
+metadata: {name: acme}                  # a DNS label: GitHub organizations name it
+spec:
+  organizationId: 3f2a9c1e-…
+  federationRuleId: fdrl_…              # its rule, trusting this cluster's angband-authz (the rule above)
+  workspaceId: wrkspc_…                 # where the usage shows
+```
+
+- **Its organization sets it up first,** as above: a Team organization, a federation rule for this cluster's issuer
+  and keys, and the subject `system:serviceaccount:<egress-ns>:angband-authz`. Then the object.
+- **angband-authz checks it** within seconds, and every 10 minutes: one exchange with its IDs, the token dropped.
+  `kubectl get anthorg` shows `Accepted`: `Valid`; `Refused`, with Anthropic's answer (an unknown rule, an
+  organization that doesn't trust this cluster: read its authentication history); `Unreachable`, tried again; or
+  `NoCatalog`, with no `anthropic-wif` secret in the catalog to take the endpoint from.
+- **A GitHub organization names one** in its `GitHubInstallation`, `spec.anthropic: acme`. Step 16b makes the
+  organization's Claude access on its repositories come from it; until then, nothing reads the link, and every
+  organization spends the catalog's.
+- **The cluster's keys** go to each organization's rule: after a rotation of the signing key, upload them to every
+  one of them.
+
 ## `github-app`: installation tokens
 
 As far as we know, GitHub doesn't accept tokens from another identity provider. A **GitHub App** is the way to short-lived GitHub credentials. Its private key is the one stored secret, never granted to an agent, and in one of two places:
