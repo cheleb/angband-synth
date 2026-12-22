@@ -195,7 +195,8 @@ func (s *Server) extendAccess(ctx context.Context, st agent.Status) error {
 }
 
 // extendFederated refuses to extend an agent holding the organization's access (a choice marked byGrant) for a user
-// whose grant on its repository's organization was taken back (step 15b).
+// whose grant on its repository's organization was taken back (step 15b), or where that organization has no Anthropic
+// organization any more (decision 8). The session's installations are read first.
 func (s *Server) extendFederated(ctx context.Context, st agent.Status) error {
 	ss := sessionOf(ctx)
 	cfg, err := agent.LoadConfig(ctx, ss.agents.KC, ss.agents.Dyn, ss.agents.Namespace)
@@ -208,6 +209,9 @@ func (s *Server) extendFederated(ctx context.Context, st agent.Status) error {
 		for _, choice := range slices.Sorted(maps.Keys(pr.Choices)) {
 			if c := pr.Choices[choice]; c.ByGrant && slices.Contains(st.Secrets, c.Secret) {
 				if err := mayUseFederated(ss.user, owner, prov, choice); err != nil {
+					return err
+				}
+				if err := noAnthropic(ss.agents.Installations, owner, prov, choice); err != nil {
 					return err
 				}
 			}
@@ -225,6 +229,18 @@ func mayUseFederated(u userdir.User, owner, prov, choice string) error {
 	return forbidden("%s=%s is the organization's access, and an admin hasn't granted it to you on %s for your agents: "+
 		"use your own subscription (--anthropic personal, after angband secrets set CLAUDE_OAUTH), or ask an admin "+
 		"(angband users federated %s %s agents)", prov, choice, owner, u.GitHub, owner)
+}
+
+// noAnthropic refuses the organization's access on a repository whose organization has no Anthropic organization
+// (plans/anthropic-organizations.md, decision 8): angband-authz would refuse its grant (NoAnthropicOrganization).
+func noAnthropic(in *agent.Installations, owner, prov, choice string) error {
+	why := in.NoAnthropic(owner)
+	if why == "" {
+		return nil
+	}
+	return &Problem{Status: http.StatusConflict, Code: gen.Conflict, Detail: fmt.Sprintf("%s=%s is the organization's access, and %s: "+
+		"use your own subscription (--anthropic personal), or ask an admin to link it (angband organizations anthropic %s <name>)",
+		prov, choice, why, owner)}
 }
 
 func unavailable(format string, a ...any) *Problem {

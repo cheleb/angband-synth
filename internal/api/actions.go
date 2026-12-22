@@ -59,8 +59,14 @@ func (s *Server) UpAgent(ctx context.Context, req gen.UpAgentRequestObject) (gen
 	if ss.agents.Installations, err = s.installations(ctx); err != nil {
 		return nil, err
 	}
-	// The organization's access only with an admin's grant on the repository's organization (step 15b).
-	o.Granted = func(prov, choice string) error { return mayUseFederated(ss.user, o.Owner, prov, choice) }
+	// The organization's access only with an admin's grant on the repository's organization (step 15b), and only
+	// where that organization has an Anthropic organization (plans/anthropic-organizations.md, decision 8).
+	o.Granted = func(prov, choice string) error {
+		if err := mayUseFederated(ss.user, o.Owner, prov, choice); err != nil {
+			return err
+		}
+		return noAnthropic(ss.agents.Installations, o.Owner, prov, choice)
+	}
 	if strings.Contains(ss.req.Header.Get("Accept"), "text/event-stream") {
 		return upStream{s: s, ctx: ctx, opts: o}, nil
 	}
@@ -129,11 +135,11 @@ func (s *Server) ExtendAgent(ctx context.Context, req gen.ExtendAgentRequestObje
 	if err := s.extendAccess(ctx, st); err != nil {
 		return nil, err
 	}
-	if err := s.extendFederated(ctx, st); err != nil {
-		return nil, err
-	}
 	ac := sessionOf(ctx).agents
 	if ac.Installations, err = s.installations(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.extendFederated(ctx, st); err != nil {
 		return nil, err
 	}
 	at, err := ac.Extend(ctx, req.Agent, ttl)

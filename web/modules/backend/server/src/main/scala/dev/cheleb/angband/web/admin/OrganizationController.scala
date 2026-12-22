@@ -68,7 +68,31 @@ class OrganizationController private (sessions: SessionService, angband: Angband
         yield ()).logged(s"removing $owner")
     )
 
-  override val routes: List[ServerEndpoint[Any, Task]] = List(list, app, installation, remove)
+  private val anthropicOrganizations: ServerEndpoint[Any, Task] = OrganizationEndpoint.anthropicOrganizations
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      _ =>
+        (for
+          admin <- Accounts.user(session)
+          l     <- angband.anthropicOrganizations(admin.token.value).mapError(Failures.toBrowser)
+        yield l.map(a => AnthropicOrganization(a.name, a.state, a.detail))).logged("the Anthropic organizations")
+    )
+
+  private val anthropic: ServerEndpoint[Any, Task] = OrganizationEndpoint.anthropic
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      (owner, choice) =>
+        (for
+          admin <- Accounts.user(session)
+          _     <- OrganizationController.login(owner)
+          o     <- angband.setOrganizationAnthropic(admin.token.value, owner, choice.name).mapError(Failures.toBrowser)
+          _     <-
+            ZIO.logInfo(s"organization $owner: Anthropic organization ${choice.name.getOrElse("none")}, by ${admin.id}")
+        yield OrganizationController.view(o)).logged(s"linking $owner to an Anthropic organization")
+    )
+
+  override val routes: List[ServerEndpoint[Any, Task]] =
+    List(list, anthropicOrganizations, app, installation, anthropic, remove)
 
 object OrganizationController:
 
@@ -83,7 +107,16 @@ object OrganizationController:
       .unit
 
   def view(o: Organization): GitHubOrganization =
-    GitHubOrganization(o.owner, o.managed, o.state, o.detail, o.app, o.installationId, o.installUrl)
+    GitHubOrganization(
+      o.owner,
+      o.managed,
+      o.state,
+      o.detail,
+      o.app,
+      o.installationId,
+      o.installUrl,
+      o.anthropic.map(l => AnthropicLink(l.name, l.state, l.detail))
+    )
 
   def makeZIO: URIO[SessionService & AngbandClient, OrganizationController] =
     for

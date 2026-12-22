@@ -505,6 +505,18 @@ final class FakeAngbandApi private (
     .serverLogic(_ => owner => state.modify(_.removeOrganization(owner)))
 
   /**
+   * Anthropic organizations (step 16c): acme is ready, other refused; the
+   * configuration's own organization can't be linked.
+   */
+  private val anthropicOrganizations = AngbandApi.anthropicOrganizations
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogicSuccess(_ => _ => ZIO.succeed(AnthropicOrganizationList(knownAnthropic)))
+
+  private val setOrganizationAnthropic = AngbandApi.setOrganizationAnthropic
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => (owner, choice) => state.modify(_.linkOrganization(owner, choice.name)))
+
+  /**
    * GitHub's page that makes an App from a manifest: it sends the browser back
    * to the manifest's `redirect_url`, with the code and the state.
    */
@@ -698,7 +710,9 @@ final class FakeAngbandApi private (
         startOrganization,
         finishOrganizationApp,
         setOrganizationInstallation,
-        removeOrganization
+        removeOrganization,
+        anthropicOrganizations,
+        setOrganizationAnthropic
       )
         .map(_.prependSecurityIn("v1")) ++ List[ServerEndpoint[ZioStreams, Task]](
         page,
@@ -752,8 +766,20 @@ object FakeAngbandApi:
    * The catalog's organization, and one a cluster admin applied by hand.
    */
   val knownOrganizations = List(
-    Organization("angband-e2e", managed = false, "ready"),
-    Organization("org-b", managed = false, "ready", app = Some("Iv1.orgb"), installationId = Some("4343"))
+    Organization("angband-e2e", managed = false, "ready", anthropic = Some(AnthropicLink(state = "configuration"))),
+    Organization(
+      "org-b",
+      managed = false,
+      "ready",
+      app = Some("Iv1.orgb"),
+      installationId = Some("4343"),
+      anthropic = Some(AnthropicLink(state = "none"))
+    )
+  )
+
+  val knownAnthropic = List(
+    AnthropicOrganization("acme", "ready"),
+    AnthropicOrganization("other", "refused", Some("Refused: Anthropic refused the exchange"))
   )
 
   val alice = Account("alice", 90001, "an admin")
@@ -871,6 +897,20 @@ object FakeAngbandApi:
         case Right(o) =>
           val now = o.copy(state = "ready", installationId = Some(id), installUrl = None)
           (Right(now), copy(organizations = organizations.map(x => if x.owner == o.owner then now else x)))
+
+    def linkOrganization(owner: String, name: Option[String]): (Either[Problem, Organization], State) =
+      (known(owner), name.map(n => knownAnthropic.find(_.name == n))) match
+        case (None, _)                                                      => (Left(problem(404, "not_found", s"Angband doesn't know $owner")), this)
+        case (Some(o), _) if o.anthropic.exists(_.state == "configuration") =>
+          (Left(problem(409, "conflict", s"$owner is the configuration's own organization")), this)
+        case (_, Some(None)) =>
+          (Left(problem(409, "conflict", s"Angband knows no Anthropic organization ${name.get}")), this)
+        case (_, Some(Some(a))) if a.state != "ready" =>
+          (Left(problem(409, "conflict", s"the Anthropic organization ${a.name} isn't ready (${a.state})")), this)
+        case (Some(o), _) =>
+          val linked =
+            o.copy(anthropic = Some(name.fold(AnthropicLink(state = "none"))(n => AnthropicLink(Some(n), "ready"))))
+          (Right(linked), copy(organizations = organizations.map(x => if x.owner == o.owner then linked else x)))
 
     def removeOrganization(owner: String): (Either[Problem, Unit], State) =
       managed(owner) match

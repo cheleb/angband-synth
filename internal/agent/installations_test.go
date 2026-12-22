@@ -168,3 +168,32 @@ func TestExtendRenamesTheScope(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+// Where a repository's organization's Claude access comes from, as angband-authz decides it (step 16c, decision 8).
+func TestNoAnthropic(t *testing.T) {
+	accepted := []metav1.Condition{{Type: "Accepted", Status: metav1.ConditionTrue, ObservedGeneration: 1}}
+	in := &Installations{Catalog: []string{"org-a"}}
+	in.AddObjects([]v1alpha1.GitHubInstallation{
+		{ObjectMeta: metav1.ObjectMeta{Name: "org-b", Generation: 1}, Spec: v1alpha1.GitHubInstallationSpec{Owner: "org-b", Anthropic: "acme"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "org-c", Generation: 1}, Spec: v1alpha1.GitHubInstallationSpec{Owner: "org-c"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "org-d", Generation: 1}, Spec: v1alpha1.GitHubInstallationSpec{Owner: "org-d", Anthropic: "gone"}},
+	})
+	in.AddAnthropic([]v1alpha1.AnthropicOrganization{
+		{ObjectMeta: metav1.ObjectMeta{Name: "acme", Generation: 1}, Status: v1alpha1.AnthropicOrganizationStatus{Conditions: accepted}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "stale", Generation: 2}, Status: v1alpha1.AnthropicOrganizationStatus{Conditions: accepted}},
+	})
+	for owner, want := range map[string]string{
+		"Org-A": "", "org-b": "", "org-c": "linked to no Anthropic organization", "org-d": "gone, which isn't ready",
+		"org-e": "isn't installed on org-e",
+	} {
+		if got := in.NoAnthropic(owner); (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%s: %q, want %q", owner, got, want)
+		}
+	}
+	if got := (&Installations{}).NoAnthropic("anyone"); got != "" {
+		t.Errorf("a catalog naming no owner: %q", got)
+	}
+	if got := (*Installations)(nil).NoAnthropic("anyone"); got != "" {
+		t.Errorf("no catalog: %q", got)
+	}
+}

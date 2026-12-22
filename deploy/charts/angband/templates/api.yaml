@@ -47,6 +47,7 @@ rules:
 {{- end }}
 - {apiGroups: [angband.io], resources: [agentgrants], verbs: [create, update, patch]}   # the users' (decision 33; the policy below)
 - {apiGroups: [angband.io], resources: [githubinstallations], verbs: [list]}   # which owners a grant names in full (step 14b)
+- {apiGroups: [angband.io], resources: [anthropicorganizations], verbs: [list]}   # which an organization may be linked to (step 16c)
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -196,8 +197,9 @@ spec:
 ---
 # What an admin, through angband-api, may do to GitHubInstallation objects (step 14e): create one with no installation
 # yet, labelled as the API's, named after its owner, signed by github-app-<env>_<owner>; then set its installation,
-# and nothing else; and delete one of the API's. An operator's own (no label), and the catalog's, are neither's. Its
-# link to an Anthropic organization (spec.anthropic, plans/anthropic-organizations.md) stays an operator's until 16c.
+# and nothing else; and delete one of the API's. An operator's own (no label), and the catalog's, are neither's. On any
+# of them, the API's or an operator's, its link to an Anthropic organization (spec.anthropic,
+# plans/anthropic-organizations.md, step 16c), alone: angband-api checks that the one it links to is ready.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -210,10 +212,19 @@ spec:
     - {apiGroups: [angband.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [githubinstallations]}
   matchConditions:
   - {name: through-the-api, expression: "request.userInfo.username == '{{ $sa }}' || request.userInfo.username.startsWith('angband:user:')"}
+  variables:
+  # An update of its link to an Anthropic organization, and of nothing else.
+  - name: linkOnly
+    expression: >-
+      request.operation == 'UPDATE' &&
+      object.spec.owner == oldObject.spec.owner && object.spec.clientId == oldObject.spec.clientId &&
+      object.spec.?installationId == oldObject.spec.?installationId && object.spec.signer == oldObject.spec.signer &&
+      object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
+      object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
   validations:
-  - expression: "request.operation == 'CREATE' || oldObject.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api'"
-    message: "only an organization onboarded through {{ $a.name }}"
-  - expression: "request.operation == 'DELETE' || object.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api'"
+  - expression: "request.operation == 'CREATE' || variables.linkOnly || oldObject.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api'"
+    message: "only an organization onboarded through {{ $a.name }} (or any one's Anthropic organization, alone)"
+  - expression: "request.operation == 'DELETE' || variables.linkOnly || object.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api'"
     message: "the created-by label is angband-api"
   - expression: >-
       request.operation != 'CREATE' ||
@@ -221,12 +232,12 @@ spec:
       object.spec.signer.transit.key == '{{ printf "github-app-%s_" .Values.secretStore.env }}' + object.metadata.name
     message: "a new organization has no installation nor Anthropic organization yet, and its key is github-app-{{ .Values.secretStore.env }}_<owner>"
   - expression: >-
-      request.operation != 'UPDATE' ||
+      request.operation != 'UPDATE' || variables.linkOnly ||
       object.spec.clientId == oldObject.spec.clientId && object.spec.signer == oldObject.spec.signer &&
       object.spec.?anthropic == oldObject.spec.?anthropic &&
       object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
       object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
-    message: "only its installation may change"
+    message: "only its installation, or its Anthropic organization, may change: one at a time"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

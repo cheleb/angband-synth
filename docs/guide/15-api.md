@@ -260,7 +260,7 @@ credentials' secrets, its own triggers' profiles, the deadline) and each such Pr
 
 With `api.organizations.enabled`, an admin adds a GitHub organization through GitHub's App manifest flow (the how-to:
 [onboard-organization.md](../onboard-organization.md#through-angband-api); the decisions: [plans/several-organizations.md](../../plans/several-organizations.md),
-11 and 12). Five calls, **admins only** (a `SelfSubjectAccessReview` for creating `githubinstallations`):
+11 and 12), and links them to Anthropic organizations (16c). Seven calls, **admins only** (a `SelfSubjectAccessReview` for creating `githubinstallations`):
 
 | Call | What it does |
 |---|---|
@@ -269,6 +269,15 @@ With `api.organizations.enabled`, an admin adds a GitHub organization through Gi
 | `PUT /v1/organizations/{owner}/installation` `{installationId}` | where it was installed, from GitHub's setup redirect. GitHub's `installation_id` there [can be spoofed](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url): it's only a claim, angband-authz checks it as for any object (decision 3) |
 | `GET /v1/organizations` | the catalog's organization, then each object: `ready`, `installing`, `checking` or `refused` with angband-authz's reason |
 | `DELETE /v1/organizations/{owner}` | the object, `204`. Never the key |
+| `PUT /v1/organizations/{owner}/anthropic` `{name?}` | its link to an Anthropic organization (step 16c), on any object, onboarded here or by hand: only to one that is `ready`, `{}` for none. The configuration's own organization (`409`) has the configuration's. `GET /v1/organizations` says each one's `anthropic`: `configuration`, `none`, or the linked one's state (`missing` when it's gone) |
+| `GET /v1/anthropic-organizations` | the `AnthropicOrganization`s, by name and state: never their IDs |
+
+**The link is the admins'; the Anthropic organizations are an operator's** (plans/anthropic-organizations.md, decision
+6): an admin can only point an organization at one that already trusts this cluster. The admission policy lets the
+admins change `spec.anthropic`, and nothing else with it, on any `GitHubInstallation`; never at creation. Where an
+organization has no link, angband-api refuses its organization's access in words, as angband-authz would
+(`NoAnthropicOrganization`): a user's grant (`PUT /v1/users/{id}/federated/{owner}`, `409`; taking one back always
+works), and `up` or `extend` with `federated` (`409`).
 
 **The state is the API's word, not a session.** Nothing is kept between the calls: a replay of `/app` finds the object
 there (`409`) or GitHub refuses the used code; a state from another admin, for another organization, expired, or an
@@ -318,6 +327,13 @@ API, the store refuses a new version of `org-b`'s key, signing, reading or delet
 existing key; the API won't change or delete `org-b`; removed, `up` on `org-c` is refused. The unit tests
 (`internal/api/onboard_test.go`, envtest) add a forged state, another owner's, an access token as state, an App made
 on another account, and an import that fails (no object left).
+
+**T156** (e2e, step 16c): Alice lists the Anthropic organizations, links `org-b` to a ready one, not to a refused
+one, and unlinks it; Bob can't; unlinked, her grant on `org-b` is refused, and so is `up --anthropic federated`
+there, in words, before anything is made; linked again, the grant works. T154c: the admins can't create an
+organization linked, nor change the link with anything else. The unit tests (`internal/api/anthropic_test.go`,
+envtest) add the configuration's own, an unknown or unchecked Anthropic organization, one gone (`missing`), and a
+grant where Angband isn't installed.
 
 **T143** (e2e, step 13b): Alice can't create a grant in her own namespace; `up` and `extend` through the API still
 work, and the grant carries the API's and Alice's labels and the StatefulSet as its owner; as the API, a grant in the

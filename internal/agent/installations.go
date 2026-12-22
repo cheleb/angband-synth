@@ -22,6 +22,48 @@ type Installations struct {
 	Objects []string // the GitHubInstallation objects' owners, lower-cased
 	// Refused are the objects angband-authz hasn't accepted (step 14c), by owner: why, as their status says it.
 	Refused map[string]string
+	// Links are the objects' Anthropic organizations, by owner ("": none), and Anthropic the accepted
+	// AnthropicOrganizations' names: where the organization's Claude access comes from
+	// (plans/anthropic-organizations.md, decision 8).
+	Links     map[string]string
+	Anthropic []string
+}
+
+// NoAnthropic says why a repository's owner has no Anthropic organization, as angband-authz decides it (decision 4):
+// "" for the catalog's own, for one whose object links an accepted one, and for any owner when the catalog names
+// none and no object names it (one organization, as before). A nil Installations says "" (no catalog to read).
+func (in *Installations) NoAnthropic(owner string) string {
+	o := strings.ToLower(owner)
+	switch link, linked := in.linkOf(o); {
+	case in == nil || slices.Contains(in.Catalog, o):
+		return ""
+	case slices.Contains(in.Objects, o) && !linked:
+		return fmt.Sprintf("%s is linked to no Anthropic organization", owner)
+	case slices.Contains(in.Objects, o) && !slices.Contains(in.Anthropic, link):
+		return fmt.Sprintf("%s is linked to the Anthropic organization %s, which isn't ready", owner, link)
+	case slices.Contains(in.Objects, o), len(in.Catalog) == 0:
+		return ""
+	default:
+		return fmt.Sprintf("Angband isn't installed on %s", owner)
+	}
+}
+
+func (in *Installations) linkOf(owner string) (string, bool) {
+	if in == nil {
+		return "", false
+	}
+	l := in.Links[owner]
+	return l, l != ""
+}
+
+// AddAnthropic records the accepted AnthropicOrganizations (Accepted True for their current generation).
+func (in *Installations) AddAnthropic(objs []v1alpha1.AnthropicOrganization) {
+	for _, o := range objs {
+		if c := meta.FindStatusCondition(o.Status.Conditions, "Accepted"); c != nil && c.ObservedGeneration == o.Generation && c.Status == metav1.ConditionTrue {
+			in.Anthropic = append(in.Anthropic, o.Name)
+		}
+	}
+	slices.Sort(in.Anthropic)
 }
 
 // Known says whether an installation names the owner (GitHub logins ignore case).
@@ -114,6 +156,10 @@ func (in *Installations) AddObjects(objs []v1alpha1.GitHubInstallation) {
 		if !slices.Contains(in.Objects, owner) {
 			in.Objects = append(in.Objects, owner)
 		}
+		if in.Links == nil {
+			in.Links = map[string]string{}
+		}
+		in.Links[owner] = o.Spec.Anthropic
 		c := meta.FindStatusCondition(o.Status.Conditions, "Accepted")
 		switch {
 		case c == nil || c.ObservedGeneration != o.Generation:

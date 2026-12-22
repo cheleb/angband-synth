@@ -27,7 +27,25 @@ func (f *fakeAPI) organizations(mux *http.ServeMux, auth func(http.HandlerFunc) 
 	}
 	mux.HandleFunc("GET /v1/organizations", auth(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(gen.OrganizationList{Organizations: []gen.Organization{
-			{Owner: "angbandspikeorg", State: gen.OrganizationStateReady}, org()}})
+			{Owner: "angbandspikeorg", State: gen.OrganizationStateReady, Anthropic: &gen.AnthropicLink{State: gen.AnthropicLinkStateConfiguration}}, org()}})
+	}))
+	mux.HandleFunc("GET /v1/anthropic-organizations", auth(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(gen.AnthropicOrganizationList{AnthropicOrganizations: []gen.AnthropicOrganization{
+			{Name: "acme", State: gen.AnthropicOrganizationStateReady}, {Name: "other", State: gen.AnthropicOrganizationStateRefused, Detail: new("Refused: no")}}})
+	}))
+	mux.HandleFunc("PUT /v1/organizations/{owner}/anthropic", auth(func(w http.ResponseWriter, r *http.Request) {
+		var b gen.OrganizationAnthropic
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		if b.Name != nil && *b.Name != "acme" {
+			problem(w, 409, gen.Conflict, "the Anthropic organization "+*b.Name+" isn't ready (refused)")
+			return
+		}
+		o := org()
+		o.Anthropic = &gen.AnthropicLink{State: gen.AnthropicLinkStateNone}
+		if b.Name != nil {
+			o.Anthropic = &gen.AnthropicLink{Name: b.Name, State: gen.AnthropicLinkStateReady}
+		}
+		_ = json.NewEncoder(w).Encode(o)
 	}))
 	mux.HandleFunc("POST /v1/organizations", auth(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -88,6 +106,24 @@ func TestOrganizations(t *testing.T) {
 	code, out, _ := runCLI(t, "", "organizations")
 	if l := strings.Split(out, "\n"); code != 0 || !strings.HasPrefix(l[0], "ORGANIZATION") || !strings.HasPrefix(l[2], "org-c ") || !strings.Contains(l[2], "installing") {
 		t.Errorf("the list: %d %q", code, out)
+	}
+	if !strings.Contains(out, "ANTHROPIC") || !strings.Contains(out, "the configuration's") {
+		t.Errorf("the list's Anthropic organizations: %q", out)
+	}
+	if code, out, _ := runCLI(t, "", "organizations", "anthropic"); code != 0 || !strings.Contains(out, "acme") || !strings.Contains(out, "Refused: no") {
+		t.Errorf("the Anthropic organizations: %d %q", code, out)
+	}
+	if code, out, errs := runCLI(t, "", "organizations", "anthropic", "org-c", "acme"); code != 0 || !strings.Contains(out, "org-c: its organization's Claude access comes from acme") {
+		t.Errorf("linked: %d %q %q", code, out, errs)
+	}
+	if code, out, errs := runCLI(t, "", "organizations", "anthropic", "org-c", "none"); code != 0 || !strings.Contains(out, "linked to no Anthropic organization") {
+		t.Errorf("unlinked: %d %q %q", code, out, errs)
+	}
+	if code, _, errs := runCLI(t, "", "organizations", "anthropic", "org-c", "other"); code != 1 || !strings.Contains(errs, "isn't ready") {
+		t.Errorf("to one not ready: %d %q", code, errs)
+	}
+	if code, _, _ := runCLI(t, "", "organizations", "anthropic", "org-c"); code != 2 {
+		t.Errorf("no name: %d, want 2", code)
 	}
 	var stdout, stderr syncBuffer
 	exit := make(chan int, 1)

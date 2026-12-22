@@ -158,10 +158,17 @@ func TestOnboardingOrganizations(t *testing.T) {
 	if policy == nil || !strings.Contains(str(dig(policy, "spec", "validations").([]any)[2].(map[string]any)["expression"]), "'github-app-e2e_' + object.metadata.name") {
 		t.Errorf("the policy on what the admins write: %v", policy)
 	}
-	// The link to an Anthropic organization isn't the API's to write before step 16c: neither at creation nor after.
+	// The link to an Anthropic organization (step 16c): not at creation; after, alone, on any organization.
 	if v := dig(policy, "spec", "validations").([]any); !strings.Contains(str(v[2].(map[string]any)["expression"]), "!has(object.spec.anthropic)") ||
+		!strings.Contains(str(v[3].(map[string]any)["expression"]), "variables.linkOnly ||") ||
 		!strings.Contains(str(v[3].(map[string]any)["expression"]), "object.spec.?anthropic == oldObject.spec.?anthropic") {
-		t.Errorf("the policy lets the API write spec.anthropic: %v", v)
+		t.Errorf("the policy on spec.anthropic: %v", v)
+	}
+	if vs := dig(policy, "spec", "variables").([]any); len(vs) != 1 || strings.Contains(str(vs[0].(map[string]any)["expression"]), "anthropic") {
+		t.Errorf("linkOnly compares everything but spec.anthropic: %v", vs)
+	}
+	if !slices.Contains(rulesOf(objs, "ClusterRole", "angband-api"), "anthropicorganizations:list") {
+		t.Error("angband-api may not list the Anthropic organizations")
 	}
 	for k, want := range map[string]string{"ANGBAND_STORE_ENV": "e2e", "ANGBAND_STORE_TRANSIT": "transit", "ANGBAND_HOMEPAGE": "https://web.angband-e2e.test", "ANGBAND_STORE_ROLE": "angband-e2e-api"} {
 		if env[k] != want {

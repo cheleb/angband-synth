@@ -504,6 +504,23 @@ func (c *Client) SetOrganizationInstallation(ctx context.Context, owner, id stri
 	return out, c.call(ctx, http.MethodPut, "/organizations/"+url.PathEscape(owner)+"/installation", nil, gen.OrganizationInstallation{InstallationId: id}, &out)
 }
 
+// SetOrganizationAnthropic links an organization to an Anthropic organization, or to none ("").
+func (c *Client) SetOrganizationAnthropic(ctx context.Context, owner, name string) (gen.Organization, error) {
+	var out gen.Organization
+	body := gen.OrganizationAnthropic{}
+	if name != "" {
+		body.Name = &name
+	}
+	return out, c.call(ctx, http.MethodPut, "/organizations/"+url.PathEscape(owner)+"/anthropic", nil, body, &out)
+}
+
+// AnthropicOrganizations are those an organization may be linked to (an admin's).
+func (c *Client) AnthropicOrganizations(ctx context.Context) ([]gen.AnthropicOrganization, error) {
+	var l gen.AnthropicOrganizationList
+	err := c.call(ctx, http.MethodGet, "/anthropic-organizations", nil, nil, &l)
+	return l.AnthropicOrganizations, err
+}
+
 // RemoveOrganization stops working in an organization onboarded through the API.
 func (c *Client) RemoveOrganization(ctx context.Context, owner string) error {
 	return c.call(ctx, http.MethodDelete, "/organizations/"+url.PathEscape(owner), nil, nil, nil)

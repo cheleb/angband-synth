@@ -84,6 +84,12 @@ Not in scope: Anthropic API keys per organization (only federation, `anthropic-w
       it. **Wiremap:** probably nothing new (angband-api already writes `GitHubInstallation`s).
       - **e2e, T156:** Alice links `org-b` from the API, then unlinks it; Bob can't; a grant on an unlinked
         organization is refused; `up --anthropic federated` there is refused in words.
+      - *16c done 2026-12-22, as planned, but:* the body is `{name?}`, `{}` for none (the web UI's contract check
+        knows no `nullable`); `GET /v1/anthropic-organizations` gives names and states only, and the web UI's is
+        `GET /api/organizations/anthropic`. `Organization.anthropic` is `configuration`, `none` or the linked one's
+        state (`missing` when it's gone). A grant is refused where Angband isn't installed, too (T149 now grants on
+        an `e2e-org` an operator links). `extend` reads the installations before its checks. Linking goes with
+        `api.organizations.enabled`, as onboarding does. Wiremap unchanged.
     - **16d, the docs** (if not done along the way): guides 4, 12 and 14, `onboard-organization.md` (*Its
       Anthropic organization*), the key rotation runbook (decision 9).
 

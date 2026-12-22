@@ -14,9 +14,24 @@ import (
 	"github.com/cheleb/angband-synth/internal/api/gen"
 )
 
-// organizationsArgs checks angband organizations' arguments: none (the list), add or remove and an organization.
+// organizationsArgs checks angband organizations' arguments: none (the list), add or remove and an organization,
+// anthropic alone (the Anthropic organizations), or anthropic, an organization and a name or none.
 func organizationsArgs(pos []string) bool {
-	return len(pos) == 0 || len(pos) == 2 && (pos[0] == "add" || pos[0] == "remove")
+	return len(pos) == 0 || len(pos) == 2 && (pos[0] == "add" || pos[0] == "remove") ||
+		len(pos) == 1 && pos[0] == "anthropic" || len(pos) == 3 && pos[0] == "anthropic"
+}
+
+// anthropicOf is an organization's link as the list says it.
+func anthropicOf(l *gen.AnthropicLink) string {
+	switch {
+	case l == nil:
+		return "-"
+	case l.State == gen.AnthropicLinkStateConfiguration:
+		return "the configuration's"
+	case l.State == gen.AnthropicLinkStateNone:
+		return "none"
+	}
+	return deref(l.Name, "") + " (" + string(l.State) + ")"
 }
 
 // organizations lists the GitHub organizations Angband works in, onboards one, or removes one onboarded here: an
@@ -33,11 +48,43 @@ func (c *cli) organizations(ctx context.Context, b backend, pos []string, appNam
 			return c.fail(err)
 		}
 		w := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "ORGANIZATION\tSTATE\tMANAGED\tAPP\tINSTALLATION\tDETAIL")
+		fmt.Fprintln(w, "ORGANIZATION\tSTATE\tMANAGED\tAPP\tINSTALLATION\tANTHROPIC\tDETAIL")
 		for _, o := range l {
-			fmt.Fprintf(w, "%s\t%s\t%v\t%s\t%s\t%s\n", o.Owner, o.State, o.Managed, deref(o.App, "-"), deref(o.InstallationId, "-"), deref(o.Detail, ""))
+			fmt.Fprintf(w, "%s\t%s\t%v\t%s\t%s\t%s\t%s\n", o.Owner, o.State, o.Managed, deref(o.App, "-"), deref(o.InstallationId, "-"),
+				anthropicOf(o.Anthropic), deref(o.Detail, ""))
 		}
 		_ = w.Flush()
+		return 0
+	case pos[0] == "anthropic" && len(pos) == 1:
+		l, err := a.AnthropicOrganizations(ctx)
+		if err != nil {
+			return c.fail(err)
+		}
+		w := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "ANTHROPIC ORGANIZATION\tSTATE\tDETAIL")
+		for _, o := range l {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", o.Name, o.State, deref(o.Detail, ""))
+		}
+		_ = w.Flush()
+		if len(l) == 0 {
+			fmt.Fprintln(c.stderr, "none yet: an operator adds them (docs/guide/04-credential-sources.md)")
+		}
+		return 0
+	case pos[0] == "anthropic":
+		name := pos[2]
+		if name == "none" {
+			name = ""
+		}
+		c.target(b)
+		o, err := a.SetOrganizationAnthropic(ctx, pos[1], name)
+		if err != nil {
+			return c.fail(err)
+		}
+		if name == "" {
+			fmt.Fprintf(c.stdout, "%s: linked to no Anthropic organization: no organization's Claude access there\n", o.Owner)
+		} else {
+			fmt.Fprintf(c.stdout, "%s: its organization's Claude access comes from %s\n", o.Owner, name)
+		}
 		return 0
 	case pos[0] == "remove":
 		if !yes && !c.confirm(fmt.Sprintf("remove %s? Its agents and runs lose GitHub at once; its App's key stays in the store", pos[1])) {

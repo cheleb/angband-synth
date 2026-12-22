@@ -78,6 +78,7 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   organizations       the GitHub organizations Angband works in (an admin's)
   organizations add <org>  onboard one: GitHub creates Angband's App there, from a browser here  --app-name
                       also remove <org> --yes (one onboarded here)
+  organizations anthropic [<org> <name>|none]  the Anthropic organizations, or link one's Claude access to one
   secrets             your personal secrets (such as your Claude subscription) and when you stored them
   secrets set <name>  store yours, from a prompt or a pipe; also delete <name>
   repositories        the declared repositories: their labelled issues start runs
@@ -231,7 +232,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2},
-		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 4}, "secrets": {0, 2}, "repositories": {0, 3}, "organizations": {0, 2}, "logout": {0, 0}}
+		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 4}, "secrets": {0, 2}, "repositories": {0, 3}, "organizations": {0, 3}, "logout": {0, 0}}
 	n, ok := want[cmd]
 	if !ok {
 		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)

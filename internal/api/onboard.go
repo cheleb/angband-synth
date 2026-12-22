@@ -67,6 +67,7 @@ var manifestPermissions = map[string]string{"contents": "write", "pull_requests"
 var (
 	ownerRE        = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
 	installationRE = regexp.MustCompile(`^[0-9]{1,20}$`)
+	dnsLabelRE     = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
 func noOnboarding() error {
@@ -173,10 +174,10 @@ func (s *Server) known(ctx context.Context) (catalog []string, objs []v1alpha1.G
 	return catalog, objs, nil
 }
 
-// organizationOf is an object as the API says it.
-func organizationOf(o *v1alpha1.GitHubInstallation) gen.Organization {
+// organizationOf is an object as the API says it, with its link to one of these Anthropic organizations (by name).
+func organizationOf(o *v1alpha1.GitHubInstallation, anth map[string]gen.AnthropicOrganization) gen.Organization {
 	managed := o.Labels[createdByLabel] == "angband-api"
-	org := gen.Organization{Owner: o.Spec.Owner, Managed: managed, App: ptr(o.Spec.ClientID)}
+	org := gen.Organization{Owner: o.Spec.Owner, Managed: managed, App: ptr(o.Spec.ClientID), Anthropic: linkOf(o.Spec.Anthropic, anth)}
 	if o.Spec.InstallationID != "" {
 		org.InstallationId = ptr(o.Spec.InstallationID)
 	}
@@ -207,11 +208,16 @@ func (s *Server) ListOrganizations(ctx context.Context, _ gen.ListOrganizationsR
 		return nil, err
 	}
 	out := gen.ListOrganizations200JSONResponse{Organizations: []gen.Organization{}}
+	anth, err := s.anthropicStates(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for _, o := range catalog {
-		out.Organizations = append(out.Organizations, gen.Organization{Owner: o, Managed: false, State: gen.OrganizationStateReady})
+		out.Organizations = append(out.Organizations, gen.Organization{Owner: o, Managed: false, State: gen.OrganizationStateReady,
+			Anthropic: &gen.AnthropicLink{State: gen.AnthropicLinkStateConfiguration}})
 	}
 	for i := range objs {
-		out.Organizations = append(out.Organizations, organizationOf(&objs[i]))
+		out.Organizations = append(out.Organizations, organizationOf(&objs[i], anth))
 	}
 	return out, nil
 }
@@ -363,7 +369,7 @@ func (s *Server) FinishOrganizationApp(ctx context.Context, req gen.FinishOrgani
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(created.Object, &o); err != nil {
 		return nil, s.orgFailure("read", owner, err)
 	}
-	return gen.FinishOrganizationApp201JSONResponse(organizationOf(&o)), nil
+	return gen.FinishOrganizationApp201JSONResponse(organizationOf(&o, nil)), nil
 }
 
 // managedOne is an organization this API onboarded, read as the admin.
@@ -411,7 +417,11 @@ func (s *Server) SetOrganizationInstallation(ctx context.Context, req gen.SetOrg
 		return nil, s.orgFailure("read", req.Owner, err)
 	}
 	s.Log.Info("organization: installation set", "owner", o.Spec.Owner, "installation", req.Body.InstallationId, "by", sessionOf(ctx).user.ID)
-	return gen.SetOrganizationInstallation200JSONResponse(organizationOf(&out)), nil
+	anth, err := s.anthropicStates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.SetOrganizationInstallation200JSONResponse(organizationOf(&out, anth)), nil
 }
 
 // RemoveOrganization deletes an organization this API onboarded. Its key stays, for an operator.
@@ -438,4 +448,123 @@ func (s *Server) orgFailure(op, owner string, err error) error {
 	}
 	s.Log.Error("organization", "op", op, "owner", owner, "err", err)
 	return &Problem{Status: http.StatusInternalServerError, Code: gen.Internal, Detail: "angband-api failed: see its logs"}
+}
+
+// Linking an organization to an Anthropic organization (plans/anthropic-organizations.md, step 16c, decision 6): an
+// admin, as themselves, on any GitHubInstallation, onboarded here or by an operator; the admission policy lets them
+// change spec.anthropic and nothing else there. Only to an Anthropic organization that trusts this cluster: an
+// operator adds those, after its own admins set up its federation rule.
+
+// anthropicOf is an AnthropicOrganization as the API says it.
+func anthropicOf(o *v1alpha1.AnthropicOrganization) gen.AnthropicOrganization {
+	out := gen.AnthropicOrganization{Name: o.Name}
+	switch c := meta.FindStatusCondition(o.Status.Conditions, "Accepted"); {
+	case c == nil || c.ObservedGeneration != o.Generation:
+		out.State = gen.AnthropicOrganizationStateChecking
+	case c.Status == metav1.ConditionTrue:
+		out.State = gen.AnthropicOrganizationStateReady
+	default:
+		out.State, out.Detail = gen.AnthropicOrganizationStateRefused, ptr(c.Reason+": "+c.Message)
+	}
+	return out
+}
+
+// anthropicStates are the Anthropic organizations, by name.
+func (s *Server) anthropicStates(ctx context.Context) (map[string]gen.AnthropicOrganization, error) {
+	objs, err := s.anthropicOrganizations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]gen.AnthropicOrganization{}
+	for i := range objs {
+		out[objs[i].Name] = anthropicOf(&objs[i])
+	}
+	return out, nil
+}
+
+// linkOf is an object's link as the API says it.
+func linkOf(name string, anth map[string]gen.AnthropicOrganization) *gen.AnthropicLink {
+	if name == "" {
+		return &gen.AnthropicLink{State: gen.AnthropicLinkStateNone}
+	}
+	a, ok := anth[name]
+	if !ok {
+		return &gen.AnthropicLink{Name: ptr(name), State: gen.AnthropicLinkStateMissing}
+	}
+	return &gen.AnthropicLink{Name: ptr(name), State: gen.AnthropicLinkState(a.State), Detail: a.Detail}
+}
+
+// ListAnthropicOrganizations is every Anthropic organization an organization may be linked to: names and states.
+func (s *Server) ListAnthropicOrganizations(ctx context.Context, _ gen.ListAnthropicOrganizationsRequestObject) (gen.ListAnthropicOrganizationsResponseObject, error) {
+	if err := s.mayOnboard(ctx); err != nil {
+		return nil, err
+	}
+	objs, err := s.anthropicOrganizations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ListAnthropicOrganizations200JSONResponse{AnthropicOrganizations: []gen.AnthropicOrganization{}}
+	for i := range objs {
+		out.AnthropicOrganizations = append(out.AnthropicOrganizations, anthropicOf(&objs[i]))
+	}
+	return out, nil
+}
+
+// SetOrganizationAnthropic links an organization to an Anthropic organization that is ready, or to none.
+func (s *Server) SetOrganizationAnthropic(ctx context.Context, req gen.SetOrganizationAnthropicRequestObject) (gen.SetOrganizationAnthropicResponseObject, error) {
+	if err := s.mayOnboard(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, invalid("name: an Anthropic organization's, or null")
+	}
+	name := ""
+	if req.Body.Name != nil {
+		name = *req.Body.Name
+	}
+	if name != "" && !dnsLabelRE.MatchString(name) {
+		return nil, invalid("name: an Anthropic organization's, or null")
+	}
+	catalog, _, err := s.known(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(catalog, strings.ToLower(req.Owner)) {
+		return nil, conflict("%s is the configuration's own organization: it uses the configuration's Anthropic organization", req.Owner)
+	}
+	anth, err := s.anthropicStates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if a, ok := anth[name]; name != "" && (!ok || a.State != gen.AnthropicOrganizationStateReady) {
+		if !ok {
+			return nil, conflict("Angband knows no Anthropic organization %s: an operator adds it, once it trusts this cluster", name)
+		}
+		return nil, conflict("the Anthropic organization %s isn't ready (%s): it must trust this cluster first", name, a.State)
+	}
+	u, err := asAdmin(ctx).Get(ctx, strings.ToLower(req.Owner), metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil, &Problem{Status: http.StatusNotFound, Code: gen.NotFound, Detail: fmt.Sprintf("Angband doesn't know %s", req.Owner)}
+	case err != nil:
+		return nil, s.orgFailure("read", req.Owner, err)
+	}
+	var link any
+	if name != "" {
+		link = name
+	}
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": u.GetResourceVersion()},
+		"spec": map[string]any{"anthropic": link}})
+	if u, err = asAdmin(ctx).Patch(ctx, u.GetName(), types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		if apierrors.IsConflict(err) {
+			return nil, conflict("%s changed meanwhile: try again", req.Owner)
+		}
+		return nil, s.orgFailure("update", req.Owner, err)
+	}
+	var out v1alpha1.GitHubInstallation
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &out); err != nil {
+		return nil, s.orgFailure("read", req.Owner, err)
+	}
+	s.Log.Info("organization: Anthropic organization linked", "owner", out.Spec.Owner, "anthropic", name, "by", sessionOf(ctx).user.ID)
+	return gen.SetOrganizationAnthropic200JSONResponse(organizationOf(&out, anth)), nil
 }

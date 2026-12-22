@@ -2,6 +2,8 @@ package dev.cheleb.angband.web.http
 
 import dev.cheleb.angband.web.account.*
 import dev.cheleb.angband.web.admin.{
+  AnthropicChoice,
+  AnthropicOrganization,
   Federated,
   FederatedChange,
   GitHubCode,
@@ -1243,6 +1245,35 @@ object HttpApiSpec extends ZIOSpecDefault:
         handMade.status == 409,
         badId.status == 400,
         forged.status == 400
+      )
+    },
+    test("linked to an Anthropic organization that is ready, or to none; never the configuration's own (step 16c)") {
+      for
+        alices     <- signedIn(alice)
+        bobs       <- signedIn(bob)
+        choices    <- alices.get("/api/organizations/anthropic")
+        bobChoices <- bobs.get("/api/organizations/anthropic")
+        linked     <- alices.put("/api/organizations/org-b/anthropic", AnthropicChoice(Some("acme")).toJson)
+        listed     <- organizations(alices)
+        refused    <- alices.put("/api/organizations/org-b/anthropic", AnthropicChoice(Some("other")).toJson)
+        own        <- alices.put("/api/organizations/angband-e2e/anthropic", AnthropicChoice(Some("acme")).toJson)
+        badName    <- alices.put("/api/organizations/org-b/anthropic", AnthropicChoice(Some("Acme")).toJson)
+        bobLinks   <- bobs.put("/api/organizations/org-b/anthropic", AnthropicChoice(None).toJson)
+        unlinked   <- alices.put("/api/organizations/org-b/anthropic", AnthropicChoice(None).toJson)
+      yield assertTrue(
+        choices.status == 200,
+        choices.body.fromJson[List[AnthropicOrganization]].exists(_.map(_.name) == List("acme", "other")),
+        bobChoices.status == 403,
+        linked.body
+          .fromJson[GitHubOrganization]
+          .exists(_.anthropic.exists(l => l.name.contains("acme") && l.state == "ready")),
+        listed.exists(o => o.owner == "angband-e2e" && o.anthropic.exists(_.state == "configuration")),
+        refused.status == 409,
+        refused.body.contains("isn't ready"),
+        own.status == 409,
+        badName.status == 400,
+        bobLinks.status == 403,
+        unlinked.body.fromJson[GitHubOrganization].exists(_.anthropic.exists(_.state == "none"))
       )
     }
   )

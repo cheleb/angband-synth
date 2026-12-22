@@ -24,8 +24,10 @@ import (
 
 // Step 15a of plans/several-organizations.md: an admin grants a user the organization's Claude access, per GitHub
 // organization, for agents, runs or both (T149). Alice and Bob already have it on the test repository's organization
-// (federatedBaseline): the grants here are on another, e2e-org.
+// (federatedBaseline): the grants here are on another, e2e-org, which an operator links to an Anthropic organization
+// (step 16c: a grant needs one).
 func TestFederatedGrant(t *testing.T) {
+	E.linkedOrganization(t, "e2e-org", "t149-anthropic")
 	c := apiConnect(t)
 	users := E.dyn.Resource(userGVR)
 	t.Cleanup(func() { restoreFederated(t) })
