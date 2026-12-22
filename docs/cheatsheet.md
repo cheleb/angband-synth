@@ -85,10 +85,13 @@ minted` with the new `key` fingerprint in angband-authz's log → delete the old
 
 | What | Command |
 |---|---|
-| Apply the catalog (stays manual while it holds private IDs, in `~/.config/angband-catalog/<kube context>/`: `wif.env`, `github-app.env`) | `scripts/render-grants.sh orbstack \| kubectl apply -f -` |
+| Apply the catalog (no private ID since step 17) | `scripts/render-grants.sh orbstack \| kubectl apply -f -` |
+| … the rollback: the catalog with its IDs (`wif.env`, `github-app.env` in `~/.config/angband-catalog/<kube context>/`) | `scripts/render-grants.sh --with-ids orbstack \| kubectl apply -f -` |
+| The first organization's `GitHubInstallation` (from `github-app.env`, the catalog's Transit key), linked | `scripts/render-installation.sh --first --anthropic <name> orbstack <Owner> \| kubectl apply -f -` |
+| An Anthropic organization (from `wif_<name>.env`) | `scripts/render-anthropic-organization.sh <name> \| kubectl apply -f -` |
 | A new repository for agents (the App's installation; nothing in Angband) | [onboard-new-repo.md](onboard-new-repo.md) |
 | The cluster's signing key rotated: which Anthropic organizations to re-upload the keys to | `scripts/wif-rotate-jwks.sh` ([runbook](guide/09-operations.md#the-clusters-signing-key-rotated)) |
-| … then each one (its admin's token) | `ANTHROPIC_AUTH_TOKEN=… scripts/wif-rotate-jwks.sh --apply --catalog` (or `--apply <name>`) |
+| … then each one (its admin's token) | `ANTHROPIC_AUTH_TOKEN=… scripts/wif-rotate-jwks.sh --apply <name>` (`--apply --catalog` for a catalog with IDs) |
 | Stop federation entirely | delete the federation rule in Anthropic's Console |
 
 **A new organization: its GitHub App**, created, installed, its key in the store, the catalog: [onboard-organization.md](onboard-organization.md).

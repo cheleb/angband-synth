@@ -67,9 +67,12 @@ triggers get no App token, or one that can't reach the moved repository.
 2. A private App can only be installed on its owner's account: transfer the App too (its settings, *Advanced →
    Transfer ownership*). Its client ID and key stay the same.
 3. Install it on the new account, with those repositories selected.
-4. Put the new installation ID (the number at the end of the installation's URL) in `GH_APP_INSTALLATION_ID`, in
-   `~/.config/angband-catalog/<kube context>/github-app.env`, then apply the catalog:
-   `scripts/render-grants.sh <env> | kubectl apply -f -`.
+4. Put the new installation ID (the number at the end of the installation's URL) in the organization's
+   `GitHubInstallation`: `kubectl patch ghi <owner> --type merge -p '{"spec":{"installationId":"<id>"}}'` (and in its
+   file in `~/.config/angband-catalog/<kube context>/`, `github-app.env` for the first). An account of another name is
+   another `GitHubInstallation` ([onboard-organization.md](onboard-organization.md#another-organization)). On a catalog
+   with an installation of its own (before step 17): `GH_APP_INSTALLATION_ID` in `github-app.env`, then
+   `scripts/render-grants.sh --with-ids <env> | kubectl apply -f -`.
 5. Change `controller.repositories` in `deploy/values/<env>.yaml`, and declare again, under their new names, those
    declared with `angband repositories`; remove the old ones.
 

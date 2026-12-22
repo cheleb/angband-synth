@@ -1550,3 +1550,23 @@ fallback still there, an organization nobody linked would have spent the catalog
 - **Before removing a special case, list what still reads it.** The catalog's settings were also the endpoint of every
   organization's check and the source of grants naming no repository: each needed its own answer (defaults,
   `NoRepository`) before the IDs could go.
+
+## 99. Move the test environment to the new shape before the real one: it finds what unit tests can't (2026-12-23)
+
+Step 17c rendered the e2e catalog with no installation or IDs of its own, and `angband-e2e` as a `GitHubInstallation`,
+before part AA does the same on OrbStack. Three things came out that no unit test had seen:
+
+- **A check run at start needs its own retry.** angband-authz checked the new object before the egress was up, got
+  `Unreachable`, and waited for the 10-minute round: CI's setup timed out, while two local runs, faster to start,
+  passed. The catalog's inline installation had never been checked, so the case didn't exist before. An `Unreachable`
+  object is now asked again within 20 seconds; on OrbStack it would have been `AngbandSpikeOrg` without GitHub after a
+  restart.
+- **Tests that bypass a writer bypass its rules.** The e2e tests start runs straight through `agent.Client`, without
+  the controller that names the repository in full: their grants were short, and refused. In production only the
+  controller starts runs. The fix was in the tests, but it showed which writer owns which rule.
+- **A message written for one shape lies in the next.** With a refused token endpoint, the Anthropic organizations'
+  check said "no anthropic-wif secret in the catalog": true when the catalog's IDs were the organization, wrong once
+  the secret is only the endpoint. It now names the secret and why.
+
+**How to apply:** when a step changes the shape of an environment, change the test environment's shape in the same
+step, and run it on CI before the real one; a green local run doesn't prove timing.
