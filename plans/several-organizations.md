@@ -332,7 +332,8 @@ organization. Not in scope at all: several Angbands on one cluster.
   who see only their tenants' things in the web UI. Step 14 keeps the door open: a `GitHubInstallation` is the
   natural thing a tenant would own, and nothing in 14 assumes every user sees every organization's repositories
   other than through GitHub's own access.
-- **Anthropic organizations, one to many with GitHub organizations.** A GitHub organization has **0 or 1**
+- **Anthropic organizations, one to many with GitHub organizations** (planned as step 16, 2026-12-22:
+  [anthropic-organizations.md](anthropic-organizations.md)). A GitHub organization has **0 or 1**
   Anthropic organization; an Anthropic organization serves **0 or more** GitHub organizations. Each Anthropic
   organization is a credential of its own (a `federated`-like catalog secret: its federation rule, its billing), and
   the link lives on the `GitHubInstallation` (which one, or none). **`federated` means the repository's
