@@ -96,4 +96,10 @@ func TestWIFEndpoint(t *testing.T) {
 	if _, ok := p.WIFEndpoint(); ok {
 		t.Error("an endpoint angband-authz may not call")
 	}
+	// The check says why (17c, e2e's T55): the secret is there, its endpoint isn't one to call.
+	c := &AnthropicOrgChecker{Log: quiet(), Policy: func() *Policy { return p }, Now: time.Now}
+	if _, reason, msg := c.Check(context.Background(), v1alpha1.AnthropicOrganizationSpec{FederationRuleID: "fdrl_known0001", OrganizationID: "o"}); reason != AnthropicOrgNoCatalog ||
+		!strings.Contains(msg, "X_FEDERATED: anthropic-wif: ") || !strings.Contains(msg, "elsewhere.example") {
+		t.Errorf("an endpoint angband-authz may not call: %s %q", reason, msg)
+	}
 }

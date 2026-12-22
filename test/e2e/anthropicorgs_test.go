@@ -283,6 +283,22 @@ func (e *env) editAnthropic(t *testing.T, name string, spec map[string]any) (res
 	}
 }
 
+// anthropicMessage is an AnthropicOrganization's Accepted condition's message, for its current generation ("" if none).
+func (e *env) anthropicMessage(t *testing.T, name string) string {
+	t.Helper()
+	u, err := e.dyn.Resource(v1alpha1.AnthropicOrganizationResource).Get(bg(t), name, metav1.GetOptions{})
+	if err != nil {
+		return ""
+	}
+	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
+	for _, c := range conds {
+		if m, ok := c.(map[string]any); ok && m["type"] == "Accepted" && m["observedGeneration"] == u.GetGeneration() {
+			return fmt.Sprint(m["message"])
+		}
+	}
+	return ""
+}
+
 // anthropicAccepted is an AnthropicOrganization's Accepted condition as "Status/Reason" ("" if none yet).
 func (e *env) anthropicAccepted(t *testing.T, name string) string {
 	t.Helper()

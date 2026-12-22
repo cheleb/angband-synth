@@ -134,12 +134,13 @@ func TestWebOrganizations(t *testing.T) {
 		}
 	})
 
-	t.Run("T153d removed from the page: gone; the chart's one isn't the page's to remove", func(t *testing.T) {
+	t.Run("T153d removed from the page: gone; one an operator applied isn't the page's to remove", func(t *testing.T) {
 		if r := bob.call(t, nethttp.MethodDelete, "/api/organizations/"+orgD, ""); r.code != nethttp.StatusForbidden {
 			t.Errorf("Bob removes: %s, want 403", r)
 		}
-		if r := alice.call(t, nethttp.MethodDelete, "/api/organizations/angband-e2e", ""); r.code != nethttp.StatusNotFound {
-			t.Errorf("the chart's organization: %s, want 404", r)
+		// The first organization: an operator's object since step 17 (setup.sh), changed by hand only.
+		if r := alice.call(t, nethttp.MethodDelete, "/api/organizations/angband-e2e", ""); r.code != nethttp.StatusConflict || !strings.Contains(r.body, "wasn't onboarded here") {
+			t.Errorf("the operator's organization: %s, want 409", r)
 		}
 		if r := alice.call(t, nethttp.MethodDelete, "/api/organizations/"+orgD, ""); r.code != nethttp.StatusOK {
 			t.Fatalf("Alice removes: %s", r)

@@ -40,6 +40,7 @@ func (e *env) startRun(t *testing.T, ac *agent.Client, o agent.RunOptions) strin
 	t.Helper()
 	owner, repo, _ := strings.Cut(e.repo, "/")
 	o.Owner, o.Repo = owner, repo
+	o.Scoped = e.scoped(t, e.repo) // as the controller names it (its watched list): in full since step 17
 	// The operator's, in the shared namespace: no one's subscription, so the organization's access (step 15d).
 	if o.Credentials == nil && ac.Namespace == e.ns {
 		o.Credentials = map[string]string{"anthropic": "federated"}

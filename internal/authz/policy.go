@@ -242,6 +242,21 @@ func (p *Policy) GitHubAPI() string {
 
 // WIFEndpoint is where an AnthropicOrganization's tokens are exchanged (plans/anthropic-organizations.md): the token
 // endpoint and audience of the catalog's first anthropic-wif secret, by name. False with none.
+// wifUnavailable is why the catalog's anthropic-wif secrets have no endpoint (WIFEndpoint): the first one's, by name;
+// "" when it has none.
+func (p *Policy) wifUnavailable() string {
+	if p == nil {
+		return ""
+	}
+	var out, first string
+	for _, s := range p.Secrets {
+		if s.Kind == "anthropic-wif" && s.WIF == nil && s.Unavailable != "" && (first == "" || s.Name < first) {
+			out, first = s.Name+": "+s.Unavailable, s.Name
+		}
+	}
+	return out
+}
+
 func (p *Policy) WIFEndpoint() (WIFConfig, bool) {
 	if p == nil {
 		return WIFConfig{}, false

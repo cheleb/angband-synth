@@ -174,7 +174,7 @@ func TestWebAgentActions(t *testing.T) {
 		ac := E.agents(t)
 		ac.Namespace = owner.ns
 		o, r, _ := strings.Cut(E.repo, "/")
-		run, err := ac.StartRun(bg(t), agent.RunOptions{Owner: o, Repo: r, Base: name, Command: []string{"sleep", "600"}})
+		run, err := ac.StartRun(bg(t), agent.RunOptions{Owner: o, Repo: r, Scoped: E.scoped(t, o+"/"+r), Base: name, Command: []string{"sleep", "600"}})
 		if err != nil {
 			t.Fatal(err)
 		}
