@@ -106,9 +106,10 @@ object OrganizationsPage:
     )
 
   /**
-   * Where its Claude access (`federated`) comes from: the configuration's for
-   * its own organization; otherwise an Anthropic organization an admin links it
-   * to, among the ready ones, or none (step 16c).
+   * Where its Claude access (`federated`) comes from: Angband's own (the
+   * configuration's, set at installation) for its own organization; otherwise
+   * an Anthropic organization an admin links it to, among the ready ones, or
+   * none (step 16c).
    */
   private def claude(
     o: GitHubOrganization,
@@ -120,7 +121,7 @@ object OrganizationsPage:
     val current = link.name.getOrElse("")
     val chosen  = Var(current)
     val text    = link.state match
-      case "configuration" => "the configuration's Anthropic organization"
+      case "configuration" => "Angband's own Anthropic organization (set at installation)"
       case "none"          => "none: only people's own subscriptions here"
       case state           => s"${link.name.getOrElse("")} ($state)" + link.detail.fold("")(d => s": $d")
     div(
