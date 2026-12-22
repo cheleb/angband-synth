@@ -565,6 +565,10 @@ func (s *Server) SetOrganizationAnthropic(ctx context.Context, req gen.SetOrgani
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &out); err != nil {
 		return nil, s.orgFailure("read", req.Owner, err)
 	}
-	s.Log.Info("organization: Anthropic organization linked", "owner", out.Spec.Owner, "anthropic", name, "by", sessionOf(ctx).user.ID)
+	if name == "" {
+		s.Log.Info("organization: Anthropic organization unlinked", "owner", out.Spec.Owner, "by", sessionOf(ctx).user.ID)
+	} else {
+		s.Log.Info("organization: Anthropic organization linked", "owner", out.Spec.Owner, "anthropic", name, "by", sessionOf(ctx).user.ID)
+	}
 	return gen.SetOrganizationAnthropic200JSONResponse(organizationOf(&out, anth)), nil
 }

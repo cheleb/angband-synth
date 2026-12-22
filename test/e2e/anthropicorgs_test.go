@@ -313,7 +313,7 @@ func TestAnthropicLinksThroughTheAPI(t *testing.T) {
 		if r := alice.run(t, "", "organizations", "anthropic", "org-b", ready); r.code != 0 || link(t) != ready {
 			t.Fatalf("to a ready one: %s, linked %q", r, link(t))
 		}
-		if r := alice.run(t, "", "organizations"); r.code != 0 || !strings.Contains(r.stdout, ready+" (ready)") || !strings.Contains(r.stdout, "the configuration's") {
+		if r := alice.run(t, "", "organizations"); r.code != 0 || !strings.Contains(r.stdout, ready+" (ready)") || !strings.Contains(r.stdout, "Angband's own") {
 			t.Errorf("the organizations: %s", r)
 		}
 		if r := alice.run(t, "", "organizations", "anthropic", "org-b", "none"); r.code != 0 || link(t) != "" {

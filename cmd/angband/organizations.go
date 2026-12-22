@@ -27,7 +27,7 @@ func anthropicOf(l *gen.AnthropicLink) string {
 	case l == nil:
 		return "-"
 	case l.State == gen.AnthropicLinkStateConfiguration:
-		return "the configuration's"
+		return "Angband's own"
 	case l.State == gen.AnthropicLinkStateNone:
 		return "none"
 	}

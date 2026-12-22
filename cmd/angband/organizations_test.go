@@ -107,7 +107,7 @@ func TestOrganizations(t *testing.T) {
 	if l := strings.Split(out, "\n"); code != 0 || !strings.HasPrefix(l[0], "ORGANIZATION") || !strings.HasPrefix(l[2], "org-c ") || !strings.Contains(l[2], "installing") {
 		t.Errorf("the list: %d %q", code, out)
 	}
-	if !strings.Contains(out, "ANTHROPIC") || !strings.Contains(out, "the configuration's") {
+	if !strings.Contains(out, "ANTHROPIC") || !strings.Contains(out, "Angband's own") {
 		t.Errorf("the list's Anthropic organizations: %q", out)
 	}
 	if code, out, _ := runCLI(t, "", "organizations", "anthropic"); code != 0 || !strings.Contains(out, "acme") || !strings.Contains(out, "Refused: no") {
