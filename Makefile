@@ -89,7 +89,7 @@ web web-content:
 # exception goes in web/osv-scanner.toml, with its reason and an end date. It sends package names and versions to osv.dev.
 web-vuln:
 	cd web && sbt -batch server/writeLockfile
-	osv-scanner scan source --lockfile web/modules/backend/server/target/gradle.lockfile \
+	osv-scanner scan source --config web/osv-scanner.toml --lockfile web/modules/backend/server/target/gradle.lockfile \
 	  --lockfile web/modules/client/bun.lock
 
 web-db:
