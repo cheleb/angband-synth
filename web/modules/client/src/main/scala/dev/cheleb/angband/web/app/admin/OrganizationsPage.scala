@@ -14,8 +14,9 @@ import scala.scalajs.js.URIUtils.encodeURIComponent
 
 /**
  * The GitHub organizations Angband works in, for the admins (step 14e):
- * onboarding one through GitHub's App manifest flow, and removing one onboarded
- * here. angband-api decides who may, at each call.
+ * onboarding one through GitHub's App manifest flow, removing one onboarded
+ * here, and linking any to an Anthropic organization (step 16c). angband-api
+ * decides who may, at each call.
  */
 object OrganizationsPage:
 
@@ -43,23 +44,33 @@ object OrganizationsPage:
     )
 
   private def list(): HtmlElement =
-    val found = Var(Option.empty[List[GitHubOrganization]])
-    val error = Var(Option.empty[String])
-    val load  = OrganizationEndpoint.list(()).map(all => found.set(Some(all)))
+    val found     = Var(Option.empty[List[GitHubOrganization]])
+    val anthropic = Var(List.empty[AnthropicOrganization])
+    val error     = Var(Option.empty[String])
+    val load      = OrganizationEndpoint.list(()).map(all => found.set(Some(all)))
+    val choices   = OrganizationEndpoint.anthropicOrganizations(()).map(anthropic.set)
     div(
-      onMountCallback(_ => load.catchAll(failure => ZIO.succeed(error.set(Some(ActionButton.messageOf(failure))))).run),
+      onMountCallback(_ =>
+        (load *> choices).catchAll(failure => ZIO.succeed(error.set(Some(ActionButton.messageOf(failure))))).run
+      ),
       ActionButton.errorText(error.signal),
       child.maybe <-- found.signal.map {
         case None => Some(p("Asking for the organizations"))
         case _    => None
       },
       ul(
-        children <-- found.signal.map(_.getOrElse(Nil)).split(_.owner)((_, _, o) => li(child <-- o.map(item(_, load))))
+        children <-- found.signal
+          .map(_.getOrElse(Nil))
+          .split(_.owner)((_, _, o) => li(child <-- o.map(item(_, anthropic.signal, load))))
       ),
       add()
     )
 
-  private def item(o: GitHubOrganization, load: RIO[BackendClient, Unit]): HtmlElement =
+  private def item(
+    o: GitHubOrganization,
+    anthropic: Signal[List[AnthropicOrganization]],
+    load: RIO[BackendClient, Unit]
+  ): HtmlElement =
     val error = Var(Option.empty[String])
     div(
       cls := "user-item organization-item",
@@ -75,6 +86,7 @@ object OrganizationsPage:
         List(o.app.map(a => s"App $a"), o.installationId.map(i => s"installation $i")).flatten.mkString(", ")
       ),
       o.installUrl.map(u => p(UserPages.outside(u, "Install its App on GitHub"), ", then GitHub sends you back here.")),
+      claude(o, anthropic, load, error.writer),
       ActionButton.errorText(error.signal),
       Option.when(o.managed)(
         Forms.asking("Remove", error.writer)(
@@ -89,6 +101,48 @@ object OrganizationsPage:
             cls := "scene-button",
             s"Remove ${o.owner}"
           )
+        )
+      )
+    )
+
+  /**
+   * Where its Claude access (`federated`) comes from: the configuration's for
+   * its own organization; otherwise an Anthropic organization an admin links it
+   * to, among the ready ones, or none (step 16c).
+   */
+  private def claude(
+    o: GitHubOrganization,
+    anthropic: Signal[List[AnthropicOrganization]],
+    load: RIO[BackendClient, Unit],
+    error: Observer[Option[String]]
+  ): HtmlElement =
+    val link    = o.anthropic.getOrElse(AnthropicLink(None, "none", None))
+    val current = link.name.getOrElse("")
+    val chosen  = Var(current)
+    val text    = link.state match
+      case "configuration" => "the configuration's Anthropic organization"
+      case "none"          => "none: only people's own subscriptions here"
+      case state           => s"${link.name.getOrElse("")} ($state)" + link.detail.fold("")(d => s": $d")
+    div(
+      cls := "organization-anthropic",
+      p(cls := "request-when", "Claude, the organization's access: ", strong(text)),
+      Option.when(link.state != "configuration")(
+        div(
+          child <-- anthropic.map { all =>
+            val ready = all.filter(_.state == "ready").map(a => a.name -> a.name)
+            Forms.field(
+              "Its Anthropic organization",
+              Forms.choice(("" -> "none") :: ready, chosen)
+            )
+          },
+          child <-- chosen.signal.map { c =>
+            if c == current then emptyNode
+            else
+              ActionButton(
+                OrganizationEndpoint.anthropic((o.owner, AnthropicChoice(Option(c).filter(_.nonEmpty)))) *> load,
+                error
+              )(cls := "scene-button", if c.isEmpty then s"Unlink ${o.owner}" else s"Link ${o.owner} to $c")
+          }
         )
       )
     )

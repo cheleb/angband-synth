@@ -236,6 +236,12 @@ object AngbandApi:
   val removeOrganization: Endpoint[String, String, Problem, Unit, Any] =
     secured.delete.in(organization).out(statusCode(StatusCode.NoContent))
 
+  val setOrganizationAnthropic: Endpoint[String, (String, OrganizationAnthropic), Problem, Organization, Any] =
+    secured.put.in(organization / "anthropic").in(jsonBody[OrganizationAnthropic]).out(jsonBody[Organization])
+
+  val anthropicOrganizations: Endpoint[String, Unit, Problem, AnthropicOrganizationList, Any] =
+    secured.get.in("anthropic-organizations").out(jsonBody[AnthropicOrganizationList])
+
   val all: List[AnyEndpoint] = List(
     exec,
     info,
@@ -273,7 +279,9 @@ object AngbandApi:
     startOrganization,
     finishOrganizationApp,
     setOrganizationInstallation,
-    removeOrganization
+    removeOrganization,
+    setOrganizationAnthropic,
+    anthropicOrganizations
   )
 
 /**
@@ -351,9 +359,35 @@ final case class Organization(
   detail: Option[String] = None,
   app: Option[String] = None,
   installationId: Option[String] = None,
-  installUrl: Option[String] = None
+  installUrl: Option[String] = None,
+  anthropic: Option[AnthropicLink] = None
 ) derives JsonCodec,
       Schema
+
+/**
+ * Where an organization's Claude access comes from (step 16c): `state` stays
+ * text (`configuration`, `none`, `ready`, `checking`, `refused`, `missing`).
+ */
+final case class AnthropicLink(name: Option[String] = None, state: String, detail: Option[String] = None)
+    derives JsonCodec,
+      Schema
+
+/**
+ * An Anthropic organization, by name: `state` stays text (`ready`, `checking`,
+ * `refused`).
+ */
+final case class AnthropicOrganization(name: String, state: String, detail: Option[String] = None)
+    derives JsonCodec,
+      Schema
+
+final case class AnthropicOrganizationList(anthropicOrganizations: List[AnthropicOrganization])
+    derives JsonCodec,
+      Schema
+
+/**
+ * The Anthropic organization to link to; `None` (left out): none.
+ */
+final case class OrganizationAnthropic(name: Option[String]) derives JsonCodec, Schema
 
 final case class OrganizationList(organizations: List[Organization]) derives JsonCodec, Schema
 

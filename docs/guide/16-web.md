@@ -100,6 +100,10 @@ GitHub to angband-api to the store: neither the browser nor the web UI holds it.
 - ***Remove*** (asked first), for one onboarded here: its agents and runs lose GitHub at once. Its key stays in the
   store, and the App on GitHub: the operator's (`scripts/store.sh delete-app-key`). The catalog's organization and
   one applied by hand are listed, not changed here.
+- ***Claude, the organization's access*** (step 16c): where each one's `federated` comes from: the configuration's
+  Anthropic organization for its own, else the one it's linked to (with its state), or none. *Its Anthropic
+  organization* offers the ready ones and *none*; **Link** (or **Unlink**) writes it through angband-api. The
+  Anthropic organizations themselves are an operator's ([page 4](04-credential-sources.md#more-anthropic-organizations)).
 - **angband-api decides,** as for users: only its admins, an organization it doesn't know yet, a code used once.
 
 With the web UI on, `angband signup` isn't needed. **Switch it off** (`api.signup.enabled: false`): angband-api then loses

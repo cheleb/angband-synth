@@ -106,6 +106,8 @@ trait AngbandClient:
   def finishOrganizationApp(token: String, owner: String, app: OrganizationApp): IO[ApiFailure, Organization]
   def setOrganizationInstallation(token: String, owner: String, id: String): IO[ApiFailure, Organization]
   def removeOrganization(token: String, owner: String): IO[ApiFailure, Unit]
+  def setOrganizationAnthropic(token: String, owner: String, name: Option[String]): IO[ApiFailure, Organization]
+  def anthropicOrganizations(token: String): IO[ApiFailure, List[AnthropicOrganization]]
 
   /**
    * A command in an agent (api/exec.md), until the scope closes: then
@@ -223,6 +225,16 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   override def removeOrganization(token: String, owner: String): IO[ApiFailure, Unit] =
     secured(AngbandApi.removeOrganization, token, owner)
+
+  override def setOrganizationAnthropic(
+    token: String,
+    owner: String,
+    name: Option[String]
+  ): IO[ApiFailure, Organization] =
+    secured(AngbandApi.setOrganizationAnthropic, token, (owner, OrganizationAnthropic(name)))
+
+  override def anthropicOrganizations(token: String): IO[ApiFailure, List[AnthropicOrganization]] =
+    secured(AngbandApi.anthropicOrganizations, token, ()).map(_.anthropicOrganizations)
 
   override def startAgent(token: String, name: String, start: AgentStart): ZStream[Any, ApiFailure, String] =
     eventsIn(stream(AngbandApi.followStart, token, (name, start), Some(AngbandClientLive.patience)))

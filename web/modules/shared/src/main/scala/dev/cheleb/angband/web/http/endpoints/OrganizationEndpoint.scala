@@ -44,6 +44,28 @@ object OrganizationEndpoint extends BaseEndpoint:
     .out(jsonBody[GitHubOrganization])
     .description("Where GitHub installed the App; angband-authz checks it (an admin's)")
 
+  val anthropicOrganizations: PublicEndpoint[Unit, Throwable, List[AnthropicOrganization], Any] = organizations
+    .name("anthropic organizations")
+    .get
+    .in("anthropic")
+    .out(jsonBody[List[AnthropicOrganization]])
+    .description("The Anthropic organizations an organization may be linked to, by name (an admin's)")
+
+  val anthropic: PublicEndpoint[(String, AnthropicChoice), Throwable, GitHubOrganization, Any] = organizations
+    .name("link an organization to an Anthropic organization")
+    .put
+    .in(path[String]("owner") / "anthropic")
+    .in(
+      jsonBody[AnthropicChoice].validate(
+        Validator.custom(
+          c => ValidationResult.validWhen(c.name.forall(GitHubOrganization.anthropicName.matches)),
+          Some("an Anthropic organization's name, or none")
+        )
+      )
+    )
+    .out(jsonBody[GitHubOrganization])
+    .description("Where its Claude access comes from: an Anthropic organization that is ready, or none (an admin's)")
+
   val remove: PublicEndpoint[String, Throwable, Unit, Any] = organizations
     .name("remove an organization")
     .delete

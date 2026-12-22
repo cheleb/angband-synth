@@ -339,6 +339,11 @@ organizations remove <Other>`** deletes the object (its agents and runs lose Git
 removes only what it created (label `angband.io/created-by: angband-api`): an object applied by hand, and the
 catalog's own organization, stay a cluster admin's.
 
+**Its Anthropic organization** (step 16c): a new organization has none, so no organization's Claude access
+(`federated`) there, only people's own subscriptions. An admin links it to one an operator added and that is ready:
+`angband organizations anthropic <Other> <name>` (`angband organizations anthropic` lists them), or the web UI's
+*Organizations*; `none` unlinks it ([guide 4](guide/04-credential-sources.md#more-anthropic-organizations)).
+
 **What it needs, once:**
 - the store's policy for angband-api: `scripts/store.sh setup --env <env> --egress-namespace angband-egress` again
   (from 14e it may **create** a Transit key, `import` on a name that doesn't exist yet, and nothing else: not a new

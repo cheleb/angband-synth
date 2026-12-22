@@ -279,7 +279,8 @@ func (s *Server) UpdateUser(ctx context.Context, req gen.UpdateUserRequestObject
 
 // SetUserFederated grants a user the organization's Claude access in one GitHub organization, for their agents, their
 // runs or both, or takes it back (neither), as the admin asking (plans/several-organizations.md, step 15). An admin
-// may grant themselves: they may already give any trigger the organization's access. Nothing reads it yet (15b).
+// may grant themselves: they may already give any trigger the organization's access. Only on an organization with an
+// Anthropic organization (plans/anthropic-organizations.md, decision 8); taking it back, always.
 func (s *Server) SetUserFederated(ctx context.Context, req gen.SetUserFederatedRequestObject) (gen.SetUserFederatedResponseObject, error) {
 	ss := sessionOf(ctx)
 	if req.Body == nil {
@@ -309,6 +310,16 @@ func (s *Server) SetUserFederated(ctx context.Context, req gen.SetUserFederatedR
 		return nil
 	}
 	agents, runs := req.Body.Agents != nil && *req.Body.Agents, req.Body.Runs != nil && *req.Body.Runs
+	if agents || runs {
+		in, err := s.installations(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if why := in.NoAnthropic(req.Owner); why != "" {
+			return nil, &Problem{Status: http.StatusConflict, Code: gen.Conflict, Detail: fmt.Sprintf(
+				"%s: the organization's access there has no Anthropic organization to come from. Link it first (angband organizations anthropic %s <name>)", why, req.Owner)}
+		}
+	}
 	var entry any
 	if agents || runs {
 		entry = map[string]any{"agents": on(agents), "runs": on(runs)}

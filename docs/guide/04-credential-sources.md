@@ -112,9 +112,12 @@ spec:
   | another, unlinked, or linked to one that isn't accepted, or with no accepted installation | none: the grant isn't accepted (`NoAnthropicOrganization`), saying which and what to do |
 
   A grant naming no repository (the shared namespace's) spends the catalog's, and so does any owner when the catalog
-  names no `owner` and Angband has no installation on it (one organization, as before). **Link an organization
-  before 16b goes live**, or its federated agents stop: `kubectl patch ghi <name> --type merge -p
-  '{"spec":{"anthropic":"acme"}}'`. The grant isn't touched: same secret, same placeholder; angband-authz picks the
+  names no `owner` and Angband has no installation on it (one organization, as before).
+- **An admin links it** (16c): `angband organizations anthropic <org> acme` (or `none`), or the web UI's
+  *Organizations*; `angband organizations anthropic` lists the objects, names and states only. Only to one that is
+  `Valid`. An operator still can by hand: `kubectl patch ghi <name> --type merge -p '{"spec":{"anthropic":"acme"}}'`.
+  Unlinked, angband-api refuses the organization's access there in words: a user's grant of it, and `up`/`extend`
+  with `federated`. The grant isn't touched: same secret, same placeholder; angband-authz picks the
   token, and caches one per organization.
 - **The cluster's keys** go to each organization's rule: after a rotation of the signing key, upload them to every
   one of them.

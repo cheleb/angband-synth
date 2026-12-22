@@ -560,6 +560,47 @@ paths:
               schema: {$ref: '#/components/schemas/Organization'}
         default: {$ref: '#/components/responses/Problem'}
 
+  /organizations/{owner}/anthropic:
+    parameters:
+    - {$ref: '#/components/parameters/OrganizationOwner'}
+    put:
+      tags: [organizations]
+      operationId: setOrganizationAnthropic
+      summary: Link an organization to an Anthropic organization, or to none (an admin's, `{}` for none)
+      description: |
+        Its repositories' agents and runs with the organization's Claude access (`federated`) get their tokens from
+        that Anthropic organization (plans/anthropic-organizations.md); with none, they have no such access there.
+        Any organization but the configuration's own, which uses the configuration's. Only to an Anthropic
+        organization that is `ready`: one that trusts this cluster, which an operator adds
+        (`GET /anthropic-organizations`). `404` (`not_found`) for an organization Angband doesn't know; `409`
+        (`conflict`) for the configuration's own, or an Anthropic organization that isn't ready.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OrganizationAnthropic'}
+      responses:
+        '200':
+          description: The organization, linked.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organization'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /anthropic-organizations:
+    get:
+      tags: [organizations]
+      operationId: listAnthropicOrganizations
+      summary: The Anthropic organizations an organization may be linked to, and whether each is ready (an admin's)
+      description: An operator adds them, once each trusts this cluster. Their names only, never their IDs.
+      responses:
+        '200':
+          description: The Anthropic organizations, by name.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnthropicOrganizationList'}
+        default: {$ref: '#/components/responses/Problem'}
+
   /profiles:
     get:
       tags: [catalog]
@@ -1218,6 +1259,49 @@ components:
         app: {type: string, description: "Its GitHub App's client ID."}
         installationId: {type: string, description: "The App's installation on it."}
         installUrl: {type: string, description: "Where to install its App, while it isn't installed (managed ones only)."}
+        anthropic: {$ref: '#/components/schemas/AnthropicLink'}
+
+    AnthropicLink:
+      description: |
+        Where an organization's Claude access (`federated`) comes from. `configuration`: the configuration's own
+        organization, with the configuration's Anthropic organization. `none`: no link, so no such access there.
+        Linked (`name`): the Anthropic organization's state, `missing` when there is none of that name.
+      type: object
+      required: [state]
+      properties:
+        name: {type: string, description: "The linked Anthropic organization."}
+        state:
+          type: string
+          enum: [configuration, none, ready, checking, refused, missing]
+        detail: {type: string, description: "Why it isn't ready."}
+
+    AnthropicOrganization:
+      type: object
+      required: [name, state]
+      properties:
+        name: {type: string, example: acme}
+        state:
+          description: "`ready`: it trusts this cluster (Anthropic exchanged a token). `checking`: being checked. `refused`: `detail` says why."
+          type: string
+          enum: [ready, checking, refused]
+        detail: {type: string}
+
+    AnthropicOrganizationList:
+      type: object
+      required: [anthropicOrganizations]
+      properties:
+        anthropicOrganizations:
+          type: array
+          items: {$ref: '#/components/schemas/AnthropicOrganization'}
+
+    OrganizationAnthropic:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: "An Anthropic organization's name; absent for none."
+          pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
 
     OrganizationList:
       type: object

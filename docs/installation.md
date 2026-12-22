@@ -448,6 +448,19 @@ the catalog's for `AngbandSpikeOrg`, `cheleb` for `WorldOfScala` (linked in part
 | 2 | After the PR and its digests are synced (angband-authz) | `kubectl get agentgrants -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,REASON:.status.conditions[0].reason`: no `NoAnthropicOrganization`; angband-authz's log `anthropic organizations changed` with `cheleb` | Done: the #276 digest running, both replicas logged `cheleb`; no `NoAnthropicOrganization` (`world-of-scala-app` still `FederatedNotGranted`, part Q's leftover) |
 | 3 | An agent with `federated` on a `WorldOfScala` repository (`angband up WorldOfScala/<repo> --anthropic federated`), and `claude -p hi` in it | it answers; angband-authz's log `federated token minted` for `ANTHROPIC_FEDERATED`; the usage in the Anthropic organization's console | Done: `y-check` on `WorldOfScala/angband-spike`, its grant `Valid`; `federated token minted` for `ANTHROPIC_FEDERATED`, then `allow` of `POST /v1/messages` with it; `claude` answered. The console not checked: `cheleb` has the catalog's IDs, so it looks as before |
 
+## Z. Anthropic links from the API and the web UI, on OrbStack
+
+Step 16c ([plans/anthropic-organizations.md](../plans/anthropic-organizations.md)): an admin links an organization to
+an Anthropic organization from the CLI or the web UI ([page 4](guide/04-credential-sources.md#more-anthropic-organizations)).
+New angband-api and angband-web images, and the chart's admission policy and angband-api's right to list
+`anthropicorganizations`. **Rolling back:** the previous images and chart; links written stay.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | After the PR and its digests are synced | `angband organizations`: `AngbandSpikeOrg` *the configuration's*, `WorldOfScala` `cheleb (ready)`; `angband organizations anthropic`: `cheleb ready` | |
+| 2 | Web UI, *Admin*, *Organizations*: `WorldOfScala`, *Its Anthropic organization* `none`, **Unlink**; then `cheleb`, **Link** | each shows at once; meanwhile `angband up WorldOfScala/angband-spike --anthropic federated` is refused, *linked to no Anthropic organization*, in words | |
+| 3 | `angband organizations anthropic WorldOfScala cheleb` (if not linked again) | `kubectl get ghi worldofscala -o jsonpath='{.spec.anthropic}'` is `cheleb`; a federated agent there works (part Y) | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:
