@@ -15,10 +15,17 @@ import (
 )
 
 // organizationsArgs checks angband organizations' arguments: none (the list), add or remove and an organization,
-// anthropic alone (the Anthropic organizations), or anthropic, an organization and a name or none.
+// anthropic alone (the Anthropic organizations), anthropic add or remove and a name (step 17e), or anthropic, an
+// organization and a name or none.
 func organizationsArgs(pos []string) bool {
 	return len(pos) == 0 || len(pos) == 2 && (pos[0] == "add" || pos[0] == "remove") ||
 		len(pos) == 1 && pos[0] == "anthropic" || len(pos) == 3 && pos[0] == "anthropic"
+}
+
+// anthropicVerb says whether angband organizations anthropic adds or removes one, not links an organization: an
+// organization named add or remove is linked through the web UI.
+func anthropicVerb(pos []string) bool {
+	return len(pos) == 3 && pos[0] == "anthropic" && (pos[1] == "add" || pos[1] == "remove")
 }
 
 // anthropicOf is an organization's link as the list says it.
@@ -34,7 +41,7 @@ func anthropicOf(l *gen.AnthropicLink) string {
 
 // organizations lists the GitHub organizations Angband works in, onboards one, or removes one onboarded here: an
 // admin's, through angband-api (plans/several-organizations.md, step 14e).
-func (c *cli) organizations(ctx context.Context, b backend, pos []string, appName string, yes bool) int {
+func (c *cli) organizations(ctx context.Context, b backend, pos []string, appName string, anth gen.AnthropicOrganizationNew, yes bool) int {
 	a, ok := b.(api)
 	if !ok {
 		return c.fail(errors.New("angband organizations goes through angband-api (angband login); with a kubeconfig: kubectl get githubinstallations"))
@@ -59,14 +66,37 @@ func (c *cli) organizations(ctx context.Context, b backend, pos []string, appNam
 			return c.fail(err)
 		}
 		w := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "ANTHROPIC ORGANIZATION\tSTATE\tDETAIL")
+		fmt.Fprintln(w, "ANTHROPIC ORGANIZATION\tSTATE\tMANAGED\tLINKED BY\tDETAIL")
 		for _, o := range l {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", o.Name, o.State, deref(o.Detail, ""))
+			fmt.Fprintf(w, "%s\t%s\t%v\t%s\t%s\n", o.Name, o.State, o.Managed, map[bool]string{true: "-", false: strings.Join(o.LinkedBy, ",")}[len(o.LinkedBy) == 0],
+				deref(o.Detail, ""))
 		}
 		_ = w.Flush()
 		if len(l) == 0 {
-			fmt.Fprintln(c.stderr, "none yet: an operator adds them (docs/guide/04-credential-sources.md)")
+			fmt.Fprintln(c.stderr, "none yet: angband organizations anthropic add, once its federation rule trusts this cluster (docs/guide/04-credential-sources.md)")
 		}
+		return 0
+	case anthropicVerb(pos) && pos[1] == "add":
+		if anth.OrganizationId == "" || anth.FederationRuleId == "" {
+			return c.fail(errors.New("anthropic add: --organization-id and --federation-rule, from its Anthropic Console"))
+		}
+		anth.Name = pos[2]
+		c.target(b)
+		o, err := a.AddAnthropicOrganization(ctx, anth)
+		if err != nil {
+			return c.fail(err)
+		}
+		return c.waitAnthropic(ctx, a, o)
+	case anthropicVerb(pos):
+		if !yes && !c.confirm(fmt.Sprintf("remove the Anthropic organization %s? Its federation rule stays in its Anthropic Console", pos[2])) {
+			fmt.Fprintln(c.stderr, "angband: nothing changed")
+			return 1
+		}
+		c.target(b)
+		if err := a.RemoveAnthropicOrganization(ctx, pos[2]); err != nil {
+			return c.fail(err)
+		}
+		fmt.Fprintf(c.stdout, "%s: removed. Its federation rule stays in its Anthropic Console, for its admins to delete\n", pos[2])
 		return 0
 	case pos[0] == "anthropic":
 		name := pos[2]
@@ -105,6 +135,33 @@ func (c *cli) organizations(ctx context.Context, b backend, pos []string, appNam
 	if o.State != gen.OrganizationStateReady {
 		return 1
 	}
+	return 0
+}
+
+// waitAnthropic waits up to a minute for angband-authz's check of an Anthropic organization just added.
+func (c *cli) waitAnthropic(ctx context.Context, a api, o gen.AnthropicOrganization) int {
+	fmt.Fprintf(c.stderr, "%s: added, angband-authz is asking Anthropic…\n", o.Name)
+	for deadline := time.Now().Add(time.Minute); o.State == gen.AnthropicOrganizationStateChecking && time.Now().Before(deadline); {
+		select {
+		case <-ctx.Done():
+			return c.fail(ctx.Err())
+		case <-time.After(2 * time.Second):
+		}
+		l, err := a.AnthropicOrganizations(ctx)
+		if err != nil {
+			return c.fail(err)
+		}
+		for _, x := range l {
+			if x.Name == o.Name {
+				o = x
+			}
+		}
+	}
+	fmt.Fprintf(c.stdout, "%s: %s%s\n", o.Name, o.State, map[bool]string{true: " (" + deref(o.Detail, "") + ")", false: ""}[o.Detail != nil])
+	if o.State != gen.AnthropicOrganizationStateReady {
+		return 1
+	}
+	fmt.Fprintf(c.stdout, "link an organization to it: angband organizations anthropic <org> %s\n", o.Name)
 	return 0
 }
 

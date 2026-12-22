@@ -34,6 +34,7 @@ func TestAnthropicLinks(t *testing.T) {
 		Rules: []rbacv1.PolicyRule{
 			{APIGroups: []string{"angband.io"}, Resources: []string{"githubinstallations"}, Verbs: []string{"get", "create", "patch", "delete"}},
 			{APIGroups: []string{"angband.io"}, Resources: []string{"users"}, Verbs: []string{"get", "list", "create", "patch", "delete"}},
+			{APIGroups: []string{"angband.io"}, Resources: []string{"anthropicorganizations"}, Verbs: []string{"get", "create", "delete"}},
 		}}, metav1.CreateOptions{}))
 	must[*rbacv1.ClusterRoleBinding](t)(kc.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "admins"},
 		Subjects: []rbacv1.Subject{{Kind: "User", Name: "angband:user:" + aliceID, APIGroup: rbacv1.GroupName}},
@@ -134,7 +135,7 @@ func TestAnthropicLinks(t *testing.T) {
 		t.Errorf("the list: %d %s", st, b)
 	}
 	st, b = api(alice, "GET", "/v1/anthropic-organizations", "")
-	if st != 200 || !strings.Contains(b, `{"name":"acme","state":"ready"}`) || !strings.Contains(b, `"name":"fresh","state":"checking"`) ||
+	if st != 200 || !strings.Contains(b, `{"linkedBy":["org-b"],"managed":false,"name":"acme","state":"ready"}`) || !strings.Contains(b, `"name":"fresh","state":"checking"`) ||
 		!strings.Contains(b, `"name":"other","state":"refused"`) || strings.Contains(b, "org-acme") || strings.Contains(b, "fdrl_") {
 		t.Errorf("the Anthropic organizations, names only: %d %s", st, b)
 	}
@@ -150,5 +151,69 @@ func TestAnthropicLinks(t *testing.T) {
 	}
 	if st, b := link(alice, "org-b", `{"name":null}`); st != 200 || !strings.Contains(b, `"anthropic":{"state":"none"}`) || stored() != "" {
 		t.Errorf("unlinked: %d %s (stored %q)", st, b, stored())
+	}
+
+	// Step 17e (plans/catalog-free-organizations.md, decision 7): an admin adds one, with its IDs, written as the
+	// API's; removes one of the API's that no organization links. The admission policy's part is T158's.
+	add := func(tok, body string) (int, string) { return api(tok, "POST", "/v1/anthropic-organizations", body) }
+	remove := func(tok, name string) (int, string) {
+		return api(tok, "DELETE", "/v1/anthropic-organizations/"+name, "")
+	}
+	beta := `{"name":"beta","organizationId":"org-beta","federationRuleId":"fdrl_beta0000","workspaceId":"wrkspc_beta0000"}`
+	for what, c := range map[string]struct {
+		tok, body string
+		st        int
+		want      string
+	}{
+		"Bob, no admin":         {bob, beta, 403, "only an Angband admin"},
+		"a name taken":          {alice, `{"name":"other","organizationId":"o","federationRuleId":"fdrl_other000"}`, 409, "knows an Anthropic organization other already"},
+		"not a name":            {alice, `{"name":"Beta","organizationId":"o","federationRuleId":"fdrl_beta0000"}`, 400, "name"},
+		"not a federation rule": {alice, `{"name":"beta","organizationId":"o","federationRuleId":"rule"}`, 400, "federationRuleId"},
+		"not a workspace":       {alice, `{"name":"beta","organizationId":"o","federationRuleId":"fdrl_beta0000","workspaceId":"w"}`, 400, "workspaceId"},
+	} {
+		if st, b := add(c.tok, c.body); st != c.st || !strings.Contains(b, c.want) {
+			t.Errorf("adding, %s: %d %s, want %d %q", what, st, b, c.st, c.want)
+		}
+	}
+	if st, b := add(alice, beta); st != 201 || b != `{"linkedBy":[],"managed":true,"name":"beta","state":"checking"}`+"\n" {
+		t.Fatalf("added: %d %q", st, b)
+	}
+	u := must[*unstructured.Unstructured](t)(orgs.Get(ctx, "beta", metav1.GetOptions{}))
+	if id, _, _ := unstructured.NestedString(u.Object, "spec", "organizationId"); id != "org-beta" ||
+		u.GetLabels()[createdByLabel] != "angband-api" || u.GetAnnotations()[onboardedByAnno] != aliceID {
+		t.Errorf("the object written: %v", u.Object)
+	}
+	if _, found, _ := unstructured.NestedString(u.Object, "spec", "tokenUrl"); found {
+		t.Errorf("an endpoint written: %v", u.Object)
+	}
+	_ = unstructured.SetNestedSlice(u.Object, []any{map[string]any{"type": "Accepted", "status": "True", "reason": "Valid",
+		"message": "ok", "observedGeneration": u.GetGeneration(), "lastTransitionTime": "2026-12-23T00:00:00Z"}}, "status", "conditions")
+	must[*unstructured.Unstructured](t)(orgs.UpdateStatus(ctx, u, metav1.UpdateOptions{}))
+	if st, b := link(alice, "org-b", `{"name":"beta"}`); st != 200 {
+		t.Fatalf("linked to beta: %d %s", st, b)
+	}
+	for what, c := range map[string]struct {
+		tok, name string
+		st        int
+		want      string
+	}{
+		"Bob, no admin":     {bob, "beta", 403, "only an Angband admin"},
+		"linked":            {alice, "beta", 409, "beta is linked by org-b: unlink it first"},
+		"an operator's":     {alice, "other", 409, "other wasn't added here"},
+		"one Angband lacks": {alice, "nope", 404, "no Anthropic organization nope"},
+	} {
+		if st, b := remove(c.tok, c.name); st != c.st || !strings.Contains(b, c.want) {
+			t.Errorf("removing, %s: %d %s, want %d %q", what, st, b, c.st, c.want)
+		}
+	}
+	if _, b := api(alice, "GET", "/v1/anthropic-organizations", ""); !strings.Contains(b, `{"linkedBy":["org-b"],"managed":true,"name":"beta","state":"ready"}`) {
+		t.Errorf("listed: %s", b)
+	}
+	_, _ = link(alice, "org-b", `{"name":null}`)
+	if st, b := remove(alice, "beta"); st != 204 {
+		t.Fatalf("removed: %d %s", st, b)
+	}
+	if _, err := orgs.Get(ctx, "beta", metav1.GetOptions{}); err == nil {
+		t.Error("beta still there")
 	}
 }

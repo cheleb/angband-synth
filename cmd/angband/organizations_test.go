@@ -30,8 +30,30 @@ func (f *fakeAPI) organizations(mux *http.ServeMux, auth func(http.HandlerFunc) 
 			{Owner: "angbandspikeorg", State: gen.OrganizationStateReady, Anthropic: &gen.AnthropicLink{Name: new("acme"), State: gen.AnthropicLinkStateReady}}, org()}})
 	}))
 	mux.HandleFunc("GET /v1/anthropic-organizations", auth(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(gen.AnthropicOrganizationList{AnthropicOrganizations: []gen.AnthropicOrganization{
-			{Name: "acme", State: gen.AnthropicOrganizationStateReady}, {Name: "other", State: gen.AnthropicOrganizationStateRefused, Detail: new("Refused: no")}}})
+		l := []gen.AnthropicOrganization{{Name: "acme", State: gen.AnthropicOrganizationStateReady, LinkedBy: []string{"angbandspikeorg"}},
+			{Name: "other", State: gen.AnthropicOrganizationStateRefused, Detail: new("Refused: no"), LinkedBy: []string{}}}
+		f.mu.Lock()
+		for _, a := range f.anthAdded {
+			l = append(l, gen.AnthropicOrganization{Name: a.Name, State: gen.AnthropicOrganizationStateReady, Managed: true, LinkedBy: []string{}})
+		}
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(gen.AnthropicOrganizationList{AnthropicOrganizations: l})
+	}))
+	mux.HandleFunc("POST /v1/anthropic-organizations", auth(func(w http.ResponseWriter, r *http.Request) {
+		var b gen.AnthropicOrganizationNew
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		f.mu.Lock()
+		f.anthAdded = append(f.anthAdded, b)
+		f.mu.Unlock()
+		w.WriteHeader(201)
+		_ = json.NewEncoder(w).Encode(gen.AnthropicOrganization{Name: b.Name, State: gen.AnthropicOrganizationStateChecking, Managed: true, LinkedBy: []string{}})
+	}))
+	mux.HandleFunc("DELETE /v1/anthropic-organizations/{name}", auth(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("name") == "acme" {
+			problem(w, 409, gen.Conflict, "acme is linked by angbandspikeorg: unlink it first")
+			return
+		}
+		w.WriteHeader(204)
 	}))
 	mux.HandleFunc("PUT /v1/organizations/{owner}/anthropic", auth(func(w http.ResponseWriter, r *http.Request) {
 		var b gen.OrganizationAnthropic
@@ -124,6 +146,29 @@ func TestOrganizations(t *testing.T) {
 	}
 	if code, _, _ := runCLI(t, "", "organizations", "anthropic", "org-c"); code != 2 {
 		t.Errorf("no name: %d, want 2", code)
+	}
+
+	// Step 17e: an admin adds one with its IDs, waits for its check; removes one added here.
+	if code, _, errs := runCLI(t, "", "organizations", "anthropic", "add", "beta"); code != 1 || !strings.Contains(errs, "--organization-id and --federation-rule") {
+		t.Errorf("adding without IDs: %d %q", code, errs)
+	}
+	code, out, errs := runCLI(t, "", "organizations", "anthropic", "add", "beta", "--organization-id", "org-beta", "--federation-rule", "fdrl_beta0000", "--workspace", "wrkspc_beta0000")
+	if code != 0 || !strings.Contains(out, "beta: ready") || !strings.Contains(out, "angband organizations anthropic <org> beta") {
+		t.Errorf("added: %d %q %q", code, out, errs)
+	}
+	f.mu.Lock()
+	if a := f.anthAdded; len(a) != 1 || a[0].OrganizationId != "org-beta" || a[0].FederationRuleId != "fdrl_beta0000" || deref(a[0].WorkspaceId, "") != "wrkspc_beta0000" || a[0].ServiceAccountId != nil {
+		t.Errorf("what the API got: %+v", a)
+	}
+	f.mu.Unlock()
+	if code, out, _ := runCLI(t, "", "organizations", "anthropic"); code != 0 || !strings.Contains(out, "LINKED BY") || !strings.Contains(out, "angbandspikeorg") {
+		t.Errorf("listed with their links: %d %q", code, out)
+	}
+	if code, _, errs := runCLI(t, "", "organizations", "anthropic", "remove", "acme", "--yes"); code != 1 || !strings.Contains(errs, "unlink it first") {
+		t.Errorf("removing a linked one: %d %q", code, errs)
+	}
+	if code, out, errs := runCLI(t, "", "organizations", "anthropic", "remove", "beta", "--yes"); code != 0 || !strings.Contains(out, "beta: removed") {
+		t.Errorf("removed: %d %q %q", code, out, errs)
 	}
 	var stdout, stderr syncBuffer
 	exit := make(chan int, 1)

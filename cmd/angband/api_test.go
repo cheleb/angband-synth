@@ -30,8 +30,9 @@ type fakeAPI struct {
 	// changed is the last change to a user: method, path, state
 	changed string
 	// org-c's onboarding (organizations_test.go)
-	orgState gen.OrganizationState
-	orgStart gen.OrganizationStart
+	orgState  gen.OrganizationState
+	anthAdded []gen.AnthropicOrganizationNew // step 17e: Anthropic organizations added, ready once listed
+	orgStart  gen.OrganizationStart
 }
 
 const fakeDan = "da400000-0000-4000-8000-000000000004"

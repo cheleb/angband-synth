@@ -521,6 +521,17 @@ func (c *Client) AnthropicOrganizations(ctx context.Context) ([]gen.AnthropicOrg
 	return l.AnthropicOrganizations, err
 }
 
+// AddAnthropicOrganization adds one, with its IDs; angband-authz checks it (an admin's).
+func (c *Client) AddAnthropicOrganization(ctx context.Context, o gen.AnthropicOrganizationNew) (gen.AnthropicOrganization, error) {
+	var out gen.AnthropicOrganization
+	return out, c.call(ctx, http.MethodPost, "/anthropic-organizations", nil, o, &out)
+}
+
+// RemoveAnthropicOrganization removes one added through the API, that no organization links.
+func (c *Client) RemoveAnthropicOrganization(ctx context.Context, name string) error {
+	return c.call(ctx, http.MethodDelete, "/anthropic-organizations/"+url.PathEscape(name), nil, nil, nil)
+}
+
 // RemoveOrganization stops working in an organization onboarded through the API.
 func (c *Client) RemoveOrganization(ctx context.Context, owner string) error {
 	return c.call(ctx, http.MethodDelete, "/organizations/"+url.PathEscape(owner), nil, nil, nil)

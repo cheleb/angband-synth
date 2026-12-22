@@ -32,9 +32,48 @@ final case class AnthropicLink(name: Option[String], state: String, detail: Opti
 
 /**
  * An Anthropic organization an organization may be linked to: its name, never
- * its IDs. `ready`: it trusts this cluster.
+ * its IDs. `ready`: it trusts this cluster. `managed`: added here, so an admin
+ * may remove it once `linkedBy` is empty (step 17e).
  */
-final case class AnthropicOrganization(name: String, state: String, detail: Option[String]) derives JsonCodec, Schema
+final case class AnthropicOrganization(
+  name: String,
+  state: String,
+  detail: Option[String],
+  managed: Boolean = false,
+  linkedBy: List[String] = Nil
+) derives JsonCodec,
+      Schema
+
+/**
+ * An Anthropic organization an admin adds (step 17e): Angband's name for it,
+ * and its IDs from its Anthropic Console, where its admins set up a federation
+ * rule that trusts this cluster. Sent once, never shown again.
+ */
+final case class AnthropicNew(
+  name: String,
+  organizationId: String,
+  federationRuleId: String,
+  workspaceId: Option[String] = None,
+  serviceAccountId: Option[String] = None
+) derives JsonCodec,
+      Schema
+
+object AnthropicNew:
+  val organizationId = "^[A-Za-z0-9-]{1,64}$".r
+  val federationRule = "^fdrl_[A-Za-z0-9]{8,59}$".r
+  val workspace      = "^wrkspc_[A-Za-z0-9]{8,57}$".r
+  val serviceAccount = "^svac_[A-Za-z0-9]{8,59}$".r
+
+  /** What's wrong with it, as angband-api would say; None when nothing. */
+  def problem(a: AnthropicNew): Option[String] =
+    if !GitHubOrganization.anthropicName.matches(a.name) then
+      Some("a name: lower-case letters, digits and -, as a DNS label")
+    else if !organizationId.matches(a.organizationId) then Some("the organization's ID, from its Anthropic Console")
+    else if !federationRule.matches(a.federationRuleId) then Some("its federation rule's ID, fdrl_…")
+    else if a.workspaceId.exists(w => !workspace.matches(w)) then Some("a workspace ID is wrkspc_…, or none")
+    else if a.serviceAccountId.exists(w => !serviceAccount.matches(w)) then
+      Some("a service account ID is svac_…, or none")
+    else None
 
 /**
  * The Anthropic organization an admin links an organization to; none unlinks.

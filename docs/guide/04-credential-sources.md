@@ -124,8 +124,19 @@ spec:
   organization gets none (`NoAnthropicOrganization`, until it is a `GitHubInstallation` like the others), nor a grant
   naming no repository (`NoRepository`, the shared namespace's). angband-authz logs `anthropic-wif secret: linked
   organizations only` (T157).
+- **An admin adds it,** or an operator (step 17e, [plans/catalog-free-organizations.md](../../plans/catalog-free-organizations.md),
+  decision 7), once its admins have set up the rule: `angband organizations anthropic add acme --organization-id
+  3f2a9c1e-… --federation-rule fdrl_… [--workspace wrkspc_…] [--service-account svac_…]`, or the web UI's
+  *Organizations*, *Add an Anthropic organization*. angband-api writes the object as that admin, labelled
+  `angband.io/created-by: angband-api`; the CLI and the page wait for the check. Its IDs are never shown again, and an
+  endpoint of its own (`tokenUrl`, `audience`) stays an operator's: the admission policy refuses an admin's object
+  with one, any change to one, and the removal of one an operator applied. Adding gives nothing the organization
+  didn't already give: without its rule trusting this cluster, it's only `Refused`. **Removing** one added this way
+  (`angband organizations anthropic remove acme`, or the page) needs no organization linked to it: angband-api names
+  those to unlink first. Its rule stays in its Anthropic Console, for its admins to delete.
 - **An admin links it** (16c): `angband organizations anthropic <org> acme` (or `none`), or the web UI's
-  *Organizations*; `angband organizations anthropic` lists the objects, names and states only. Only to one that is
+  *Organizations*; `angband organizations anthropic` lists the objects: names, states, who added them and which
+  organizations link each, never their IDs. Only to one that is
   `Valid`. An operator still can by hand: `kubectl patch ghi <name> --type merge -p '{"spec":{"anthropic":"acme"}}'`.
   Unlinked, angband-api refuses the organization's access there in words: a user's grant of it, and `up`/`extend`
   with `federated`. The grant isn't touched: same secret, same placeholder; angband-authz picks the
