@@ -49,7 +49,8 @@ The agent's placeholder is sent as `Authorization: Bearer` (`ANTHROPIC_AUTH_TOKE
 - Anthropic never connects to the cluster. Upload the cluster's **public keys** once (`jwks: {type: inline}`). The issuer URL is only compared, as text, with the token's `iss`.
   - The keys are at `kubectl get --raw /openid/v1/jwks`.
   - The issuer is at `kubectl get --raw /.well-known/openid-configuration` (OrbStack's is `https://kubernetes.default.svc.cluster.local`).
-- Inline keys never refresh by themselves. **Re-upload them after the cluster's signing key rotates** (`scripts/wif-rotate-jwks.sh`).
+- Inline keys never refresh by themselves. **Re-upload them after the cluster's signing key rotates**, to every
+  Anthropic organization that trusts the cluster: [the runbook](09-operations.md#the-clusters-signing-key-rotated).
 - The only network need is **outbound** access to `api.anthropic.com`, through the gateway's pass-through listener ([page 2](02-istio-egress-gateway.md)).
 
 **Account and setup requirements (found the hard way):**
@@ -120,7 +121,8 @@ spec:
   with `federated`. The grant isn't touched: same secret, same placeholder; angband-authz picks the
   token, and caches one per organization.
 - **The cluster's keys** go to each organization's rule: after a rotation of the signing key, upload them to every
-  one of them.
+  one of them ([the runbook](09-operations.md#the-clusters-signing-key-rotated)). Each has its own admin, so its own
+  admin token.
 
 ## `github-app`: installation tokens
 
