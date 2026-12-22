@@ -215,6 +215,27 @@ object AngbandApi:
   val removeRepository: Endpoint[String, (String, String), Problem, Unit, Any] =
     secured.delete.in(repository).out(statusCode(StatusCode.NoContent))
 
+  val organizations: Endpoint[String, Unit, Problem, OrganizationList, Any] =
+    secured.get.in("organizations").out(jsonBody[OrganizationList])
+
+  val startOrganization: Endpoint[String, OrganizationStart, Problem, OrganizationManifest, Any] =
+    secured.post.in("organizations").in(jsonBody[OrganizationStart]).out(jsonBody[OrganizationManifest])
+
+  private val organization = "organizations" / path[String]("owner")
+
+  val finishOrganizationApp: Endpoint[String, (String, OrganizationApp), Problem, Organization, Any] =
+    secured.post
+      .in(organization / "app")
+      .in(jsonBody[OrganizationApp])
+      .out(statusCode(StatusCode.Created))
+      .out(jsonBody[Organization])
+
+  val setOrganizationInstallation: Endpoint[String, (String, OrganizationInstallation), Problem, Organization, Any] =
+    secured.put.in(organization / "installation").in(jsonBody[OrganizationInstallation]).out(jsonBody[Organization])
+
+  val removeOrganization: Endpoint[String, String, Problem, Unit, Any] =
+    secured.delete.in(organization).out(statusCode(StatusCode.NoContent))
+
   val all: List[AnyEndpoint] = List(
     exec,
     info,
@@ -247,7 +268,12 @@ object AngbandApi:
     repositories,
     declareRepository,
     updateRepository,
-    removeRepository
+    removeRepository,
+    organizations,
+    startOrganization,
+    finishOrganizationApp,
+    setOrganizationInstallation,
+    removeOrganization
   )
 
 /**
@@ -312,6 +338,50 @@ final case class FederatedGrant(owner: String, agents: Boolean, runs: Boolean) d
 final case class FederatedChange(agents: Boolean, runs: Boolean) derives JsonCodec, Schema
 
 final case class UserList(users: List[User]) derives JsonCodec, Schema
+
+/**
+ * A GitHub organization Angband works in (step 14e). `state` stays text
+ * (`ready`, `installing`, `checking`, `refused`): the API may add some.
+ * `managed`: onboarded through the API, which may change or remove it.
+ */
+final case class Organization(
+  owner: String,
+  managed: Boolean,
+  state: String,
+  detail: Option[String] = None,
+  app: Option[String] = None,
+  installationId: Option[String] = None,
+  installUrl: Option[String] = None
+) derives JsonCodec,
+      Schema
+
+final case class OrganizationList(organizations: List[Organization]) derives JsonCodec, Schema
+
+/**
+ * Where GitHub sends the browser back: after the App's creation, and after its
+ * installation.
+ */
+final case class OrganizationStart(
+  owner: String,
+  redirectUrl: String,
+  setupUrl: Option[String] = None,
+  appName: Option[String] = None
+) derives JsonCodec,
+      Schema
+
+/**
+ * What the browser posts to GitHub: `manifest` as the form's one field, to
+ * `formUrl`.
+ */
+final case class OrganizationManifest(formUrl: String, manifest: String, state: String) derives JsonCodec, Schema
+
+/**
+ * GitHub's one-time code, and the state it came back with.
+ */
+final case class OrganizationApp(code: String, state: String) derives JsonCodec, Schema:
+  override def toString: String = "OrganizationApp(<hidden>)"
+
+final case class OrganizationInstallation(installationId: String) derives JsonCodec, Schema
 
 /**
  * What an admin makes of a user: the API's `UserUpdate` takes only these.

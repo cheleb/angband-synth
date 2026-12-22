@@ -409,6 +409,19 @@ hand.
 | 5 | Refusals: `angband organizations remove WorldOfScala --yes`; `angband organizations add WorldOfScala` | `409`, "wasn't onboarded here"; `409`, "Angband knows worldofscala already" | not tried |
 | 6 | Remove it: the agent down; `angband organizations remove <Third> --yes`; `scripts/store.sh delete-app-key --env orbstack --owner <Third>`; the App deleted on GitHub (its *Advanced* settings) | `kubectl get ghi` without `<third>`; `delete-app-key` prints `transit/keys/github-app-orbstack_<third>: deleted` | done 2026-12-21: removed 22:37:55 (`204`), angband-authz dropped it at once; `kubectl get ghi`: `worldofscala` only; `scripts/store.sh delete-app-key --env orbstack --owner metabookmarks`: `transit/keys/github-app-orbstack_metabookmarks: deleted, with all its versions`; the App `angband-metabookmarks` deleted on GitHub (your word, 2026-12-22) |
 
+## W. An organization onboarded from the web UI, on OrbStack
+
+Step 14e2 ([plans/several-organizations.md](../plans/several-organizations.md)): the web UI's *Organizations* page
+([page 16](guide/16-web.md#the-organizations-for-the-admins)). A new angband-web image only; `api.organizations` is on
+since part V. Below, `<Fourth>` is a test organization Angband isn't in (`metabookmarks` again will do, its App and key
+deleted in part V), `<fourth>` lower-cased.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | After the PR and its digests are synced: the web UI, *Admin*, **Organizations** | the list: `angbandspikeorg` (configured) and `worldofscala`, both `ready` | |
+| 2 | *Onboard an organization*: `<Fourth>`, then *Continue on GitHub*, in a browser signed in to GitHub as `<Fourth>`'s owner; *Create GitHub App*, then install it on one repository | the page ends with `<fourth>: ready`; `kubectl get ghi <fourth>` `Valid`; the browser's console has no policy violation; no `.pem` anywhere | |
+| 3 | *Remove* `<fourth>` from the page; `scripts/store.sh delete-app-key --env orbstack --owner <Fourth>`; the App deleted on GitHub | `kubectl get ghi` without `<fourth>`; `delete-app-key` prints `deleted`, and run again says it isn't there | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

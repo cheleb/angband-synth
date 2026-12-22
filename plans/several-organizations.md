@@ -199,6 +199,17 @@ organization. Not in scope at all: several Angbands on one cluster.
         - `api.organizations.enabled` (off by default, on in e2e); the App's homepage is the web UI's address.
         - **Wiremap:** no new edge. The conversion goes through angband-api's existing call to the egress gateway (to
           `api.github.com`), the import through its `write openbao`; one anchor moved.
+      - *14e2 done 2026-12-22:* the web UI's *Organizations* page (*Admin*), listing each organization's state,
+        onboarding one and removing one onboarded here.
+        - **`onboard/<org>` is a page of its own,** served by the web UI as the terminal's is: it asks angband-api for
+          the manifest, with `organizations/<org>` as both of GitHub's return addresses, and answers a form posting it
+          to GitHub, no script. Its policy allows that form to go to GitHub's origin only; every other page keeps
+          `form-action 'none'` (learning 94).
+        - **GitHub's returns land on a page of the app,** which hands the code, then the installation's ID, to the
+          web UI's `/api/organizations/<org>/…`: the session's cookie is `SameSite=Strict`, so the redirect from
+          GitHub carries none, but the page's own calls do.
+        - **e2e, T153:** Alice onboards `org-d` through the web UI against the fake GitHub, then removes it; Bob gets
+          `403` at each step. Wiremap unchanged: angband-web already calls angband-api.
 
     **On OrbStack, by hand** (recorded in `docs/installation.md`), after 14a to 14c are live:
     1. The catalog gains `owner: AngbandSpikeOrg` on its inline installation (`GH_APP_OWNER`, from 14d); then 14b's

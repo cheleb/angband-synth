@@ -82,6 +82,26 @@ phases as a repository:
 - **angband-api decides,** as the admin, as for users: a host no provider has, a secret the catalog hasn't, or a
   configuration profile's name is refused there, in words, and the page shows them.
 
+### The organizations, for the admins
+
+*Admin*, **Organizations** (step 14e, with `api.organizations.enabled`): the GitHub organizations Angband works in,
+each with its state (`ready`, `installing`, `checking`, `refused` and why), and onboarding another, with GitHub's App
+manifest flow ([onboard-organization.md](../onboard-organization.md#through-angband-api)). The App's key goes from
+GitHub to angband-api to the store: neither the browser nor the web UI holds it.
+
+- ***Onboard an organization***: its login (and the App's name, if not `angband-<org>`), then *Continue on GitHub*,
+  as one of its owners on GitHub. **`onboard/<org>` is a page of its own,** served by the web UI: it asks angband-api
+  for the manifest and answers a form that posts it to GitHub, with no script. Its policy lets that one form go to
+  GitHub (`form-action https://github.com`), where every other page's says `form-action 'none'`.
+- **GitHub sends the browser back to `organizations/<org>`,** a page of the app: once with a code, which the page
+  gives to the web UI, then to angband-api, before going on to the App's installation; once more with the
+  installation's ID. The page then shows the state until angband-authz has checked it. The session's cookie is
+  `SameSite=Strict`, so GitHub's redirect itself carries none; the page's own calls, from Angband's origin, do.
+- ***Remove*** (asked first), for one onboarded here: its agents and runs lose GitHub at once. Its key stays in the
+  store, and the App on GitHub: the operator's (`scripts/store.sh delete-app-key`). The catalog's organization and
+  one applied by hand are listed, not changed here.
+- **angband-api decides,** as for users: only its admins, an organization it doesn't know yet, a code used once.
+
 With the web UI on, `angband signup` isn't needed. **Switch it off** (`api.signup.enabled: false`): angband-api then loses
 its own right to create a `User`.
 
@@ -438,6 +458,15 @@ kubectl -n angband-web exec -i deploy/angband-web-db -- \
 | T136c | Changed, the old trigger still runs until *Apply*. *Down* is refused during the run, for an admin and the CLI too |
 | T136d | Down, its label starts nothing; up again, it does |
 | T136e | The database's rows lost, then restored with the commands above: the same repository, and it can go down |
+
+**T153**, onboarding an organization, Alice an admin, against the fake GitHub's manifest flow:
+
+| Test | What it shows |
+|------|---------------|
+| T153a | `onboard/org-d` answers a form posting the manifest to GitHub, its policy allowing that origin only, the manifest sending GitHub back to `organizations/org-d`; Bob gets `403` and no form |
+| T153b | GitHub sends Alice back to the page; its code, through the web UI, keeps the App: `installing`. Bob, with her code: `403` |
+| T153c | Installed, GitHub sends her back with its ID; the organization is `ready`, its `GitHubInstallation` `Valid` |
+| T153d | Removed from the page: gone. The chart's organization isn't the page's to remove; Bob's attempt is `403` |
 
 The chart's tests (`test/chart/web_test.go`) hold what it may reach and who may reach it. The module's own are in
 [`web/`](../../web/README.md).

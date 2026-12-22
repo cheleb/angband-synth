@@ -304,8 +304,7 @@ organization ([page 14](guide/14-users.md#the-organizations-claude-access-by-gra
 ## Through angband-api
 
 With `api.organizations.enabled: true`, an Angband admin onboards an organization without a `.pem`, an IDs file or
-`kubectl` ([plans/several-organizations.md](../plans/several-organizations.md), step 14e; the web UI's page comes
-later). It's GitHub's [App manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest):
+`kubectl` ([plans/several-organizations.md](../plans/several-organizations.md), step 14e), from the web UI or the CLI. It's GitHub's [App manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest):
 Angband describes the App, GitHub creates it, and the key goes from GitHub to angband-api to the store, never to a
 person.
 
@@ -323,6 +322,14 @@ of `<Other>`** (or one of its App managers), within the hour:
    installation yet). The browser goes on to the App's installation page.
 3. **Install** it on the repositories Angband may reach. GitHub sends the browser back with the installation's ID;
    angband-api writes it, angband-authz checks it (step 5 above), and the command prints `<other>: ready`.
+
+**From the web UI** (14e2): *Admin*, **Organizations**, *Onboard an organization*: its login, the App's name if not
+`angband-<other>`, then **Continue on GitHub**, in a browser signed in to GitHub as an owner of `<Other>`. The same
+three steps, the web UI in place of the command's page: its `onboard/<Other>` page posts the manifest, GitHub sends
+the browser back to `organizations/<Other>`, which hands the code to angband-api, then goes on to the installation,
+and once installed shows `checking`, then `ready`. The page lists every organization with its state; an
+`installing` one has its *Install its App on GitHub* link, and one onboarded here has **Remove** (asked first).
+([page 16](guide/16-web.md#the-organizations-for-the-admins)).
 
 `angband organizations` lists them all, each with its state: `ready`; `installing`, the App made but not installed
 (the command was stopped before step 3: install it from the address the API gives, `installUrl` in `GET

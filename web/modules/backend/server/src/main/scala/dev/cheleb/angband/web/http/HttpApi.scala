@@ -1,6 +1,6 @@
 package dev.cheleb.angband.web.http
 
-import dev.cheleb.angband.web.admin.UserController
+import dev.cheleb.angband.web.admin.{OrganizationController, UserController}
 import dev.cheleb.angband.web.agent.{AgentController, StartService}
 import dev.cheleb.angband.web.agentprofile.{AgentProfileController, AgentProfileService}
 import dev.cheleb.angband.web.angbandapi.AngbandClient
@@ -36,4 +36,5 @@ object HttpApi extends Routes[Deps]:
       personal     <- PersonalController.makeZIO
       users        <- UserController.makeZIO
       profiles     <- AgentProfileController.makeZIO
-    yield List(health, session, registration, agents, runs, repositories, personal, users, profiles)
+      orgs         <- OrganizationController.makeZIO
+    yield List(health, session, registration, agents, runs, repositories, personal, users, profiles, orgs)

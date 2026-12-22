@@ -1,7 +1,15 @@
 package dev.cheleb.angband.web.http
 
 import dev.cheleb.angband.web.account.*
-import dev.cheleb.angband.web.admin.{Federated, FederatedChange, Member, MemberChange}
+import dev.cheleb.angband.web.admin.{
+  Federated,
+  FederatedChange,
+  GitHubCode,
+  GitHubInstallation,
+  GitHubOrganization,
+  Member,
+  MemberChange
+}
 import dev.cheleb.angband.web.angbandapi.*
 import dev.cheleb.angband.web.agent as pages
 import dev.cheleb.angband.web.config.ServerConfig
@@ -33,7 +41,15 @@ object HttpApiSpec extends ZIOSpecDefault:
   private type Env = FakeAngbandApi & Routes[Any, Response] & RegistrationPort
 
   private val app = ZLayer.fromZIO(
-    HttpApi.endpoints.map(Server.routes(ServerConfig(8080, docs = false, Browser.origin), _))
+    for
+      api      <- HttpApi.endpoints
+      sessions <- ZIO.service[SessionService]
+      angband  <- ZIO.service[AngbandClient]
+    yield Server.routes(
+      ServerConfig(8080, docs = false, Browser.origin),
+      api,
+      terminal = Onboard.routes(Browser.origin, sessions, angband)
+    )
   )
 
   private val browser = ZIO.serviceWithZIO[Routes[Any, Response]](Browser.open)
@@ -1154,6 +1170,83 @@ object HttpApiSpec extends ZIOSpecDefault:
   private def makeOf(b: Browser, who: FakeAngbandApi.Account, state: String): Task[Browser.Answer] =
     b.put(s"/api/users/${FakeAngbandApi.idOf(who.githubId)}", MemberChange(state).toJson)
 
+  private def organizations(b: Browser): Task[List[GitHubOrganization]] =
+    b.get("/api/organizations").flatMap(a => read[List[GitHubOrganization]](a))
+
+  /**
+   * The form `onboard/<owner>` answers: where it posts, and the manifest.
+   */
+  private def form(page: Browser.Answer): (String, String) =
+    def attribute(name: String, after: String) =
+      val at = page.body.indexOf(after)
+      val v  = page.body.indexOf(name + "=\"", at) + name.length + 2
+      page.body.substring(v, page.body.indexOf('"', v)).replace("&quot;", "\"").replace("&amp;", "&")
+    (attribute("action", "<form"), attribute("value", "name=\"manifest\""))
+
+  private val githubOrganizations = suite("organizations, for the admins (step 14e)")(
+    test("onboarded: the page posts the manifest to GitHub, its code keeps the App, installed it's ready; removed") {
+      for
+        alices    <- signedIn(alice)
+        page      <- alices.get("/onboard/org-c?appName=angband-c")
+        posted     = form(page)
+        state      = posted._1.split("state=").last
+        github     = posted._1.split('/').take(3).mkString("/")
+        manifest  <- ZIO.fromEither(posted._2.fromJson[Map[String, String]]).orElseFail(RuntimeException(posted._2))
+        kept      <- alices.post("/api/organizations/org-c/app", GitHubCode("c-org-c", state).toJson)
+        again     <- alices.post("/api/organizations/org-c/app", GitHubCode("c-org-c", state).toJson)
+        installed <- alices.put("/api/organizations/org-c/installation", GitHubInstallation("4711").toJson)
+        listed    <- organizations(alices)
+        removed   <- alices.delete("/api/organizations/org-c")
+        after     <- organizations(alices)
+      yield assertTrue(
+        page.status == 200,
+        posted._1.contains("/organizations/org-c/settings/apps/new?state="),
+        page.headers
+          .get("content-security-policy")
+          .exists(p => p.contains(s"form-action $github;") && p.contains("default-src 'none'")),
+        manifest.get("redirect_url").contains(s"${Browser.origin}/organizations/org-c"),
+        manifest.get("setup_url").contains(s"${Browser.origin}/organizations/org-c"),
+        manifest.get("name").contains("angband-c"),
+        kept.status == 200,
+        kept.body.fromJson[GitHubOrganization].exists(o => o.state == "installing" && o.installUrl.isDefined),
+        again.status == 409,
+        installed.body.fromJson[GitHubOrganization].exists(_.state == "ready"),
+        listed.exists(o => o.owner == "org-c" && o.managed && o.state == "ready"),
+        removed.status == 200,
+        after.map(_.owner) == List("angband-e2e", "org-b")
+      )
+    },
+    test("only an admin; the configured and the hand-made ones aren't the pages' to change") {
+      for
+        alices   <- signedIn(alice)
+        bobs     <- signedIn(bob)
+        nobody   <- browser
+        bobPage  <- bobs.get("/onboard/org-c")
+        bobList  <- bobs.get("/api/organizations")
+        noPage   <- nobody.get("/onboard/org-c")
+        known    <- alices.get("/onboard/org-b")
+        notLogin <- alices.get("/onboard/-org")
+        longName <- alices.get(s"/onboard/org-c?appName=${"a" * 35}")
+        handMade <- alices.delete("/api/organizations/org-b")
+        badId    <- alices.put("/api/organizations/org-c/installation", GitHubInstallation("12a").toJson)
+        forged   <- alices.post("/api/organizations/org-c/app", GitHubCode("c-org-c", "angorg1.org-c.99").toJson)
+      yield assertTrue(
+        bobPage.status == 403,
+        !bobPage.body.contains("<form"),
+        bobPage.headers.get("content-security-policy").exists(_.contains("form-action 'none'")),
+        bobList.status == 403,
+        noPage.status == 401,
+        known.status == 409,
+        known.body.contains("Angband knows org-b already"),
+        notLogin.status == 400,
+        longName.status == 400,
+        handMade.status == 409,
+        badId.status == 400,
+        forged.status == 400
+      )
+    }
+  )
+
   private val users = suite("the users, for the admins")(
     test("an admin sees everyone, and which one is them; nobody else does") {
       for
@@ -1369,7 +1462,16 @@ object HttpApiSpec extends ZIOSpecDefault:
   def spec = suite("the browser's API")(
     loggingIn,
     joining,
-    suite("live")(agents, starting, runs, onboarding, personalSettings, users, agentProfiles) @@ TestAspect.sequential,
+    suite("live")(
+      agents,
+      starting,
+      runs,
+      onboarding,
+      personalSettings,
+      users,
+      agentProfiles,
+      githubOrganizations
+    ) @@ TestAspect.sequential,
     guards
   ).provide(
     FakeAngbandApi.layer(s"${Browser.origin}/login/callback"),

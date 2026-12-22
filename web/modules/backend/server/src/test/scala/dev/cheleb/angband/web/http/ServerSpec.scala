@@ -23,7 +23,8 @@ object ServerSpec extends ZIOSpecDefault:
     test("every page is the index") {
       ZIO
         .foreach(
-          "/" :: "/index.html" :: s"/${Pages.agents}/orca" :: s"/${Pages.runs}/orca-x7k2p" :: Pages.all.map("/" + _)
+          "/" :: "/index.html" :: s"/${Pages.agents}/orca" :: s"/${Pages.runs}/orca-x7k2p" :: s"/${Pages.organizations}/org-c" :: Pages.all
+            .map("/" + _)
         )(get)
         .map { answers =>
           assertTrue(answers.forall((status, body) => status == 200 && body.contains("the index")))
