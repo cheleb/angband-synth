@@ -431,9 +431,9 @@ image and a CRD; nothing reads a link until 16b. Below, `<main>` is Angband's na
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | After the PR and its digests are synced (ArgoCD's CRDs application, then angband-authz) | `kubectl get crd anthropicorganizations.angband.io`; angband-authz's pods ready (they wait for the CRD) | |
-| 2 | `scripts/render-anthropic-organization.sh --catalog <main> \| kubectl apply -f -` (the IDs from `wif.env`, never in git) | `kubectl get anthorg <main>`: `True`, `Valid`, within seconds; angband-authz's log `anthropicorganization status` | |
-| 3 | Before 16b: link the second GitHub organization to it, `kubectl patch ghi worldofscala --type merge -p '{"spec":{"anthropic":"<main>"}}'` | `kubectl get ghi worldofscala -o jsonpath='{.spec.anthropic}'` is `<main>`, still `Valid`; its federated agents unchanged (nothing reads the link yet) | |
+| 1 | After the PR and its digests are synced (ArgoCD's CRDs application, then angband-authz) | `kubectl get crd anthropicorganizations.angband.io`; angband-authz's pods ready (they wait for the CRD) | Done 2026-12-22: the CRD and both angband-authz pods ready |
+| 2 | `scripts/render-anthropic-organization.sh --catalog <main> \| kubectl apply -f -` (the IDs from `wif.env`, never in git) | `kubectl get anthorg <main>`: `True`, `Valid`, within seconds; angband-authz's log `anthropicorganization status` | Done with `<main>` = `cheleb`: `True`, `Valid` (the token exchanged with the catalog's rule), logged by angband-authz |
+| 3 | Before 16b: link the second GitHub organization to it, `kubectl patch ghi worldofscala --type merge -p '{"spec":{"anthropic":"<main>"}}'` | `kubectl get ghi worldofscala -o jsonpath='{.spec.anthropic}'` is `<main>`, still `Valid`; its federated agents unchanged (nothing reads the link yet) | Done: `worldofscala` links `cheleb`, still `True`, `Valid` |
 
 ## What the full guide settled
 
