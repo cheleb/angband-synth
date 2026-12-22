@@ -54,6 +54,14 @@ type GitHubInstallationSpec struct {
 	// Where the App's key is: the store's Transit engine signs with it.
 	// +required
 	Signer InstallationSigner `json:"signer"`
+
+	// The AnthropicOrganization the organization's Claude access (federated) on the owner's repositories comes from
+	// (plans/anthropic-organizations.md, decision 2), by name. None: no federation on them, only people's own
+	// subscriptions. Read from step 16b.
+	// +optional
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`
+	Anthropic string `json:"anthropic,omitempty"`
 }
 
 // InstallationSigner names the Transit key that signs the App's JWTs (github-app-<env>_<owner>, decision 9).

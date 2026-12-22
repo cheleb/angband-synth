@@ -45,7 +45,8 @@ func testFake(t *testing.T, gitRoot string) *Fake {
 		PAT: "ghp_fakepat", AppClientID: "Iv1.fakeclient", AppPublicKey: &appKey.PublicKey, InstallationID: "42",
 		Owner: "angband-e2e", Repos: []string{"repo-a", "repo-b"}, GitRoot: gitRoot,
 		APIKey: "sk-ant-api03-fakekey", Subscriptions: map[string]string{"sk-ant-oat01-fakeoauth": "alice", "sk-ant-oat01-bob": "bob"}, FederationRuleID: "fdrl_fake0001", OrganizationID: "org-fake",
-		Issuer: "https://kubernetes.default.svc.cluster.local", Subject: "system:serviceaccount:angband-egress:angband-authz",
+		Federations: map[string]string{"fdrl_fake0002": "org-fake-2"},
+		Issuer:      "https://kubernetes.default.svc.cluster.local", Subject: "system:serviceaccount:angband-egress:angband-authz",
 		JWKS: StaticKeys{"k1": &clusterKey.PublicKey},
 	})
 }
@@ -169,6 +170,10 @@ func TestFederation(t *testing.T) {
 			"federation_rule_id": "fdrl_other001", "organization_id": "org-fake"}, 400},
 		"wrong organization": {map[string]string{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": signJWT(t, clusterKey, "k1", good),
 			"federation_rule_id": "fdrl_fake0001", "organization_id": "org-other"}, 401},
+		"a second organization": {map[string]string{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": signJWT(t, clusterKey, "k1", good),
+			"federation_rule_id": "fdrl_fake0002", "organization_id": "org-fake-2"}, 200},
+		"its rule, the first's organization": {map[string]string{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": signJWT(t, clusterKey, "k1", good),
+			"federation_rule_id": "fdrl_fake0002", "organization_id": "org-fake"}, 401},
 	} {
 		code, out := do(t, f, "POST", url, "", c.body)
 		if code != c.want {

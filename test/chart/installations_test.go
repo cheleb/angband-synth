@@ -158,6 +158,11 @@ func TestOnboardingOrganizations(t *testing.T) {
 	if policy == nil || !strings.Contains(str(dig(policy, "spec", "validations").([]any)[2].(map[string]any)["expression"]), "'github-app-e2e_' + object.metadata.name") {
 		t.Errorf("the policy on what the admins write: %v", policy)
 	}
+	// The link to an Anthropic organization isn't the API's to write before step 16c: neither at creation nor after.
+	if v := dig(policy, "spec", "validations").([]any); !strings.Contains(str(v[2].(map[string]any)["expression"]), "!has(object.spec.anthropic)") ||
+		!strings.Contains(str(v[3].(map[string]any)["expression"]), "object.spec.?anthropic == oldObject.spec.?anthropic") {
+		t.Errorf("the policy lets the API write spec.anthropic: %v", v)
+	}
 	for k, want := range map[string]string{"ANGBAND_STORE_ENV": "e2e", "ANGBAND_STORE_TRANSIT": "transit", "ANGBAND_HOMEPAGE": "https://web.angband-e2e.test", "ANGBAND_STORE_ROLE": "angband-e2e-api"} {
 		if env[k] != want {
 			t.Errorf("angband-api's %s: %q, want %q", k, env[k], want)

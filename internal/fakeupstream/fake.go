@@ -41,10 +41,11 @@ type Config struct {
 	Subscriptions    map[string]string // Claude subscriptions' tokens (CLAUDE_OAUTH), as Bearer → whose (count_tokens says)
 	FederationRuleID string
 	OrganizationID   string
-	Issuer           string    // the projected token's iss
-	Subject          string    // the projected token's sub (system:serviceaccount:<ns>:<sa>)
-	Audience         string    // the projected token's aud (default https://api.anthropic.com)
-	JWKS             KeySource // the cluster's signing keys
+	Federations      map[string]string // more organizations' federation rules (step 16): rule → organization
+	Issuer           string            // the projected token's iss
+	Subject          string            // the projected token's sub (system:serviceaccount:<ns>:<sa>)
+	Audience         string            // the projected token's aud (default https://api.anthropic.com)
+	JWKS             KeySource         // the cluster's signing keys
 	Now              func() time.Time
 	// A corporate repository manager (angband-cache's external backend, phase 7f)
 	MirrorCredential string // user:password it requires (Basic); "" = it refuses everything

@@ -453,6 +453,23 @@ func Run(ctx context.Context, c Config) error {
 		},
 	})
 
+	// Anthropic organizations (plans/anthropic-organizations.md, step 16a): the elected replica checks each with one
+	// token exchange and writes it. Nothing decides with them yet.
+	orgChecker := &AnthropicOrgChecker{Dyn: dyn, Log: log, Policy: catalog.Load, Mint: mint, Client: tokenClient, Now: time.Now}
+	orgChecks := newPending()
+	orgInf := grantFactory.ForResource(v1alpha1.AnthropicOrganizationResource).Informer()
+	checkOrgs := func() {
+		for _, n := range orgInf.GetStore().ListKeys() {
+			orgChecks.add(n)
+		}
+	}
+	addOrg := func(o any) {
+		if u, ok := o.(*unstructured.Unstructured); ok {
+			orgChecks.add(u.GetName())
+		}
+	}
+	orgInf.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: addOrg, UpdateFunc: func(_, o any) { addOrg(o) }})
+
 	// The grants ConfigMap → the secret catalog (swapped in one step; a bad file keeps the previous one).
 	// One load at a time: the ConfigMap's events, the files' and the personal Secrets' each cause one, and the last to
 	// finish must have read the newest values.
@@ -483,6 +500,7 @@ func Run(ctx context.Context, c Config) error {
 		log.Info("secret catalog loaded", "secrets", len(p.Secrets), "resourceVersion", cm.ResourceVersion)
 		resyncStatus() // acceptance depends on the catalog (known secrets, ceilings)
 		checkAll()     // and the installations' (its owners, its API)
+		checkOrgs()    // and the Anthropic organizations' (its token endpoint)
 	}
 	cmFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(grantsNS),
 		informers.WithTweakListOptions(func(o *metav1.ListOptions) { o.FieldSelector = "metadata.name=" + grantsCM }))
@@ -499,7 +517,8 @@ func Run(ctx context.Context, c Config) error {
 	})
 
 	// The personal secrets, in their own namespace (phase 8, step 5b): a user's new value is picked up as it appears.
-	synced := []cache.InformerSynced{nsInf.HasSynced, podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced, userInf.HasSynced, instInf.HasSynced}
+	synced := []cache.InformerSynced{nsInf.HasSynced, podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced, userInf.HasSynced, instInf.HasSynced,
+		orgInf.HasSynced}
 	changed := newPending()
 	startPersonal := func(<-chan struct{}) {}
 	if c.PersonalNamespace != "" {
@@ -571,7 +590,7 @@ func Run(ctx context.Context, c Config) error {
 		ctx, cancel := context.WithTimeout(run, 60*time.Second)
 		defer cancel()
 		if !cache.WaitForCacheSync(ctx.Done(), synced...) {
-			err := fmt.Errorf("cache sync (are the AgentGrant, User and GitHubInstallation CRDs installed? may it read the personal secrets' namespace?): %w", ctx.Err())
+			err := fmt.Errorf("cache sync (are the AgentGrant, User, GitHubInstallation and AnthropicOrganization CRDs installed? may it read the personal secrets' namespace?): %w", ctx.Err())
 			syncErr.Store(&err)
 			g.Stop()
 			return
@@ -589,7 +608,8 @@ func Run(ctx context.Context, c Config) error {
 		}()
 		resyncStatus()
 		// The installations' checks, one at a time (each asks GitHub), and all of them again every 10 minutes: one
-		// suspended or reinstalled meanwhile shows.
+		// suspended or reinstalled meanwhile shows. The Anthropic organizations' the same way (each asks Anthropic): a
+		// federation rule removed meanwhile shows.
 		go func() {
 			every := time.NewTicker(10 * time.Minute)
 			defer every.Stop()
@@ -599,6 +619,16 @@ func Run(ctx context.Context, c Config) error {
 					return
 				case <-every.C:
 					checkAll()
+					checkOrgs()
+				case <-orgChecks.wake:
+					for _, n := range orgChecks.take() {
+						if !leading.Load() {
+							continue
+						}
+						if o, ok, _ := orgInf.GetStore().GetByKey(n); ok {
+							orgChecker.Sync(run, o.(*unstructured.Unstructured))
+						}
+					}
 				case <-checks.wake:
 					for _, n := range checks.take() {
 						if !leading.Load() {
@@ -612,6 +642,7 @@ func Run(ctx context.Context, c Config) error {
 			}
 		}()
 		checkAll()
+		checkOrgs()
 		hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 		serving.Store(sigterm.Err() == nil) // not if SIGTERM came first
 		log.Info("caches synced, serving")
@@ -628,7 +659,7 @@ func Run(ctx context.Context, c Config) error {
 		lease = StatusLeaseName
 	}
 	go RunLeaderElection(ctx, LeaderConfig{Client: client, Namespace: grantsNS, Name: lease, Identity: id, Log: log},
-		func() { leading.Store(true); resyncStatus(); checkAll() },
+		func() { leading.Store(true); resyncStatus(); checkAll(); checkOrgs() },
 		func() { leading.Store(false) })
 
 	drain := c.Drain

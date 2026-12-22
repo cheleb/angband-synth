@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/cheleb/angband-synth/api/v1alpha1"
@@ -159,6 +160,13 @@ func (c *InstallationChecker) Sync(ctx context.Context, u *unstructured.Unstruct
 	} else {
 		ok, reason, msg = c.Check(ctx, obj.Spec)
 	}
+	writeAccepted(ctx, c.Dyn, v1alpha1.GitHubInstallationResource, "githubinstallation", "installation", u, ok, reason, msg, c.Now, c.Log)
+}
+
+// writeAccepted writes an object's status.conditions[Accepted], only when it changed (its own update doesn't loop).
+// kind names it in the log, key its name.
+func writeAccepted(ctx context.Context, dyn dynamic.Interface, gvr schema.GroupVersionResource, kind, key string,
+	u *unstructured.Unstructured, ok bool, reason, msg string, now func() time.Time, log *slog.Logger) {
 	status := map[bool]string{true: "True", false: "False"}[ok]
 	cur := acceptedCondition(u)
 	gen := u.GetGeneration()
@@ -168,22 +176,22 @@ func (c *InstallationChecker) Sync(ctx context.Context, u *unstructured.Unstruct
 	}
 	lastTransition := cur["lastTransitionTime"]
 	if cur["status"] != status || lastTransition == nil {
-		lastTransition = metav1.NewTime(c.Now()).UTC().Format(time.RFC3339)
+		lastTransition = metav1.NewTime(now()).UTC().Format(time.RFC3339)
 	}
 	upd := u.DeepCopy()
 	cond := map[string]any{"type": "Accepted", "status": status, "reason": reason, "message": msg,
 		"observedGeneration": gen, "lastTransitionTime": lastTransition}
 	if err := unstructured.SetNestedSlice(upd.Object, []any{cond}, "status", "conditions"); err != nil {
-		c.Log.Error("githubinstallation status", "installation", u.GetName(), "err", err)
+		log.Error(kind+" status", key, u.GetName(), "err", err)
 		return
 	}
 	wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if _, err := c.Dyn.Resource(v1alpha1.GitHubInstallationResource).UpdateStatus(wctx, upd, metav1.UpdateOptions{}); err != nil {
-		c.Log.Warn("githubinstallation status not written", "installation", u.GetName(), "err", err)
+	if _, err := dyn.Resource(gvr).UpdateStatus(wctx, upd, metav1.UpdateOptions{}); err != nil {
+		log.Warn(kind+" status not written", key, u.GetName(), "err", err)
 		return
 	}
-	c.Log.Info("githubinstallation status", "installation", u.GetName(), "accepted", status, "reason", reason, "message", msg)
+	log.Info(kind+" status", key, u.GetName(), "accepted", status, "reason", reason, "message", msg)
 }
 
 // installationAccount is GET /app/installations/{id}, as the App: the installation's account's login. code is GitHub's

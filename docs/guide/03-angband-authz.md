@@ -104,6 +104,7 @@ The fields to grep for:
 | `deny` | the same, plus `reason`, `leak`, `detail` |
 | `federated token minted` / `github app token minted` | `secret`, `expires_in_s`, `renew_in_s`, `took_ms`, and for GitHub `owner`, `installation`, `repositories`, `permissions` |
 | `githubinstallation status` / `organization installations changed` / `organization installation removed` | `installation`, `accepted`, `reason`, `message` / `accepted` (the owners) |
+| `anthropicorganization status` | `organization`, `accepted`, `reason`, `message` ([page 4](04-credential-sources.md#more-anthropic-organizations)) |
 | `agentgrant loaded` / `agentgrant status` / `agentgrant removed` | `grant`, `generation`, `accepted`, `reason`, `message` |
 | `pod mapped` / `pod removed` | `ip`, `pod`, `agent` |
 | `status writer: leading` / `not leading` / `another replica leads` | `lease`, `identity`, `leader` |

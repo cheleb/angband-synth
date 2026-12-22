@@ -34,6 +34,7 @@ spec:
         - {name: FAKE_ACCOUNTS, value: "org-c:angband-spike org-d:angband-spike"}      # not installed on: Alice onboards them, through angband-api (T148) and the web UI (T153)
         - {name: FAKE_FEDERATION_RULE_ID, value: fdrl_e2etest0001}
         - {name: FAKE_ORGANIZATION_ID, value: e2e-org-0001}
+        - {name: FAKE_FEDERATIONS, value: "fdrl_e2etest0002:e2e-org-0002"}   # a second Anthropic organization (step 16, T154)
         - {name: FAKE_ISSUER, value: "__ISSUER__"}
         - {name: FAKE_SUBJECT, value: "system:serviceaccount:angband-egress:angband-authz"}
         - {name: FAKE_OAUTH_CLIENT_ID, value: Ov23e2etestoauth}     # = deploy/values/e2e.yaml api.github.clientId

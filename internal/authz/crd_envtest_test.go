@@ -300,3 +300,81 @@ func TestCRDFullNames(t *testing.T) {
 		t.Errorf("a refused installation is accepted: %v", store.Accepted())
 	}
 }
+
+// AnthropicOrganization: a DNS label for a name (installations name it), IDs of their shapes; a GitHubInstallation's
+// link names one; angband-authz's status write passes the schema (step 16a).
+func TestCRDAnthropicOrganizations(t *testing.T) {
+	root := repoRoot(t)
+	env := &envtest.Environment{CRDInstallOptions: envtest.CRDInstallOptions{Paths: []string{
+		filepath.Join(root, "deploy", "crds", "angband.io_anthropicorganizations.yaml"),
+		filepath.Join(root, "deploy", "crds", "angband.io_githubinstallations.yaml")}}, ErrorIfCRDPathMissing: true}
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("KUBEBUILDER_ASSETS not set: the CRD tests must run in CI")
+		}
+		t.Skip("KUBEBUILDER_ASSETS not set (run through the Makefile)")
+	}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.Stop() })
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dry := metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}
+	orgs := dyn.Resource(v1alpha1.AnthropicOrganizationResource)
+	org := func(name string, spec map[string]any) *unstructured.Unstructured {
+		s := map[string]any{"organizationId": "3f2a9c1e-0b4d-4e8f-9a7c-1d2e3f4a5b6c", "federationRuleId": "fdrl_01ABCDEFGH"}
+		for k, v := range spec {
+			s[k] = v
+		}
+		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "AnthropicOrganization",
+			"metadata": map[string]any{"name": name}, "spec": s}}
+	}
+	for name, c := range map[string]struct {
+		u  *unstructured.Unstructured
+		ok bool
+	}{
+		"its IDs":                     {org("acme", nil), true},
+		"with a workspace":            {org("acme", map[string]any{"workspaceId": "wrkspc_01ABCDEFGH"}), true},
+		"with a service account":      {org("acme", map[string]any{"serviceAccountId": "svac_01ABCDEFGH"}), true},
+		"a name that isn't a label":   {org("acme.corp", nil), false},
+		"not a federation rule":       {org("acme", map[string]any{"federationRuleId": "rule-1"}), false},
+		"a placeholder for a rule":    {org("acme", map[string]any{"federationRuleId": "fdrl_..."}), false},
+		"not a workspace":             {org("acme", map[string]any{"workspaceId": "ws-1"}), false},
+		"an organization with spaces": {org("acme", map[string]any{"organizationId": "a b"}), false},
+	} {
+		if _, err := orgs.Create(ctx, c.u, dry); (err == nil) != c.ok {
+			t.Errorf("%s: accepted=%v, want %v (%v)", name, err == nil, c.ok, err)
+		}
+	}
+	installs := dyn.Resource(v1alpha1.GitHubInstallationResource)
+	for link, ok := range map[string]bool{"acme": true, "acme-2": true, "Acme": false, "acme_2": false, "": true} {
+		spec := map[string]any{"owner": "org-b", "clientId": "Iv23.x", "signer": map[string]any{"transit": map[string]any{"key": "github-app-e2e_org-b"}}}
+		if link != "" {
+			spec["anthropic"] = link
+		}
+		u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "GitHubInstallation",
+			"metadata": map[string]any{"name": "org-b"}, "spec": spec}}
+		if _, err := installs.Create(ctx, u, dry); (err == nil) != ok {
+			t.Errorf("link %q: accepted=%v, want %v (%v)", link, err == nil, ok, err)
+		}
+	}
+	created, err := orgs.Create(ctx, org("acme", nil), metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &AnthropicOrgChecker{Dyn: dyn, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now,
+		Policy: func() *Policy { return nil }}
+	c.Sync(ctx, created)
+	got, err := orgs.Get(ctx, "acme", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cond := acceptedCondition(got); cond["status"] != "False" || cond["reason"] != AnthropicOrgNoCatalog {
+		t.Errorf("status %v (was the status write rejected?)", cond)
+	}
+}

@@ -56,6 +56,14 @@ Not in scope: Anthropic API keys per organization (only federation, `anthropic-w
       and says which one each token is from.
       - **e2e, T154:** an object with the fake's second organization's IDs is `Valid`; one with an unknown rule is
         `Refused`, with the fake's answer; the catalog's agents work as before.
+      - *16a done 2026-12-22, as planned, but:* `workspaceId` is optional, as in the catalog, and `serviceAccountId`
+        is there too; the object's name is a DNS label. The check takes the token endpoint and audience from the
+        catalog's first `anthropic-wif` secret (`NoCatalog` without one), runs on the elected replica when an object
+        changes, when the catalog does, and every 10 minutes; a `4xx` from Anthropic is `Refused`, anything else
+        `Unreachable`. angband-api's admission policy holds `spec.anthropic` out of the admins' reach until 16c
+        (neither at creation nor after); an operator writes it. `scripts/render-anthropic-organization.sh` prints an
+        object from the private IDs (`wif_<name>.env`, or `--catalog`: `wif.env`). Wiremap unchanged: angband-authz
+        already calls Anthropic's token endpoint.
     - **16b, tokens from the repository's organization** (`internal/authz`). Decision 4. **Before it goes live
       anywhere with a second GitHub organization,** that organization is linked by hand (`kubectl patch ghi`), or
       its federated agents stop at the next grant check: the order is objects, links, then 16b.

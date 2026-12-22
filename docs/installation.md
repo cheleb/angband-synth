@@ -422,6 +422,19 @@ deleted in part V), `<fourth>` lower-cased.
 | 2 | *Onboard an organization*: `<Fourth>`, then *Continue on GitHub*, in a browser signed in to GitHub as `<Fourth>`'s owner; *Create GitHub App*, then install it on one repository | the page ends with `<fourth>: ready`; `kubectl get ghi <fourth>` `Valid`; the browser's console has no policy violation; no `.pem` anywhere | done 2026-12-22 with `<Fourth>` = `metabookmarks`, after #268 (the first try showed the app's "Page not found": its router took the link, learning 95). Started 07:13:57 (App `angband-metabookmarks`, the onboard page served by the web UI); the App kept 07:14:46 through the page (client ID `Iv23li…`, key `github-app-orbstack_metabookmarks`, fingerprint `b591e53076cfaf54`), `NotInstalled`; installation `195962096` set 07:14:53 through the page, `True/Valid` 0.37 s later. Under a minute, no `.pem`. The console not looked at |
 | 3 | *Remove* `<fourth>` from the page; `scripts/store.sh delete-app-key --env orbstack --owner <Fourth>`; the App deleted on GitHub | `kubectl get ghi` without `<fourth>`; `delete-app-key` prints `deleted`, and run again says it isn't there | removed from the page 07:18:12 (`204`), angband-authz dropped it at once; `kubectl get ghi`: `worldofscala` only. `delete-app-key`: deleted, then `store: transit/keys/github-app-orbstack_metabookmarks: not found` (its existence check works, the question of part V settled). the App `angband-metabookmarks` deleted on GitHub (your word, 2026-12-22) |
 
+## X. Anthropic organizations as objects, on OrbStack
+
+Step 16a ([plans/anthropic-organizations.md](../plans/anthropic-organizations.md)): the `AnthropicOrganization` CRD,
+checked by angband-authz ([page 4](guide/04-credential-sources.md#more-anthropic-organizations)). A new angband-authz
+image and a CRD; nothing reads a link until 16b. Below, `<main>` is Angband's name for today's Anthropic organization
+(the catalog's, `wif.env`), a DNS label such as `main`. **Rolling back:** delete the objects; the CRD can stay.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | After the PR and its digests are synced (ArgoCD's CRDs application, then angband-authz) | `kubectl get crd anthropicorganizations.angband.io`; angband-authz's pods ready (they wait for the CRD) | |
+| 2 | `scripts/render-anthropic-organization.sh --catalog <main> \| kubectl apply -f -` (the IDs from `wif.env`, never in git) | `kubectl get anthorg <main>`: `True`, `Valid`, within seconds; angband-authz's log `anthropicorganization status` | |
+| 3 | Before 16b: link the second GitHub organization to it, `kubectl patch ghi worldofscala --type merge -p '{"spec":{"anthropic":"<main>"}}'` | `kubectl get ghi worldofscala -o jsonpath='{.spec.anthropic}'` is `<main>`, still `Valid`; its federated agents unchanged (nothing reads the link yet) | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

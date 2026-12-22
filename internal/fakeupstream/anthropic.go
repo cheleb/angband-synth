@@ -125,11 +125,15 @@ func (f *Fake) federate(w http.ResponseWriter, r *http.Request) {
 		anthropicError(w, http.StatusBadRequest, "invalid_request_error", "unsupported grant")
 		return
 	}
-	if in.FederationRuleID != f.cfg.FederationRuleID {
+	org, known := f.cfg.Federations[in.FederationRuleID]
+	if in.FederationRuleID == f.cfg.FederationRuleID {
+		org, known = f.cfg.OrganizationID, true
+	}
+	if !known {
 		anthropicError(w, http.StatusBadRequest, "invalid_request_error", "unknown federation rule")
 		return
 	}
-	if in.OrganizationID != f.cfg.OrganizationID { // Anthropic's answer to a well-formed but wrong organization
+	if in.OrganizationID != org { // Anthropic's answer to a well-formed but wrong organization
 		anthropicError(w, http.StatusUnauthorized, "authentication_error", "assertion rejected")
 		return
 	}
