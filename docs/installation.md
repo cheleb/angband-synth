@@ -457,9 +457,9 @@ New angband-api and angband-web images, and the chart's admission policy and ang
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | After the PR and its digests are synced | `angband organizations`: `AngbandSpikeOrg` *the configuration's*, `WorldOfScala` `cheleb (ready)`; `angband organizations anthropic`: `cheleb ready` | |
-| 2 | Web UI, *Admin*, *Organizations*: `WorldOfScala`, *Its Anthropic organization* `none`, **Unlink**; then `cheleb`, **Link** | each shows at once; meanwhile `angband up WorldOfScala/angband-spike --anthropic federated` is refused, *linked to no Anthropic organization*, in words | |
-| 3 | `angband organizations anthropic WorldOfScala cheleb` (if not linked again) | `kubectl get ghi worldofscala -o jsonpath='{.spec.anthropic}'` is `cheleb`; a federated agent there works (part Y) | |
+| 1 | After the PR and its digests are synced | `angband organizations`: `AngbandSpikeOrg` *the configuration's*, `WorldOfScala` `cheleb (ready)`; `angband organizations anthropic`: `cheleb ready` | Done 2026-12-22: the #279 digests running; both lists as expected; the admission policy has `linkOnly`; angband-api may list `anthropicorganizations`; linking `AngbandSpikeOrg` refused (`409`) |
+| 2 | Web UI, *Admin*, *Organizations*: `WorldOfScala`, *Its Anthropic organization* `none`, **Unlink**; then `cheleb`, **Link** | each shows at once; meanwhile `angband up WorldOfScala/angband-spike --anthropic federated` is refused, *linked to no Anthropic organization*, in words | Done: unlinked from the web UI (angband-api logged it, `anthropic` empty); the `up` in between changed nothing (`angband-spike`'s grant and pod as before: a refusal comes as an `error` event in a `200` stream) |
+| 3 | `angband organizations anthropic WorldOfScala cheleb` (if not linked again) | `kubectl get ghi worldofscala -o jsonpath='{.spec.anthropic}'` is `cheleb`; a federated agent there works (part Y) | Done: linked again from the CLI; `.spec.anthropic` is `cheleb`; `angband organizations` shows `cheleb (ready)` |
 
 ## What the full guide settled
 
