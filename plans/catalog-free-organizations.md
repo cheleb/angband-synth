@@ -68,6 +68,14 @@ providers' organizations (the Antigravity and OpenCode harnesses come next, and 
     - **17b, angband-api, the controller, the CLI, the web UI.** Decision 5. `Installations.Catalog` empty is the
       normal case; the `configuration` link state goes, with its wording (#282); `angband organizations remove`
       treats every organization alike. An old catalog still reads as today, for one release.
+      - *17b done 2026-12-22, as planned, but:* angband-api and angband-controller read the catalog as angband-authz
+        does (`agent.ReadCatalog`: its owners, `Template`, `LinkedOnly`). With `Template`, every name is full and an
+        owner no object names is `NotInstalled`; with `LinkedOnly`, the catalog's own installation has no Anthropic
+        organization, refused in words before an agent is made. An old catalog's own organization is still listed,
+        with no `anthropic` and a `detail` saying what it is; linking it is `409` (made an object first). Decision 5
+        needed no new refusal: every repository angband-api and the controller take is `owner/repo` already, and a
+        grant written by hand with a short name is angband-authz's `OwnerRequired` (17a). `runsOf` unchanged: it
+        reads the shared namespace for admins, and finds nothing there once part AA's step 0 is done.
     - **17c, scripts and chart.** `render-grants.sh` without `GH_APP_*` and `WIF_*` IDs (with them still, for the
       rollback); `render-installation.sh` renders the first organization from `github-app.env`; e2e's setup renders
       its catalog the new way.

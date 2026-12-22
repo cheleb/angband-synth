@@ -366,7 +366,8 @@ final case class Organization(
 
 /**
  * Where an organization's Claude access comes from (step 16c): `state` stays
- * text (`configuration`, `none`, `ready`, `checking`, `refused`, `missing`).
+ * text (`none`, `ready`, `checking`, `refused`, `missing`); absent for an old
+ * catalog's own installation (step 17).
  */
 final case class AnthropicLink(name: Option[String] = None, state: String, detail: Option[String] = None)
     derives JsonCodec,

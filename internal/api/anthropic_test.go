@@ -19,7 +19,7 @@ import (
 )
 
 // Step 16c (plans/anthropic-organizations.md): an admin links an organization, onboarded here or by an operator, to
-// an Anthropic organization that is ready, or to none; the configuration's own has the configuration's. A user's grant
+// an Anthropic organization that is ready, or to none; an old catalog's own (step 17) is linked by making it an object. A user's grant
 // of the organization's access needs a link (decision 8). The admission policy's part is the e2e suite's (T156).
 func TestAnthropicLinks(t *testing.T) {
 	ctx := context.Background()
@@ -101,7 +101,7 @@ func TestAnthropicLinks(t *testing.T) {
 		want             string
 	}{
 		"Bob, no admin":        {bob, "org-b", `{"name":"acme"}`, 403, "only an Angband admin"},
-		"the catalog's own":    {alice, "ORG", `{"name":"acme"}`, 409, "configuration's own"},
+		"the catalog's own":    {alice, "ORG", `{"name":"acme"}`, 409, "the catalog's own installation"},
 		"unknown organization": {alice, "org-z", `{"name":"acme"}`, 404, "doesn't know org-z"},
 		"an unknown Anthropic": {alice, "org-b", `{"name":"nope"}`, 409, "no Anthropic organization nope"},
 		"one that was refused": {alice, "org-b", `{"name":"other"}`, 409, "other isn't ready (refused)"},
@@ -128,7 +128,8 @@ func TestAnthropicLinks(t *testing.T) {
 	st, b = api(alice, "GET", "/v1/organizations", "")
 	var list gen.OrganizationList
 	_ = json.Unmarshal([]byte(b), &list)
-	if st != 200 || len(list.Organizations) != 2 || list.Organizations[0].Anthropic.State != gen.AnthropicLinkStateConfiguration ||
+	if st != 200 || len(list.Organizations) != 2 || list.Organizations[0].Anthropic != nil ||
+		!strings.Contains(deref(list.Organizations[0].Detail), "the catalog's own installation, and the catalog's Anthropic organization") ||
 		*list.Organizations[1].Anthropic.Name != "acme" {
 		t.Errorf("the list: %d %s", st, b)
 	}

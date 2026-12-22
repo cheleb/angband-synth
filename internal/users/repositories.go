@@ -114,9 +114,8 @@ func (r *RepositoryReconciler) installations(ctx context.Context) (*agent.Instal
 	if err := r.Reader.Get(ctx, r.Catalog, &cm); err != nil {
 		return nil, fmt.Errorf("the catalog %s: %w", r.Catalog, err)
 	}
-	in := &agent.Installations{}
-	var err error
-	if in.Catalog, err = agent.CatalogOwners(cm.Data["grants.yaml"]); err != nil {
+	in, err := agent.ReadCatalog(cm.Data["grants.yaml"])
+	if err != nil {
 		return nil, err
 	}
 	var l v1alpha1.GitHubInstallationList

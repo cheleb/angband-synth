@@ -26,6 +26,7 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
+	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/api/gen"
 	"github.com/cheleb/angband-synth/internal/store"
 )
@@ -150,14 +151,13 @@ func browserURL(field, raw string) (string, error) {
 	return u.String(), nil
 }
 
-// known is what already names an organization: the catalog's own, and the GitHubInstallation objects (by name).
-func (s *Server) known(ctx context.Context) (catalog []string, objs []v1alpha1.GitHubInstallation, err error) {
+// known is what already names an organization: the GitHubInstallation objects (by name), and, from a catalog with an
+// installation of its own (before step 17, kept for one release), the catalog's. Nil catalog without a catalog to read.
+func (s *Server) known(ctx context.Context) (catalog *agent.Installations, objs []v1alpha1.GitHubInstallation, err error) {
 	if s.Catalog != nil {
-		in, err := s.installations(ctx)
-		if err != nil {
+		if catalog, err = s.installations(ctx); err != nil {
 			return nil, nil, err
 		}
-		catalog = in.Catalog
 	}
 	l, err := s.OwnDyn.Resource(v1alpha1.GitHubInstallationResource).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -212,9 +212,9 @@ func (s *Server) ListOrganizations(ctx context.Context, _ gen.ListOrganizationsR
 	if err != nil {
 		return nil, err
 	}
-	for _, o := range catalog {
+	for _, o := range catalogOwners(catalog) {
 		out.Organizations = append(out.Organizations, gen.Organization{Owner: o, Managed: false, State: gen.OrganizationStateReady,
-			Anthropic: &gen.AnthropicLink{State: gen.AnthropicLinkStateConfiguration}})
+			Detail: ptr(catalogDetail(catalog))})
 	}
 	for i := range objs {
 		out.Organizations = append(out.Organizations, organizationOf(&objs[i], anth))
@@ -222,11 +222,28 @@ func (s *Server) ListOrganizations(ctx context.Context, _ gen.ListOrganizationsR
 	return out, nil
 }
 
+// catalogOwners are the owners a catalog's own installations name: none since step 17.
+func catalogOwners(in *agent.Installations) []string {
+	if in == nil {
+		return nil
+	}
+	return in.Catalog
+}
+
+// catalogDetail says what an old catalog's own organization is (step 17: until the catalog is re-rendered).
+func catalogDetail(in *agent.Installations) string {
+	claude := "and the catalog's Anthropic organization"
+	if in.LinkedOnly {
+		claude = "with no Anthropic organization"
+	}
+	return "the catalog's own installation, " + claude + ": an old catalog, until an operator re-renders it (docs/installation.md, part AA)"
+}
+
 // taken refuses an organization Angband works in already.
-func taken(owner string, catalog []string, objs []v1alpha1.GitHubInstallation) error {
+func taken(owner string, catalog *agent.Installations, objs []v1alpha1.GitHubInstallation) error {
 	o := strings.ToLower(owner)
-	if slices.Contains(catalog, o) {
-		return conflict("Angband works in %s already: it's the configuration's own organization", owner)
+	if slices.Contains(catalogOwners(catalog), o) {
+		return conflict("Angband works in %s already: it's the catalog's own installation", owner)
 	}
 	for _, x := range objs {
 		if x.Name == o {
@@ -529,8 +546,8 @@ func (s *Server) SetOrganizationAnthropic(ctx context.Context, req gen.SetOrgani
 	if err != nil {
 		return nil, err
 	}
-	if slices.Contains(catalog, strings.ToLower(req.Owner)) {
-		return nil, conflict("%s is the configuration's own organization: it uses the configuration's Anthropic organization", req.Owner)
+	if slices.Contains(catalogOwners(catalog), strings.ToLower(req.Owner)) {
+		return nil, conflict("%s is the catalog's own installation: an operator makes it a GitHubInstallation first (docs/installation.md, part AA)", req.Owner)
 	}
 	anth, err := s.anthropicStates(ctx)
 	if err != nil {

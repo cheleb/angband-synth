@@ -195,8 +195,9 @@ angband users                                                            # FEDER
   renders it, so ArgoCD leaves it as it is. The web UI's *Admin*, *Users* does the same
   ([page 16](16-web.md#the-users-for-the-admins)); a user sees their own in `GET /v1/me`.
 - **Only where it can come from (16c):** on an organization linked to an Anthropic organization (`angband
-  organizations anthropic <org> <name>`, [page 4](04-credential-sources.md#more-anthropic-organizations)), or the
-  configuration's own; elsewhere `409`, saying so. Taking it back always works.
+  organizations anthropic <org> <name>`, [page 4](04-credential-sources.md#more-anthropic-organizations)), or an
+  old catalog's own installation while the catalog has an Anthropic organization of its own (step 17); elsewhere
+  `409`, saying so. Taking it back always works.
 - **Not for a pending user:** approve them first. **An admin may grant themselves:** they may already give any trigger
   the organization's access; their own state stays out of their reach.
 - **It is required (15b).** The credential choice the values mark `byGrant: true` (`federated`, the organization's) is
