@@ -3,6 +3,8 @@
 package e2e
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -16,11 +18,12 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/cheleb/angband-synth/api/v1alpha1"
+	"github.com/cheleb/angband-synth/internal/agent"
 )
 
 // Step 16a (plans/anthropic-organizations.md): Anthropic organizations, checked by angband-authz with one token
-// exchange each, against the fake's second organization (FAKE_FEDERATIONS) and a rule it doesn't know (T154). Nothing
-// reads a link yet; the API's admins can't write one.
+// exchange each, against the fake's second organization (FAKE_FEDERATIONS) and a rule it doesn't know (T154). The API's
+// admins can't write a link yet (16c).
 func TestAnthropicOrganizations(t *testing.T) {
 	orgs := E.dyn.Resource(v1alpha1.AnthropicOrganizationResource)
 	const second, unknown = "t154-second", "t154-unknown"
@@ -110,9 +113,108 @@ func TestAnthropicOrganizations(t *testing.T) {
 		if _, err := d.Resource(installationGVR).Patch(bg(t), owner, types.MergePatchType, link, metav1.PatchOptions{}); !apierrors.IsInvalid(err) {
 			t.Errorf("Alice links it: %v, want refused by the policy", err)
 		}
-		// An operator may: the link is theirs until 16c, and nothing reads it before 16b.
+		// An operator may: the link is theirs until 16c.
 		if _, err := E.dyn.Resource(installationGVR).Patch(bg(t), owner, types.MergePatchType, link, metav1.PatchOptions{}); err != nil {
 			t.Errorf("an operator links it: %v", err)
+		}
+	})
+}
+
+// Step 16b (plans/anthropic-organizations.md, decision 4): a grant's federated tokens are its repository's
+// organization's Anthropic organization: the catalog's for the catalog's own, org-b's link for org-b's, none when
+// unlinked (T155). Alice, who writes both angband-spike repositories, is granted the organization's access on both.
+func TestAnthropicOrganizationOfRepository(t *testing.T) {
+	if E.real {
+		t.Skip("stage 1 only: it needs the fake's second organization and org-b")
+	}
+	c := apiConnect(t)
+	alice, _ := apiUser(t, c, "e2e-alice", aliceID)
+	aliceNS := agent.UserNamespace(aliceID)
+	orgs := E.dyn.Resource(v1alpha1.AnthropicOrganizationResource)
+	const second = "t155-second"
+	forget := func() { _ = orgs.Delete(context.Background(), second, metav1.DeleteOptions{}) }
+	forget()
+	t.Cleanup(forget)
+	E.installation(t, "org-b", "Iv1.e2eorgb", "4343", "github-app-e2e_org-b")
+	u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "AnthropicOrganization",
+		"metadata": map[string]any{"name": second},
+		"spec":     map[string]any{"organizationId": "e2e-org-0002", "federationRuleId": "fdrl_e2etest0002"}}}
+	if _, err := orgs.Create(bg(t), u, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	link := func(t *testing.T, to string) {
+		t.Helper()
+		p := `{"spec":{"anthropic":null}}`
+		if to != "" {
+			p = `{"spec":{"anthropic":"` + to + `"}}`
+		}
+		if _, err := E.dyn.Resource(installationGVR).Patch(bg(t), "org-b", types.MergePatchType, []byte(p), metav1.PatchOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if !eventually(30*time.Second, 500*time.Millisecond, func() bool { got = E.installationAccepted(t, "org-b"); return got == "True/Valid" }) {
+			t.Fatalf("org-b's installation, linked to %q: %q", to, got)
+		}
+	}
+	link(t, second)
+	top := t
+	owner, _, _ := strings.Cut(E.repo, "/")
+	t.Cleanup(func() { restoreFederated(t) })
+	if _, err := E.dyn.Resource(userGVR).Patch(bg(t), aliceID, types.MergePatchType,
+		fmt.Appendf(nil, `{"spec":{"federated":{%q:{"agents":true,"runs":true},"org-b":{"agents":true}}}}`, strings.ToLower(owner)), metav1.PatchOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// organization is the Anthropic organization the fake says the agent's federated token is from.
+	organization := func(t *testing.T, name string) string {
+		t.Helper()
+		h := E.curlIn(t, aliceNS, agent.PodName(name), fmt.Sprintf(`-m 30 -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -H '%s' `+
+			`-H 'content-type: application/json' -d '{"model":"m","messages":[]}' https://api.anthropic.com/v1/messages/count_tokens`, anthropicVersion))
+		var out struct {
+			Organization string `json:"organization"`
+		}
+		if h.code != 200 || json.Unmarshal([]byte(h.body), &out) != nil {
+			return fmt.Sprintf("%d %s", h.code, h.body)
+		}
+		return out.Organization
+	}
+
+	t.Run("T155a each agent's federated token is its repository's organization's Anthropic organization", func(t *testing.T) {
+		if got := E.installationAccepted(t, "org-b"); got != "True/Valid" {
+			t.Fatalf("org-b's installation: %q", got)
+		}
+		for name, c := range map[string]struct{ repo, want string }{
+			"t155a": {E.repo, "e2e-org-0001"},                // the catalog's
+			"t155b": {"org-b/angband-spike", "e2e-org-0002"}, // org-b's link
+		} {
+			top.Cleanup(func() { agentDown(top, aliceNS, name) }) // T155b uses them
+			if r := alice.run(t, "", "up", c.repo, "--name", name, "--ttl", "10m", "--anthropic", "federated"); r.code != 0 {
+				t.Fatalf("up %s: %s", c.repo, r)
+			}
+			var got string
+			eventually(30*time.Second, time.Second, func() bool { got = organization(t, name); return got == c.want })
+			if got != c.want {
+				t.Errorf("%s on %s: its token is from %q, want %s", name, c.repo, got, c.want)
+			}
+		}
+	})
+
+	t.Run("T155b org-b unlinked: its agent's grant isn't accepted, saying why; linked again, it is", func(t *testing.T) {
+		link(t, "")
+		var got string
+		eventually(30*time.Second, 500*time.Millisecond, func() bool { got = E.acceptedIn(t, aliceNS, "t155b"); return got == "False/NoAnthropicOrganization" })
+		if got != "False/NoAnthropicOrganization" {
+			t.Errorf("t155b, org-b unlinked: %s", got)
+		}
+		if got := E.acceptedIn(t, aliceNS, "t155a"); got != "True/Valid" {
+			t.Errorf("t155a, on the catalog's organization: %s", got)
+		}
+		link(t, second)
+		eventually(30*time.Second, 500*time.Millisecond, func() bool { got = E.acceptedIn(t, aliceNS, "t155b"); return got == "True/Valid" })
+		if got != "True/Valid" {
+			t.Errorf("t155b, linked again: %s", got)
+		}
+		if got := organization(t, "t155b"); got != "e2e-org-0002" {
+			t.Errorf("t155b, linked again: its token is from %q", got)
 		}
 	})
 }

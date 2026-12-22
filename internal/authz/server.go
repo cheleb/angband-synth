@@ -416,8 +416,12 @@ func Run(ctx context.Context, c Config) error {
 	// and decides with the accepted ones; the elected replica checks each against GitHub and writes it. An accepted one
 	// that comes or goes is a new look at the grants (UnknownInstallation).
 	installs := NewInstallationStore()
-	var catalog atomic.Pointer[Policy] // the catalog alone; srv.policy is it with the accepted installations
-	compose := func() { srv.policy.Store(catalog.Load().WithInstallations(installs.Accepted())) }
+	orgs := NewAnthropicOrgStore()
+	// The catalog alone; srv.policy is it with the accepted installations and Anthropic organizations.
+	var catalog atomic.Pointer[Policy]
+	compose := func() {
+		srv.policy.Store(catalog.Load().WithInstallations(installs.Accepted()).WithAnthropic(orgs.Accepted()))
+	}
 	checker := &InstallationChecker{Dyn: dyn, Log: log, Policy: catalog.Load, Signer: sources.Transit, Client: tokenClient, Now: time.Now}
 	checks := newPending() // installations to check, by name (the elected replica's)
 	checkAll := func() {
@@ -453,8 +457,10 @@ func Run(ctx context.Context, c Config) error {
 		},
 	})
 
-	// Anthropic organizations (plans/anthropic-organizations.md, step 16a): the elected replica checks each with one
-	// token exchange and writes it. Nothing decides with them yet.
+	// Anthropic organizations (plans/anthropic-organizations.md): the elected replica checks each with one token
+	// exchange and writes it (16a); every replica reads their status, and a grant's federated tokens are its
+	// repository's organization's linked one (16b). An accepted one that comes, goes or changes is a new look at the
+	// grants (NoAnthropicOrganization).
 	orgChecker := &AnthropicOrgChecker{Dyn: dyn, Log: log, Policy: catalog.Load, Mint: mint, Client: tokenClient, Now: time.Now}
 	orgChecks := newPending()
 	orgInf := grantFactory.ForResource(v1alpha1.AnthropicOrganizationResource).Informer()
@@ -464,11 +470,31 @@ func Run(ctx context.Context, c Config) error {
 		}
 	}
 	addOrg := func(o any) {
-		if u, ok := o.(*unstructured.Unstructured); ok {
-			orgChecks.add(u.GetName())
+		u, ok := o.(*unstructured.Unstructured)
+		if !ok {
+			return
 		}
+		if orgs.Upsert(u) {
+			log.Info("anthropic organizations changed", "accepted", slices.Sorted(maps.Keys(orgs.Accepted())))
+			compose()
+			resyncStatus()
+		}
+		orgChecks.add(u.GetName())
 	}
-	orgInf.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: addOrg, UpdateFunc: func(_, o any) { addOrg(o) }})
+	orgInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    addOrg,
+		UpdateFunc: func(_, o any) { addOrg(o) },
+		DeleteFunc: func(o any) {
+			if t, ok := o.(cache.DeletedFinalStateUnknown); ok {
+				o = t.Obj
+			}
+			if u, ok := o.(*unstructured.Unstructured); ok && orgs.Delete(u.GetName()) {
+				log.Info("anthropic organization removed", "organization", u.GetName())
+				compose()
+				resyncStatus()
+			}
+		},
+	})
 
 	// The grants ConfigMap → the secret catalog (swapped in one step; a bad file keeps the previous one).
 	// One load at a time: the ConfigMap's events, the files' and the personal Secrets' each cause one, and the last to

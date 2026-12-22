@@ -55,6 +55,7 @@ type Installation struct {
 	ClientID       string
 	InstallationID string
 	Key            string // the Transit key that signs for its App
+	Anthropic      string // its AnthropicOrganization's name ("": none, so no federation there)
 }
 
 // ownerKey is how owners are compared: GitHub logins are case-insensitive.

@@ -188,6 +188,10 @@ func TestFederation(t *testing.T) {
 			if code, _ := do(t, f, "GET", "https://api.anthropic.com/v1/models", "Bearer "+tok, nil); code != 200 {
 				t.Errorf("the federated token doesn't work: %d", code)
 			}
+			// It says which organization it was exchanged for (16b).
+			if _, out := do(t, f, "POST", "https://api.anthropic.com/v1/messages/count_tokens", "Bearer "+tok, map[string]any{}); out["organization"] != c.body.(map[string]string)["organization_id"] {
+				t.Errorf("%s: count_tokens names %v, want %s", name, out["organization"], c.body.(map[string]string)["organization_id"])
+			}
 		}
 	}
 	if code, _ := do(t, f, "GET", "https://api.anthropic.com/v1/models", "", nil, "x-api-key", "sk-ant-api03-fakekey"); code != 200 {

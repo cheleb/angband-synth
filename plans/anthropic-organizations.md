@@ -70,6 +70,12 @@ Not in scope: Anthropic API keys per organization (only federation, `anthropic-w
       - **e2e, T155:** Bob, granted `federated` on `org-b`, starts an agent on `org-b/angband-spike`: its tokens
         are the second Anthropic organization's (the fake says so); on `angband-e2e`, the catalog's. `org-b`
         unlinked: his grant isn't accepted (`NoAnthropicOrganization`); linked again, it is.
+      - *16b done 2026-12-22, as planned, but:* T155 is Alice's, since Bob has no access to `org-b` in the fake
+        GitHub; the fake's `count_tokens` names a federated token's organization. A grant naming no repository (the
+        shared namespace's) spends the catalog's, and so does any owner when the catalog names no `owner` and Angband
+        has no installation there (one organization, as before). A linked organization's tokens use the catalog
+        secret's token endpoint and audience. An accepted `AnthropicOrganization` stays accepted when Anthropic
+        can't be asked (learning 96). Wiremap unchanged.
     - **16c, the admin links one** (`internal/api`, `cmd/angband`, the web UI). `PUT
       /v1/organizations/{owner}/anthropic` with `{name}` or `null`; `anthropic` in `Organization` (the link, and
       the object's state); `GET /v1/anthropic-organizations` (the objects, for choosing). The admission policy lets

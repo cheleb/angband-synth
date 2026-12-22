@@ -98,10 +98,24 @@ spec:
 - **angband-authz checks it** within seconds, and every 10 minutes: one exchange with its IDs, the token dropped.
   `kubectl get anthorg` shows `Accepted`: `Valid`; `Refused`, with Anthropic's answer (an unknown rule, an
   organization that doesn't trust this cluster: read its authentication history); `Unreachable`, tried again; or
-  `NoCatalog`, with no `anthropic-wif` secret in the catalog to take the endpoint from.
-- **A GitHub organization names one** in its `GitHubInstallation`, `spec.anthropic: acme`. Step 16b makes the
-  organization's Claude access on its repositories come from it; until then, nothing reads the link, and every
-  organization spends the catalog's.
+  `NoCatalog`, with no `anthropic-wif` secret in the catalog to take the endpoint from. An accepted one that
+  Anthropic can't be asked about later stays accepted: an outage doesn't cut its agents off, and a changed spec is
+  checked anew.
+- **A GitHub organization names one** in its `GitHubInstallation`, `spec.anthropic: acme`, and its repositories'
+  federated tokens come from it (step 16b). For each grant with an `anthropic-wif` secret, angband-authz takes the
+  organization from the grant's repository (`angband.io/repo`):
+
+  | The repository's owner | Its federated tokens |
+  |---|---|
+  | the catalog's installation's (a `github-app` secret's `owner`) | the catalog's settings, as before |
+  | another, whose accepted `GitHubInstallation` links an accepted `AnthropicOrganization` | that organization's IDs, at the catalog secret's token endpoint and audience |
+  | another, unlinked, or linked to one that isn't accepted, or with no accepted installation | none: the grant isn't accepted (`NoAnthropicOrganization`), saying which and what to do |
+
+  A grant naming no repository (the shared namespace's) spends the catalog's, and so does any owner when the catalog
+  names no `owner` and Angband has no installation on it (one organization, as before). **Link an organization
+  before 16b goes live**, or its federated agents stop: `kubectl patch ghi <name> --type merge -p
+  '{"spec":{"anthropic":"acme"}}'`. The grant isn't touched: same secret, same placeholder; angband-authz picks the
+  token, and caches one per organization.
 - **The cluster's keys** go to each organization's rule: after a rotation of the signing key, upload them to every
   one of them.
 

@@ -1510,3 +1510,17 @@ not its scripts, so none saw it.
 - **A link to a server's document carries a `rel`** (`noopener`, as the terminal's has): the router leaves it to the
   browser. Any link to a path outside `Pages.all`/`Pages.lists` needs one.
 - **A test that asks the server for a page doesn't show how the page gets there:** the way in is the client's.
+
+## 96. A check that gates access mustn't take it away when it can't ask (2026-12-22)
+
+Step 16a checked each `AnthropicOrganization` every 10 minutes and wrote `Unreachable` when Anthropic couldn't be
+asked: harmless while nothing read the result. Step 16b makes an accepted organization the source of its linked
+GitHub organizations' tokens, so one failed re-check would have refused every grant there until the next one
+succeeded, ten minutes later: an outage of the check, turned into an outage of the agents, which mint their own
+tokens and would have been refused anyway if Anthropic were really down.
+
+- **An answer saying no changes the state; no answer leaves it.** `Refused` (Anthropic said no) takes the object
+  away; `Unreachable` on an object already accepted at this generation keeps it, with a warning in the log
+  (`TestAnthropicOrgUnreachableKeepsAccepted`). A changed spec has no previous answer: it's checked anew.
+- **When a result starts being read, re-read how it's written.** A status that was informative becomes a gate the
+  day something decides with it.

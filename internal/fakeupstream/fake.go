@@ -101,7 +101,7 @@ type Fake struct {
 
 type issued struct {
 	kind    string // "github", "oauth" (a person's, from the device flow) or "anthropic"
-	owner   string // a github token's installation's account
+	owner   string // a github token's installation's account; an anthropic token's organization
 	login   string // an oauth token's person
 	repos   []string
 	perms   map[string]string
