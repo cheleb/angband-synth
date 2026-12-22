@@ -79,6 +79,15 @@ providers' organizations (the Antigravity and OpenCode harnesses come next, and 
     - **17c, scripts and chart.** `render-grants.sh` without `GH_APP_*` and `WIF_*` IDs (with them still, for the
       rollback); `render-installation.sh` renders the first organization from `github-app.env`; e2e's setup renders
       its catalog the new way.
+      - *17c done 2026-12-22, as planned, but:* `render-grants.sh` renders no ID by default and needs no file;
+        `--with-ids` is the rollback. `render-installation.sh --first` renders the first organization from
+        `github-app.env` with the catalog's Transit key (`GH_APP_SIGNER`), and `--anthropic <name>` links any
+        organization. The e2e catalog (in the chart's values) has no installation or IDs; `setup.sh` renders
+        `angband-e2e`'s `GitHubInstallation` and the `AnthropicOrganization` `e2e` with the two scripts. The shared
+        namespace's grants name the test repository in full, and `spike-4` its repository (`angband.io/repo`), so
+        its tokens are its organization's. T36 and T47 change the organization's objects, not the catalog; T146b
+        expects `OwnerRequired` for a short name; T157 is now the first organization as an object, a grant naming no
+        repository, and the rollback. angband-authz says a disallowed token endpoint before missing IDs (T55).
     - **17d, the docs.** Guides 4, 5, 14, 15, 16, `onboard-organization.md`, the cheatsheet, `docs/installation.md`
       part AA, a learning.
     - **17e, Anthropic organizations from the web UI** (decision 7). `POST` and `DELETE

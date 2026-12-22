@@ -354,10 +354,11 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 				// Step 17: no Anthropic organization of its own. Its endpoint and audience are the defaults a
 				// repository's linked organization's tokens are minted with (federatedFor).
 				sec.LinkedOnly, sec.Unavailable = true, "anthropic-wif: "+linkedOnly
+			case checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts) != nil:
+				// First: without IDs, the endpoint is all there is to say about it.
+				sec.Unavailable = "anthropic-wif: " + checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts).Error()
 			case err != nil:
 				sec.Unavailable = "anthropic-wif: " + err.Error()
-			case checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts) != nil:
-				sec.Unavailable = "anthropic-wif: " + checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts).Error()
 			case src.WIF == nil:
 				sec.Unavailable = "anthropic-wif: not available in this process"
 			default:

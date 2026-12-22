@@ -157,14 +157,14 @@ func (e *env) applyFile(ctx context.Context, path string) error {
 	return nil
 }
 
+// readObjects reads a manifest's objects, __REPO__ the test repository (owner/name: step 17, full names everywhere).
 func readObjects(path string) ([]*unstructured.Unstructured, error) {
-	f, err := os.Open(path)
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	var out []*unstructured.Unstructured
-	dec := utilyaml.NewYAMLOrJSONDecoder(f, 4096)
+	dec := utilyaml.NewYAMLOrJSONDecoder(strings.NewReader(strings.ReplaceAll(string(b), "__REPO__", E.repo)), 4096)
 	for {
 		u := &unstructured.Unstructured{}
 		if err := dec.Decode(&u.Object); errors.Is(err, io.EOF) {

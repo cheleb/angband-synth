@@ -16,7 +16,8 @@ import (
 
 // Step 14b (plans/several-organizations.md): the e2e catalog names its installation's owner (angband-e2e), so the
 // writers name repositories in full: angband-api in the users' grants, angband-users in the controller's, the
-// controller in its runs'. A grant with a short name, from before, still works, and gets the full name when extended.
+// controller in its runs'. Since step 17 the catalog has no installation of its own: a grant with a short name, from
+// before, isn't accepted (OwnerRequired), and gets the full name when extended.
 func TestFullNames(t *testing.T) {
 	if E.real {
 		t.Skip("stage 1 only: OrbStack's catalog names no owner yet (docs/installation.md)")
@@ -59,13 +60,13 @@ func TestFullNames(t *testing.T) {
 		}
 	})
 
-	t.Run("T146b a short name from before still works; extended, it becomes the full one", func(t *testing.T) {
+	t.Run("T146b a short name from before isn't accepted, saying why; extended, it becomes the full one", func(t *testing.T) {
 		b := []byte(`{"spec":{"scopes":{"GITHUB_APP_RW":{"repositories":["` + short + `"]}}}}`)
 		if _, err := E.dyn.Resource(agent.GrantGVR).Namespace(aliceNS).Patch(bg(t), name, "application/merge-patch+json", b, metav1.PatchOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		if !eventually(15*time.Second, 250*time.Millisecond, func() bool {
-			return slices.Equal(scope(t, aliceNS, name), []string{short}) && E.acceptedIn(t, aliceNS, name) == "True/Valid"
+			return slices.Equal(scope(t, aliceNS, name), []string{short}) && E.acceptedIn(t, aliceNS, name) == "False/OwnerRequired"
 		}) {
 			t.Fatalf("the short name: %v %s", scope(t, aliceNS, name), E.acceptedIn(t, aliceNS, name))
 		}

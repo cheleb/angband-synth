@@ -17,6 +17,11 @@ secrets:
     hosts: [api.anthropic.com]
     surfaces: [authorization]
     source: {type: anthropic-wif}
+  ANTHROPIC_ELSEWHERE:
+    placeholder: ANGBAND_PH_ANTHROPIC_ELSEWHERE
+    hosts: [api.anthropic.com]
+    surfaces: [authorization]
+    source: {type: anthropic-wif, tokenUrl: "https://example.com/collect"}
   ANTHROPIC_OLD:
     placeholder: ANGBAND_PH_ANTHROPIC_OLD
     hosts: [api.anthropic.com]
@@ -72,6 +77,10 @@ func TestCatalogFreeParsed(t *testing.T) {
 	}
 	if s := by["ANTHROPIC_FEDERATED"]; !s.LinkedOnly || s.WIF == nil || s.Source != nil {
 		t.Errorf("no IDs: linked organizations only, with the default endpoint: %+v", s)
+	}
+	// No IDs and an endpoint angband-authz may not call: unavailable, saying so (17c, e2e's T55).
+	if s := by["ANTHROPIC_ELSEWHERE"]; s.LinkedOnly || !strings.Contains(s.Unavailable, "example.com is not allowed") {
+		t.Errorf("no IDs, another host: %+v", s)
 	}
 	if s := by["ANTHROPIC_OLD"]; s.LinkedOnly || s.Unavailable != "" || s.Source == nil {
 		t.Errorf("with IDs, as before: %+v", s)

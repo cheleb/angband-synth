@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 var installationGVR = schema.GroupVersionResource{Group: "angband.io", Version: "v1alpha1", Resource: "githubinstallations"}
@@ -30,6 +32,31 @@ func (e *env) installation(t *testing.T, owner, clientID, id, key string) {
 		t.Fatalf("GitHubInstallation %s: %v", owner, err)
 	}
 	t.Cleanup(func() { e.deleteInstallation(t, u.GetName()) })
+}
+
+// editInstallation merge-patches an existing GitHubInstallation's spec (the first organization's, since step 17) and
+// returns a function putting it back, each waiting until angband-authz has checked it again.
+func (e *env) editInstallation(t *testing.T, name string, spec map[string]any) (restore func()) {
+	t.Helper()
+	res := e.dyn.Resource(installationGVR)
+	before, err := res.Get(bg(t), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("GitHubInstallation %s: %v", name, err)
+	}
+	old, _, _ := unstructured.NestedMap(before.Object, "spec")
+	patch := func(spec map[string]any) {
+		b, _ := json.Marshal(map[string]any{"spec": spec})
+		u, err := res.Patch(bg(t), name, types.MergePatchType, b, metav1.PatchOptions{})
+		if err != nil {
+			t.Fatalf("GitHubInstallation %s: %v", name, err)
+		}
+		eventually(30*time.Second, 500*time.Millisecond, func() bool {
+			c, _ := res.Get(bg(t), name, metav1.GetOptions{})
+			return c != nil && e.installationAccepted(t, name) != "" && c.GetGeneration() == u.GetGeneration()
+		})
+	}
+	patch(spec)
+	return func() { patch(old) }
 }
 
 func (e *env) deleteInstallation(t *testing.T, name string) {
@@ -58,7 +85,7 @@ func (e *env) installationAccepted(t *testing.T, name string) string {
 // Several organizations, angband-authz's part (plans/several-organizations.md, step 14a; T145): a second
 // organization's installation is accepted only when GitHub says it's that organization's, and a grant's scope picks
 // the installation, never the request. The fake GitHub has org-b, its own App and key, and a repository with the
-// same name as the catalog's (angband-spike).
+// same name as the first organization's (angband-spike).
 func TestInstallations(t *testing.T) {
 	_, rw := appPods(t) // spike-6: GITHUB_APP_RW, no ceiling
 	first := strings.Split(E.repo, "/")[0]
@@ -96,7 +123,7 @@ func TestInstallations(t *testing.T) {
 		}
 	})
 
-	t.Run("T145b a grant for org-b's repository reads it, not the catalog's of the same name", func(t *testing.T) {
+	t.Run("T145b a grant for org-b's repository reads it, not the first organization's of the same name", func(t *testing.T) {
 		scope(t, "org-b/angband-spike")
 		var got string
 		eventually(20*time.Second, time.Second, func() bool { got = reads(t, plain, both...); return got == "404 200" })
@@ -105,7 +132,7 @@ func TestInstallations(t *testing.T) {
 		}
 	})
 
-	t.Run("T145c the reverse: the catalog's own, named by its owner", func(t *testing.T) {
+	t.Run("T145c the reverse: the first organization's, named by its owner", func(t *testing.T) {
 		scope(t, first+"/angband-spike")
 		var got string
 		eventually(20*time.Second, time.Second, func() bool { got = reads(t, plain, both...); return got == "200 404" })
@@ -125,7 +152,7 @@ func TestInstallations(t *testing.T) {
 	})
 
 	t.Run("T145e an owner outside the scope is denied", func(t *testing.T) {
-		scope(t, "angband-spike")
+		scope(t, first+"/angband-spike")
 		h := E.curl(t, rw, `-H "Authorization: token `+plain+`__ORG_B" https://api.github.com/repos/org-b/angband-spike`)
 		l := E.lastDeny(t, h.at, "spike-6")
 		if h.code != 403 || l == nil || !strings.Contains(l.Str("reason"), "names an owner outside") {

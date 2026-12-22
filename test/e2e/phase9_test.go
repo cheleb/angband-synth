@@ -69,7 +69,7 @@ func TestPhase9(t *testing.T) {
 
 	// Scoped: an App secret is (decision 33, step 13c).
 	ro := map[string]any{"secrets": []string{"GITHUB_APP_RO"}, "hosts": []string{"api.github.com"},
-		"scopes": map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []string{"angband-spike"}}}}
+		"scopes": map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []string{E.repo}}}}
 	t.Run("T60 status: an unknown secret, then fixed", func(t *testing.T) {
 		E.grant(top, "t60", map[string]any{"secrets": []string{"NOPE"}, "hosts": []string{"api.github.com"}})
 		p := E.agent(t, "agent-t60", "t60", agentOpts{github: "ANGBAND_PH_GITHUB_APP_RO"})
@@ -181,7 +181,7 @@ func TestPhase9(t *testing.T) {
 			}
 		}
 		E.grant(t, "t65", map[string]any{"secrets": []string{"GITHUB_APP_RO"}, "hosts": []string{"api.github.com"},
-			"scopes": map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []string{"not-in-ceiling"}}}})
+			"scopes": map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []string{E.full("not-in-ceiling")}}}})
 		s65 := E.waitAccepted(t, "t65", "False/ScopeNotAllowed")
 		if got := strings.Join(rr, " "); got != "200 404 404 200" || after != before ||
 			!slices.Contains(scopes, "[angband-spike]") || !slices.Contains(scopes, "[angband-spike-other]") || s65 != "False/ScopeNotAllowed" {

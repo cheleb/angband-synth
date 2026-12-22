@@ -54,7 +54,7 @@ func TestPhase7(t *testing.T) {
 		other := "/repos/" + E.otherRepo()
 		t.Cleanup(func() { E.restoreGrants(t) })
 		// Control first: the same grant widened to both repos reads the other one.
-		E.patchGrant(t, "spike-5", map[string]any{"scopes": map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []string{"angband-spike", "angband-spike-other"}}}})
+		E.patchGrant(t, "spike-5", map[string]any{"scopes": map[string]any{"GITHUB_APP_RO": map[string]any{"repositories": []string{E.repo, E.full("angband-spike-other")}}}})
 		if !eventually(15*time.Second, time.Second, func() bool { return E.ghCode(t, ro, other).code == 200 }) {
 			t.Fatal("T42-: the widened token can't read the other repo: is the App installed on it?")
 		}
@@ -90,26 +90,29 @@ func TestPhase7(t *testing.T) {
 
 	// T45 (renewal) is TestRenewal, with T34.
 
+	// Since step 17 the installation is the first organization's GitHubInstallation: angband-authz checks it with
+	// GitHub, refuses it, and its grants with it.
 	t.Run("T47 an unknown installation fails closed", func(t *testing.T) {
-		restore := E.editCatalog(t, func(s map[string]any) { source(s, "GITHUB_APP_RO")["installationId"] = "1" })
+		owner, _, _ := strings.Cut(E.repo, "/")
+		restore := E.editInstallation(t, strings.ToLower(owner), map[string]any{"installationId": "1"})
+		if got := E.installationAccepted(t, strings.ToLower(owner)); !strings.HasPrefix(got, "False/") {
+			t.Fatalf("installation 1: %s, want refused", got)
+		}
 		var h http
 		var l LogLine
 		if !eventually(20*time.Second, time.Second, func() bool {
 			h = E.ghCode(t, ro, repo)
 			l = E.lastDeny(t, h.at, "spike-5")
-			return h.code == 403 && l != nil && strings.Contains(l.Str("reason"), "credential unavailable")
+			return h.code == 403 && l != nil && strings.Contains(l.Str("reason"), "not accepted (UnknownInstallation)")
 		}) {
 			t.Fatalf("→ %d, deny %v", h.code, l)
-		}
-		if !strings.Contains(l.Str("reason"), "credential unavailable") || !strings.Contains(l.Str("detail"), "HTTP 404") {
-			t.Fatalf("deny: %v", l)
 		}
 		if E.gatewayLine(t, h.at, repo, "UAEX") == "" {
 			t.Error("forwarded? no UAEX in the gateway's log")
 		}
 		restore()
 		if !eventually(20*time.Second, time.Second, func() bool { return E.ghCode(t, ro, repo).code == 200 }) {
-			t.Fatal("T47r: not 200 after the catalog was restored")
+			t.Fatal("T47r: not 200 after the installation was restored")
 		}
 	})
 

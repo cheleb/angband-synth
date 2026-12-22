@@ -18,11 +18,10 @@ import (
 	"github.com/cheleb/angband-synth/internal/agent"
 )
 
-// Step 17a (plans/catalog-free-organizations.md): the catalog's anthropic-wif secret without IDs of its own is the
-// endpoint and audience only. A linked organization's agents keep their tokens; the catalog's own organization and a
-// grant naming no repository (the shared namespace's spike-4) get none, saying why; with the IDs back, as before
-// (T157). The github-app side (no installation of its own) is the unit tests', and the whole e2e's once its catalog
-// is rendered that way (17c).
+// Step 17 (plans/catalog-free-organizations.md): the e2e catalog has no installation and no Anthropic organization of
+// its own (17c). The first organization is a GitHubInstallation like org-b, each linked to its AnthropicOrganization,
+// each agent's tokens its repository's organization's (T157a); a grant naming no repository gets none, saying why
+// (T157b); a catalog with IDs again (the rollback) is spent by such a grant, as before (T157c).
 func TestCatalogWithoutAnthropicIDs(t *testing.T) {
 	if E.real {
 		t.Skip("stage 1 only: it needs the fake's second organization and org-b")
@@ -83,30 +82,46 @@ func TestCatalogWithoutAnthropicIDs(t *testing.T) {
 		}
 	}
 
-	restore := E.editCatalog(t, func(secrets map[string]any) {
-		src := source(secrets, "ANTHROPIC_FEDERATED")
-		for _, k := range []string{"federationRuleId", "organizationId", "workspaceId", "serviceAccountId"} {
-			delete(src, k)
+	first := strings.ToLower(owner)
+	t.Run("T157a the first organization is an object like org-b: each agent's tokens its own organization's", func(t *testing.T) {
+		if got := E.installationAccepted(t, first); got != "True/Valid" {
+			t.Errorf("%s's GitHubInstallation: %s", first, got)
 		}
-	})
-	t.Run("T157a without the catalog's IDs: linked agents only, the others refused in words", func(t *testing.T) {
-		wait(t, aliceNS, "t157a", "False/NoAnthropicOrganization")
-		wait(t, E.ns, "spike-4", "False/NoRepository")
-		wait(t, aliceNS, "t157b", "True/Valid")
-		var got string
-		eventually(30*time.Second, time.Second, func() bool { got = organization(t, "t157b"); return got == "e2e-org-0002" })
-		if got != "e2e-org-0002" {
-			t.Errorf("t157b on org-b: its token is from %q, want e2e-org-0002", got)
-		}
-	})
-	restore()
-	t.Run("T157b the IDs back: as before", func(t *testing.T) {
 		wait(t, aliceNS, "t157a", "True/Valid")
-		wait(t, E.ns, "spike-4", "True/Valid")
-		var got string
-		eventually(30*time.Second, time.Second, func() bool { got = organization(t, "t157a"); return got == "e2e-org-0001" })
-		if got != "e2e-org-0001" {
-			t.Errorf("t157a on the catalog's: its token is from %q, want e2e-org-0001", got)
+		wait(t, aliceNS, "t157b", "True/Valid")
+		for name, want := range map[string]string{"t157a": "e2e-org-0001", "t157b": "e2e-org-0002"} {
+			var got string
+			eventually(30*time.Second, time.Second, func() bool { got = organization(t, name); return got == want })
+			if got != want {
+				t.Errorf("%s: its token is from %q, want %s", name, got, want)
+			}
 		}
+	})
+
+	grants := E.dyn.Resource(agentGrantGVR).Namespace(E.ns)
+	annotate := func(t *testing.T, repo any) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]any{"angband.io/repo": repo}}})
+		if _, err := grants.Patch(bg(t), "spike-4", types.MergePatchType, b, metav1.PatchOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { annotate(t, E.repo) })
+	t.Run("T157b a grant naming no repository: no Anthropic organization, saying why", func(t *testing.T) {
+		annotate(t, nil)
+		wait(t, E.ns, "spike-4", "False/NoRepository")
+		annotate(t, E.repo)
+		wait(t, E.ns, "spike-4", "True/Valid")
+	})
+
+	t.Run("T157c the rollback: a catalog with IDs of its own is spent by a grant naming no repository", func(t *testing.T) {
+		restore := E.editCatalog(t, func(secrets map[string]any) {
+			src := source(secrets, "ANTHROPIC_FEDERATED")
+			src["federationRuleId"], src["organizationId"], src["workspaceId"] = "fdrl_e2etest0001", "e2e-org-0001", "wrkspc_e2etest01"
+		})
+		defer restore()
+		annotate(t, nil)
+		wait(t, E.ns, "spike-4", "True/Valid")
+		annotate(t, E.repo)
 	})
 }

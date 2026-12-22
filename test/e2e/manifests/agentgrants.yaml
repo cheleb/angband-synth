@@ -1,4 +1,6 @@
-# The tests' AgentGrants (the spike's manifests/44-agentgrants.yaml): applied by TestMain before any phase.
+# The tests' AgentGrants (the spike's manifests/44-agentgrants.yaml): applied by TestMain before any phase. __REPO__ is
+# the test repository, owner/name (step 17: names are full, and a federated grant names its repository, whose
+# organization's Anthropic organization it spends).
 apiVersion: angband.io/v1alpha1
 kind: AgentGrant
 metadata: {name: spike-1, namespace: angband-agents}
@@ -15,7 +17,7 @@ spec:
 ---
 apiVersion: angband.io/v1alpha1
 kind: AgentGrant
-metadata: {name: spike-4, namespace: angband-agents}
+metadata: {name: spike-4, namespace: angband-agents, annotations: {angband.io/repo: __REPO__}}
 spec:
   secrets: [ANTHROPIC_FEDERATED]
   hosts: [api.anthropic.com]
@@ -26,7 +28,7 @@ metadata: {name: spike-5, namespace: angband-agents}
 spec:
   secrets: [GITHUB_APP_RO]
   hosts: [github.com, api.github.com]
-  scopes: {GITHUB_APP_RO: {repositories: [angband-spike]}}
+  scopes: {GITHUB_APP_RO: {repositories: [__REPO__]}}
 ---
 apiVersion: angband.io/v1alpha1
 kind: AgentGrant
@@ -34,4 +36,4 @@ metadata: {name: spike-6, namespace: angband-agents}
 spec:
   secrets: [GITHUB_APP_RW]
   hosts: [github.com, api.github.com]
-  scopes: {GITHUB_APP_RW: {repositories: [angband-spike]}}
+  scopes: {GITHUB_APP_RW: {repositories: [__REPO__]}}
