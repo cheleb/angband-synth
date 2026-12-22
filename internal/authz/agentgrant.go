@@ -65,6 +65,9 @@ const (
 	// ReasonUnknownInstallation: a scope names owner/repo of an organization with no accepted installation (neither
 	// the catalog's owner nor an accepted GitHubInstallation's).
 	ReasonUnknownInstallation = "UnknownInstallation"
+	// ReasonNoAnthropicOrganization: an anthropic-wif secret, for a repository whose organization has no Anthropic
+	// organization (plans/anthropic-organizations.md, decision 4): unlinked, or linked to one that isn't accepted.
+	ReasonNoAnthropicOrganization = "NoAnthropicOrganization"
 )
 
 // CheckGrant says whether a grant is acceptable for the current catalog: every secret exists, every github-app secret
@@ -95,6 +98,9 @@ func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 	}
 	if ok, msg := federatedGranted(byName, g); !ok {
 		return false, ReasonFederatedNotGranted, msg
+	}
+	if msg := p.noAnthropic(byName, g); msg != "" {
+		return false, ReasonNoAnthropicOrganization, msg
 	}
 	// A github-app secret reaches the repositories its grant names, never the whole installation by default
 	// (decision 33): only one the catalog marks installation: true may go unscoped.
@@ -171,6 +177,24 @@ func federatedGranted(byName map[string]*Secret, g *AgentGrant) (bool, string) {
 		wif, g.User, owner, what, owner, what)
 }
 
+// noAnthropic says why a grant's anthropic-wif secret has no Anthropic organization for its repository's owner, or
+// "". A grant naming no repository (the shared namespace's) spends the catalog's.
+func (p *Policy) noAnthropic(byName map[string]*Secret, g *AgentGrant) string {
+	owner, _, _ := strings.Cut(g.Repo, "/")
+	if owner == "" {
+		return ""
+	}
+	for _, n := range g.Spec.Secrets {
+		if byName[n].Kind != "anthropic-wif" {
+			continue
+		}
+		if _, why := p.anthropicOf(owner); why != "" {
+			return fmt.Sprintf("%s for %s: %s", n, g.Repo, why)
+		}
+	}
+	return ""
+}
+
 // Authorize decides one request: deny unless a known agent, with an accepted and unexpired grant, calls a host
 // on its list; then swap the placeholders of its secrets (narrowed to its scopes).
 // agent is "" when the caller isn't a known pod with an agent label; g is nil when that agent has no grant.
@@ -200,13 +224,18 @@ func Authorize(p *Policy, g *AgentGrant, now time.Time, agent, host string, head
 		granted[s] = true
 	}
 	// The scoped secrets get a source narrowed to this agent's repositories, through each one's installation, with a
-	// placeholder per owner; the personal ones get its user's value.
+	// placeholder per owner; the personal ones get its user's value; the federated ones its repository's organization's
+	// Anthropic organization.
+	owner, _, _ := strings.Cut(g.Repo, "/")
 	secrets := make([]*Secret, 0, len(p.Secrets))
 	for _, s := range p.Secrets {
 		sc, scoped := g.Spec.Scopes[s.Name]
 		if _, canScope := s.Source.(ScopedSource); canScope && s.Unavailable == "" && granted[s.Name] {
 			secrets = append(secrets, p.byInstallation(s, sc.Repositories, scoped)...)
 			continue
+		}
+		if granted[s.Name] {
+			s = p.federatedFor(s, owner)
 		}
 		secrets = append(secrets, s.forUser(g.User))
 	}

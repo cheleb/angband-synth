@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"sync"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
@@ -68,5 +71,60 @@ func (c *AnthropicOrgChecker) Sync(ctx context.Context, u *unstructured.Unstruct
 	} else {
 		ok, reason, msg = c.Check(ctx, obj.Spec)
 	}
+	// Anthropic unreachable for a while doesn't take an accepted organization away from the grants linked to it
+	// (16b): it stays as it was, and the next check (10 minutes) asks again. A changed spec is checked anew.
+	if cur := acceptedCondition(u); reason == AnthropicOrgUnreachable && cur["status"] == "True" && cur["observedGeneration"] == u.GetGeneration() {
+		c.Log.Warn("anthropicorganization check: Anthropic unreachable, keeping it accepted", "organization", u.GetName(), "err", msg)
+		return
+	}
 	writeAccepted(ctx, c.Dyn, v1alpha1.AnthropicOrganizationResource, "anthropicorganization", "organization", u, ok, reason, msg, c.Now, c.Log)
+}
+
+// AnthropicOrgStore holds the AnthropicOrganizations as the informer has them, and which are accepted (Accepted=True
+// for their current generation, as the elected replica wrote it): the ones a link may use (decision 4).
+type AnthropicOrgStore struct {
+	mu sync.RWMutex
+	m  map[string]WIFConfig // accepted ones, IDs only, by name
+}
+
+func NewAnthropicOrgStore() *AnthropicOrgStore { return &AnthropicOrgStore{m: map[string]WIFConfig{}} }
+
+// Upsert reads an object; it says whether the accepted organizations changed.
+func (s *AnthropicOrgStore) Upsert(u *unstructured.Unstructured) bool {
+	var obj v1alpha1.AnthropicOrganization
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &obj); err != nil {
+		return s.Delete(u.GetName())
+	}
+	accepted := false
+	for _, c := range obj.Status.Conditions {
+		if c.Type == "Accepted" && c.Status == metav1.ConditionTrue && c.ObservedGeneration == obj.Generation {
+			accepted = true
+		}
+	}
+	if !accepted {
+		return s.Delete(u.GetName())
+	}
+	cfg := WIFConfig{FederationRuleID: obj.Spec.FederationRuleID, OrganizationID: obj.Spec.OrganizationID,
+		WorkspaceID: obj.Spec.WorkspaceID, ServiceAccountID: obj.Spec.ServiceAccountID}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before, had := s.m[u.GetName()]
+	s.m[u.GetName()] = cfg
+	return !had || before != cfg
+}
+
+// Delete forgets an object; it says whether the accepted organizations changed.
+func (s *AnthropicOrgStore) Delete(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, had := s.m[name]
+	delete(s.m, name)
+	return had
+}
+
+// Accepted are the accepted organizations' IDs, by name: a copy.
+func (s *AnthropicOrgStore) Accepted() map[string]WIFConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return maps.Clone(s.m)
 }

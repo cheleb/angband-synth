@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -99,6 +100,76 @@ type Policy struct {
 	// installs are the other organizations' accepted installations, by owner (lower-cased): GitHubInstallations,
 	// not the catalog. Set with WithInstallations; the catalog's own is each github-app secret's (Secret.Owner).
 	installs map[string]Installation
+	// anthropic are the accepted AnthropicOrganizations' IDs, by name (plans/anthropic-organizations.md, decision 4):
+	// an installation's link names one. Set with WithAnthropic.
+	anthropic map[string]WIFConfig
+	newWIF    func(name string, cfg WIFConfig) CredentialSource // Sources.WIF: a linked organization's tokens
+}
+
+// WithAnthropic is the same policy with these accepted Anthropic organizations (IDs only, by name): a new snapshot.
+func (p *Policy) WithAnthropic(orgs map[string]WIFConfig) *Policy {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	c.anthropic = orgs
+	return &c
+}
+
+// anthropicOf is the Anthropic organization a repository's owner spends with an anthropic-wif secret (decision 4):
+// nil for the catalog's own settings, else a linked organization's IDs; why is non-empty when it has none.
+//
+// The catalog's settings are its installation's: an owner that is a github-app secret's own, or any owner when the
+// catalog names none and Angband has no installation on it (one organization, as before step 16). Another owner's
+// are its GitHubInstallation's link, to an accepted AnthropicOrganization.
+func (p *Policy) anthropicOf(owner string) (cfg *WIFConfig, why string) {
+	if p.catalogOwner(owner) {
+		return nil, ""
+	}
+	in, ok := p.installs[ownerKey(owner)]
+	switch {
+	case !ok && !p.namesOwner():
+		return nil, ""
+	case !ok:
+		return nil, fmt.Sprintf("Angband has no accepted installation on %s, so no Anthropic organization there", owner)
+	case in.Anthropic == "":
+		return nil, fmt.Sprintf("%s is linked to no Anthropic organization, so no federation there "+
+			"(an operator links it: kubectl patch ghi <its installation> --type merge -p '{\"spec\":{\"anthropic\":\"<name>\"}}')", owner)
+	}
+	c, ok := p.anthropic[in.Anthropic]
+	if !ok {
+		return nil, fmt.Sprintf("%s is linked to the Anthropic organization %s, which isn't accepted (kubectl get anthorg %s)", owner, in.Anthropic, in.Anthropic)
+	}
+	return &c, ""
+}
+
+// namesOwner is whether a github-app secret of the catalog names its installation's account.
+func (p *Policy) namesOwner() bool {
+	return slices.ContainsFunc(p.Secrets, func(s *Secret) bool { return s.Kind == "github-app" && s.Owner != "" })
+}
+
+// federatedFor is an anthropic-wif secret as a grant for repository owner uses it: the catalog's, or with the
+// owner's Anthropic organization's IDs at the secret's own token endpoint, or unavailable (why).
+func (p *Policy) federatedFor(s *Secret, owner string) *Secret {
+	if s.Kind != "anthropic-wif" || s.Unavailable != "" || owner == "" {
+		return s
+	}
+	cfg, why := p.anthropicOf(owner)
+	if cfg == nil && why == "" {
+		return s
+	}
+	c := *s
+	switch {
+	case why != "":
+		c.Source, c.Unavailable = nil, "anthropic-wif: "+why
+	case s.WIF == nil || p.newWIF == nil:
+		c.Source, c.Unavailable = nil, "anthropic-wif: not available in this process"
+	default:
+		w := *cfg
+		w.TokenURL, w.Audience = s.WIF.TokenURL, s.WIF.Audience
+		c.WIF, c.Source = &w, p.newWIF(s.Name, w)
+	}
+	return &c
 }
 
 // WithInstallations is the same catalog with these accepted installations (by owner, lower-cased): a new snapshot,
@@ -173,7 +244,7 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 	if err := yaml.UnmarshalStrict(data, &f); err != nil {
 		return nil, fmt.Errorf("parse grants: %w", err)
 	}
-	p := &Policy{}
+	p := &Policy{newWIF: src.WIF}
 	names := make([]string, 0, len(f.Secrets))
 	for n := range f.Secrets {
 		names = append(names, n)

@@ -435,6 +435,19 @@ image and a CRD; nothing reads a link until 16b. Below, `<main>` is Angband's na
 | 2 | `scripts/render-anthropic-organization.sh --catalog <main> \| kubectl apply -f -` (the IDs from `wif.env`, never in git) | `kubectl get anthorg <main>`: `True`, `Valid`, within seconds; angband-authz's log `anthropicorganization status` | Done with `<main>` = `cheleb`: `True`, `Valid` (the token exchanged with the catalog's rule), logged by angband-authz |
 | 3 | Before 16b: link the second GitHub organization to it, `kubectl patch ghi worldofscala --type merge -p '{"spec":{"anthropic":"<main>"}}'` | `kubectl get ghi worldofscala -o jsonpath='{.spec.anthropic}'` is `<main>`, still `Valid`; its federated agents unchanged (nothing reads the link yet) | Done: `worldofscala` links `cheleb`, still `True`, `Valid` |
 
+## Y. Tokens from the repository's Anthropic organization, on OrbStack
+
+Step 16b ([plans/anthropic-organizations.md](../plans/anthropic-organizations.md)): angband-authz takes a federated
+grant's Anthropic organization from its repository's owner ([page 4](guide/04-credential-sources.md#more-anthropic-organizations)):
+the catalog's for `AngbandSpikeOrg`, `cheleb` for `WorldOfScala` (linked in part X). A new angband-authz image only.
+**Rolling back:** the previous image; every organization spends the catalog's again.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Before syncing: every GitHub organization with federated agents is linked (part X) | `kubectl get ghi -o custom-columns=NAME:.metadata.name,ANTHROPIC:.spec.anthropic`: none empty | |
+| 2 | After the PR and its digests are synced (angband-authz) | `kubectl get agentgrants -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,REASON:.status.conditions[0].reason`: no `NoAnthropicOrganization`; angband-authz's log `anthropic organizations changed` with `cheleb` | |
+| 3 | An agent with `federated` on a `WorldOfScala` repository (`angband up WorldOfScala/<repo> --anthropic federated`), and `claude -p hi` in it | it answers; angband-authz's log `federated token minted` for `ANTHROPIC_FEDERATED`; the usage in the Anthropic organization's console | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

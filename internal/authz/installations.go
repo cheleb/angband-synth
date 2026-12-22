@@ -93,7 +93,7 @@ func (s *InstallationStore) Accepted() map[string]Installation {
 	for _, o := range s.m {
 		if o.accepted {
 			out[ownerKey(o.spec.Owner)] = Installation{Owner: o.spec.Owner, ClientID: o.spec.ClientID,
-				InstallationID: o.spec.InstallationID, Key: o.spec.Signer.Transit.Key}
+				InstallationID: o.spec.InstallationID, Key: o.spec.Signer.Transit.Key, Anthropic: o.spec.Anthropic}
 		}
 	}
 	return out
