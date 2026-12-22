@@ -513,7 +513,13 @@ func Run(ctx context.Context, c Config) error {
 			return
 		}
 		for _, sec := range p.Secrets {
-			if sec.Unavailable != "" {
+			switch {
+			case sec.LinkedOnly:
+				log.Info("anthropic-wif secret: linked organizations only", "secret", sec.Name)
+			case sec.Template:
+				log.Info("github-app secret: organizations' installations only", "secret", sec.Name)
+			}
+			if sec.Unavailable != "" && !sec.LinkedOnly {
 				log.Warn("secret unavailable", "secret", sec.Name, "err", sec.Unavailable)
 			}
 			if sec.Personal {

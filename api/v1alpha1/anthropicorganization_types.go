@@ -54,6 +54,17 @@ type AnthropicOrganizationSpec struct {
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^svac_[A-Za-z0-9]{8,}$`
 	ServiceAccountID string `json:"serviceAccountId,omitempty"`
+	// Audience, if set, is the audience of angband-authz's token for this organization's federation rule, in place
+	// of the catalog's anthropic-wif secret's (plans/catalog-free-organizations.md, decision 2).
+	// +optional
+	// +kubebuilder:validation:MaxLength=256
+	Audience string `json:"audience,omitempty"`
+	// TokenURL, if set, is where its tokens are exchanged, in place of the catalog's: https, on a host angband-authz
+	// may send identity material to (api.anthropic.com, or one its Deployment adds), or the object is refused.
+	// +optional
+	// +kubebuilder:validation:MaxLength=256
+	// +kubebuilder:validation:Pattern=`^https://`
+	TokenURL string `json:"tokenUrl,omitempty"`
 }
 
 // AnthropicOrganizationStatus is written by angband-authz.

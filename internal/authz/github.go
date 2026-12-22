@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -214,10 +215,25 @@ type InstallationSource interface {
 }
 
 func (f *GitHubAppFamily) Value(ctx context.Context) (string, error) {
+	if f.Signer == nil {
+		return "", errNoOwnInstallation
+	}
 	return f.Get(f.Name, f.Cfg, f.Signer).Value(ctx)
 }
 
+// errNoOwnInstallation: a catalog github-app secret with no installation of its own (step 17) only reaches the
+// organizations' installations, through their own placeholders.
+var errNoOwnInstallation = errors.New("github-app: no installation of its own: through an organization's installation only")
+
+// failing is a source that always fails.
+type failing struct{ err error }
+
+func (f failing) Value(context.Context) (string, error) { return "", f.err }
+
 func (f *GitHubAppFamily) Scoped(repositories []string) CredentialSource {
+	if f.Signer == nil {
+		return failing{errNoOwnInstallation}
+	}
 	c := f.Cfg
 	c.Repositories = slices.Sorted(slices.Values(repositories)) // same scope → same key → shared token
 	return f.Get(f.Name, c, f.Signer)

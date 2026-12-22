@@ -31,6 +31,8 @@ type Secret struct {
 	Owner        string            // github-app: the catalog's installation's account ("": only short names mean it)
 	APIURL       string            // github-app: the API it calls ("": GitHub's)
 	WIF          *WIFConfig        // anthropic-wif: its settings, when its token endpoint is one it may call
+	LinkedOnly   bool              // anthropic-wif: no IDs of its own, only a repository's linked organization's (step 17)
+	Template     bool              // github-app: no installation of its own, only the organizations' (step 17)
 	Ambiguous    string            // non-empty: the plain placeholder of a scope over several owners (why it's denied)
 	Inject       *InjectSpec       // non-nil: no placeholder; set as this header for granted agents on its hosts
 	Personal     bool              // scope user: the value is the agent's user's, from PerUser (Value is unused)

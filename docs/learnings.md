@@ -1536,3 +1536,17 @@ outage and left the others refused.
   then, not during the incident. `scripts/wif-rotate-jwks.sh` with no argument lists what to do and changes nothing.
 - **When one thing becomes many, the runbook lists them from the cluster** (`kubectl get anthropicorganizations`),
   not from memory, and says which ones it can't do (no local IDs: their admin does it).
+
+## 98. A fallback that was harmless with one of a kind turns into a leak with many (2026-12-22)
+
+Step 16b kept a fallback for the one-organization catalog: an owner with no installation spends the catalog's Anthropic
+organization when the catalog names no owner. Planning step 17, the catalog was to stop naming its owner; with the
+fallback still there, an organization nobody linked would have spent the catalog's organization, the opposite of
+"0 means no federation".
+
+- **A fallback is tied to what makes it safe.** 17a keeps it only while the catalog has an Anthropic organization of its
+  own (IDs on its `anthropic-wif` secret); without, there is nothing to fall back to, by construction, not by a second
+  setting (`TestCatalogFreeFederated`, T157).
+- **Before removing a special case, list what still reads it.** The catalog's settings were also the endpoint of every
+  organization's check and the source of grants naming no repository: each needed its own answer (defaults,
+  `NoRepository`) before the IDs could go.

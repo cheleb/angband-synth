@@ -82,7 +82,9 @@ The agent's placeholder is sent as `Authorization: Bearer` (`ANTHROPIC_AUTH_TOKE
 The catalog's `anthropic-wif` secret names one organization. **Another one is an `AnthropicOrganization` object**
 (cluster-scoped, `kubectl get anthorg`; [plans/anthropic-organizations.md](../../plans/anthropic-organizations.md),
 step 16): its organization, federation rule, and optionally its workspace and service account. IDs only: the exchange
-needs no secret, and the token endpoint and audience are the catalog's.
+needs no secret, and the token endpoint and audience are the catalog's, unless the object sets its own (`audience`,
+`tokenUrl`, step 17a: a federation rule that asks for another audience; the endpoint only on a host angband-authz may
+call, or the object is `Refused`).
 
 ```yaml
 apiVersion: angband.io/v1alpha1
@@ -114,6 +116,12 @@ spec:
 
   A grant naming no repository (the shared namespace's) spends the catalog's, and so does any owner when the catalog
   names no `owner` and Angband has no installation on it (one organization, as before).
+- **A catalog with no Anthropic organization of its own** (step 17a, [plans/catalog-free-organizations.md](../../plans/catalog-free-organizations.md)):
+  an `anthropic-wif` secret with no IDs (`source: {type: anthropic-wif}`, an endpoint and audience at most) is the
+  defaults only. Every federated token is then a linked organization's, with no fallback: the catalog's own
+  organization gets none (`NoAnthropicOrganization`, until it is a `GitHubInstallation` like the others), nor a grant
+  naming no repository (`NoRepository`, the shared namespace's). angband-authz logs `anthropic-wif secret: linked
+  organizations only` (T157).
 - **An admin links it** (16c): `angband organizations anthropic <org> acme` (or `none`), or the web UI's
   *Organizations*; `angband organizations anthropic` lists the objects, names and states only. Only to one that is
   `Valid`. An operator still can by hand: `kubectl patch ghi <name> --type merge -p '{"spec":{"anthropic":"acme"}}'`.
@@ -165,6 +173,11 @@ With Transit, angband-authz logs in to the store with a short ServiceAccount tok
 - The catalog's `github-app` secrets say **what** a token may do (permissions, `installation: true`); their
   `clientId`, `installationId` and key are **one** installation, the first. `owner` names its account (optional: with
   it, `owner/repo` of that account means this installation).
+- **Or none** (step 17a, [plans/catalog-free-organizations.md](../../plans/catalog-free-organizations.md)): a
+  `github-app` secret with no `clientId`, `installationId`, key or `owner` only says what the organizations'
+  installations ask for. Every organization is then a `GitHubInstallation`; a scope names `owner/repo`
+  (`OwnerRequired` otherwise), and an unscoped secret (`installation: true`) is used through each owner's placeholder,
+  its plain one meaning none. It needs the secret store (Transit), which signs for every App.
 - Another organization is a cluster object, a **`GitHubInstallation`** named after its owner (lower-cased): its App's
   `clientId`, its `installationId`, and its key in Transit (`github-app-<env>_<owner>`). The catalog's secrets apply to
   it, with their own permissions. **Adding one by hand** (step 14d): its key with `scripts/store.sh import-app-key
