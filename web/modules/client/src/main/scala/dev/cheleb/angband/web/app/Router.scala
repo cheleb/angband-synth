@@ -60,6 +60,12 @@ object Router:
             },
             path(Pages.agentProfiles) {
               admin.ProfilesPage()
+            },
+            path(Pages.organizations) {
+              admin.OrganizationsPage()
+            },
+            path(Pages.organizations / segment) { owner =>
+              admin.OrganizationsPage.one(owner)
             }
           ),
           noneMatched {

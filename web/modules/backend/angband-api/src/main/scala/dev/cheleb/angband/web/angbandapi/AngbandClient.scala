@@ -98,6 +98,16 @@ trait AngbandClient:
   def removeRepository(token: String, owner: String, repo: String): IO[ApiFailure, Unit]
 
   /**
+   * The GitHub organizations Angband works in, and onboarding one through
+   * GitHub's App manifest flow (an admin's, step 14e).
+   */
+  def organizations(token: String): IO[ApiFailure, List[Organization]]
+  def startOrganization(token: String, start: OrganizationStart): IO[ApiFailure, OrganizationManifest]
+  def finishOrganizationApp(token: String, owner: String, app: OrganizationApp): IO[ApiFailure, Organization]
+  def setOrganizationInstallation(token: String, owner: String, id: String): IO[ApiFailure, Organization]
+  def removeOrganization(token: String, owner: String): IO[ApiFailure, Unit]
+
+  /**
    * A command in an agent (api/exec.md), until the scope closes: then
    * angband-api ends it, as a closed terminal does.
    */
@@ -198,6 +208,21 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   override def removeRepository(token: String, owner: String, repo: String): IO[ApiFailure, Unit] =
     secured(AngbandApi.removeRepository, token, (owner, repo))
+
+  override def organizations(token: String): IO[ApiFailure, List[Organization]] =
+    secured(AngbandApi.organizations, token, ()).map(_.organizations)
+
+  override def startOrganization(token: String, start: OrganizationStart): IO[ApiFailure, OrganizationManifest] =
+    secured(AngbandApi.startOrganization, token, start)
+
+  override def finishOrganizationApp(token: String, owner: String, app: OrganizationApp): IO[ApiFailure, Organization] =
+    secured(AngbandApi.finishOrganizationApp, token, (owner, app))
+
+  override def setOrganizationInstallation(token: String, owner: String, id: String): IO[ApiFailure, Organization] =
+    secured(AngbandApi.setOrganizationInstallation, token, (owner, OrganizationInstallation(id)))
+
+  override def removeOrganization(token: String, owner: String): IO[ApiFailure, Unit] =
+    secured(AngbandApi.removeOrganization, token, owner)
 
   override def startAgent(token: String, name: String, start: AgentStart): ZStream[Any, ApiFailure, String] =
     eventsIn(stream(AngbandApi.followStart, token, (name, start), Some(AngbandClientLive.patience)))

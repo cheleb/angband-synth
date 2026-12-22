@@ -38,6 +38,20 @@ object Pages:
   val agentProfiles = "agent-profiles"
 
   /**
+   * The admins': the GitHub organizations Angband works in, and
+   * `organizations/<owner>`, where GitHub sends the browser back while one is
+   * onboarded (step 14e).
+   */
+  val organizations = "organizations"
+
+  /**
+   * `onboard/<owner>`: the page that posts Angband's App manifest to GitHub.
+   * Not one of the pages above: a document of its own, whose policy lets a form
+   * go to GitHub.
+   */
+  val onboard = "onboard"
+
+  /**
    * The user's own: default credentials and personal secrets.
    */
   val settings = "settings"
@@ -60,10 +74,11 @@ object Pages:
       repositories,
       settings,
       users,
-      agentProfiles
+      agentProfiles,
+      organizations
     )
 
   /**
    * Those with a page for each name under them.
    */
-  val lists: List[String] = List(agents, runs, organizationRuns)
+  val lists: List[String] = List(agents, runs, organizationRuns, organizations)

@@ -37,45 +37,10 @@ func TestOnboarding(t *testing.T) {
 	aliceTok, bobTok := c.token(t, "e2e-alice", aliceID), c.token(t, "e2e-bob", bobID)
 	aliceNS := agent.UserNamespace(aliceID)
 	const orgC, repo = "org-c", "org-c/angband-spike"
-	forget := func() { // the object, then the key: a leftover of an earlier run, and this run's
-		E.deleteInstallation(t, orgC)
-		_ = eventually(10*time.Second, 200*time.Millisecond, func() bool { return !E.installationExists(t, orgC) })
-		cmd := exec.Command("scripts/store.sh", "delete-app-key", "--env", "e2e", "--owner", orgC)
-		cmd.Dir = "../.."
-		out, err := cmd.CombinedOutput()
-		if err != nil && !strings.Contains(string(out), "not found") {
-			t.Errorf("deleting org-c's key: %v: %s", err, out)
-		}
-	}
-	forget()
-	t.Cleanup(forget)
+	forgetOrganization(t, orgC)
+	t.Cleanup(func() { forgetOrganization(t, orgC) })
 	E.installation(t, "org-b", "Iv1.e2eorgb", "4343", "github-app-e2e_org-b") // one made by hand, which the API leaves alone
-
-	// browser is the owner's browser on GitHub: it doesn't follow redirects, the test reads where they go.
-	browser := func(t *testing.T, method, link string, form url.Values) *url.URL {
-		t.Helper()
-		u, err := url.Parse(link)
-		if err != nil {
-			t.Fatal(err)
-		}
-		hc, err := rest.HTTPClientFor(E.cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		hc.CheckRedirect = func(*nethttp.Request, []*nethttp.Request) error { return nethttp.ErrUseLastResponse }
-		tok, err := os.ReadFile(E.creds + "/" + owner)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req, _ := nethttp.NewRequestWithContext(bg(t), method, E.cfg.Host+"/api/v1/namespaces/angband-e2e-upstream/services/https:angband-fake-upstream:443/proxy"+u.Path+"?"+u.RawQuery,
-			strings.NewReader(form.Encode()))
-		if form != nil {
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		}
-		req.Header.Set("X-Fake-Host", "github.com")
-		req.Header.Set("X-Fake-Authorization", "token "+strings.TrimSpace(string(tok)))
-		return do(t, hc, req)
-	}
+	browser := asOwnerOnGitHub
 
 	var start gen.OrganizationManifest
 	appName := "t148-" + strconv.FormatInt(time.Now().Unix(), 36) // the fake keeps the Apps it made for its lifetime
@@ -202,6 +167,47 @@ func TestOnboarding(t *testing.T) {
 			t.Errorf("up on org-c after: %s", r)
 		}
 	})
+}
+
+// forgetOrganization deletes an onboarded organization's object, then its key (the store's root token): a leftover
+// of an earlier run, and this run's.
+func forgetOrganization(t *testing.T, owner string) {
+	t.Helper()
+	E.deleteInstallation(t, owner)
+	_ = eventually(10*time.Second, 200*time.Millisecond, func() bool { return !E.installationExists(t, owner) })
+	cmd := exec.Command("scripts/store.sh", "delete-app-key", "--env", "e2e", "--owner", owner)
+	cmd.Dir = "../.."
+	out, err := cmd.CombinedOutput()
+	if err != nil && !strings.Contains(string(out), "not found") {
+		t.Errorf("deleting %s's key: %v: %s", owner, err, out)
+	}
+}
+
+// asOwnerOnGitHub is the owner's browser on the fake GitHub's pages (the PAT for their session): it doesn't follow
+// redirects, the test reads where they go.
+func asOwnerOnGitHub(t *testing.T, method, link string, form url.Values) *url.URL {
+	t.Helper()
+	u, err := url.Parse(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc, err := rest.HTTPClientFor(E.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc.CheckRedirect = func(*nethttp.Request, []*nethttp.Request) error { return nethttp.ErrUseLastResponse }
+	tok, err := os.ReadFile(E.creds + "/" + owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := nethttp.NewRequestWithContext(bg(t), method, E.cfg.Host+"/api/v1/namespaces/angband-e2e-upstream/services/https:angband-fake-upstream:443/proxy"+u.Path+"?"+u.RawQuery,
+		strings.NewReader(form.Encode()))
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	req.Header.Set("X-Fake-Host", "github.com")
+	req.Header.Set("X-Fake-Authorization", "token "+strings.TrimSpace(string(tok)))
+	return do(t, hc, req)
 }
 
 // installationExists says whether the GitHubInstallation is there.

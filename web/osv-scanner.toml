@@ -1,0 +1,9 @@
+# Exceptions to `make web-vuln` (osv-scanner): each with its reason and an end date, then checked again.
+
+[[IgnoredVulns]]
+id = "GHSA-wp8c-jm64-5g84"
+ignoreUntil = 2027-02-28T00:00:00Z
+reason = """parse5 7.3.0 (npm): a crash of a Node.js process parsing crafted HTML. It comes with @lit-labs/ssr, \
+a dependency of @awesome.me/webawesome 3.14.0 that only server-side rendering uses: we don't, and parse5 isn't in \
+the bundle the browser loads (dist/). Nothing of ours runs it; the fix (8.1.1) is outside @lit-labs/ssr's ^7. \
+Drop this once webawesome's dependencies have it."""

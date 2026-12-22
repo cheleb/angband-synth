@@ -1,0 +1,92 @@
+package dev.cheleb.angband.web.admin
+
+import dev.cheleb.angband.web.angbandapi.{AngbandClient, Organization, OrganizationApp}
+import dev.cheleb.angband.web.domain.errors.InvalidException
+import dev.cheleb.angband.web.http.*
+import dev.cheleb.angband.web.http.endpoints.OrganizationEndpoint
+import dev.cheleb.angband.web.session.{Accounts, Failures, SessionService}
+import dev.cheleb.ziotapir.server.BaseController
+import sttp.capabilities.zio.ZioStreams
+import sttp.tapir.server.ServerEndpoint
+import zio.*
+
+/**
+ * The GitHub organizations, for the admins (step 14e). Who is one is
+ * angband-api's to say, at each call. The App's key never comes here: GitHub's
+ * code goes to angband-api, which exchanges it.
+ */
+class OrganizationController private (sessions: SessionService, angband: AngbandClient)
+    extends BaseController[ZioStreams]:
+
+  private val list: ServerEndpoint[Any, Task] = OrganizationEndpoint.list
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      _ =>
+        (for
+          admin <- Accounts.user(session)
+          l     <- angband.organizations(admin.token.value).mapError(Failures.toBrowser)
+        yield l.map(OrganizationController.view)).logged("the organizations")
+    )
+
+  private val app: ServerEndpoint[Any, Task] = OrganizationEndpoint.app
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      (owner, got) =>
+        (for
+          admin <- Accounts.user(session)
+          _     <- OrganizationController.login(owner)
+          o     <- angband
+                 .finishOrganizationApp(admin.token.value, owner, OrganizationApp(got.code, got.state))
+                 .mapError(Failures.toBrowser)
+          _ <- ZIO.logInfo(s"organization $owner: its App kept, by ${admin.id}")
+        yield OrganizationController.view(o)).logged(s"keeping $owner's App")
+    )
+
+  private val installation: ServerEndpoint[Any, Task] = OrganizationEndpoint.installation
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      (owner, in) =>
+        (for
+          admin <- Accounts.user(session)
+          _     <- OrganizationController.login(owner)
+          o     <- angband
+                 .setOrganizationInstallation(admin.token.value, owner, in.installationId)
+                 .mapError(Failures.toBrowser)
+          _ <- ZIO.logInfo(s"organization $owner: installation ${in.installationId}, by ${admin.id}")
+        yield OrganizationController.view(o)).logged(s"setting $owner's installation")
+    )
+
+  private val remove: ServerEndpoint[Any, Task] = OrganizationEndpoint.remove
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      owner =>
+        (for
+          admin <- Accounts.user(session)
+          _     <- OrganizationController.login(owner)
+          _     <- angband.removeOrganization(admin.token.value, owner).mapError(Failures.toBrowser)
+          _     <- ZIO.logInfo(s"organization $owner: removed, by ${admin.id}")
+        yield ()).logged(s"removing $owner")
+    )
+
+  override val routes: List[ServerEndpoint[Any, Task]] = List(list, app, installation, remove)
+
+object OrganizationController:
+
+  /**
+   * A GitHub login, as angband-api takes it.
+   */
+  val loginPattern = "^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$".r
+
+  def login(owner: String): IO[InvalidException, Unit] =
+    ZIO
+      .unless(loginPattern.matches(owner))(ZIO.fail(InvalidException(s"$owner isn't a GitHub organization's login")))
+      .unit
+
+  def view(o: Organization): GitHubOrganization =
+    GitHubOrganization(o.owner, o.managed, o.state, o.detail, o.app, o.installationId, o.installUrl)
+
+  def makeZIO: URIO[SessionService & AngbandClient, OrganizationController] =
+    for
+      sessions <- ZIO.service[SessionService]
+      angband  <- ZIO.service[AngbandClient]
+    yield OrganizationController(sessions, angband)

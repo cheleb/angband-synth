@@ -1484,3 +1484,17 @@ unknown host before angband-authz is asked. The tests only ran `claude -p`, whic
   not in the grant.
 - **A harness's state goes where its settings go: the image.** The agent image's `claude` is a wrapper that marks
   the setup done in `~/.claude.json`, keeping the rest (`TestClaudeWrapper`); the pod spec stays harness-free.
+
+## 94. A form to another site, from pages whose policy says `form-action 'none'`: a page of its own (2026-12-22)
+
+GitHub's App manifest flow starts with a form the browser posts to GitHub, with the manifest in it; a script can't
+do it for the page (a cross-site `fetch` gets no page to show, and GitHub wants the person on its own). The web UI's
+pages all say `form-action 'none'`, and they should: no form of theirs goes anywhere. Loosening that for every page,
+to `https://github.com`, would let any injected markup post to GitHub.
+
+- **The one page that must post elsewhere is served apart,** with its own policy: `onboard/<org>` answers the form
+  and nothing else (`default-src 'none'`, no script, `form-action` GitHub's origin only, taken from the address
+  angband-api gives). The terminal was the precedent.
+- **Where the other site sends the browser back, a `SameSite=Strict` cookie isn't sent:** the redirect is a
+  navigation from GitHub. So the page it lands on is a page of the app, and its own calls, from Angband's origin,
+  carry the session. The code GitHub adds is one-time, and the page takes it out of the address at once.

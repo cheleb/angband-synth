@@ -479,6 +479,70 @@ final class FakeAngbandApi private (
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
     .serverLogic(user => (owner, repo) => state.modify(_.remove(user, s"$owner/$repo")))
 
+  /**
+   * Organizations (step 14e), as angband-api: an admin's; the catalog's and one
+   * made by hand aren't the API's to change. GitHub's code for `owner` is
+   * `c-<owner>`, once; installing gives 4711.
+   */
+  private val listOrganizations = AngbandApi.organizations
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogicSuccess(_ => _ => state.get.map(s => OrganizationList(s.organizations)))
+
+  private val startOrganization = AngbandApi.startOrganization
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => start => self.flatMap(url => state.modify(_.startOrganization(url, start))))
+
+  private val finishOrganizationApp = AngbandApi.finishOrganizationApp
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => (owner, app) => self.flatMap(url => state.modify(_.finishOrganization(url, owner, app))))
+
+  private val setOrganizationInstallation = AngbandApi.setOrganizationInstallation
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => (owner, in) => state.modify(_.installOrganization(owner, in.installationId)))
+
+  private val removeOrganization = AngbandApi.removeOrganization
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => owner => state.modify(_.removeOrganization(owner)))
+
+  /**
+   * GitHub's page that makes an App from a manifest: it sends the browser back
+   * to the manifest's `redirect_url`, with the code and the state.
+   */
+  private val manifestForm = endpoint.post
+    .in("organizations" / path[String]("owner") / "settings" / "apps" / "new")
+    .in(query[String]("state"))
+    .in(formBody[Map[String, String]])
+    .out(statusCode(StatusCode.Found))
+    .out(header[String](HeaderNames.Location))
+    .errorOut(stringBody)
+    .serverLogic[Task]((owner, onboarding, form) =>
+      ZIO.succeed(
+        form
+          .get("manifest")
+          .flatMap(_.fromJson[zio.json.ast.Json.Obj].toOption)
+          .flatMap(_.get("redirect_url").flatMap(_.asString))
+          .map(back => s"$back${if back.contains('?') then '&' else '?'}code=c-$owner&state=$onboarding")
+          .toRight("Invalid GitHub App configuration")
+      )
+    )
+
+  /**
+   * GitHub's page that installs an App: back to its setup URL.
+   */
+  private val installPage = endpoint.get
+    .in("apps" / path[String]("slug") / "installations" / "new")
+    .out(statusCode(StatusCode.Found))
+    .out(header[String](HeaderNames.Location))
+    .errorOut(stringBody)
+    .serverLogic[Task](slug =>
+      state.get.map(
+        _.setupUrls
+          .get(slug)
+          .map(setup => s"$setup${if setup.contains('?') then '&' else '?'}installation_id=4711&setup_action=install")
+          .toRight("Not Found")
+      )
+    )
+
   private def answer[A](f: State => Either[Problem, A]): UIO[Either[Problem, A]] =
     state.get.map(s => if s.down then Left(problem(503, "unavailable", "try again")) else f(s))
 
@@ -629,9 +693,19 @@ final class FakeAngbandApi private (
         listRepositories,
         declareRepository,
         updateRepository,
-        removeRepository
+        removeRepository,
+        listOrganizations,
+        startOrganization,
+        finishOrganizationApp,
+        setOrganizationInstallation,
+        removeOrganization
       )
-        .map(_.prependSecurityIn("v1")) ++ List[ServerEndpoint[ZioStreams, Task]](page, choose)
+        .map(_.prependSecurityIn("v1")) ++ List[ServerEndpoint[ZioStreams, Task]](
+        page,
+        choose,
+        manifestForm,
+        installPage
+      )
     )
 
 object FakeAngbandApi:
@@ -674,6 +748,14 @@ object FakeAngbandApi:
     )
   )
 
+  /**
+   * The catalog's organization, and one a cluster admin applied by hand.
+   */
+  val knownOrganizations = List(
+    Organization("angband-e2e", managed = false, "ready"),
+    Organization("org-b", managed = false, "ready", app = Some("Iv1.orgb"), installationId = Some("4343"))
+  )
+
   val alice = Account("alice", 90001, "an admin")
   val bob   = Account("bob", 90002, "a user")
   val carol = Account("carol", 90003, "suspended")
@@ -705,8 +787,96 @@ object FakeAngbandApi:
     flooded: Long = 0,
     preferences: Map[UUID, Map[String, String]] = Map.empty,
     secrets: Map[(UUID, String), (String, OffsetDateTime)] = Map.empty,
-    profiles: List[Profile] = configured
+    profiles: List[Profile] = configured,
+    organizations: List[Organization] = knownOrganizations,
+    onboardings: Map[String, OrganizationStart] = Map.empty,
+    setupUrls: Map[String, String] = Map.empty
   ):
+    private def known(owner: String) = organizations.find(_.owner.equalsIgnoreCase(owner))
+
+    def startOrganization(self: String, start: OrganizationStart): (Either[Problem, OrganizationManifest], State) =
+      if known(start.owner).isDefined then
+        (
+          Left(problem(409, "conflict", s"Angband knows ${start.owner} already: remove it first, to onboard it again")),
+          this
+        )
+      else
+        val onboarding = s"angorg1.${start.owner}.${onboardings.size + 1}"
+        val name       = start.appName.getOrElse(s"angband-${start.owner.toLowerCase}")
+        val manifest   = zio.json.ast.Json
+          .Obj(
+            "name"         -> zio.json.ast.Json.Str(name),
+            "url"          -> zio.json.ast.Json.Str("https://web.example"),
+            "redirect_url" -> zio.json.ast.Json.Str(start.redirectUrl),
+            "setup_url"    -> zio.json.ast.Json.Str(start.setupUrl.getOrElse(""))
+          )
+          .toJson
+        (
+          Right(
+            OrganizationManifest(
+              s"$self/organizations/${start.owner}/settings/apps/new?state=$onboarding",
+              manifest,
+              onboarding
+            )
+          ),
+          copy(onboardings = onboardings + (onboarding -> start))
+        )
+
+    def finishOrganization(self: String, owner: String, app: OrganizationApp): (Either[Problem, Organization], State) =
+      onboardings.get(app.state) match
+        case Some(start) if start.owner == owner && app.code == s"c-$owner" =>
+          if known(owner).isDefined then
+            (
+              Left(problem(409, "conflict", s"Angband knows $owner already: remove it first, to onboard it again")),
+              this
+            )
+          else
+            val slug = start.appName.getOrElse(s"angband-${owner.toLowerCase}")
+            val o    = Organization(
+              owner,
+              managed = true,
+              "installing",
+              app = Some(s"Iv23.$slug"),
+              installUrl = Some(s"$self/apps/$slug/installations/new")
+            )
+            (
+              Right(o),
+              copy(
+                organizations = organizations :+ o,
+                onboardings = onboardings.updated(app.state, start.copy(owner = s"used:$owner")),
+                setupUrls = setupUrls ++ start.setupUrl.map(slug -> _)
+              )
+            )
+        case Some(used) if used.owner == s"used:$owner" => // as the API does: its object is there
+          (Left(problem(409, "conflict", s"Angband knows $owner already: remove it first, to onboard it again")), this)
+        case Some(_) =>
+          (
+            Left(
+              problem(400, "login_expired", "GitHub refused the code: used already, or over an hour old. Start again")
+            ),
+            this
+          )
+        case None => (Left(problem(400, "login_expired", "this onboarding is over, or isn't yours: start again")), this)
+
+    private def managed(owner: String): Either[Problem, Organization] =
+      known(owner) match
+        case None                  => Left(problem(404, "not_found", s"Angband doesn't know $owner"))
+        case Some(o) if !o.managed =>
+          Left(problem(409, "conflict", s"$owner wasn't onboarded here: an operator changes it by hand"))
+        case Some(o) => Right(o)
+
+    def installOrganization(owner: String, id: String): (Either[Problem, Organization], State) =
+      managed(owner) match
+        case Left(p)  => (Left(p), this)
+        case Right(o) =>
+          val now = o.copy(state = "ready", installationId = Some(id), installUrl = None)
+          (Right(now), copy(organizations = organizations.map(x => if x.owner == o.owner then now else x)))
+
+    def removeOrganization(owner: String): (Either[Problem, Unit], State) =
+      managed(owner) match
+        case Left(p)  => (Left(p), this)
+        case Right(o) => (Right(()), copy(organizations = organizations.filterNot(_.owner == o.owner)))
+
     /**
      * As angband-api refuses: the configuration's, a host or a secret outside
      * the boundary, and one a trigger uses.

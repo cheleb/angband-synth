@@ -74,7 +74,7 @@ object Server:
     (interpreter.toHttp(api) @@ Guard.neverStored @@ Guard.contentPolicy ++
       interpreter.toHttp(docs) ++ // its page has scripts of its own
       interpreter.toHttp(staticEndpoints) @@ Guard.contentPolicy ++
-      terminal) @@ // its page has its own policy; its WebSocket checks where it comes from
+      terminal) @@ // its page has its own policy; its WebSocket checks where it comes from (and onboard's page too)
       Guard.sameOrigin(config.origin) @@ Guard.headers
 
   private def serve(options: ZioHttpServerOptions[Any]) =
@@ -83,7 +83,7 @@ object Server:
       api      <- HttpApi.endpoints
       sessions <- ZIO.service[SessionService]
       angband  <- ZIO.service[AngbandClient]
-      terminal  = Terminal.routes(config.origin, sessions, angband)
+      terminal  = Terminal.routes(config.origin, sessions, angband) ++ Onboard.routes(config.origin, sessions, angband)
       _        <- ZIO.logInfo(s"Starting server on http://localhost:${config.port}")
       _        <- zio.http.Server
              .serve(routes(config, api, options, terminal))

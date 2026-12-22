@@ -1,0 +1,202 @@
+package dev.cheleb.angband.web.app.admin
+
+import com.raquo.laminar.api.L.*
+import dev.cheleb.angband.web.Pages
+import dev.cheleb.angband.web.admin.*
+import dev.cheleb.angband.web.app.{ActionButton, Forms, Session, UserPages}
+import dev.cheleb.angband.web.http.endpoints.OrganizationEndpoint
+import dev.cheleb.ziotapir.*
+import dev.cheleb.ziotapir.laminar.*
+import org.scalajs.dom
+import zio.*
+
+import scala.scalajs.js.URIUtils.encodeURIComponent
+
+/**
+ * The GitHub organizations Angband works in, for the admins (step 14e):
+ * onboarding one through GitHub's App manifest flow, and removing one onboarded
+ * here. angband-api decides who may, at each call.
+ */
+object OrganizationsPage:
+
+  def apply(): HtmlElement =
+    page(Pages.organizations)(list())
+
+  /**
+   * `organizations/<owner>`: where GitHub sends the browser back, with its code
+   * once it made the App, then with the installation's ID once it's installed.
+   */
+  def one(owner: String): HtmlElement =
+    page(Pages.organizations)(returned(owner))
+
+  private def page(current: String)(content: => HtmlElement): HtmlElement =
+    div(
+      cls := "requests-page organizations-page",
+      h1("Organizations"),
+      AdminNav(current),
+      child <-- Session.state.map {
+        case Session.State.Checking                              => p("Asking the server who you are")
+        case Session.State.Unreachable                           => p("Angband doesn't answer: try again later.")
+        case Session.State.Known(Some(account)) if account.admin => content
+        case _                                                   => p("This page is for Angband's admins.")
+      }
+    )
+
+  private def list(): HtmlElement =
+    val found = Var(Option.empty[List[GitHubOrganization]])
+    val error = Var(Option.empty[String])
+    val load  = OrganizationEndpoint.list(()).map(all => found.set(Some(all)))
+    div(
+      onMountCallback(_ => load.catchAll(failure => ZIO.succeed(error.set(Some(ActionButton.messageOf(failure))))).run),
+      ActionButton.errorText(error.signal),
+      child.maybe <-- found.signal.map {
+        case None => Some(p("Asking for the organizations"))
+        case _    => None
+      },
+      ul(
+        children <-- found.signal.map(_.getOrElse(Nil)).split(_.owner)((_, _, o) => li(child <-- o.map(item(_, load))))
+      ),
+      add()
+    )
+
+  private def item(o: GitHubOrganization, load: RIO[BackendClient, Unit]): HtmlElement =
+    val error = Var(Option.empty[String])
+    div(
+      cls := "user-item organization-item",
+      div(
+        cls := "agent-head",
+        h2(UserPages.outside(s"https://github.com/${o.owner}", o.owner)),
+        UserPages.chip(tone(o.state), o.state),
+        if o.managed then UserPages.chip("", "onboarded here") else UserPages.chip("", "configured")
+      ),
+      o.detail.map(d => p(cls := "request-when", d)),
+      p(
+        cls := "request-when",
+        List(o.app.map(a => s"App $a"), o.installationId.map(i => s"installation $i")).flatten.mkString(", ")
+      ),
+      o.installUrl.map(u => p(UserPages.outside(u, "Install its App on GitHub"), ", then GitHub sends you back here.")),
+      ActionButton.errorText(error.signal),
+      Option.when(o.managed)(
+        Forms.asking("Remove", error.writer)(
+          p(
+            strong(o.owner),
+            ": its agents and runs lose GitHub at once. Its App's key stays in the secret store (an operator's ",
+            code("scripts/store.sh delete-app-key"),
+            "), and the App on GitHub."
+          )
+        )(
+          ActionButton(OrganizationEndpoint.remove(o.owner) *> load, error.writer)(
+            cls := "scene-button",
+            s"Remove ${o.owner}"
+          )
+        )
+      )
+    )
+
+  /**
+   * Onboarding one: `onboard/<owner>` is a page of its own, which posts
+   * Angband's App manifest to GitHub.
+   */
+  private def add(): HtmlElement =
+    val owner   = Var("")
+    val appName = Var("")
+    val target  = owner.signal.combineWith(appName.signal).map { (o, n) =>
+      val org = o.trim
+      Option.when(OrganizationRules.login.matches(org) && n.trim.length <= GitHubOrganization.appNameMax)(
+        s"/${Pages.onboard}/$org" + Option(n.trim)
+          .filter(_.nonEmpty)
+          .fold("")(a => s"?appName=${encodeURIComponent(a)}")
+      )
+    }
+    div(
+      cls := "user-federated organization-add",
+      h2("Onboard an organization"),
+      p(
+        cls := "request-when",
+        "GitHub makes Angband's App there, and Angband keeps its key in the secret store: nobody downloads it. ",
+        "You need to be an owner of the organization on GitHub."
+      ),
+      Forms.field(
+        "GitHub organization",
+        input(cls := "scene-field", controlled(value <-- owner.signal, onInput.mapToValue --> owner.writer))
+      ),
+      Forms.field(
+        "The App's name on GitHub (optional)",
+        input(
+          cls         := "scene-field",
+          placeholder := "angband-<organization>",
+          maxLength   := GitHubOrganization.appNameMax,
+          controlled(value <-- appName.signal, onInput.mapToValue --> appName.writer)
+        )
+      ),
+      child <-- target.map {
+        case Some(href) => a(cls := "scene-button", com.raquo.laminar.api.L.href := href, "Continue on GitHub")
+        case None       => span(cls := "request-when", "A GitHub organization's login, then continue on GitHub.")
+      }
+    )
+
+  /**
+   * GitHub's redirects: the code (`code`, `state`), then the installation
+   * (`installation_id`). The address is cleaned at once: a reload doesn't send
+   * them again.
+   */
+  private def returned(owner: String): HtmlElement =
+    val params                      = dom.URLSearchParams(dom.window.location.search)
+    def got(name: String)           = Option(params.get(name)).filter(_.nonEmpty)
+    val (code, state, installation) = (got("code"), got("state"), got("installation_id"))
+    if code.isDefined || installation.isDefined then
+      dom.window.history.replaceState(null, "", s"/${Pages.organizations}/$owner")
+    val status                           = Var(Option.empty[String])
+    val error                            = Var(Option.empty[String])
+    val effect: RIO[BackendClient, Unit] = (code, state, installation) match
+      case (Some(c), Some(s), _) =>
+        ZIO.succeed(status.set(Some("Angband keeps the App's key…"))) *>
+          OrganizationEndpoint.app((owner, GitHubCode(c, s))).flatMap { o =>
+            o.installUrl match
+              case Some(u) =>
+                ZIO.succeed {
+                  status.set(Some("The App is made and its key kept. Now install it, on GitHub…"))
+                  dom.window.location.assign(u)
+                }
+              case None => ZIO.succeed(status.set(Some(s"${o.owner}: ${o.state}")))
+          }
+      case (_, _, Some(id)) =>
+        ZIO.succeed(status.set(Some("Angband checks the installation…"))) *>
+          OrganizationEndpoint.installation((owner, GitHubInstallation(id))) *> watch(owner, status)
+      case _ => watch(owner, status)
+    div(
+      onMountCallback(_ =>
+        effect.catchAll(failure => ZIO.succeed(error.set(Some(ActionButton.messageOf(failure))))).run
+      ),
+      h2(owner),
+      child.maybe <-- status.signal.map(_.map(p(_))),
+      ActionButton.errorText(error.signal),
+      p(a(href := s"/${Pages.organizations}", "All the organizations"))
+    )
+
+  /**
+   * angband-authz checks an installation within seconds: its state until then.
+   */
+  private def watch(owner: String, status: Var[Option[String]]): RIO[BackendClient, Unit] =
+    def once(left: Int): RIO[BackendClient, Unit] =
+      OrganizationEndpoint.list(()).flatMap { all =>
+        all.find(_.owner.equalsIgnoreCase(owner)) match
+          case None    => ZIO.succeed(status.set(Some(s"Angband doesn't know $owner.")))
+          case Some(o) =>
+            val text = s"${o.owner}: ${o.state}" + o.detail.fold("")(d => s" ($d)")
+            ZIO.succeed(status.set(Some(text))) *>
+              (if o.state == "checking" && left > 0 then once(left - 1).delay(2.seconds) else ZIO.unit)
+      }
+    once(30)
+
+  private def tone(state: String): String =
+    state match
+      case "ready"   => "good"
+      case "refused" => "bad"
+      case _         => "busy"
+
+/**
+ * A GitHub login, as angband-api takes it.
+ */
+object OrganizationRules:
+  val login = "^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$".r
