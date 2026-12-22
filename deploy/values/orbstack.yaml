@@ -58,7 +58,7 @@ web:
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:ba199bba7f572126baf3a98ea2e542c44d830b8499e96b9848a7bc29ea181c21}
+  image: {pullPolicy: Always, digest: sha256:24c7c749914e612aa3f78c4c3d6bd39b48d47a0bbea0c2d0578d4ed170af64de}
 reconciler:                              # angband-users
   image: {digest: sha256:e372d14a06a60ba9c03ac09902a1eddf384dc8bf254986dffb13b120774fda21}
 cache:
