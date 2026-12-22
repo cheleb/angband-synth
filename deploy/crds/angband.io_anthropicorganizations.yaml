@@ -64,6 +64,12 @@ spec:
               AnthropicOrganizationSpec is what the token exchange names, as the catalog's anthropic-wif source does. The token
               endpoint and audience are the catalog's.
             properties:
+              audience:
+                description: |-
+                  Audience, if set, is the audience of angband-authz's token for this organization's federation rule, in place
+                  of the catalog's anthropic-wif secret's (plans/catalog-free-organizations.md, decision 2).
+                maxLength: 256
+                type: string
               federationRuleId:
                 description: Its federation rule that trusts this cluster's angband-authz
                   (fdrl_…).
@@ -80,6 +86,13 @@ spec:
                   rule wants one named.
                 maxLength: 64
                 pattern: ^svac_[A-Za-z0-9]{8,}$
+                type: string
+              tokenUrl:
+                description: |-
+                  TokenURL, if set, is where its tokens are exchanged, in place of the catalog's: https, on a host angband-authz
+                  may send identity material to (api.anthropic.com, or one its Deployment adds), or the object is refused.
+                maxLength: 256
+                pattern: ^https://
                 type: string
               workspaceId:
                 description: The workspace the tokens are for (wrkspc_…), which Anthropic's

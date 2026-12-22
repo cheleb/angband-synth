@@ -58,6 +58,13 @@ providers' organizations (the Antigravity and OpenCode harnesses come next, and 
       `AnthropicOrganization` (CRD, optional); no fallback; `NoRepository`. An old catalog works as today.
       - **e2e, T157:** a kind catalog with no inline installation and no IDs: `e2e-org` as an object, linked, and
         a federated agent works; unlinked, refused; a grant naming no repository gets no federated token.
+      - *17a done 2026-12-22, as planned, but:* T157 takes the IDs out of the e2e catalog's `anthropic-wif` secret
+        for a while, on the cluster as set up: `org-b`'s linked agent keeps its tokens, the catalog's own
+        organization's agent is `NoAnthropicOrganization`, the shared namespace's `spike-4` is `NoRepository`, and
+        with the IDs back, as before. The `github-app` side (no installation of its own) is unit-tested; e2e covers
+        it once 17c renders its catalog that way. A catalog `github-app` secret with no installation needs the
+        store, and a scope naming a short name is `OwnerRequired`. An organization's own `tokenUrl` is checked
+        against the token hosts by the check (`Refused`) and again at each use. Wiremap unchanged.
     - **17b, angband-api, the controller, the CLI, the web UI.** Decision 5. `Installations.Catalog` empty is the
       normal case; the `configuration` link state goes, with its wording (#282); `angband organizations remove`
       treats every organization alike. An old catalog still reads as today, for one release.

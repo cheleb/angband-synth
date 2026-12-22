@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -44,10 +45,15 @@ func (c *AnthropicOrgChecker) Check(ctx context.Context, spec v1alpha1.Anthropic
 	if !found {
 		return false, AnthropicOrgNoCatalog, "no anthropic-wif secret in the catalog: no token endpoint to ask"
 	}
+	// The catalog's endpoint and audience are the defaults; the object's own win (step 17, decision 2).
 	cfg := WIFConfig{FederationRuleID: spec.FederationRuleID, OrganizationID: spec.OrganizationID,
-		WorkspaceID: spec.WorkspaceID, ServiceAccountID: spec.ServiceAccountID, TokenURL: end.TokenURL, Audience: end.Audience}
+		WorkspaceID: spec.WorkspaceID, ServiceAccountID: spec.ServiceAccountID,
+		TokenURL: cmp.Or(spec.TokenURL, end.TokenURL), Audience: cmp.Or(spec.Audience, end.Audience)}
 	if err := cfg.validate(); err != nil {
 		return false, AnthropicOrgRefused, err.Error()
+	}
+	if err := checkTokenEndpoint(spec.TokenURL, c.Policy().tokenHosts); err != nil {
+		return false, AnthropicOrgRefused, "tokenUrl: " + err.Error()
 	}
 	_, _, err := NewWIFSource("anthropicorganization", cfg, c.Mint, c.Client, c.Log, 0).exchange(ctx)
 	var refused *exchangeError
@@ -105,7 +111,8 @@ func (s *AnthropicOrgStore) Upsert(u *unstructured.Unstructured) bool {
 		return s.Delete(u.GetName())
 	}
 	cfg := WIFConfig{FederationRuleID: obj.Spec.FederationRuleID, OrganizationID: obj.Spec.OrganizationID,
-		WorkspaceID: obj.Spec.WorkspaceID, ServiceAccountID: obj.Spec.ServiceAccountID}
+		WorkspaceID: obj.Spec.WorkspaceID, ServiceAccountID: obj.Spec.ServiceAccountID,
+		Audience: obj.Spec.Audience, TokenURL: obj.Spec.TokenURL}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before, had := s.m[u.GetName()]

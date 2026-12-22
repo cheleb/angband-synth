@@ -104,6 +104,8 @@ type Policy struct {
 	// an installation's link names one. Set with WithAnthropic.
 	anthropic map[string]WIFConfig
 	newWIF    func(name string, cfg WIFConfig) CredentialSource // Sources.WIF: a linked organization's tokens
+	// tokenHosts are Sources.ExtraTokenHosts: where a linked organization's own tokenUrl may point.
+	tokenHosts []string
 }
 
 // WithAnthropic is the same policy with these accepted Anthropic organizations (IDs only, by name): a new snapshot.
@@ -119,17 +121,21 @@ func (p *Policy) WithAnthropic(orgs map[string]WIFConfig) *Policy {
 // anthropicOf is the Anthropic organization a repository's owner spends with an anthropic-wif secret (decision 4):
 // nil for the catalog's own settings, else a linked organization's IDs; why is non-empty when it has none.
 //
-// The catalog's settings are its installation's: an owner that is a github-app secret's own, or any owner when the
-// catalog names none and Angband has no installation on it (one organization, as before step 16). Another owner's
-// are its GitHubInstallation's link, to an accepted AnthropicOrganization.
-func (p *Policy) anthropicOf(owner string) (cfg *WIFConfig, why string) {
-	if p.catalogOwner(owner) {
+// With catalog (an anthropic-wif secret with IDs of its own), the catalog's settings are its installation's: an owner
+// that is a github-app secret's own, or any owner when the catalog names none and Angband has no installation on it
+// (one organization, as before step 16). Without (step 17, decision 3), there is no fallback. Another owner's are its
+// GitHubInstallation's link, to an accepted AnthropicOrganization.
+func (p *Policy) anthropicOf(owner string, catalog bool) (cfg *WIFConfig, why string) {
+	if catalog && p.catalogOwner(owner) {
 		return nil, ""
 	}
 	in, ok := p.installs[ownerKey(owner)]
 	switch {
-	case !ok && !p.namesOwner():
+	case !ok && catalog && !p.namesOwner():
 		return nil, ""
+	case !ok && p.catalogOwner(owner):
+		return nil, fmt.Sprintf("%s is the catalog's own installation, and the catalog's anthropic-wif secret has no Anthropic organization of its own "+
+			"(make %s a GitHubInstallation, linked: plans/catalog-free-organizations.md)", owner, owner)
 	case !ok:
 		return nil, fmt.Sprintf("Angband has no accepted installation on %s, so no Anthropic organization there", owner)
 	case in.Anthropic == "":
@@ -143,6 +149,11 @@ func (p *Policy) anthropicOf(owner string) (cfg *WIFConfig, why string) {
 	return &c, ""
 }
 
+const (
+	linkedOnly   = "no Anthropic organization of its own: a repository's organization's, linked to it"
+	noRepository = "the grant names no repository, so no Anthropic organization (the catalog's has no IDs of its own)"
+)
+
 // namesOwner is whether a github-app secret of the catalog names its installation's account.
 func (p *Policy) namesOwner() bool {
 	return slices.ContainsFunc(p.Secrets, func(s *Secret) bool { return s.Kind == "github-app" && s.Owner != "" })
@@ -151,10 +162,18 @@ func (p *Policy) namesOwner() bool {
 // federatedFor is an anthropic-wif secret as a grant for repository owner uses it: the catalog's, or with the
 // owner's Anthropic organization's IDs at the secret's own token endpoint, or unavailable (why).
 func (p *Policy) federatedFor(s *Secret, owner string) *Secret {
-	if s.Kind != "anthropic-wif" || s.Unavailable != "" || owner == "" {
+	if s.Kind != "anthropic-wif" || (s.Unavailable != "" && !s.LinkedOnly) {
 		return s
 	}
-	cfg, why := p.anthropicOf(owner)
+	if owner == "" {
+		if !s.LinkedOnly {
+			return s
+		}
+		c := *s
+		c.Source, c.Unavailable = nil, "anthropic-wif: "+noRepository
+		return &c
+	}
+	cfg, why := p.anthropicOf(owner, !s.LinkedOnly)
 	if cfg == nil && why == "" {
 		return s
 	}
@@ -165,9 +184,15 @@ func (p *Policy) federatedFor(s *Secret, owner string) *Secret {
 	case s.WIF == nil || p.newWIF == nil:
 		c.Source, c.Unavailable = nil, "anthropic-wif: not available in this process"
 	default:
+		// The secret's endpoint and audience are the defaults; the organization's own, if any, win (decision 2).
 		w := *cfg
-		w.TokenURL, w.Audience = s.WIF.TokenURL, s.WIF.Audience
-		c.WIF, c.Source = &w, p.newWIF(s.Name, w)
+		own := checkTokenEndpoint(w.TokenURL, p.tokenHosts) // the secret's was checked as the catalog loaded
+		w.TokenURL, w.Audience = cmp.Or(w.TokenURL, s.WIF.TokenURL), cmp.Or(w.Audience, s.WIF.Audience)
+		if err := own; err != nil {
+			c.Source, c.Unavailable = nil, "anthropic-wif: "+err.Error()
+		} else {
+			c.WIF, c.Source, c.Unavailable = &w, p.newWIF(s.Name, w), ""
+		}
 	}
 	return &c
 }
@@ -244,7 +269,7 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 	if err := yaml.UnmarshalStrict(data, &f); err != nil {
 		return nil, fmt.Errorf("parse grants: %w", err)
 	}
-	p := &Policy{newWIF: src.WIF}
+	p := &Policy{newWIF: src.WIF, tokenHosts: src.ExtraTokenHosts}
 	names := make([]string, 0, len(f.Secrets))
 	for n := range f.Secrets {
 		names = append(names, n)
@@ -322,7 +347,13 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 				cfg := spec.Source.WIFConfig
 				sec.WIF = &cfg
 			}
-			switch err := spec.Source.WIFConfig.validate(); {
+			w := spec.Source.WIFConfig
+			noIDs := w.FederationRuleID == "" && w.OrganizationID == "" && w.WorkspaceID == "" && w.ServiceAccountID == ""
+			switch err := w.validate(); {
+			case noIDs && sec.WIF != nil:
+				// Step 17: no Anthropic organization of its own. Its endpoint and audience are the defaults a
+				// repository's linked organization's tokens are minted with (federatedFor).
+				sec.LinkedOnly, sec.Unavailable = true, "anthropic-wif: "+linkedOnly
 			case err != nil:
 				sec.Unavailable = "anthropic-wif: " + err.Error()
 			case checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts) != nil:
@@ -337,7 +368,19 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 			// Scopable even when unavailable: a grant's meaning doesn't depend on the key being there (its requests
 			// are denied meanwhile).
 			sec.Scopable, sec.Ceiling, sec.Installation, sec.Owner, sec.APIURL = true, cfg.Repositories, cfg.Installation, cfg.Owner, cfg.APIURL
-			if err := cfg.validate(); err != nil {
+			// Step 17 (decision 1): no installation of its own, only what the organizations' installations ask for.
+			sec.Template = cfg.ClientID == "" && cfg.InstallationID == "" && cfg.PrivateKey == "" && cfg.Signer == nil && cfg.Owner == ""
+			if sec.Template {
+				if err := checkTokenEndpoint(cfg.APIURL, src.ExtraTokenHosts); err != nil {
+					sec.Unavailable = "github-app: " + err.Error()
+				} else if src.GitHubApp == nil {
+					sec.Unavailable = "github-app: not available in this process"
+				} else if src.Transit == nil {
+					sec.Unavailable = "github-app: no installation of its own, and no secret store configured to sign for the organizations' (ANGBAND_STORE_ADDR)"
+				} else {
+					sec.Source = src.GitHubApp(n, cfg, nil)
+				}
+			} else if err := cfg.validate(); err != nil {
 				sec.Unavailable = "github-app: " + err.Error()
 			} else if err := checkTokenEndpoint(cfg.APIURL, src.ExtraTokenHosts); err != nil {
 				sec.Unavailable = "github-app: " + err.Error()

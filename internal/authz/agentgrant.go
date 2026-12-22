@@ -68,6 +68,13 @@ const (
 	// ReasonNoAnthropicOrganization: an anthropic-wif secret, for a repository whose organization has no Anthropic
 	// organization (plans/anthropic-organizations.md, decision 4): unlinked, or linked to one that isn't accepted.
 	ReasonNoAnthropicOrganization = "NoAnthropicOrganization"
+	// ReasonNoRepository: an anthropic-wif secret with no IDs of its own, in a grant naming no repository (the shared
+	// namespace's): no organization to take an Anthropic organization from (plans/catalog-free-organizations.md,
+	// decision 4).
+	ReasonNoRepository = "NoRepository"
+	// ReasonOwnerRequired: a github-app secret with no installation of its own, and a scope naming a repository
+	// without its owner (decision 5).
+	ReasonOwnerRequired = "OwnerRequired"
 )
 
 // CheckGrant says whether a grant is acceptable for the current catalog: every secret exists, every github-app secret
@@ -99,8 +106,8 @@ func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 	if ok, msg := federatedGranted(byName, g); !ok {
 		return false, ReasonFederatedNotGranted, msg
 	}
-	if msg := p.noAnthropic(byName, g); msg != "" {
-		return false, ReasonNoAnthropicOrganization, msg
+	if reason, msg := p.noAnthropic(byName, g); msg != "" {
+		return false, reason, msg
 	}
 	// A github-app secret reaches the repositories its grant names, never the whole installation by default
 	// (decision 33): only one the catalog marks installation: true may go unscoped.
@@ -123,6 +130,9 @@ func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 			return false, ReasonScopeNotAllowed, fmt.Sprintf("scope for %s has no repositories", n)
 		}
 		for _, r := range sc.Repositories {
+			if owner, _ := splitRepo(r); owner == "" && s.Template {
+				return false, ReasonOwnerRequired, fmt.Sprintf("repository %s: %s has no installation of its own, so name its owner (owner/repo)", r, n)
+			}
 			if owner, _ := splitRepo(r); owner != "" && !s.ownOwner(owner) {
 				if _, ok := p.installs[ownerKey(owner)]; !ok {
 					return false, ReasonUnknownInstallation, fmt.Sprintf("repository %s: Angband has no accepted installation on %s "+
@@ -178,21 +188,25 @@ func federatedGranted(byName map[string]*Secret, g *AgentGrant) (bool, string) {
 }
 
 // noAnthropic says why a grant's anthropic-wif secret has no Anthropic organization for its repository's owner, or
-// "". A grant naming no repository (the shared namespace's) spends the catalog's.
-func (p *Policy) noAnthropic(byName map[string]*Secret, g *AgentGrant) string {
+// "". A grant naming no repository (the shared namespace's) spends the catalog's, if it has IDs of its own.
+func (p *Policy) noAnthropic(byName map[string]*Secret, g *AgentGrant) (reason, msg string) {
 	owner, _, _ := strings.Cut(g.Repo, "/")
-	if owner == "" {
-		return ""
-	}
 	for _, n := range g.Spec.Secrets {
-		if byName[n].Kind != "anthropic-wif" {
+		s := byName[n]
+		if s.Kind != "anthropic-wif" {
 			continue
 		}
-		if _, why := p.anthropicOf(owner); why != "" {
-			return fmt.Sprintf("%s for %s: %s", n, g.Repo, why)
+		if owner == "" {
+			if s.LinkedOnly {
+				return ReasonNoRepository, fmt.Sprintf("%s: %s; start agents with the organization's access in your own namespace, on a repository", n, noRepository)
+			}
+			continue
+		}
+		if _, why := p.anthropicOf(owner, !s.LinkedOnly); why != "" {
+			return ReasonNoAnthropicOrganization, fmt.Sprintf("%s for %s: %s", n, g.Repo, why)
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // Authorize decides one request: deny unless a known agent, with an accepted and unexpired grant, calls a host
@@ -312,7 +326,9 @@ func (p *Policy) byInstallation(s *Secret, repos []string, scoped bool) []*Secre
 			vias = append(vias, v)
 		}
 	} else {
-		vias = append(vias, via{owner: s.Owner, src: s.Source})
+		if !s.Template {
+			vias = append(vias, via{owner: s.Owner, src: s.Source})
+		}
 		for _, i := range slices.Sorted(maps.Keys(p.installs)) {
 			src, owner, why := through(i)
 			v := via{owner: owner, why: why}
@@ -331,7 +347,12 @@ func (p *Policy) byInstallation(s *Secret, repos []string, scoped bool) []*Secre
 		return &c
 	}
 	var out []*Secret
-	if !scoped || len(vias) == 1 {
+	if s.Template && !scoped {
+		// No installation of its own: the plain placeholder means none of them; each owner's does (decision 1).
+		c := *s
+		c.Source, c.Ambiguous = nil, fmt.Sprintf("%s has no installation of its own: name the owner (%s)", s.Name, OwnerPlaceholder(s.Placeholder, "<OWNER>"))
+		out = append(out, &c)
+	} else if !scoped || len(vias) == 1 {
 		out = append(out, with(vias[0], s.Placeholder))
 	} else {
 		c := *s
