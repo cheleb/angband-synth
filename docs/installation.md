@@ -444,9 +444,9 @@ the catalog's for `AngbandSpikeOrg`, `cheleb` for `WorldOfScala` (linked in part
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Before syncing: every GitHub organization with federated agents is linked (part X) | `kubectl get ghi -o custom-columns=NAME:.metadata.name,ANTHROPIC:.spec.anthropic`: none empty | |
-| 2 | After the PR and its digests are synced (angband-authz) | `kubectl get agentgrants -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,REASON:.status.conditions[0].reason`: no `NoAnthropicOrganization`; angband-authz's log `anthropic organizations changed` with `cheleb` | |
-| 3 | An agent with `federated` on a `WorldOfScala` repository (`angband up WorldOfScala/<repo> --anthropic federated`), and `claude -p hi` in it | it answers; angband-authz's log `federated token minted` for `ANTHROPIC_FEDERATED`; the usage in the Anthropic organization's console | |
+| 1 | Before syncing: every GitHub organization with federated agents is linked (part X) | `kubectl get ghi -o custom-columns=NAME:.metadata.name,ANTHROPIC:.spec.anthropic`: none empty | Done 2026-12-22: `worldofscala` links `cheleb` (`True`, `Valid`) |
+| 2 | After the PR and its digests are synced (angband-authz) | `kubectl get agentgrants -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,REASON:.status.conditions[0].reason`: no `NoAnthropicOrganization`; angband-authz's log `anthropic organizations changed` with `cheleb` | Done: the #276 digest running, both replicas logged `cheleb`; no `NoAnthropicOrganization` (`world-of-scala-app` still `FederatedNotGranted`, part Q's leftover) |
+| 3 | An agent with `federated` on a `WorldOfScala` repository (`angband up WorldOfScala/<repo> --anthropic federated`), and `claude -p hi` in it | it answers; angband-authz's log `federated token minted` for `ANTHROPIC_FEDERATED`; the usage in the Anthropic organization's console | Done: `y-check` on `WorldOfScala/angband-spike`, its grant `Valid`; `federated token minted` for `ANTHROPIC_FEDERATED`, then `allow` of `POST /v1/messages` with it; `claude` answered. The console not checked: `cheleb` has the catalog's IDs, so it looks as before |
 
 ## What the full guide settled
 
