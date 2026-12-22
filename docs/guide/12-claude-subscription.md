@@ -20,7 +20,9 @@ agent:  claude  (CLAUDE_CODE_OAUTH_TOKEN=ANGBAND_PH_CLAUDE_OAUTH)
   `CLAUDE_CODE_OAUTH_TOKEN` to the agent's grant and environment, in place of `federated`'s `ANTHROPIC_FEDERATED`
   and `ANTHROPIC_AUTH_TOKEN`. It's chosen apart from the profile: any profile, either credential. **It is the
   default since step 15d** ([plan](../../plans/several-organizations.md)), for agents and runs; the organization's
-  access (`federated`) is an admin's grant per user and organization ([page 14](14-users.md#the-organizations-claude-access-by-grant)).
+  access (`federated`) is an admin's grant per user and organization ([page 14](14-users.md#the-organizations-claude-access-by-grant)),
+  and spends the Anthropic organization that GitHub organization is linked to (step 16, [page 4](04-credential-sources.md#more-anthropic-organizations));
+  a subscription is the user's, whatever the organization.
 - **What Claude Code does with it** (Claude Code 2.1.332, checked on OrbStack, then by T99 in stage 2):
   - it accepts the placeholder as is: there's no local check of the token's format;
   - it sends it only to `api.anthropic.com`, as `Authorization: Bearer`, on `/api/claude_code/settings`,

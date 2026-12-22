@@ -92,6 +92,12 @@ Not in scope: Anthropic API keys per organization (only federation, `anthropic-w
         `api.organizations.enabled`, as onboarding does. Wiremap unchanged.
     - **16d, the docs** (if not done along the way): guides 4, 12 and 14, `onboard-organization.md` (*Its
       Anthropic organization*), the key rotation runbook (decision 9).
+      - *16d done 2026-12-22:* guides 4, 14, 15, 16 and `onboard-organization.md` were written with 16a–16c; guide 12
+        says whose Anthropic organization `federated` spends. The runbook is in guide 9 (*The cluster's signing key
+        rotated*), with a new `scripts/wif-rotate-jwks.sh`: with no argument, the cluster's key IDs and every issuer
+        to upload them to (the catalog's, then each `AnthropicOrganization`, one with the catalog's IDs counted
+        once); `--apply --catalog` or `--apply <name>` with that organization's admin token; `--keys` for the
+        Console. The spike's script knew the catalog's issuer only (learning 97). Step 16 done.
 
     **On OrbStack, by hand** (recorded in `docs/installation.md`):
     1. After 16a: an `AnthropicOrganization` with today's IDs (the same as the catalog's), `Valid`.

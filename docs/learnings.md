@@ -1524,3 +1524,15 @@ tokens and would have been refused anyway if Anthropic were really down.
   (`TestAnthropicOrgUnreachableKeepsAccepted`). A changed spec has no previous answer: it's checked anew.
 - **When a result starts being read, re-read how it's written.** A status that was informative becomes a gate the
   day something decides with it.
+
+## 97. A runbook is checked like code: the command it names must exist and cover the case (2026-12-22)
+
+Step 16d wrote the key rotation runbook (decision 9 of `plans/anthropic-organizations.md`). Guide 9 and page 4 already
+said `scripts/wif-rotate-jwks.sh`, but the script only ever lived in the frozen `spike/` (the cheatsheet said so), and
+it knew one issuer: the catalog's. With several Anthropic organizations, it would have fixed one of them during an
+outage and left the others refused.
+
+- **Run every command a runbook names, at least its dry run,** when writing it: a path that doesn't exist is found
+  then, not during the incident. `scripts/wif-rotate-jwks.sh` with no argument lists what to do and changes nothing.
+- **When one thing becomes many, the runbook lists them from the cluster** (`kubectl get anthropicorganizations`),
+  not from memory, and says which ones it can't do (no local IDs: their admin does it).

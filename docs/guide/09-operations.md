@@ -52,7 +52,7 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | Rotate a static secret | `scripts/store.sh put --env <env> <KEY> <file>`: in use within about 2 minutes, no restart |
 | Rotate the GitHub App key | generate a second key on GitHub (two can be active) → `store.sh import-app-key …` (in Transit; or `store.sh put … GITHUB_APP_PRIVATE_KEY` while it's a file) → wait for `github app token minted` with the new `key` fingerprint in angband-authz's log → delete the old key on GitHub, and the new `.pem` |
 | The store's pod restarted | it comes back sealed: `scripts/store.sh unseal`. Agents keep working meanwhile |
-| The cluster's signing key rotated | `scripts/wif-rotate-jwks.sh` (re-uploads the inline JWKS to Anthropic) |
+| The cluster's signing key rotated | re-upload its keys to every Anthropic organization: [below](#the-clusters-signing-key-rotated) |
 | Add a provider host | add it to `providers` in `deploy/values/<env>.yaml` (`tokenEndpoint: true` if angband-authz mints tokens there); ArgoCD creates the ServiceEntry, route, DestinationRule and gateway server, and adds the host to the gateway certificate (measured: served about 4 minutes after the push). Still by hand: the catalog secret's `hosts`, the agents' `hostAliases` |
 | Run tests that change managed objects | pause auto-sync first (`kubectl -n argocd patch application angband --type=merge -p '{"spec":{"syncPolicy":{"automated":null}}}'`), or self-heal undoes the changes mid-run. Afterwards, re-apply `scripts/render-argocd.sh <env>`: ArgoCD restores everything |
 | Rotate the CA | automatic, by cron: `angband-rotate-ca run` every night does one step when due (every 180 days: a new CA, 2 days of overlap, the switch, then the old CA removed a day later). Check with `angband-rotate-ca status`; [`deploy/cert-manager/README.md`](../../deploy/cert-manager/README.md). A JVM build server running since before the new CA fails after the switch: restart it ([page 6](06-agents.md#trusting-the-ca-per-client)) |
@@ -61,6 +61,28 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | Stop federation entirely | delete the federation rule in Anthropic's Console or Admin API; federated secrets become unavailable |
 | Look at angband-authz | Grafana's **Angband / angband-authz** dashboard: log in as in [`deploy/monitoring/README.md`](../../deploy/monitoring/README.md) (step 4), the password read into a file, never onto the screen |
 | See what is exported | logs (angband-authz's and the gateway's access logs) and metrics go over OTLP to the collector. Until a log store exists (phase 4b part 2), the collector only counts log records (`debug/logs` in its log); `kubectl logs` remains where to read them. To see records' content for a while: `--set 'config.exporters.debug/logs.verbosity=detailed'` on the collector's `helm upgrade`, then back to `basic` |
+
+### The cluster's signing key rotated
+
+Each Anthropic organization's federation rule trusts the cluster's public keys, uploaded inline: they never refresh
+by themselves (decision 9 of [plans/anthropic-organizations.md](../../plans/anthropic-organizations.md)). After the
+cluster's ServiceAccount signing key rotates, every exchange fails with an opaque `401` (the Console's
+authentication history says *unknown kid*), `AngbandMintFailures` fires for `anthropic-wif`, and the
+`AnthropicOrganization`s go `Refused`. A planned rotation, where the cluster serves the old and new keys together for a while: upload them **before the
+new key signs**, and nothing fails.
+
+1. `scripts/wif-rotate-jwks.sh`: the cluster's key IDs, and each issuer to upload them to: the catalog's
+   (`--catalog`), then every `AnthropicOrganization` (`kubectl get anthropicorganizations`). One with the catalog's
+   IDs is done with `--catalog`; one with no `wif_<name>.env` locally: its admin uploads them
+   (`scripts/wif-rotate-jwks.sh --keys`, pasted in the issuer in the Console).
+2. For each: `ANTHROPIC_AUTH_TOKEN=<an org:admin token of that organization> scripts/wif-rotate-jwks.sh --apply
+   --catalog` (or `--apply <name>`; `WIF_ISSUER_ID` in `wif.env` or `wif_<name>.env`, in
+   `~/.config/angband-catalog/<kube context>/`).
+3. Check: within 10 minutes every `AnthropicOrganization` is `Valid` again (`kubectl get anthropicorganizations`);
+   angband-authz's log `federated token minted`.
+
+An organization missed keeps failing alone: its GitHub organizations' federated agents and runs get no token, the
+others work.
 
 ## Our images: by digest, or by tag
 
