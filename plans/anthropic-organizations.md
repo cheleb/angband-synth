@@ -120,6 +120,8 @@ Not in scope: Anthropic API keys per organization (only federation, `anthropic-w
 
 ## Open questions
 
+*Decisions 3 and 6 below: settled by step 17, [catalog-free-organizations.md](catalog-free-organizations.md).*
+
 - **Decision 6, the objects through the API too?** IDs only, and the federation rule is the real boundary, so an
   admin could add one from the web UI as well. Proposed: by hand first (as 14d), the API later if wanted.
 - **Decision 3, move the catalog's to an object?** Then every Anthropic organization is an object and the catalog's
