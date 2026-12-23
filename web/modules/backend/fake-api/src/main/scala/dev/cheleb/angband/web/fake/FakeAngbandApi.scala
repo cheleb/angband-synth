@@ -1200,9 +1200,11 @@ object FakeAngbandApi:
     }
 
   /**
-   * For the development server: `scripts/fake-api.sh`.
+   * For the development server: `scripts/fake-api.sh`, or its image in
+   * `docker-compose.yml`. It listens on `bind`, but the browser reaches it at
+   * `http://localhost:<port>`, the address its GitHub page gives.
    */
-  def serve(port: Int, callback: String): Task[Nothing] =
+  def serve(port: Int, callback: String, bind: String = "127.0.0.1"): Task[Nothing] =
     for
       fake <- make(ZIO.succeed(s"http://localhost:$port"), callback)
       _    <- Console.printLine(s"Not angband-api, not GitHub: http://localhost:$port, back to $callback")
@@ -1220,7 +1222,7 @@ object FakeAngbandApi:
                fake.write("orca-x7k2p", s"step $n: \u001b[32mok\u001b[0m\n") *> ZIO.sleep(1.second)
              )
              .fork
-      end <- Server.serve(fake.routes).provide(Server.defaultWith(_.binding("127.0.0.1", port)))
+      end <- Server.serve(fake.routes).provide(Server.defaultWith(_.binding(bind, port)))
     yield end
 
 /**
@@ -1308,7 +1310,8 @@ private val requests: List[Decision] =
 /**
  * `scripts/fake-api.sh`: its port is `FAKE_API_PORT` (8888 by default), and
  * GitHub's page sends the browser back to `ANGBAND_WEB_CALLBACK` (Vite's, by
- * default).
+ * default). It listens on `FAKE_API_BIND`, 127.0.0.1 by default: its image sets
+ * 0.0.0.0, and docker-compose.yml publishes it on 127.0.0.1 only.
  */
 object FakeAngbandApiMain extends ZIOAppDefault:
   def run =
@@ -1322,7 +1325,11 @@ object FakeAngbandApiMain extends ZIOAppDefault:
             IllegalArgumentException(s"FAKE_API_PORT: a port number (1 to 65535), not ${sys.env("FAKE_API_PORT")}")
           )
       end <-
-        FakeAngbandApi.serve(port, sys.env.getOrElse("ANGBAND_WEB_CALLBACK", "http://localhost:5173/login/callback"))
+        FakeAngbandApi.serve(
+          port,
+          sys.env.getOrElse("ANGBAND_WEB_CALLBACK", "http://localhost:5173/login/callback"),
+          sys.env.getOrElse("FAKE_API_BIND", "127.0.0.1")
+        )
     yield end
 
 /**

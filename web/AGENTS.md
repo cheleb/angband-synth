@@ -15,7 +15,7 @@ Full-stack Scala 3 application: ZIO + Tapir server, Scala.js client, one sbt bui
 | `sbt scalafix` | OrganizeImports, RemoveUnused |
 | `./init.sh` | Generate `scripts-managed/` (sbt-fullstack-js) and install node modules |
 
-Dev mode: `./scripts-managed/serverRun.sh`, `./scripts-managed/npmDev.sh`, `./scripts-managed/fastLink.sh` (Vite on :5173, server on :8080, Swagger on :8080/docs).
+Dev mode: `docker compose up -d --wait` in `web/` (PostgreSQL and the stand-in for angband-api, after `make web-fake-image`; README.md, "Working on it"), then `./scripts-managed/serverRun.sh`, `./scripts-managed/npmDev.sh`, `./scripts-managed/fastLink.sh` (Vite on :5173, server on :8080, Swagger on :8080/docs).
 PostgreSQL: `make web-db` at the repository's root. The adapters' tests need `TEST_DATABASE_URL` (it prints it); without it they are skipped, except in CI, where they fail.
 Before pushing: `make web` at the root, as CI does.
 
