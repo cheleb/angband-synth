@@ -278,6 +278,12 @@ jobs:
         run: make web
       - name: the image
         run: make web-image
+      # The development stack's (plans/web-standalone.md): the fake angband-api's image, built and never published, and
+      # docker-compose.yml read as compose reads it, not run.
+      - name: the fake's image
+        run: make web-fake-image
+      - name: the development stack's compose file
+        run: docker compose -f web/docker-compose.yml --profile server config --quiet
       - name: install osv-scanner
         env:
           OSV_VERSION: v2.7.1
