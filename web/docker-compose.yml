@@ -4,6 +4,7 @@
 #   docker compose --profile server up -d --wait   the server too, from its image: then Vite alone, for the pages
 # The images are built here, never pulled: `make web-fake-image`, and for the server `make web-content web-image`.
 # FAKE_API_PORT moves the stand-in (8888 by default); the server's development settings (build.sbt) follow it.
+# FAKE_SCENARIO chooses its data: empty, default or busy.
 services:
   db:
     image: postgres:18-alpine
@@ -25,6 +26,8 @@ services:
     pull_policy: never
     environment:
       FAKE_API_PORT: ${FAKE_API_PORT:-8888}
+      # Its data: empty, default or busy. `curl -X POST 'localhost:8888/fake/reset?scenario=busy'` changes it, live.
+      FAKE_SCENARIO: ${FAKE_SCENARIO:-default}
       # Where its GitHub page sends the browser back: Vite, which forwards it to the server.
       ANGBAND_WEB_CALLBACK: http://localhost:5173/login/callback
     ports:

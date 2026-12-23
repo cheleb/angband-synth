@@ -124,6 +124,16 @@ docker compose --profile server up -d --wait
 ./scripts-managed/npmDev.sh
 ```
 
+**The stand-in's data:** `FAKE_SCENARIO` chooses it when it starts (`FAKE_SCENARIO=busy docker compose up -d --wait`),
+and `curl -X POST 'http://localhost:8888/fake/reset?scenario=busy'` changes it live, without signing anyone out:
+
+- `empty`: an Angband just installed, with alice, its admin, and its configuration's profiles;
+- `default`: a little of everything;
+- `busy`: lists long enough to scroll: many agents and runs, a thousand lines of output, four organizations, an
+  Anthropic organization still checking, pending sign-ups.
+
+It answers every angband-api call the pages make.
+
 `docker compose down` stops them; the stand-in forgets everything when it stops. Without Docker,
 `./scripts/fake-api.sh` runs the stand-in from sbt, and `make -C .. web-db` starts PostgreSQL alone.
 
