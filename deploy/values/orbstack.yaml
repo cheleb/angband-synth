@@ -45,14 +45,14 @@ api:
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
   organizations: {enabled: true}      # admins onboard organizations (docs/onboard-organization.md, through angband-api)
-  image: {digest: sha256:816da47dcb25ed180434ef8b150c8372b9a4e61f0fc6c330eb6c4993b0593cac}   # pinned like the others
+  image: {digest: sha256:1d865a1e990c880badcc31689fd575150dbc5fc0823143cbc050f59f1bb295e0}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
 web:
   enabled: true
   host: angband-web.k8s.orb.local
-  image: {digest: sha256:436761f86d984d18c593cd725f9e1cf8f899b7d66aa08ba393dfada491f68e2d}   # pinned like the others
+  image: {digest: sha256:4d2e0c0f7c0796c6131775bedee59c0ebd58db9925f51cbf6ba04d5b572c669c}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
