@@ -332,6 +332,7 @@ func TestController(t *testing.T) {
 		// token of the default one, mounted or projected.
 		refused("a Job with a ServiceAccount", createJob(job(func(p *corev1.PodSpec) { p.ServiceAccountName = "angband-controller" })),
 			"a ServiceAccount other than default")
+		//lint:ignore SA1019 the old field on purpose: the policy must refuse it too (deprecated in k8s.io/api 0.38)
 		refused("a Job with the deprecated serviceAccount", createJob(job(func(p *corev1.PodSpec) { p.DeprecatedServiceAccount = "angband-controller" })),
 			"a ServiceAccount other than default")
 		refused("a Job mounting a token", createJob(job(func(p *corev1.PodSpec) { p.AutomountServiceAccountToken = nil })),
