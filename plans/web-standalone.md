@@ -58,6 +58,11 @@ Each step is a pull request that works alone.
     - *The pages only:* `docker compose --profile server up`, then `fastLink.sh` and `npmDev.sh`. Only Scala.js is
       recompiled, and Vite reloads the page.
     - *The server too:* `docker compose up` (db and fake), then `serverRun.sh` and `npmDev.sh`.
+  - *B done 2026-12-23, as planned, but:* the fake's Dockerfile is `web/modules/backend/fake-api/Dockerfile`, not
+    in `images/`, so it stays a web-only change, out of CI's published images. Its image is `angband/web-fake:dev`.
+    The fake listens on `FAKE_API_BIND` (127.0.0.1, or 0.0.0.0 in its image). `make web-db` starts `db` alone, so
+    the database's tests don't need the fake's image. The README's "Working on it" already says how to use it:
+    step E keeps the CI part.
 - **C, data worth looking at:** a scenario chosen by `FAKE_SCENARIO`:
   - `empty`;
   - `default`: today's accounts;

@@ -97,14 +97,35 @@ project/Dependencies.scala  # Every version
 
 Needs a JDK (CI uses 25), sbt, [scala-cli](https://scala-cli.virtuslab.org/), [bun](https://bun.sh/) and Docker.
 
+No cluster and no GitHub: [`docker-compose.yml`](docker-compose.yml) runs PostgreSQL and a stand-in for angband-api
+and GitHub's page ([`modules/backend/fake-api`](modules/backend/fake-api), the one the server's tests use), on
+127.0.0.1 only. Their images are built here, never pulled.
+
 ```bash
 ./init.sh                            # once: generates scripts-managed/, installs the node modules
-make -C .. web-db                    # PostgreSQL, on 127.0.0.1:5432
-./scripts/fake-api.sh                # a stand-in for angband-api and GitHub's page, on :8888 (FAKE_API_PORT)
-./scripts-managed/serverRun.sh       # the server, restarted on change (http://localhost:8080)
-./scripts-managed/npmDev.sh          # Vite (http://localhost:5173)
-./scripts-managed/fastLink.sh        # recompiles the client on change
+make -C .. web-fake-image            # once, and after a change to the stand-in
 ```
+
+**The server too**, the usual way: the server and the pages are rebuilt on change.
+
+```bash
+docker compose up -d --wait          # PostgreSQL (:5432) and the stand-in (:8888, FAKE_API_PORT)
+./scripts-managed/serverRun.sh       # the server, restarted on change (http://localhost:8080)
+./scripts-managed/fastLink.sh        # recompiles the client on change
+./scripts-managed/npmDev.sh          # Vite (http://localhost:5173)
+```
+
+**The pages only:** the server runs from its image, built from the current code, so only Scala.js is recompiled.
+
+```bash
+make -C .. web-content web-image     # the server's image, after a change to the server
+docker compose --profile server up -d --wait
+./scripts-managed/fastLink.sh
+./scripts-managed/npmDev.sh
+```
+
+`docker compose down` stops them; the stand-in forgets everything when it stops. Without Docker,
+`./scripts/fake-api.sh` runs the stand-in from sbt, and `make -C .. web-db` starts PostgreSQL alone.
 
 Open http://localhost:5173: Vite forwards `/api` (the terminal's WebSocket too) and `/login/callback` to the server. On the stand-in's page, choose who
 you are: alice (admin), bob (user), carol (suspended), dan or erin (nobody yet). Use Chrome or Firefox: Safari refuses

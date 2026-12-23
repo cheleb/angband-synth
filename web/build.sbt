@@ -114,8 +114,10 @@ lazy val angbandApi = project
 //
 lazy val fakeApi = project
   .in(file("modules/backend/fake-api"))
+  .enablePlugins(JavaAppPackaging) // fakeApi/stage: its image's content (make web-fake-image)
   .dependsOn(angbandApi)
   .settings(
+    Compile / mainClass := Some("dev.cheleb.angband.web.fake.FakeAngbandApiMain"),
     fakeApiDependencies,
     serverOverrides,
     publish / skip := true

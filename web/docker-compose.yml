@@ -1,3 +1,9 @@
+# The web UI's development stack (plans/web-standalone.md): no cluster, no GitHub, every port on 127.0.0.1 only.
+#   docker compose up -d --wait                    the database and the stand-in for angband-api and GitHub's page;
+#                                                  then the server and Vite on this machine (README.md)
+#   docker compose --profile server up -d --wait   the server too, from its image: then Vite alone, for the pages
+# The images are built here, never pulled: `make web-fake-image`, and for the server `make web-content web-image`.
+# FAKE_API_PORT moves the stand-in (8888 by default); the server's development settings (build.sbt) follow it.
 services:
   db:
     image: postgres:18-alpine
@@ -8,3 +14,39 @@ services:
       - "POSTGRES_DB=angband_web"
     ports:
       - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "docker", "-d", "angband_web"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  fake-api:
+    image: angband/web-fake:dev
+    pull_policy: never
+    environment:
+      FAKE_API_PORT: ${FAKE_API_PORT:-8888}
+      # Where its GitHub page sends the browser back: Vite, which forwards it to the server.
+      ANGBAND_WEB_CALLBACK: http://localhost:5173/login/callback
+    ports:
+      # The same port on both sides: its GitHub page tells the browser http://localhost:<port>.
+      - "127.0.0.1:${FAKE_API_PORT:-8888}:${FAKE_API_PORT:-8888}"
+
+  server:
+    profiles: [server]
+    image: ghcr.io/cheleb/angband-web:${TAG:-dev}
+    pull_policy: never
+    depends_on:
+      db:
+        condition: service_healthy
+      fake-api:
+        condition: service_started
+    environment:
+      DATABASE_JDBC_URL: jdbc:postgresql://db:5432/angband_web
+      DATABASE_USER: docker
+      DATABASE_PASSWORD: docker
+      ANGBAND_API_URL: http://fake-api:${FAKE_API_PORT:-8888}
+      # The pages come from Vite, which forwards /api here.
+      SERVER_ORIGIN: http://localhost:5173
+      SERVER_DOCS: "true"
+    ports:
+      - "127.0.0.1:8080:8080"

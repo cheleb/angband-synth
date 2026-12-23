@@ -3,7 +3,7 @@ TOOL := go tool -modfile=tools/go.mod
 IMAGE ?= ghcr.io/cheleb/angband-authz
 TAG ?= dev
 
-.PHONY: all generate test lint vuln secrets verify image cache-image agent-image web web-content web-vuln web-db web-image web-image-vuln chart rules e2e-cluster e2e e2e-real
+.PHONY: all generate test lint vuln secrets verify image cache-image agent-image web web-content web-vuln web-db web-image web-fake-image web-image-vuln chart rules e2e-cluster e2e e2e-real
 
 all: generate lint test
 
@@ -93,11 +93,17 @@ web-vuln:
 	  --lockfile web/modules/client/bun.lock
 
 web-db:
-	docker compose -f web/docker-compose.yml up -d --wait
+	docker compose -f web/docker-compose.yml up -d --wait db
 	@echo "export TEST_DATABASE_URL=jdbc:postgresql://localhost:5432/angband_web"
 
 web-image:
 	docker build -f images/angband-web/Dockerfile -t ghcr.io/cheleb/angband-web:$(TAG) $(WEB_IMAGE)
+
+# The stand-in for angband-api and GitHub's page (web/modules/backend/fake-api), as web/docker-compose.yml runs it: for
+# working on the web UI with no cluster (plans/web-standalone.md). Built for this machine, never published.
+web-fake-image:
+	cd web && sbt -batch fakeApi/stage
+	docker build -f web/modules/backend/fake-api/Dockerfile -t angband/web-fake:dev web/modules/backend/fake-api/target/universal/stage
 
 # The same for the image itself, its base's packages too: fails on what a newer version fixes.
 web-image-vuln:
