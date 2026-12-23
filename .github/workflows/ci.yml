@@ -268,7 +268,7 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: sbt
-      - uses: sbt/setup-sbt@95665340d6dfc3a033181b5434050fc8f64a0fa3 # v1.6.0
+      - uses: sbt/setup-sbt@9491e4c02f17d1c7117b88ca1d882a6eb61c1895 # v1.6.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
@@ -460,7 +460,7 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: sbt
-      - uses: sbt/setup-sbt@95665340d6dfc3a033181b5434050fc8f64a0fa3 # v1.6.0
+      - uses: sbt/setup-sbt@9491e4c02f17d1c7117b88ca1d882a6eb61c1895 # v1.6.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
@@ -600,7 +600,7 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: sbt
-      - uses: sbt/setup-sbt@95665340d6dfc3a033181b5434050fc8f64a0fa3 # v1.6.0
+      - uses: sbt/setup-sbt@9491e4c02f17d1c7117b88ca1d882a6eb61c1895 # v1.6.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
