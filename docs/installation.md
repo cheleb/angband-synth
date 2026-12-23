@@ -478,6 +478,20 @@ kubectl apply -f -`, then `kubectl delete ghi angbandspikeorg`: the state before
 | 3 | Check | `kubectl get agentgrants -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,REASON:.status.conditions[0].reason`: no `OwnerRequired`, `UnknownInstallation` or `NoAnthropicOrganization` (an older agent's grant with a short name is `OwnerRequired`: `angband extend <it>` rewrites it); the `Repository` objects `Watched`; `angband-spike` and `lopoe` read their repositories (`angband exec <agent> -- gh api repos/<owner>/angband-spike --jq .full_name`); a federated agent on each organization answers (`angband up <Owner>/angband-spike --anthropic federated`, then `claude -p hi`); `angband organizations`: both `cheleb (ready)`, no *catalog's own* | partly: every grant `Valid` (the controller's on `AngbandSpikeOrg/angband-scala` and `WorldOfScala/angband-spike`; `angband-spike`, `lopoe`, `y-check` in full names), but `world-of-scala-app`, part Q's leftover (`FederatedNotGranted`, a short name); both `Repository` objects `Watched`; the controller's GitHub calls allowed after the switch, no deny; `angband organizations`: both `cheleb (ready)`, no *catalog's own*. Not tried yet: an agent reading its repository, a federated agent's `claude` |
 | 4 | After a week without a rollback: `mv ~/.config/angband-catalog/orbstack/wif.env ~/.config/angband-catalog/orbstack/wif_cheleb.env` (`cheleb`'s IDs, by its name: the key rotation is then `scripts/wif-rotate-jwks.sh --apply cheleb`, [page 9](guide/09-operations.md#the-clusters-signing-key-rotated)). `github-app.env` stays: `--first` renders `AngbandSpikeOrg`'s object from it, as `github-app_worldofscala.env` does `WorldOfScala`'s | `scripts/wif-rotate-jwks.sh` lists `cheleb` with its file, no `--catalog` | |
 
+## AB. The agent image's claude wrapper, on OrbStack
+
+#261: in an agent, `claude` is a wrapper that marks its first-run setup done, so an interactive `claude` on a
+subscription doesn't start the login step, which calls `platform.claude.com`, a host no agent may reach
+([page 12](guide/12-claude-subscription.md)). **On OrbStack the agents' image is built on this machine**
+(`angband/agent:dev`, `imagePullPolicy: Never`, `deploy/values/orbstack.yaml`): the digest PRs don't touch it. After
+any change under `images/agent`, rebuild it, then start new agents; running ones keep the old image. **Rolling back:**
+the previous image, rebuilt from its commit.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | `make agent-image` | `docker images angband/agent:dev`: built after the change | done 2026-12-23: the image of 2026-12-05 (before #261) rebuilt; a new agent on the old one had said `Failed to connect to platform.claude.com: ECONNREFUSED`, with nothing in angband-authz's log (the egress refuses a host no grant names) |
+| 2 | `angband down <agent>`, then `angband up <owner/repo> --anthropic personal`, and `angband exec <agent> -- claude` | `/usr/local/bin/claude` a shell script, the binary at `/usr/local/lib/angband/claude`; `jq .hasCompletedOnboarding ~/.claude.json` is `true`; `claude` starts with no login; angband-authz allows `api.anthropic.com` with `CLAUDE_OAUTH` | done 2026-12-23 on `AngbandSpikeOrg/angband-scala`: the wrapper in place, `true`, two calls to `api.anthropic.com` allowed with `CLAUDE_OAUTH`, three to `github.com`, no deny |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:
