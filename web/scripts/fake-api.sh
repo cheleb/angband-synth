@@ -3,4 +3,4 @@
 # Its accounts: alice (admin), bob (user), carol (suspended), dan and erin (nobody yet). It forgets all when it stops.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-exec sbt "server/Test/runMain dev.cheleb.angband.web.fake.FakeAngbandApiMain"
+exec sbt "fakeApi/runMain dev.cheleb.angband.web.fake.FakeAngbandApiMain"

@@ -1,7 +1,6 @@
 package dev.cheleb.angband.web.fake
 
 import dev.cheleb.angband.web.angbandapi.*
-import dev.cheleb.angband.web.session.Secrets
 import sttp.capabilities.zio.ZioStreams
 import sttp.model.sse.ServerSentEvent
 import sttp.model.{HeaderNames, StatusCode}
@@ -40,7 +39,7 @@ final class FakeAngbandApi private (
    */
   def approve(who: Account, loginState: String, challenge: String): UIO[String] =
     for
-      code <- Secrets.make
+      code <- Pkce.random
       _    <- state.update(s => s.copy(codes = s.codes.updated(code, (who, challenge))))
     yield s"$callback?code=$code&state=$loginState"
 
@@ -144,7 +143,7 @@ final class FakeAngbandApi private (
       .modify { s =>
         val used   = s.copy(codes = s.codes - request.code)
         val result = s.codes.get(request.code) match
-          case Some((who, challenge)) if Secrets.challenge(request.codeVerifier) == challenge =>
+          case Some((who, challenge)) if Pkce.challenge(request.codeVerifier) == challenge =>
             s.users.find(_.githubId == who.githubId) match
               case None =>
                 Left(
@@ -161,7 +160,7 @@ final class FakeAngbandApi private (
         case Right(user)   =>
           for
             now   <- Clock.currentDateTime
-            token <- Secrets.make
+            token <- Pkce.random
             _     <- state.update(s => s.copy(tokens = s.tokens.updated(token, user.id)))
             s     <- state.get
           yield Right(Token(token, now.plusHours(12), meOf(user, s)))
@@ -1309,3 +1308,26 @@ private val requests: List[Decision] =
 object FakeAngbandApiMain extends ZIOAppDefault:
   def run =
     FakeAngbandApi.serve(8081, sys.env.getOrElse("ANGBAND_WEB_CALLBACK", "http://localhost:5173/login/callback"))
+
+/**
+ * The random values and PKCE's `S256`, as angband-api computes them: the fake
+ * doesn't use the server's own (a module the server's tests depend on can't
+ * depend on the server).
+ */
+private object Pkce:
+  private val rng     = java.security.SecureRandom()
+  private val encoder = java.util.Base64.getUrlEncoder.withoutPadding
+
+  /** 256 bits, in base64url. */
+  val random: UIO[String] = ZIO.succeed {
+    val bytes = new Array[Byte](32)
+    rng.nextBytes(bytes)
+    encoder.encodeToString(bytes)
+  }
+
+  def challenge(codeVerifier: String): String =
+    encoder.encodeToString(
+      java.security.MessageDigest
+        .getInstance("SHA-256")
+        .digest(codeVerifier.getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+    )
