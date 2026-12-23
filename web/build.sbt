@@ -118,6 +118,13 @@ lazy val fakeApi = project
   .dependsOn(angbandApi)
   .settings(
     Compile / mainClass := Some("dev.cheleb.angband.web.fake.FakeAngbandApiMain"),
+    // Its answers are checked against the API's contract (ContractCheck), as it is in this checkout.
+    Compile / resourceGenerators += Def.task {
+      val contract = (ThisBuild / baseDirectory).value.getParentFile / "api" / "openapi.yaml"
+      val copy     = (Compile / resourceManaged).value / "angband-openapi.yaml"
+      IO.copyFile(contract, copy)
+      Seq(copy)
+    }.taskValue,
     fakeApiDependencies,
     testingDependencies,
     serverOverrides,

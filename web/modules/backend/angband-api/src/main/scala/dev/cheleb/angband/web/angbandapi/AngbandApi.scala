@@ -323,7 +323,14 @@ final case class Token(token: String, expiresAt: OffsetDateTime, user: Me) deriv
 /**
  * `state` stays text, like every value that may grow.
  */
-final case class Me(id: UUID, github: String, state: String, preferences: Preferences) derives JsonCodec, Schema
+final case class Me(
+  id: UUID,
+  github: String,
+  state: String,
+  preferences: Preferences,
+  federated: List[FederatedGrant] = Nil
+) derives JsonCodec,
+      Schema
 
 /**
  * Provider → the user's own default choice. A provider that isn't here gets the
@@ -345,8 +352,14 @@ final case class PersonalSecretList(secrets: List[PersonalSecret]) derives JsonC
 final case class PersonalSecretValue(value: String) derives JsonCodec, Schema:
   override def toString: String = "PersonalSecretValue(<hidden>)"
 
-final case class User(id: UUID, github: String, githubId: Long, state: String, federated: List[FederatedGrant] = Nil)
-    derives JsonCodec,
+final case class User(
+  id: UUID,
+  github: String,
+  githubId: Long,
+  state: String,
+  federated: List[FederatedGrant] = Nil,
+  createdAt: Option[OffsetDateTime] = None // the API's, always: we don't read it
+) derives JsonCodec,
       Schema
 
 /**
@@ -653,7 +666,8 @@ final case class DeclaredRepository(
   running: List[Int],
   profile: Option[String] = None,
   declaredBy: Option[String] = None,
-  detail: Option[String] = None
+  detail: Option[String] = None,
+  createdAt: Option[OffsetDateTime] = None // the API's, always: we don't read it
 ) derives JsonCodec,
       Schema
 

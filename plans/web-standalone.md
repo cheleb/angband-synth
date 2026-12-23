@@ -83,6 +83,20 @@ Each step is a pull request that works alone.
     real API breaks the build.
   - **Its errors:** each refusal carries a code and status `api/openapi.yaml` lists for it. Where the Go API's own
     tests assert a message, the fake gives the same words.
+  - *D done 2026-12-23, as planned, but:*
+    - **Routes:** the fake must answer every endpoint the web UI calls (`AngbandApi.all`), not every one in the
+      contract: the five the web UI doesn't call (the command line's login, sign-up, turning a sign-up down, an
+      agent's check) are listed in `FakeContractSpec`, and a new operation fails it until it's one or the other.
+      The fake gained `GET /v1/info`.
+    - **Answers:** `ContractCheck` (swagger-request-validator) checks each JSON answer under /v1, in every spec and in
+      development; one that disagrees becomes a 500 saying why. Streams (Server-Sent Events, outputs, `exec`) aren't
+      checked, but every problem the fake makes must pair a status and a code the contract lists.
+    - **Errors:** a problem's code must be one the contract lists for its status. The Go tests' messages aren't
+      copied: the code is the contract, the words are for people.
+    - **What it found:** the fake answered every problem with HTTP 400 (our client's endpoints declare no status);
+      `Me` lacked `federated`, `User` and `DeclaredRepository` `createdAt` (both now read, `createdAt` optional
+      since the web UI doesn't use it); a refused grant was `403 refused`, a code the contract doesn't have, where
+      angband-api says `409 conflict`.
 - **E, docs and CI:**
   - `web/README.md`'s "Developing" section and `AGENTS.md`'s dev-mode line;
   - `make web` builds the image too, to keep it from rotting. Compose itself isn't run in CI.

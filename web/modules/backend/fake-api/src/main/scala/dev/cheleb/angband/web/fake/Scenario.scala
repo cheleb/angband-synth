@@ -99,7 +99,7 @@ private def busy(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
 
   fake.change(s =>
     s.copy(
-      users = s.users ++ others.map((github, id, state) => User(idOf(id), github, id, state)),
+      users = s.users ++ others.map((github, id, state) => User(idOf(id), github, id, state, createdAt = Some(since))),
       agents = s.agents
         .updatedWith(idOf(alice.githubId))(old => Some(old.getOrElse(Nil) ++ names.zipWithIndex.map(agent)))
         .updated(idOf(bob.githubId), names.take(3).zipWithIndex.map((n, i) => agent(n, i))),

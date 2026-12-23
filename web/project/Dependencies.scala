@@ -27,6 +27,7 @@ object Dependencies {
     val frontroute                = "0.19.0"
     val webawesomeLaminar         = "3.14.1"
     val bouncyCastle              = "1.87"
+    val openApiValidator          = "3.0.0"
   }
 
   val testingDependencies =
@@ -74,7 +75,8 @@ object Dependencies {
   // The stand-in for angband-api and GitHub's page (modules/backend/fake-api): a zio-http server of Tapir endpoints.
   val fakeApiDependencies =
     libraryDependencies ++= Seq(
-      "com.softwaremill.sttp.tapir" %% "tapir-zio-http-server" % Versions.tapir
+      "com.softwaremill.sttp.tapir" %% "tapir-zio-http-server"         % Versions.tapir,
+      "com.atlassian.oai"            % "swagger-request-validator-core" % Versions.openApiValidator
     )
 
   val serverDependencies =

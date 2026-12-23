@@ -132,7 +132,9 @@ and `curl -X POST 'http://localhost:8888/fake/reset?scenario=busy'` changes it l
 - `busy`: lists long enough to scroll: many agents and runs, a thousand lines of output, four organizations, an
   Anthropic organization still checking, pending sign-ups.
 
-It answers every angband-api call the pages make.
+It answers every angband-api call the pages make, as [`api/openapi.yaml`](../api/openapi.yaml) says: each answer is
+checked against it on its way out, and one that disagrees becomes a 500 saying why (in the stand-in's log too). The
+tests run against the same stand-in, so a change to the contract that it doesn't follow fails `make web`.
 
 `docker compose down` stops them; the stand-in forgets everything when it stops. Without Docker,
 `./scripts/fake-api.sh` runs the stand-in from sbt, and `make -C .. web-db` starts PostgreSQL alone.
