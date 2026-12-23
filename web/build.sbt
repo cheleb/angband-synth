@@ -109,6 +109,19 @@ lazy val angbandApi = project
   )
 
 //
+// A stand-in for angband-api and for GitHub's page (plans/web-standalone.md): the server's tests run against it, and
+// so do the pages in development (scripts/fake-api.sh), with no cluster and no GitHub.
+//
+lazy val fakeApi = project
+  .in(file("modules/backend/fake-api"))
+  .dependsOn(angbandApi)
+  .settings(
+    fakeApiDependencies,
+    serverOverrides,
+    publish / skip := true
+  )
+
+//
 // HTTP server: controllers, services, configuration.
 //
 val writeLockfile =
@@ -121,6 +134,7 @@ lazy val server = project
   .dependsOn(domainBackend)
   .dependsOn(persistenceMagnum)
   .dependsOn(angbandApi)
+  .dependsOn(fakeApi % Test)
   .settings(
     fork := true,
     // sbt has no lock file, and its jars don't all say what they are: the scanner reads this one, in Gradle's format.
@@ -152,6 +166,7 @@ lazy val backend = project
     domainBackend,
     persistenceMagnum,
     angbandApi,
+    fakeApi,
     server
   )
   .disablePlugins(RevolverPlugin)

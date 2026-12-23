@@ -44,6 +44,9 @@ Each step is a pull request that works alone.
   - `FakeAngbandApi` and its `main` moved out of the server's tests into `fake-api`;
   - the specs and `scripts/fake-api.sh` follow;
   - nothing else changes.
+  - *A done 2026-12-23, as planned, but:* `fake-api` depends on `angbandApi` only (it never used `shared`), and has
+    its own few lines for PKCE's `S256` and random values, where it used the server's `session.Secrets`: a module the
+    server's tests depend on can't depend on the server. The fake stays out of the server's packaging (`% Test`).
 - **B, the image and compose:**
   - `make web-fake-image`;
   - `fake-api` on 127.0.0.1:8081 in `web/docker-compose.yml`, beside `db`;

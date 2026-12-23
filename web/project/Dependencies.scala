@@ -71,6 +71,12 @@ object Dependencies {
       "io.circe"                      %% "circe-yaml"         % Versions.circeYaml   % Test
     )
 
+  // The stand-in for angband-api and GitHub's page (modules/backend/fake-api): a zio-http server of Tapir endpoints.
+  val fakeApiDependencies =
+    libraryDependencies ++= Seq(
+      "com.softwaremill.sttp.tapir" %% "tapir-zio-http-server" % Versions.tapir
+    )
+
   val serverDependencies =
     libraryDependencies ++= Seq(
       "com.softwaremill.sttp.tapir"     %% "tapir-zio"                       % Versions.tapir,
