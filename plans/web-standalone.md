@@ -1,6 +1,6 @@
 # The web UI, standalone: `docker compose up` and iterate
 
-**Status: proposed (2026-12-23).** For work on `web/` ([phase-8-api-and-web.md](phase-8-api-and-web.md), step 8)
+**Status: done (2026-12-23).** For work on `web/` ([phase-8-api-and-web.md](phase-8-api-and-web.md), step 8)
 with no cluster and no GitHub.
 
 ## Goal
@@ -100,6 +100,9 @@ Each step is a pull request that works alone.
 - **E, docs and CI:**
   - `web/README.md`'s "Developing" section and `AGENTS.md`'s dev-mode line;
   - `make web` builds the image too, to keep it from rotting. Compose itself isn't run in CI.
+  - *E done 2026-12-23, as planned, but:* the docs came with B, C and D. CI's web job builds the fake's image
+    (`make web-fake-image`, after `make web-image`) rather than `make web` doing it, and checks that
+    `docker-compose.yml` reads (`docker compose config`). **The plan is done.**
 
 **Wiremap:** no change. The fake is a development tool, outside the deployed topology (`deploy/charts/angband`).
 
