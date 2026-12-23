@@ -19,7 +19,7 @@ require (
 	go.opentelemetry.io/otel/sdk/log v1.47.0
 	go.opentelemetry.io/otel/sdk/metric v1.47.0
 	golang.org/x/term v0.48.0
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261221170044-6871568f69e5
 	google.golang.org/grpc v1.85.0
 	k8s.io/api v0.37.3
 	k8s.io/apimachinery v0.37.3
