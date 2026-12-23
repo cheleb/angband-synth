@@ -108,6 +108,8 @@ trait AngbandClient:
   def removeOrganization(token: String, owner: String): IO[ApiFailure, Unit]
   def setOrganizationAnthropic(token: String, owner: String, name: Option[String]): IO[ApiFailure, Organization]
   def anthropicOrganizations(token: String): IO[ApiFailure, List[AnthropicOrganization]]
+  def addAnthropicOrganization(token: String, add: AnthropicOrganizationNew): IO[ApiFailure, AnthropicOrganization]
+  def removeAnthropicOrganization(token: String, name: String): IO[ApiFailure, Unit]
 
   /**
    * A command in an agent (api/exec.md), until the scope closes: then
@@ -235,6 +237,15 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   override def anthropicOrganizations(token: String): IO[ApiFailure, List[AnthropicOrganization]] =
     secured(AngbandApi.anthropicOrganizations, token, ()).map(_.anthropicOrganizations)
+
+  override def addAnthropicOrganization(
+    token: String,
+    add: AnthropicOrganizationNew
+  ): IO[ApiFailure, AnthropicOrganization] =
+    secured(AngbandApi.addAnthropicOrganization, token, add)
+
+  override def removeAnthropicOrganization(token: String, name: String): IO[ApiFailure, Unit] =
+    secured(AngbandApi.removeAnthropicOrganization, token, name)
 
   override def startAgent(token: String, name: String, start: AgentStart): ZStream[Any, ApiFailure, String] =
     eventsIn(stream(AngbandApi.followStart, token, (name, start), Some(AngbandClientLive.patience)))

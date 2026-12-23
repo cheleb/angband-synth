@@ -408,3 +408,104 @@ func TestAnthropicLinksThroughTheAPI(t *testing.T) {
 		}
 	})
 }
+
+// Step 17e (plans/catalog-free-organizations.md, decision 7): an admin adds an Anthropic organization through the
+// API (the CLI), with its IDs, written as the API's; it's checked as any; it can't be removed while an organization
+// links it; Bob can't add one. The admission policy holds the admins to that, whatever their client (T158).
+func TestAnthropicOrganizationsThroughTheAPI(t *testing.T) {
+	if E.real {
+		t.Skip("stage 1 only: it needs the fake's second organization and org-b")
+	}
+	c := apiConnect(t)
+	alice, _ := apiUser(t, c, "e2e-alice", aliceID)
+	bob, _ := apiUser(t, c, "e2e-bob", bobID)
+	const added, byHand = "t158-added", "t158-by-hand"
+	orgs := E.dyn.Resource(v1alpha1.AnthropicOrganizationResource)
+	unlink := func() {
+		_, _ = E.dyn.Resource(installationGVR).Patch(context.Background(), "org-b", types.MergePatchType, []byte(`{"spec":{"anthropic":null}}`), metav1.PatchOptions{})
+	}
+	forget := func() {
+		unlink()
+		for _, n := range []string{added, byHand} {
+			_ = orgs.Delete(context.Background(), n, metav1.DeleteOptions{})
+		}
+	}
+	forget()
+	t.Cleanup(forget)
+	E.installation(t, "org-b", "Iv1.e2eorgb", "4343", "github-app-e2e_org-b")
+	if _, err := orgs.Create(bg(t), &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1",
+		"kind": "AnthropicOrganization", "metadata": map[string]any{"name": byHand},
+		"spec": map[string]any{"organizationId": "e2e-org-0002", "federationRuleId": "fdrl_e2etest0002"}}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := rest.CopyConfig(E.cfg)
+	cfg.Impersonate = rest.ImpersonationConfig{UserName: "angband:user:" + aliceID, Groups: []string{"system:authenticated"}}
+	asAlice, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("T158a Alice adds the fake's second organization: Valid, labelled as the API's, its IDs never listed", func(t *testing.T) {
+		r := alice.run(t, "", "organizations", "anthropic", "add", added, "--organization-id", "e2e-org-0002", "--federation-rule", "fdrl_e2etest0002")
+		if r.code != 0 || !strings.Contains(r.stdout, added+": ready") {
+			t.Fatalf("added: %s", r)
+		}
+		u, err := orgs.Get(bg(t), added, metav1.GetOptions{})
+		if err != nil || u.GetLabels()["angband.io/created-by"] != "angband-api" || u.GetAnnotations()["angband.io/onboarded-by"] != aliceID {
+			t.Errorf("the object: %v %v", err, u)
+		}
+		if got := E.anthropicAccepted(t, added); got != "True/Valid" {
+			t.Errorf("its check: %q", got)
+		}
+		if r := alice.run(t, "", "organizations", "anthropic"); r.code != 0 || !strings.Contains(r.stdout, added) || strings.Contains(r.stdout, "e2e-org-0002") || strings.Contains(r.stdout, "fdrl_") {
+			t.Errorf("the list, names only: %s", r)
+		}
+	})
+
+	t.Run("T158b linked by org-b, it can't be removed; unlinked, it can; one by hand never through the API", func(t *testing.T) {
+		if r := alice.run(t, "", "organizations", "anthropic", "org-b", added); r.code != 0 {
+			t.Fatalf("linked: %s", r)
+		}
+		if r := alice.run(t, "", "organizations", "anthropic"); !strings.Contains(r.stdout, "org-b") {
+			t.Errorf("the list names who links it: %s", r)
+		}
+		if r := alice.run(t, "", "organizations", "anthropic", "remove", added, "--yes"); r.code == 0 || !strings.Contains(r.stderr, "linked by org-b: unlink it first") {
+			t.Errorf("removed while linked: %s", r)
+		}
+		if r := alice.run(t, "", "organizations", "anthropic", "remove", byHand, "--yes"); r.code == 0 || !strings.Contains(r.stderr, "wasn't added here") {
+			t.Errorf("one by hand removed: %s", r)
+		}
+		if r := alice.run(t, "", "organizations", "anthropic", "org-b", "none"); r.code != 0 {
+			t.Fatalf("unlinked: %s", r)
+		}
+		if r := alice.run(t, "", "organizations", "anthropic", "remove", added, "--yes"); r.code != 0 {
+			t.Errorf("removed: %s", r)
+		}
+		if _, err := orgs.Get(bg(t), added, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Errorf("still there: %v", err)
+		}
+	})
+
+	t.Run("T158c Bob can't add one", func(t *testing.T) {
+		r := bob.run(t, "", "organizations", "anthropic", "add", "t158-bob", "--organization-id", "e2e-org-0002", "--federation-rule", "fdrl_e2etest0002")
+		if r.code == 0 || !strings.Contains(r.stderr, "only an Angband admin") {
+			t.Errorf("Bob adds: %s", r)
+		}
+		if _, err := orgs.Get(bg(t), "t158-bob", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Errorf("Bob's there: %v", err)
+		}
+	})
+
+	t.Run("T158d the policy: an admin adds no endpoint, changes none, removes none by hand", func(t *testing.T) {
+		withURL := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "AnthropicOrganization",
+			"metadata": map[string]any{"name": "t158-url", "labels": map[string]any{"angband.io/created-by": "angband-api"}},
+			"spec":     map[string]any{"organizationId": "e2e-org-0002", "federationRuleId": "fdrl_e2etest0002", "tokenUrl": "https://elsewhere.example/v1/oauth/token"}}}
+		if _, err := asAlice.Resource(v1alpha1.AnthropicOrganizationResource).Create(bg(t), withURL, metav1.CreateOptions{}); !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), "an endpoint of its own is an operator's") {
+			_ = orgs.Delete(bg(t), "t158-url", metav1.DeleteOptions{})
+			t.Errorf("Alice adds one with its own endpoint: %v, want refused by the policy", err)
+		}
+		if err := asAlice.Resource(v1alpha1.AnthropicOrganizationResource).Delete(bg(t), byHand, metav1.DeleteOptions{}); err == nil {
+			t.Errorf("Alice deletes one by hand: allowed")
+		}
+	})
+}

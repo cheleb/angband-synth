@@ -242,6 +242,16 @@ object AngbandApi:
   val anthropicOrganizations: Endpoint[String, Unit, Problem, AnthropicOrganizationList, Any] =
     secured.get.in("anthropic-organizations").out(jsonBody[AnthropicOrganizationList])
 
+  val addAnthropicOrganization: Endpoint[String, AnthropicOrganizationNew, Problem, AnthropicOrganization, Any] =
+    secured.post
+      .in("anthropic-organizations")
+      .in(jsonBody[AnthropicOrganizationNew])
+      .out(statusCode(StatusCode.Created))
+      .out(jsonBody[AnthropicOrganization])
+
+  val removeAnthropicOrganization: Endpoint[String, String, Problem, Unit, Any] =
+    secured.delete.in("anthropic-organizations" / path[String]("name")).out(statusCode(StatusCode.NoContent))
+
   val all: List[AnyEndpoint] = List(
     exec,
     info,
@@ -281,7 +291,9 @@ object AngbandApi:
     setOrganizationInstallation,
     removeOrganization,
     setOrganizationAnthropic,
-    anthropicOrganizations
+    anthropicOrganizations,
+    addAnthropicOrganization,
+    removeAnthropicOrganization
   )
 
 /**
@@ -375,10 +387,29 @@ final case class AnthropicLink(name: Option[String] = None, state: String, detai
 
 /**
  * An Anthropic organization, by name: `state` stays text (`ready`, `checking`,
- * `refused`).
+ * `refused`). `managed`: added through angband-api, which may remove it;
+ * `linkedBy`: the organizations linked to it (step 17e).
  */
-final case class AnthropicOrganization(name: String, state: String, detail: Option[String] = None)
-    derives JsonCodec,
+final case class AnthropicOrganization(
+  name: String,
+  state: String,
+  managed: Boolean = false,
+  linkedBy: List[String] = Nil,
+  detail: Option[String] = None
+) derives JsonCodec,
+      Schema
+
+/**
+ * An Anthropic organization an admin adds: its name, Angband's, and its IDs,
+ * from its Anthropic Console (step 17e). Never read back.
+ */
+final case class AnthropicOrganizationNew(
+  name: String,
+  organizationId: String,
+  federationRuleId: String,
+  workspaceId: Option[String] = None,
+  serviceAccountId: Option[String] = None
+) derives JsonCodec,
       Schema
 
 final case class AnthropicOrganizationList(anthropicOrganizations: List[AnthropicOrganization])

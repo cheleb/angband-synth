@@ -1,6 +1,7 @@
 package dev.cheleb.angband.web.admin
 
-import dev.cheleb.angband.web.angbandapi.{AngbandClient, Organization, OrganizationApp}
+import dev.cheleb.angband.web.angbandapi
+import dev.cheleb.angband.web.angbandapi.{AngbandClient, AnthropicOrganizationNew, Organization, OrganizationApp}
 import dev.cheleb.angband.web.domain.errors.InvalidException
 import dev.cheleb.angband.web.http.*
 import dev.cheleb.angband.web.http.endpoints.OrganizationEndpoint
@@ -75,7 +76,43 @@ class OrganizationController private (sessions: SessionService, angband: Angband
         (for
           admin <- Accounts.user(session)
           l     <- angband.anthropicOrganizations(admin.token.value).mapError(Failures.toBrowser)
-        yield l.map(a => AnthropicOrganization(a.name, a.state, a.detail))).logged("the Anthropic organizations")
+        yield l.map(OrganizationController.view)).logged("the Anthropic organizations")
+    )
+
+  private val addAnthropic: ServerEndpoint[Any, Task] = OrganizationEndpoint.addAnthropic
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      add =>
+        (for
+          admin <- Accounts.user(session)
+          a     <- angband
+                 .addAnthropicOrganization(
+                   admin.token.value,
+                   AnthropicOrganizationNew(
+                     add.name,
+                     add.organizationId,
+                     add.federationRuleId,
+                     add.workspaceId,
+                     add.serviceAccountId
+                   )
+                 )
+                 .mapError(Failures.toBrowser)
+          _ <- ZIO.logInfo(s"Anthropic organization ${add.name}: added, by ${admin.id}")
+        yield OrganizationController.view(a)).logged(s"adding the Anthropic organization ${add.name}")
+    )
+
+  private val removeAnthropic: ServerEndpoint[Any, Task] = OrganizationEndpoint.removeAnthropic
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      name =>
+        (for
+          admin <- Accounts.user(session)
+          _     <- ZIO.unless(GitHubOrganization.anthropicName.matches(name))(
+                 ZIO.fail(InvalidException(s"$name isn't an Anthropic organization's name"))
+               )
+          _ <- angband.removeAnthropicOrganization(admin.token.value, name).mapError(Failures.toBrowser)
+          _ <- ZIO.logInfo(s"Anthropic organization $name: removed, by ${admin.id}")
+        yield ()).logged(s"removing the Anthropic organization $name")
     )
 
   private val anthropic: ServerEndpoint[Any, Task] = OrganizationEndpoint.anthropic
@@ -92,7 +129,7 @@ class OrganizationController private (sessions: SessionService, angband: Angband
     )
 
   override val routes: List[ServerEndpoint[Any, Task]] =
-    List(list, anthropicOrganizations, app, installation, anthropic, remove)
+    List(list, anthropicOrganizations, addAnthropic, removeAnthropic, app, installation, anthropic, remove)
 
 object OrganizationController:
 
@@ -117,6 +154,9 @@ object OrganizationController:
       o.installUrl,
       o.anthropic.map(l => AnthropicLink(l.name, l.state, l.detail))
     )
+
+  def view(a: angbandapi.AnthropicOrganization): AnthropicOrganization =
+    AnthropicOrganization(a.name, a.state, a.detail, a.managed, a.linkedBy)
 
   def makeZIO: URIO[SessionService & AngbandClient, OrganizationController] =
     for

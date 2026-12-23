@@ -3,6 +3,7 @@ package dev.cheleb.angband.web.http
 import dev.cheleb.angband.web.account.*
 import dev.cheleb.angband.web.admin.{
   AnthropicChoice,
+  AnthropicNew,
   AnthropicOrganization,
   Federated,
   FederatedChange,
@@ -1251,8 +1252,8 @@ object HttpApiSpec extends ZIOSpecDefault:
       for
         alices     <- signedIn(alice)
         bobs       <- signedIn(bob)
-        choices    <- alices.get("/api/organizations/anthropic")
-        bobChoices <- bobs.get("/api/organizations/anthropic")
+        choices    <- alices.get("/api/anthropic-organizations")
+        bobChoices <- bobs.get("/api/anthropic-organizations")
         linked     <- alices.put("/api/organizations/org-b/anthropic", AnthropicChoice(Some("acme")).toJson)
         listed     <- organizations(alices)
         refused    <- alices.put("/api/organizations/org-b/anthropic", AnthropicChoice(Some("other")).toJson)
@@ -1276,6 +1277,39 @@ object HttpApiSpec extends ZIOSpecDefault:
         badName.status == 400,
         bobLinks.status == 403,
         unlinked.body.fromJson[GitHubOrganization].exists(_.anthropic.exists(_.state == "none"))
+      )
+    },
+    test("an admin adds an Anthropic organization, and removes one added here that none links (step 17e)") {
+      val beta = AnthropicNew("beta", "org-beta", "fdrl_beta0000", Some("wrkspc_beta0000"))
+      for
+        alices   <- signedIn(alice)
+        bobs     <- signedIn(bob)
+        bobAdds  <- bobs.post("/api/anthropic-organizations", beta.toJson)
+        badRule  <- alices.post("/api/anthropic-organizations", beta.copy(federationRuleId = "rule").toJson)
+        taken    <- alices.post("/api/anthropic-organizations", beta.copy(name = "other").toJson)
+        added    <- alices.post("/api/anthropic-organizations", beta.toJson)
+        _        <- alices.put("/api/organizations/org-b/anthropic", AnthropicChoice(Some("beta")).toJson)
+        listed   <- alices.get("/api/anthropic-organizations")
+        linked   <- alices.delete("/api/anthropic-organizations/beta")
+        operator <- alices.delete("/api/anthropic-organizations/other")
+        _        <- alices.put("/api/organizations/org-b/anthropic", AnthropicChoice(None).toJson)
+        bobGone  <- bobs.delete("/api/anthropic-organizations/beta")
+        removed  <- alices.delete("/api/anthropic-organizations/beta")
+        after    <- alices.get("/api/anthropic-organizations")
+      yield assertTrue(
+        bobAdds.status == 403,
+        badRule.status == 400,
+        taken.status == 409,
+        added.body.fromJson[AnthropicOrganization].exists(a => a.state == "checking" && a.managed),
+        listed.body
+          .fromJson[List[AnthropicOrganization]]
+          .exists(_.exists(a => a.name == "beta" && a.state == "ready" && a.linkedBy == List("org-b"))),
+        linked.status == 409,
+        linked.body.contains("unlink it first"),
+        operator.status == 409,
+        bobGone.status == 403,
+        removed.status == 200 || removed.status == 204,
+        after.body.fromJson[List[AnthropicOrganization]].exists(_.map(_.name) == List("acme", "other"))
       )
     }
   )

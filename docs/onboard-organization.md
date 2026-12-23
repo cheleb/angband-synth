@@ -357,7 +357,8 @@ removes only what it created (label `angband.io/created-by: angband-api`): an ob
 organization's included), and an old catalog's own organization, stay a cluster admin's.
 
 **Its Anthropic organization** (step 16c): a new organization has none, so no organization's Claude access
-(`federated`) there, only people's own subscriptions. An admin links it to one an operator added and that is ready:
+(`federated`) there, only people's own subscriptions. An admin links it to one that is ready, added by an admin (`angband organizations anthropic add`, step 17e) or an
+operator:
 `angband organizations anthropic <Other> <name>` (`angband organizations anthropic` lists them), or the web UI's
 *Organizations*; `none` unlinks it ([guide 4](guide/04-credential-sources.md#more-anthropic-organizations)).
 

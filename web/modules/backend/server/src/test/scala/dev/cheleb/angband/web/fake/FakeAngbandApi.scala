@@ -506,11 +506,22 @@ final class FakeAngbandApi private (
 
   /**
    * Anthropic organizations (step 16c): acme is ready, other refused; the
-   * configuration's own organization can't be linked.
+   * catalog's own organization can't be linked. Step 17e: an admin adds one,
+   * checking at first and ready once listed (as angband-authz's check would
+   * be), unless its federation rule is fdrl_refused…; removes one added here,
+   * unlinked.
    */
   private val anthropicOrganizations = AngbandApi.anthropicOrganizations
     .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
-    .serverLogicSuccess(_ => _ => ZIO.succeed(AnthropicOrganizationList(knownAnthropic)))
+    .serverLogicSuccess(_ => _ => state.get.map(s => AnthropicOrganizationList(s.anthropicListed)))
+
+  private val addAnthropicOrganization = AngbandApi.addAnthropicOrganization
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => add => state.modify(_.addAnthropic(add)))
+
+  private val removeAnthropicOrganization = AngbandApi.removeAnthropicOrganization
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => name => state.modify(_.removeAnthropic(name)))
 
   private val setOrganizationAnthropic = AngbandApi.setOrganizationAnthropic
     .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
@@ -712,7 +723,9 @@ final class FakeAngbandApi private (
         setOrganizationInstallation,
         removeOrganization,
         anthropicOrganizations,
-        setOrganizationAnthropic
+        setOrganizationAnthropic,
+        addAnthropicOrganization,
+        removeAnthropicOrganization
       )
         .map(_.prependSecurityIn("v1")) ++ List[ServerEndpoint[ZioStreams, Task]](
         page,
@@ -785,7 +798,7 @@ object FakeAngbandApi:
 
   val knownAnthropic = List(
     AnthropicOrganization("acme", "ready"),
-    AnthropicOrganization("other", "refused", Some("Refused: Anthropic refused the exchange"))
+    AnthropicOrganization("other", "refused", detail = Some("Refused: Anthropic refused the exchange"))
   )
 
   val alice = Account("alice", 90001, "an admin")
@@ -821,6 +834,7 @@ object FakeAngbandApi:
     secrets: Map[(UUID, String), (String, OffsetDateTime)] = Map.empty,
     profiles: List[Profile] = configured,
     organizations: List[Organization] = knownOrganizations,
+    anthropic: List[AnthropicOrganization] = knownAnthropic,
     onboardings: Map[String, OrganizationStart] = Map.empty,
     setupUrls: Map[String, String] = Map.empty
   ):
@@ -905,7 +919,7 @@ object FakeAngbandApi:
           (Right(now), copy(organizations = organizations.map(x => if x.owner == o.owner then now else x)))
 
     def linkOrganization(owner: String, name: Option[String]): (Either[Problem, Organization], State) =
-      (known(owner), name.map(n => knownAnthropic.find(_.name == n))) match
+      (known(owner), name.map(n => anthropicListed.find(_.name == n))) match
         case (None, _)                           => (Left(problem(404, "not_found", s"Angband doesn't know $owner")), this)
         case (Some(o), _) if o.anthropic.isEmpty =>
           (Left(problem(409, "conflict", s"$owner is the catalog's own installation")), this)
@@ -917,6 +931,47 @@ object FakeAngbandApi:
           val linked =
             o.copy(anthropic = Some(name.fold(AnthropicLink(state = "none"))(n => AnthropicLink(Some(n), "ready"))))
           (Right(linked), copy(organizations = organizations.map(x => if x.owner == o.owner then linked else x)))
+
+    /** The Anthropic organizations, with the organizations linked to each. */
+    def anthropicListed: List[AnthropicOrganization] =
+      anthropic.map(a =>
+        a.copy(linkedBy = organizations.filter(_.anthropic.flatMap(_.name).contains(a.name)).map(_.owner))
+      )
+
+    def addAnthropic(add: AnthropicOrganizationNew): (Either[Problem, AnthropicOrganization], State) =
+      if anthropic.exists(_.name == add.name) then
+        (
+          Left(
+            problem(
+              409,
+              "conflict",
+              s"Angband knows an Anthropic organization ${add.name} already: choose another name"
+            )
+          ),
+          this
+        )
+      else if !add.federationRuleId.startsWith("fdrl_") then
+        (Left(problem(400, "invalid", "federationRuleId: its federation rule's ID, fdrl_…")), this)
+      else
+        val checked =
+          if add.federationRuleId.startsWith("fdrl_refused") then
+            AnthropicOrganization(
+              add.name,
+              "refused",
+              managed = true,
+              detail = Some("Refused: Anthropic refused the exchange: no federation rule trusts this cluster")
+            )
+          else AnthropicOrganization(add.name, "ready", managed = true)
+        (Right(AnthropicOrganization(add.name, "checking", managed = true)), copy(anthropic = anthropic :+ checked))
+
+    def removeAnthropic(name: String): (Either[Problem, Unit], State) =
+      anthropicListed.find(_.name == name) match
+        case None                  => (Left(problem(404, "not_found", s"Angband knows no Anthropic organization $name")), this)
+        case Some(a) if !a.managed =>
+          (Left(problem(409, "conflict", s"$name wasn't added here: an operator removes it by hand")), this)
+        case Some(a) if a.linkedBy.nonEmpty =>
+          (Left(problem(409, "conflict", s"$name is linked by ${a.linkedBy.mkString(", ")}: unlink it first")), this)
+        case Some(_) => (Right(()), copy(anthropic = anthropic.filterNot(_.name == name)))
 
     def removeOrganization(owner: String): (Either[Problem, Unit], State) =
       managed(owner) match

@@ -74,6 +74,7 @@ rules:
 {{- end }}
 {{- if $orgs }}
 - {apiGroups: [angband.io], resources: [githubinstallations], verbs: [get, create, patch, delete]}   # those it onboards (step 14e; the policy below)
+- {apiGroups: [angband.io], resources: [anthropicorganizations], verbs: [get, create, delete]}       # those it adds (step 17e; the policy below)
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -246,6 +247,44 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 spec:
   policyName: {{ $a.name }}-installations
+  validationActions: [Deny]
+{{- end }}
+{{- if $orgs }}
+---
+# What an admin, through angband-api, may do to AnthropicOrganization objects (plans/catalog-free-organizations.md,
+# step 17e): add one labelled as the API's, with its IDs only (an endpoint of its own, tokenUrl or audience, is an
+# operator's), and remove one of the API's. None is changed through it: removed and added again. Their status is
+# angband-authz's. Whether one is linked, angband-api checks before removing it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $a.name }}-anthropic-organizations
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [angband.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [anthropicorganizations]}
+  matchConditions:
+  - {name: through-the-api, expression: "request.userInfo.username == '{{ $sa }}' || request.userInfo.username.startsWith('angband:user:')"}
+  validations:
+  - expression: "request.operation != 'UPDATE'"
+    message: "an Anthropic organization isn't changed through {{ $a.name }}: remove it and add it again"
+  - expression: "request.operation != 'DELETE' || oldObject.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api'"
+    message: "only an Anthropic organization added through {{ $a.name }}"
+  - expression: >-
+      request.operation != 'CREATE' ||
+      object.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api' &&
+      !has(object.spec.tokenUrl) && !has(object.spec.audience)
+    message: "a new Anthropic organization is labelled angband-api, with its IDs only (an endpoint of its own is an operator's)"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $a.name }}-anthropic-organizations
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $a.name }}-anthropic-organizations
   validationActions: [Deny]
 {{- end }}
 {{- if $repos }}

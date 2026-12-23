@@ -33,6 +33,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/cheleb/angband-synth/internal/api/gen"
 	"io"
 	"os"
 	"os/signal"
@@ -79,6 +80,8 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   organizations add <org>  onboard one: GitHub creates Angband's App there, from a browser here  --app-name
                       also remove <org> --yes (one onboarded here)
   organizations anthropic [<org> <name>|none]  the Anthropic organizations, or link one's Claude access to one
+  organizations anthropic add <name>  add one, its federation rule trusting this cluster  --organization-id
+                      --federation-rule (also --workspace --service-account); also remove <name> --yes (one added here)
   secrets             your personal secrets (such as your Claude subscription) and when you stored them
   secrets set <name>  store yours, from a prompt or a pipe; also delete <name>
   repositories        the declared repositories: their labelled issues start runs
@@ -188,6 +191,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		caFile, address       string
 		runAs                 string
 		organization          bool
+		anthNew               gen.AnthropicOrganizationNew
 	)
 	switch cmd {
 	case "login", "signup":
@@ -206,6 +210,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "organizations":
 		fs.BoolVar(&yes, "yes", false, "remove: don't ask for confirmation")
 		fs.StringVar(&name, "app-name", "", "add: the App's name on GitHub (default angband-<org>)")
+		fs.StringVar(&anthNew.OrganizationId, "organization-id", "", "anthropic add: the organization's ID, in its Anthropic Console")
+		fs.StringVar(&anthNew.FederationRuleId, "federation-rule", "", "anthropic add: its federation rule's ID (fdrl_…), the one that trusts this cluster")
+		fs.Func("workspace", "anthropic add: a workspace's ID (wrkspc_…), optional", func(v string) error { anthNew.WorkspaceId = &v; return nil })
+		fs.Func("service-account", "anthropic add: a service account's ID (svac_…), optional", func(v string) error { anthNew.ServiceAccountId = &v; return nil })
 	case "repositories":
 		fs.BoolVar(&yes, "yes", false, "remove: don't ask for confirmation")
 		fs.StringVar(&profile, "profile", "", "trigger: what its runs' grants hold")
@@ -294,7 +302,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "secrets":
 		return c.secrets(ctx, b, pos)
 	case "organizations":
-		return c.organizations(ctx, b, pos, name, yes)
+		return c.organizations(ctx, b, pos, name, anthNew, yes)
 	case "repositories":
 		return c.repositories(ctx, b, pos, tail, profile, runAs, yes)
 	case "exec":

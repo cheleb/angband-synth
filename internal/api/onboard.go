@@ -469,12 +469,12 @@ func (s *Server) orgFailure(op, owner string, err error) error {
 
 // Linking an organization to an Anthropic organization (plans/anthropic-organizations.md, step 16c, decision 6): an
 // admin, as themselves, on any GitHubInstallation, onboarded here or by an operator; the admission policy lets them
-// change spec.anthropic and nothing else there. Only to an Anthropic organization that trusts this cluster: an
-// operator adds those, after its own admins set up its federation rule.
+// change spec.anthropic and nothing else there. Only to an Anthropic organization that trusts this cluster: an admin
+// or an operator adds those (step 17e), after its own admins set up its federation rule.
 
-// anthropicOf is an AnthropicOrganization as the API says it.
-func anthropicOf(o *v1alpha1.AnthropicOrganization) gen.AnthropicOrganization {
-	out := gen.AnthropicOrganization{Name: o.Name}
+// anthropicOf is an AnthropicOrganization as the API says it, with the organizations linked to it.
+func anthropicOf(o *v1alpha1.AnthropicOrganization, linkedBy []string) gen.AnthropicOrganization {
+	out := gen.AnthropicOrganization{Name: o.Name, Managed: o.Labels[createdByLabel] == "angband-api", LinkedBy: append([]string{}, linkedBy...)}
 	switch c := meta.FindStatusCondition(o.Status.Conditions, "Accepted"); {
 	case c == nil || c.ObservedGeneration != o.Generation:
 		out.State = gen.AnthropicOrganizationStateChecking
@@ -494,7 +494,7 @@ func (s *Server) anthropicStates(ctx context.Context) (map[string]gen.AnthropicO
 	}
 	out := map[string]gen.AnthropicOrganization{}
 	for i := range objs {
-		out[objs[i].Name] = anthropicOf(&objs[i])
+		out[objs[i].Name] = anthropicOf(&objs[i], nil)
 	}
 	return out, nil
 }
@@ -520,9 +520,13 @@ func (s *Server) ListAnthropicOrganizations(ctx context.Context, _ gen.ListAnthr
 	if err != nil {
 		return nil, err
 	}
+	links, err := s.links(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := gen.ListAnthropicOrganizations200JSONResponse{AnthropicOrganizations: []gen.AnthropicOrganization{}}
 	for i := range objs {
-		out.AnthropicOrganizations = append(out.AnthropicOrganizations, anthropicOf(&objs[i]))
+		out.AnthropicOrganizations = append(out.AnthropicOrganizations, anthropicOf(&objs[i], links[objs[i].Name]))
 	}
 	return out, nil
 }
@@ -555,7 +559,7 @@ func (s *Server) SetOrganizationAnthropic(ctx context.Context, req gen.SetOrgani
 	}
 	if a, ok := anth[name]; name != "" && (!ok || a.State != gen.AnthropicOrganizationStateReady) {
 		if !ok {
-			return nil, conflict("Angband knows no Anthropic organization %s: an operator adds it, once it trusts this cluster", name)
+			return nil, conflict("Angband knows no Anthropic organization %s: an admin adds it, once it trusts this cluster", name)
 		}
 		return nil, conflict("the Anthropic organization %s isn't ready (%s): it must trust this cluster first", name, a.State)
 	}

@@ -106,6 +106,11 @@ providers' organizations (the Antigravity and OpenCode harnesses come next, and 
       fields. **Wiremap:** angband-api writes a new kind of object, no new call.
       - **e2e, T158:** Alice adds the fake's second organization, `Valid`; links it; can't remove it while linked;
         Bob can't add one.
+      - *17e done 2026-12-23, as planned, but:* the IDs are never shown, to admins either (16c's rule: names only;
+        Anthropic's answer says what's wrong); the list says who added each one (`managed`) and which organizations
+        link it (`linkedBy`); an object isn't changed through the API, only added and removed; T158 also checks the
+        admission policy (no `tokenUrl` from an admin, no removal of an operator's). The web UI's paths are
+        `/api/anthropic-organizations`, not under `/api/organizations` (learning 100).
 
     **On OrbStack, by hand** (recorded in `docs/installation.md`, part AA):
     0. Any time: delete the shared namespace's spike leftovers (`kubectl -n angband-agents delete agentgrant

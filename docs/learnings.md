@@ -1570,3 +1570,17 @@ before part AA does the same on OrbStack. Three things came out that no unit tes
 
 **How to apply:** when a step changes the shape of an environment, change the test environment's shape in the same
 step, and run it on CI before the real one; a green local run doesn't prove timing.
+
+## 100. A router that doesn't backtrack: a literal segment beside a parameter hides the parameter's routes (2026-12-23)
+
+Step 17e added `DELETE /api/organizations/anthropic/{name}` to the web app, beside `DELETE /api/organizations/{owner}`.
+At once `GET` and `POST /api/organizations/anthropic` answered 404 and 405, with the static pages' headers: Tapir
+had put them in the `{owner}` group, and zio-http's routing tree, given a literal `anthropic` at that position, went
+down the literal branch, found no two-segment route there, and fell through to the static catch-all. It never came
+back to `{owner}`.
+
+- **Give each kind of object a path of its own,** never a literal where another route has a parameter: Anthropic
+  organizations are `/api/anthropic-organizations`, as angband-api's.
+- **A 404 or 405 carrying the wrong route's headers names the router, not the handler.** The API's answers say
+  `no-store`; this one didn't, so it came from another group. A probe of the existing `GET` showed the new route had
+  broken an old one.

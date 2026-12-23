@@ -593,13 +593,55 @@ paths:
       tags: [organizations]
       operationId: listAnthropicOrganizations
       summary: The Anthropic organizations an organization may be linked to, and whether each is ready (an admin's)
-      description: An operator adds them, once each trusts this cluster. Their names only, never their IDs.
+      description: |
+        Added here (`managed`), or by an operator. Their names, states and which organizations link each; never their
+        IDs.
       responses:
         '200':
           description: The Anthropic organizations, by name.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AnthropicOrganizationList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [organizations]
+      operationId: addAnthropicOrganization
+      summary: Add an Anthropic organization (an admin's)
+      description: |
+        Its name, Angband's (a DNS label), and its IDs, from its own Anthropic Console, where its admins have set up a
+        federation rule that trusts this cluster (plans/catalog-free-organizations.md, decision 7): without that rule
+        it is only refused, so adding one gives nothing that wasn't already given. angband-authz checks it within
+        seconds: `checking`, then `ready`, or `refused` with Anthropic's answer. Its IDs are written to the cluster,
+        never returned. `409` (`conflict`) for a name taken.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AnthropicOrganizationNew'}
+      responses:
+        '201':
+          description: Added, being checked.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnthropicOrganization'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /anthropic-organizations/{name}:
+    parameters:
+    - name: name
+      in: path
+      required: true
+      description: The Anthropic organization's name, Angband's.
+      schema: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+    delete:
+      tags: [organizations]
+      operationId: removeAnthropicOrganization
+      summary: Remove an Anthropic organization added here, that no organization links (an admin's)
+      description: |
+        `404` (`not_found`) for one Angband doesn't know; `409` (`conflict`) for one an operator added (changed by hand
+        only), or one an organization links (unlink it first: the answer names them).
+      responses:
+        '204': {description: Removed.}
         default: {$ref: '#/components/responses/Problem'}
 
   /profiles:
@@ -1277,14 +1319,30 @@ components:
 
     AnthropicOrganization:
       type: object
-      required: [name, state]
+      required: [name, state, managed, linkedBy]
       properties:
         name: {type: string, example: acme}
+        managed: {type: boolean, description: "Added through this API, which may remove it; else an operator's."}
+        linkedBy:
+          type: array
+          description: The organizations linked to it, by login.
+          items: {type: string}
         state:
           description: "`ready`: it trusts this cluster (Anthropic exchanged a token). `checking`: being checked. `refused`: `detail` says why."
           type: string
           enum: [ready, checking, refused]
         detail: {type: string}
+
+    AnthropicOrganizationNew:
+      type: object
+      additionalProperties: false
+      required: [name, organizationId, federationRuleId]
+      properties:
+        name: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$', example: acme}
+        organizationId: {type: string, pattern: '^[A-Za-z0-9-]{1,64}$', description: "The organization's ID, in its Anthropic Console."}
+        federationRuleId: {type: string, pattern: '^fdrl_[A-Za-z0-9]{8,59}$', description: "Its federation rule that trusts this cluster."}
+        workspaceId: {type: string, pattern: '^wrkspc_[A-Za-z0-9]{8,57}$'}
+        serviceAccountId: {type: string, pattern: '^svac_[A-Za-z0-9]{8,59}$'}
 
     AnthropicOrganizationList:
       type: object
