@@ -100,7 +100,7 @@ Needs a JDK (CI uses 25), sbt, [scala-cli](https://scala-cli.virtuslab.org/), [b
 ```bash
 ./init.sh                            # once: generates scripts-managed/, installs the node modules
 make -C .. web-db                    # PostgreSQL, on 127.0.0.1:5432
-./scripts/fake-api.sh                # a stand-in for angband-api and GitHub's page, on :8081
+./scripts/fake-api.sh                # a stand-in for angband-api and GitHub's page, on :8888 (FAKE_API_PORT)
 ./scripts-managed/serverRun.sh       # the server, restarted on change (http://localhost:8080)
 ./scripts-managed/npmDev.sh          # Vite (http://localhost:5173)
 ./scripts-managed/fastLink.sh        # recompiles the client on change

@@ -1305,9 +1305,25 @@ private val requests: List[Decision] =
     )
   )
 
+/**
+ * `scripts/fake-api.sh`: its port is `FAKE_API_PORT` (8888 by default), and
+ * GitHub's page sends the browser back to `ANGBAND_WEB_CALLBACK` (Vite's, by
+ * default).
+ */
 object FakeAngbandApiMain extends ZIOAppDefault:
   def run =
-    FakeAngbandApi.serve(8081, sys.env.getOrElse("ANGBAND_WEB_CALLBACK", "http://localhost:5173/login/callback"))
+    for
+      port <-
+        ZIO
+          .fromOption(
+            sys.env.get("FAKE_API_PORT").orElse(Some("8888")).flatMap(_.toIntOption).filter(p => p > 0 && p < 65536)
+          )
+          .orElseFail(
+            IllegalArgumentException(s"FAKE_API_PORT: a port number (1 to 65535), not ${sys.env("FAKE_API_PORT")}")
+          )
+      end <-
+        FakeAngbandApi.serve(port, sys.env.getOrElse("ANGBAND_WEB_CALLBACK", "http://localhost:5173/login/callback"))
+    yield end
 
 /**
  * The random values and PKCE's `S256`, as angband-api computes them: the fake

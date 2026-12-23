@@ -49,7 +49,7 @@ Each step is a pull request that works alone.
     server's tests depend on can't depend on the server. The fake stays out of the server's packaging (`% Test`).
 - **B, the image and compose:**
   - `make web-fake-image`;
-  - `fake-api` on 127.0.0.1:8081 in `web/docker-compose.yml`, beside `db`;
+  - `fake-api` on 127.0.0.1:8888 in `web/docker-compose.yml`, beside `db`;
   - the `server` profile runs the angband-web image built from the current code (`make web-image`).
   - **The wiring is in compose and in the scripts' defaults, with nothing to set by hand:** `ANGBAND_API_URL`, the
     database variables, the GitHub login going to the fake's page, and the origin `http://localhost:5173`, which
