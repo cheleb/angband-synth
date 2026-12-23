@@ -28,6 +28,7 @@ Before pushing: `make web` at the root, as CI does.
 | `domainBackend` | `modules/backend/domain` | Ports: traits implemented by adapters |
 | `persistenceMagnum` | `modules/backend/persistence/magnum` | ZIO-Magnum adapters |
 | `angbandApi` | `modules/backend/angband-api` | Our client's endpoints of angband-api, checked against `../api/openapi.yaml` |
+| `fakeApi` | `modules/backend/fake-api` | A stand-in for angband-api and GitHub's page: the server's tests, and `scripts/fake-api.sh` |
 | `server` | `modules/backend/server` | Controllers, services, config, `Main.scala` |
 | `client` | `modules/client` | Scala.js app, bundled by Vite |
 
@@ -58,7 +59,7 @@ All versions and dependencies live in `project/Dependencies.scala`.
 
 1. Write the Tapir endpoint and its types in `AngbandApi.scala`, and **add it to `AngbandApi.all`**: only what is there is checked.
 2. Call it from `AngbandClient`, with the session's own token. This server has no rights of its own in angband-api: never decide here who may do what.
-3. Answer it in `FakeAngbandApi` (the server's tests, and `scripts/fake-api.sh`).
+3. Answer it in `FakeAngbandApi` (`modules/backend/fake-api`: the server's tests, and `scripts/fake-api.sh`).
 4. Run `sbt angbandApi/test`. `AngbandApiContractSpec` compares our endpoints with the file: paths, parameters, statuses, and each field we send or read.
 5. Keep a type that may grow (a status, a code, a login method) as text, so that a new value stays readable.
 4. A construct the check doesn't know is reported, never ignored: teach it to `Contract.scala`, with a case in `ContractSpec`.
