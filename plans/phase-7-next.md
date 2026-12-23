@@ -97,6 +97,8 @@ Each gets its own plan, which can change these outlines.
 - Anything it needs from Angband comes back here as a change to the contract or the CLI, not as Orca-specific code.
 
 ### 7c: Gemini
+
+*Replaced on 2026-12-23 by step 18, the Antigravity CLI ([antigravity-harness.md](antigravity-harness.md)).*
 - After the MVP (`claude` only), checked as decision 8 says: which header carries the key (`x-goog-api-key` is
   expected), the hosts it calls (from its debug log), and how it trusts a CA (it is a Node program, like `claude`). A
   catalog secret, the hosts and a profile. Its API account is yours to provide.
