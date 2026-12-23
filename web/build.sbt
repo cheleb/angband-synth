@@ -152,7 +152,10 @@ lazy val server = project
       "DATABASE_PASSWORD" -> "docker",
       "SERVER_DOCS"       -> "true",
       "SERVER_ORIGIN"     -> "http://localhost:5173",
-      "ANGBAND_API_URL"   -> sys.env.getOrElse("ANGBAND_API_URL", "http://localhost:8081")
+      "ANGBAND_API_URL"   -> sys.env.getOrElse(
+        "ANGBAND_API_URL",
+        s"http://localhost:${sys.env.getOrElse("FAKE_API_PORT", "8888")}" // the stand-in's, scripts/fake-api.sh
+      )
     ),
     serverDependencies,
     serverOverrides,
