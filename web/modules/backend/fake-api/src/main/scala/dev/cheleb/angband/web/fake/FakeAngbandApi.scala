@@ -146,7 +146,11 @@ final class FakeAngbandApi private (
    * As if declared without the web UI. `of` None: from Angband's configuration.
    */
   def declare(of: Option[Account], repository: String, triggers: RepositoryTrigger*): UIO[Unit] =
-    state.update(_.declaring(DeclaredRepository(repository, triggers.toList, "watched", Nil, None, of.map(_.github))))
+    state.update(
+      _.declaring(
+        DeclaredRepository(repository, triggers.toList, "watched", Nil, None, of.map(_.github), createdAt = Some(since))
+      )
+    )
 
   def repositories: UIO[List[DeclaredRepository]] = state.get.map(_.repositories)
 
@@ -259,7 +263,7 @@ final class FakeAngbandApi private (
                 case Some(user) if user.state == UserState.active => (Right(user), s)
                 case Some(user)                                   => (Left(problem(409, "conflict", s"${a.github} is ${user.state}")), s)
                 case None                                         =>
-                  val user = User(idOf(a.githubId), a.github, a.githubId, UserState.active)
+                  val user = User(idOf(a.githubId), a.github, a.githubId, UserState.active, createdAt = Some(since))
                   (Right(user), s.copy(users = s.users :+ user))
         }
     )
@@ -361,7 +365,7 @@ final class FakeAngbandApi private (
         ZStream(
           say(s"grant $name"),
           stopped(
-            problem(403, "refused", s"grant $name not accepted: ${wanted.repository} isn't one of the GitHub App's")
+            problem(409, "conflict", s"grant $name not accepted: ${wanted.repository} isn't one of the GitHub App's")
           )
         )
       else goesOn
@@ -732,55 +736,77 @@ final class FakeAngbandApi private (
       }
     }
 
+  private val info = AngbandApi.info.serverLogicSuccess[Task](_ =>
+    ZIO.succeed(Info("fake", Map("angband" -> "0.0.0"), List("github-web")))
+  )
+
+  /**
+   * angband-api's endpoints, as `AngbandApi` has them: under /v1 here.
+   */
+  private lazy val apiEndpoints =
+    List[ServerEndpoint[ZioStreams, Task]](
+      info,
+      startWebLogin,
+      finishWebLogin,
+      me,
+      putPreferences,
+      personalSecrets,
+      putSecret,
+      deleteSecret,
+      listUsers,
+      addUser,
+      updateUser,
+      setUserFederated,
+      agents,
+      agent,
+      followStart,
+      extendAgent,
+      stopAgent,
+      followDecisions,
+      runs,
+      run,
+      stopRun,
+      followOutput,
+      profiles,
+      declareProfile,
+      removeProfile,
+      listProviders,
+      credentials,
+      listRepositories,
+      declareRepository,
+      updateRepository,
+      removeRepository,
+      listOrganizations,
+      startOrganization,
+      finishOrganizationApp,
+      setOrganizationInstallation,
+      removeOrganization,
+      anthropicOrganizations,
+      setOrganizationAnthropic,
+      addAnthropicOrganization,
+      removeAnthropicOrganization
+    )
+
+  /**
+   * The endpoints of `AngbandApi` it answers: `exec`, a WebSocket, by hand.
+   * FakeContractSpec checks that none of ours is missing.
+   */
+  def served: List[AnyEndpoint] = AngbandApi.exec :: apiEndpoints.map(_.endpoint)
+
+  /**
+   * Every answer under /v1 is checked against angband-api's contract
+   * (`ContractCheck`).
+   */
   private def routes: Routes[Any, Response] =
-    exec ++ ZioHttpInterpreter().toHttp(
-      List[ServerEndpoint[ZioStreams, Task]](
-        startWebLogin,
-        finishWebLogin,
-        me,
-        putPreferences,
-        personalSecrets,
-        putSecret,
-        deleteSecret,
-        listUsers,
-        addUser,
-        updateUser,
-        setUserFederated,
-        agents,
-        agent,
-        followStart,
-        extendAgent,
-        stopAgent,
-        followDecisions,
-        runs,
-        run,
-        stopRun,
-        followOutput,
-        profiles,
-        declareProfile,
-        removeProfile,
-        listProviders,
-        credentials,
-        listRepositories,
-        declareRepository,
-        updateRepository,
-        removeRepository,
-        listOrganizations,
-        startOrganization,
-        finishOrganizationApp,
-        setOrganizationInstallation,
-        removeOrganization,
-        anthropicOrganizations,
-        setOrganizationAnthropic,
-        addAnthropicOrganization,
-        removeAnthropicOrganization
-      )
-        .map(_.prependSecurityIn("v1")) ++ List[ServerEndpoint[ZioStreams, Task]](
-        page,
-        choose,
-        manifestForm,
-        installPage,
-        resetEndpoint
+    ContractCheck.around(
+      exec ++ ZioHttpInterpreter().toHttp(
+        apiEndpoints.map(_.prependSecurityIn("v1")) ++ List[ServerEndpoint[ZioStreams, Task]](
+          page,
+          choose,
+          manifestForm,
+          installPage,
+          resetEndpoint
+        )
       )
     )
 
@@ -1107,7 +1133,8 @@ object FakeAngbandApi:
         (Left(problem(403, "forbidden", s"you aren't an admin of $name on GitHub")), this)
       else if repositories.exists(_.repository.equalsIgnoreCase(name)) then
         (Left(problem(409, "conflict", s"$name is declared already")), this)
-      else written(user, DeclaredRepository(name, Nil, "", Nil, None, Some(user.github)), wanted)
+      else
+        written(user, DeclaredRepository(name, Nil, "", Nil, None, Some(user.github), createdAt = Some(since)), wanted)
 
     def change(user: User, name: String, wanted: RepositoryTriggers): (Either[Problem, DeclaredRepository], State) =
       changeable(user, name) match
@@ -1187,12 +1214,21 @@ object FakeAngbandApi:
    */
   val gone = "its pod is gone"
 
-  private def problem(status: Int, code: String, detail: String) = Problem(code, status, code, Some(detail))
+  /**
+   * A problem as angband-api has them: a status and a code its contract pairs
+   * (`ContractCheck`), even in a stream, which isn't checked on its way out.
+   */
+  private def problem(status: Int, code: String, detail: String) =
+    require(
+      ContractCheck.codesByStatus.get(status).exists(_.contains(code)),
+      s"angband-api's contract has no $code for $status"
+    )
+    Problem(code, status, code, Some(detail))
 
   private def meOf(user: User, s: State) =
     // Alice has a choice of her own.
     val first = if user.github == alice.github then Map("anthropic" -> "personal") else Map.empty
-    Me(user.id, user.github, user.state, Preferences(s.preferences.getOrElse(user.id, first)))
+    Me(user.id, user.github, user.state, Preferences(s.preferences.getOrElse(user.id, first)), user.federated)
 
   private val providers = CredentialProviderList(
     List(
@@ -1212,7 +1248,14 @@ object FakeAngbandApi:
    */
   val personal: List[String] = List("CLAUDE_OAUTH", "NPM_TOKEN")
 
-  private[fake] def userOf(a: Account, state: String) = User(idOf(a.githubId), a.github, a.githubId, state)
+  private[fake] def userOf(a: Account, state: String) =
+    User(idOf(a.githubId), a.github, a.githubId, state, createdAt = Some(since))
+
+  /**
+   * When everything here was made: the contract has a time on users and
+   * repositories, and the pages don't show it.
+   */
+  private[fake] val since = OffsetDateTime.parse("2026-12-01T09:00:00Z")
 
   /**
    * Alice and Bob, and Carol, suspended: Dan and Erin are nobody yet.
