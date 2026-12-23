@@ -9,7 +9,7 @@
 
 ARG DEBIAN=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # Only to install claude with npm (it needs Node 22 or later; Debian trixie has 20). Same Debian release.
-ARG NODE=node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+ARG NODE=node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 
 FROM ${DEBIAN} AS base
 # renovate: datasource=github-releases depName=cli/cli extractVersion=^v(?<version>.+)$
