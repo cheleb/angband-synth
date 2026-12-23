@@ -3,6 +3,20 @@
   "extends": [
     "config:recommended"
   ],
+  "postUpdateOptions": [
+    "gomodTidy"
+  ],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/__fixtures__/**",
+    "spike/**"
+  ],
   "customManagers": [
     {
       "description": "Versions pinned in Dockerfile ARGs, each under a '# renovate: datasource=… depName=…' comment (images/agent)",
