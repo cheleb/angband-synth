@@ -70,6 +70,10 @@ Each step is a pull request that works alone.
     organizations ready and refused, pending sign-ups.
   - `POST /fake/reset` brings a scenario back without a restart.
   - A page the fake doesn't serve yet gets a line in the README, not a hidden 404.
+  - *C done 2026-12-23, as planned, but:* `busy` has four organizations, not three (one linked to a ready Anthropic
+    organization, one to a refused one), and a third Anthropic organization, still checking. A reset keeps the
+    sessions: no one is signed out. No page lacks its endpoint: the fake's one gap, `GET /v1/info`, isn't called by
+    the pages, and step D's route check will cover it.
 - **D, the fake in sync with the real angband-api**, three checks in `make web`, so in CI:
   - **Its routes:** the fake serves angband-api's endpoints through `AngbandApi`'s own Tapir definitions, which
     `AngbandApiContractSpec` checks against `api/openapi.yaml`. A test adds that the fake implements every endpoint

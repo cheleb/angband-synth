@@ -119,6 +119,7 @@ lazy val fakeApi = project
   .settings(
     Compile / mainClass := Some("dev.cheleb.angband.web.fake.FakeAngbandApiMain"),
     fakeApiDependencies,
+    testingDependencies,
     serverOverrides,
     publish / skip := true
   )

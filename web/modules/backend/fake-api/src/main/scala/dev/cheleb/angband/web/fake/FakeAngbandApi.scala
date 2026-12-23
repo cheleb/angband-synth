@@ -43,6 +43,36 @@ final class FakeAngbandApi private (
       _    <- state.update(s => s.copy(codes = s.codes.updated(code, (who, challenge))))
     yield s"$callback?code=$code&state=$loginState"
 
+  /**
+   * Back to a scenario (`None`: the last one chosen), as `POST /fake/reset`
+   * does. What was changed is forgotten, but the sessions stay: no one is
+   * signed out, though whoever the scenario doesn't know is then refused.
+   */
+  def reset(to: Option[Scenario]): UIO[Scenario] =
+    for
+      chosen <- state.modify { s =>
+                  val next = to.getOrElse(s.scenario)
+                  val kept = State(
+                    Nil,
+                    tokens = s.tokens,
+                    codes = s.codes,
+                    followers = s.followers,
+                    cuts = s.cuts,
+                    held = s.held,
+                    pace = s.pace,
+                    scenario = next
+                  )
+                  (next, kept)
+                }
+      now <- Clock.currentDateTime
+      _   <- chosen.seed(this, now)
+    yield chosen
+
+  /**
+   * For a scenario's data.
+   */
+  private[fake] def change(f: State => State): UIO[Unit] = state.update(f)
+
   def setState(id: UUID, to: String): UIO[Unit] =
     state.update(s => s.copy(users = s.users.map(u => if u.id == id then u.copy(state = to) else u)))
 
@@ -569,6 +599,25 @@ final class FakeAngbandApi private (
     state.get.map(s => if s.down then Left(problem(503, "unavailable", "try again")) else f(s))
 
   /**
+   * Not angband-api's: `POST /fake/reset?scenario=busy` brings a scenario back
+   * without a restart.
+   */
+  private val resetEndpoint = endpoint.post
+    .in("fake" / "reset")
+    .in(query[Option[String]]("scenario"))
+    .out(stringBody)
+    .errorOut(statusCode(StatusCode.BadRequest).and(stringBody))
+    .serverLogic[Task](name =>
+      ZIO
+        .foreach(name)(n => ZIO.fromEither(Scenario.named(n)))
+        .either
+        .flatMap {
+          case Left(wrong) => ZIO.succeed(Left(wrong))
+          case Right(to)   => reset(to).map(chosen => Right(s"${chosen.name}\n"))
+        }
+    )
+
+  /**
    * GitHub's page: choose who you are.
    */
   private val page = endpoint.get
@@ -730,7 +779,8 @@ final class FakeAngbandApi private (
         page,
         choose,
         manifestForm,
-        installPage
+        installPage,
+        resetEndpoint
       )
     )
 
@@ -835,7 +885,8 @@ object FakeAngbandApi:
     organizations: List[Organization] = knownOrganizations,
     anthropic: List[AnthropicOrganization] = knownAnthropic,
     onboardings: Map[String, OrganizationStart] = Map.empty,
-    setupUrls: Map[String, String] = Map.empty
+    setupUrls: Map[String, String] = Map.empty,
+    scenario: Scenario = Scenario.Default
   ):
     private def known(owner: String) = organizations.find(_.owner.equalsIgnoreCase(owner))
 
@@ -1161,7 +1212,13 @@ object FakeAngbandApi:
    */
   val personal: List[String] = List("CLAUDE_OAUTH", "NPM_TOKEN")
 
-  private def userOf(a: Account, state: String) = User(idOf(a.githubId), a.github, a.githubId, state)
+  private[fake] def userOf(a: Account, state: String) = User(idOf(a.githubId), a.github, a.githubId, state)
+
+  /**
+   * Alice and Bob, and Carol, suspended: Dan and Erin are nobody yet.
+   */
+  private[fake] def defaultUsers =
+    List(userOf(alice, UserState.active), userOf(bob, UserState.active), userOf(carol, UserState.suspended))
 
   def agentOf(
     name: String,
@@ -1177,9 +1234,7 @@ object FakeAngbandApi:
       .flatMap(live =>
         Ref.Synchronized
           .make(
-            State(
-              List(userOf(alice, UserState.active), userOf(bob, UserState.active), userOf(carol, UserState.suspended))
-            )
+            State(defaultUsers)
           )
           .map(FakeAngbandApi(self, callback, _, live))
       )
@@ -1204,13 +1259,19 @@ object FakeAngbandApi:
    * `docker-compose.yml`. It listens on `bind`, but the browser reaches it at
    * `http://localhost:<port>`, the address its GitHub page gives.
    */
-  def serve(port: Int, callback: String, bind: String = "127.0.0.1"): Task[Nothing] =
+  def serve(
+    port: Int,
+    callback: String,
+    bind: String = "127.0.0.1",
+    scenario: Scenario = Scenario.Default
+  ): Task[Nothing] =
     for
       fake <- make(ZIO.succeed(s"http://localhost:$port"), callback)
-      _    <- Console.printLine(s"Not angband-api, not GitHub: http://localhost:$port, back to $callback")
-      now  <- Clock.currentDateTime
-      _    <- samples(fake, now) *> fake.pace(2.seconds)
-      _    <-
+      _    <- Console.printLine(
+             s"Not angband-api, not GitHub: http://localhost:$port, back to $callback, scenario ${scenario.name}"
+           )
+      _ <- fake.reset(Some(scenario)) *> fake.pace(2.seconds)
+      _ <-
         ZIO
           .foreachDiscard(requests)(d =>
             ZIO.sleep(2.seconds) *> Clock.currentDateTime.flatMap(at => fake.decide(alice, "orca", d.copy(time = at)))
@@ -1228,7 +1289,7 @@ object FakeAngbandApi:
 /**
  * Agents and requests to look at, for `serve`.
  */
-private def samples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
+private[fake] def samples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
   agentSamples(fake, now) *> runSamples(fake, now) *> repositorySamples(fake)
 
 /**
@@ -1311,7 +1372,8 @@ private val requests: List[Decision] =
  * `scripts/fake-api.sh`: its port is `FAKE_API_PORT` (8888 by default), and
  * GitHub's page sends the browser back to `ANGBAND_WEB_CALLBACK` (Vite's, by
  * default). It listens on `FAKE_API_BIND`, 127.0.0.1 by default: its image sets
- * 0.0.0.0, and docker-compose.yml publishes it on 127.0.0.1 only.
+ * 0.0.0.0, and docker-compose.yml publishes it on 127.0.0.1 only. It starts
+ * with `FAKE_SCENARIO`'s data (`Scenario`): `default` by default.
  */
 object FakeAngbandApiMain extends ZIOAppDefault:
   def run =
@@ -1324,11 +1386,15 @@ object FakeAngbandApiMain extends ZIOAppDefault:
           .orElseFail(
             IllegalArgumentException(s"FAKE_API_PORT: a port number (1 to 65535), not ${sys.env("FAKE_API_PORT")}")
           )
+      scenario <- ZIO
+                    .fromEither(Scenario.named(sys.env.getOrElse("FAKE_SCENARIO", "default")))
+                    .mapError(wrong => IllegalArgumentException(s"FAKE_SCENARIO: $wrong"))
       end <-
         FakeAngbandApi.serve(
           port,
           sys.env.getOrElse("ANGBAND_WEB_CALLBACK", "http://localhost:5173/login/callback"),
-          sys.env.getOrElse("FAKE_API_BIND", "127.0.0.1")
+          sys.env.getOrElse("FAKE_API_BIND", "127.0.0.1"),
+          scenario
         )
     yield end
 
