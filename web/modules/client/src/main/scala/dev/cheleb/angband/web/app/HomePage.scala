@@ -15,20 +15,31 @@ object HomePage:
       cls := "scene-page home-page",
       div(
         cls := "scene",
-        h1(cls := "sr-only", "Angband Synth"),
-        child <-- Session.account.map {
-          case Some(account) if account.standing == Standing.User =>
-            div(
-              cls := "home-actions",
-              a(cls := "scene-button", href           := s"/${Pages.agents}", "Agents"),
-              a(cls := "scene-button secondary", href := s"/${Pages.runs}", "Runs"),
-              a(cls := "scene-button secondary", href := s"/${Pages.profile}", "Profile")
-            )
-          case Some(_) => div(cls := "home-actions", a(cls := "scene-button", href := "/register", "Your request"))
-          case None    => loggedOut
-        },
+        h1(cls  := "sr-only", "Angband Synth"),
         div(cls := "scene-status", "Server status ", ServerStatus())
-      )
+      ),
+      child <-- Session.account.map {
+        case Some(account) if account.standing == Standing.User =>
+          div(
+            cls := "home-actions",
+            a(
+              cls  := "home-image-button",
+              href := s"/${Pages.agents}",
+              img(src := "/img/ai/agents.webp", alt := "Agents")
+            ),
+            a(
+              cls  := "home-image-button",
+              href := s"/${Pages.runs}",
+              img(src := "/img/ai/runs.webp", alt := "Runs")
+            )
+          )
+        case Some(_) =>
+          div(
+            cls := "home-actions",
+            a(cls := "scene-button", href := "/register", "Your request")
+          )
+        case None => loggedOut
+      }
     )
 
   private def loggedOut =
