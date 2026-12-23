@@ -292,22 +292,6 @@ main:has(.scene-page) {
   background: #05080b;
 }
 
-/* Between the two spires of the tower. */
-.home-eye {
-  position: absolute;
-  left: calc(1642 * var(--u));
-  top: calc(111 * var(--u));
-  width: calc(680 * var(--u));
-  pointer-events: none;
-  animation: home-eye 5s ease-in-out infinite alternate;
-}
-
-@keyframes home-eye {
-  from {
-    opacity: 0.6;
-  }
-}
-
 /* Below the painted title. */
 .home-actions {
   position: absolute;

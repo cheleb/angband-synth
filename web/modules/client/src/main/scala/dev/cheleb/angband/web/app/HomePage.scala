@@ -15,8 +15,7 @@ object HomePage:
       cls := "scene-page home-page",
       div(
         cls := "scene",
-        h1(cls  := "sr-only", "Angband Synth"),
-        img(cls := "home-eye", src := "/img/ai/eye-network.webp", alt := ""),
+        h1(cls := "sr-only", "Angband Synth"),
         child <-- Session.account.map {
           case Some(account) if account.standing == Standing.User =>
             div(

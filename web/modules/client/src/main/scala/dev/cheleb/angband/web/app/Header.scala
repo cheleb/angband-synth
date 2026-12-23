@@ -11,7 +11,6 @@ object Header:
       cls := "app-header",
       a(cls := "brand", href := "/", "Angband"),
       navTag(
-        a(href := "/", "Home"),
         child <-- Session.account.map {
           case Some(account) if account.standing == Standing.User =>
             span(
