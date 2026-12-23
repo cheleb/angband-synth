@@ -1,0 +1,36 @@
+# ArgoCD's Applications for one environment: the chart from Angband's repository, the values from yours. Copy it to your
+# configuration repository, and apply it as a cluster admin, after the AppProject (3-angband.md). CHANGE both revisions
+# and the configuration repository's address.
+# As in deploy/argocd/applications.yaml: not an app-of-apps, and deleting an Application leaves what it deployed.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: angband-crds, namespace: argocd}
+spec:
+  project: angband
+  source:
+    repoURL: https://github.com/cheleb/angband-synth.git
+    targetRevision: __ANGBAND_COMMIT__
+    path: deploy/crds
+  destination: {server: https://kubernetes.default.svc, namespace: angband-crds-unused}
+  syncPolicy:
+    automated: {prune: false, selfHeal: true}     # never prune a CRD: its objects would go with it
+    syncOptions: [ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: angband, namespace: argocd}
+spec:
+  project: angband
+  sources:
+  - repoURL: https://github.com/cheleb/angband-synth.git
+    targetRevision: __ANGBAND_COMMIT__            # the same commit, always
+    path: deploy/charts/angband
+    helm:
+      releaseName: angband
+      valueFiles: [$config/values.yaml, $config/images.yaml]
+  - repoURL: https://git.example.com/platform/angband-config.git
+    targetRevision: main
+    ref: config
+  destination: {server: https://kubernetes.default.svc, namespace: angband-egress}
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}

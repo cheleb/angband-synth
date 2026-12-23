@@ -3,13 +3,14 @@ TOOL := go tool -modfile=tools/go.mod
 IMAGE ?= ghcr.io/cheleb/angband-authz
 TAG ?= dev
 
-.PHONY: all generate test lint vuln secrets verify image cache-image agent-image chart rules e2e-cluster e2e e2e-real
+.PHONY: all generate test lint vuln secrets verify image cache-image agent-image web web-content web-vuln web-db web-image web-image-vuln chart rules e2e-cluster e2e e2e-real
 
 all: generate lint test
 
 generate:
 	$(TOOL) controller-gen object paths=./api/...
 	$(TOOL) controller-gen crd paths=./api/... output:crd:artifacts:config=deploy/crds
+	$(TOOL) oapi-codegen -config internal/api/gen/oapi-codegen.yaml api/openapi.yaml
 
 # envtest: a real kube-apiserver + etcd for the CRD tests (same minor version as the clusters).
 ENVTEST_K8S_VERSION ?= 1.36.x
@@ -35,17 +36,17 @@ secrets:
 
 # Fails if generated files or go.mod/go.sum are out of date.
 verify: generate
-	git diff --exit-code -- api deploy/crds
+	git diff --exit-code -- api deploy/crds internal/api/gen
 	go mod tidy -diff
 	go -C tools mod tidy -diff
 
 # The Angband chart: lint and render with every values file, then validate against the Kubernetes and Istio
 # schemas (Istio's from the CRDs catalog). Strict: unknown fields fail. AgentGrant is our own CRD, in no catalog:
-# skipped here, and decoded strictly into its Go type by test/chart (TestControllerOn) instead.
+# skipped here (User and Repository too), and decoded strictly into its Go type by test/chart (TestControllerOn, TestUsersParity).
 CHART := deploy/charts/angband
 KUBE_VERSION ?= 1.36.0
 KUBECONFORM := $(TOOL) kubeconform -strict -summary -kubernetes-version $(KUBE_VERSION) \
-	-skip AgentGrant -schema-location default \
+	-skip AgentGrant,User,Repository,Profile -schema-location default \
 	-schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
 chart:
@@ -54,6 +55,9 @@ chart:
 	  helm lint --quiet $(CHART) -f $$v; \
 	  helm template angband $(CHART) -f $$v | $(KUBECONFORM) -; \
 	done
+	@out="$$(gofmt -l test/chart)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	go vet ./test/chart/
+	$(TOOL) staticcheck ./test/chart/
 	CHART_TEST=1 go test ./test/chart/
 	$(MAKE) rules
 # (The CRD itself is checked by a real API server in the envtest tests.)
@@ -64,6 +68,40 @@ image:
 # angband-cache, the shared artifact cache (plans/phase-7f-artifact-cache.md).
 cache-image:
 	docker build -f images/angband-cache/Dockerfile -t ghcr.io/cheleb/angband-cache:$(TAG) .
+
+# The web UI (web/, plans/phase-8-api-and-web.md): format, compile, tests (its Tapir client against api/openapi.yaml
+# too), then what its image holds, in web/target/image. Needs a JDK, sbt and bun; the registrations' tests run when
+# TEST_DATABASE_URL names a PostgreSQL (`make web-db` starts one). web-content is the last part alone, untested: what
+# the e2e tests and the published image need.
+WEB_IMAGE := web/target/image
+WEB_SBT = server/stage
+web: WEB_SBT = scalafmtCheckAll; compile; Test/compile; test; server/stage
+web web-content:
+	cd web && sbt -batch "$(WEB_SBT)"
+	cd web/modules/client && bun install --frozen-lockfile && MOD=ESModule bun run build
+	rm -rf $(WEB_IMAGE) && mkdir -p $(WEB_IMAGE)/app $(WEB_IMAGE)/static
+	cp -R web/modules/backend/server/target/universal/stage/lib $(WEB_IMAGE)/lib
+	mv $(WEB_IMAGE)/lib/dev.cheleb.*-SNAPSHOT.jar $(WEB_IMAGE)/app/
+	cp -R web/modules/client/dist $(WEB_IMAGE)/static/public
+	find $(WEB_IMAGE)/static -name '*.map' -delete
+
+# Known vulnerabilities in the web UI's Java, Scala and npm packages (make vuln reads Go only). Needs osv-scanner; an
+# exception goes in web/osv-scanner.toml, with its reason and an end date. It sends package names and versions to osv.dev.
+web-vuln:
+	cd web && sbt -batch server/writeLockfile
+	osv-scanner scan source --config web/osv-scanner.toml --lockfile web/modules/backend/server/target/gradle.lockfile \
+	  --lockfile web/modules/client/bun.lock
+
+web-db:
+	docker compose -f web/docker-compose.yml up -d --wait
+	@echo "export TEST_DATABASE_URL=jdbc:postgresql://localhost:5432/angband_web"
+
+web-image:
+	docker build -f images/angband-web/Dockerfile -t ghcr.io/cheleb/angband-web:$(TAG) $(WEB_IMAGE)
+
+# The same for the image itself, its base's packages too: fails on what a newer version fixes.
+web-image-vuln:
+	scripts/image-vulns.sh ghcr.io/cheleb/angband-web:$(TAG)
 
 # The agent image (images/agent, target claude) for this machine's architecture, as OrbStack's values name it.
 agent-image:

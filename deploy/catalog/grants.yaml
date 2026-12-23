@@ -1,10 +1,12 @@
 # The secret catalog: each secret's placeholder, allowed hosts and headers, and where its value comes from.
 # What each agent may use is NOT here: it is its AgentGrant. A grant can only reference these secrets and narrow them
-# (github-app: repositories within the "repositories" ceiling).
+# (github-app: to one repository, which GitHub decides the user may reach; decision 33). No list of repositories: the
+# App's installation is the limit. A github-app source may still name repositories, as a ceiling.
 # Apply with: scripts/render-grants.sh <env> | kubectl apply -f -
-# It fills in the egress namespace from deploy/values/<env>.yaml, and the __WIF_*__ and __GH_APP_*__ values from
-# ~/.config/angband-catalog/<kube context>/ (wif.env, github-app.env); until then, those secrets are "unavailable" and
-# only requests using them are denied. It stays applied by hand while it holds private account IDs.
+# It fills in the egress namespace from deploy/values/<env>.yaml, and leaves out the __WIF_*__ and __GH_APP_*__ lines
+# (step 17, plans/catalog-free-organizations.md): no installation and no Anthropic organization of its own, each
+# organization a GitHubInstallation, linked to an AnthropicOrganization. With --with-ids (the rollback), it fills them
+# in from ~/.config/angband-catalog/<kube context>/ (wif.env, github-app.env), as before.
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: angband-grants, namespace: __EGRESS_NS__}
@@ -14,8 +16,7 @@ data:
       GITHUB_TOKEN: {placeholder: ANGBAND_PH_GITHUB_TOKEN, hosts: [github.com, api.github.com], surfaces: [authorization]}
       ANTHROPIC_API_KEY: {placeholder: ANGBAND_PH_ANTHROPIC_API_KEY, hosts: [api.anthropic.com], surfaces: [x-api-key], source: {type: file}}
       # A person's Claude subscription (plans/claude-subscription.md): the token of `claude setup-token`. Personal
-      # (scope user, plans/phase-7g-users.md): each user puts their own, `scripts/store.sh put --env E --user <id>
-      # CLAUDE_OAUTH -`, and an agent gets its namespace's user's, as CLAUDE_CODE_OAUTH_TOKEN with
+      # (scope user, plans/phase-7g-users.md): each user stores their own, `angband secrets set CLAUDE_OAUTH`, and an agent gets its namespace's user's, as CLAUDE_CODE_OAUTH_TOKEN with
       # `angband up --anthropic personal`. Needs secretStore.personalKeys to list it.
       CLAUDE_OAUTH: {placeholder: ANGBAND_PH_CLAUDE_OAUTH, hosts: [api.anthropic.com], surfaces: [authorization], source: {type: file}, scope: user}
       ANTHROPIC_FEDERATED:
@@ -35,8 +36,7 @@ data:
           type: github-app
           clientId: __GH_APP_CLIENT_ID__
           installationId: "__GH_APP_INSTALLATION_ID__"
-          privateKey: GITHUB_APP_PRIVATE_KEY
-          repositories: [angband-spike, angband-spike-other, angband-scala]   # ceiling: an AgentGrant scopes it to its repo
+          privateKey: GITHUB_APP_PRIVATE_KEY   # every App secret but GITHUB_APP_CHECK is scoped by its grant (ScopeRequired)
           permissions: {contents: read}
       GITHUB_APP_RW:
         placeholder: ANGBAND_PH_GITHUB_APP_RW
@@ -47,7 +47,6 @@ data:
           clientId: __GH_APP_CLIENT_ID__
           installationId: "__GH_APP_INSTALLATION_ID__"
           privateKey: GITHUB_APP_PRIVATE_KEY
-          repositories: [angband-spike, angband-spike-other, angband-scala]   # ceiling: an AgentGrant scopes it to its repo
           permissions: {contents: write, pull_requests: write}
       # angband-controller's own (phase 7d, docs/guide/13-triggers.md): it reads and labels issues, comments, and
       # lists PRs. The App needs issues: write first (accepted on the installation), or every token of this secret
@@ -61,5 +60,17 @@ data:
           clientId: __GH_APP_CLIENT_ID__
           installationId: "__GH_APP_INSTALLATION_ID__"
           privateKey: GITHUB_APP_PRIVATE_KEY
-          repositories: [angband-spike, angband-spike-other, angband-scala]   # ceiling: the controller's grant scopes it
           permissions: {issues: write, pull_requests: read}
+      # angband-api's own (phase 8, step 7b, docs/guide/13-triggers.md): whether the App reaches a repository someone
+      # declares or starts an agent on, and the user's permission there.
+      GITHUB_APP_CHECK:
+        placeholder: ANGBAND_PH_GITHUB_APP_CHECK
+        hosts: [api.github.com]
+        surfaces: [authorization]
+        source:
+          type: github-app
+          clientId: __GH_APP_CLIENT_ID__
+          installationId: "__GH_APP_INSTALLATION_ID__"
+          privateKey: GITHUB_APP_PRIVATE_KEY
+          permissions: {metadata: read}
+          installation: true   # the only App secret a grant may hold unscoped: angband-api lists the installation (decision 33)

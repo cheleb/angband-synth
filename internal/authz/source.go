@@ -119,7 +119,8 @@ func (c *tokenCache) Value(ctx context.Context) (string, error) {
 	if c.maxCache > 0 && life > c.maxCache {
 		life = c.maxCache
 	}
-	c.token, c.renewAt = tok, c.now().Add(life)
+	// Round(0): compare the wall clock. The monotonic one stops while the machine sleeps, so a token would outlive its expiry.
+	c.token, c.renewAt = tok, c.now().Add(life).Round(0)
 	c.log.Info(c.msg, append([]any{"secret", c.name, "expires_in_s", int(ttl.Seconds()), "renew_in_s", int(life.Seconds()),
 		"took_ms", took.Milliseconds()}, attrs...)...)
 	return tok, nil
@@ -152,6 +153,14 @@ func NewWIFSource(name string, cfg WIFConfig, mint TokenMinter, client *http.Cli
 		}}
 	return w
 }
+
+// exchangeError is the token endpoint's refusal, with its HTTP status.
+type exchangeError struct {
+	status int
+	msg    string
+}
+
+func (e *exchangeError) Error() string { return e.msg }
 
 type tokenResponse struct {
 	AccessToken string `json:"access_token"`
@@ -191,7 +200,7 @@ func (w *WIFSource) exchange(ctx context.Context) (string, time.Duration, error)
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode != http.StatusOK {
 		// The body carries only an error type/message (never a token), but keep it short.
-		return "", 0, fmt.Errorf("token exchange: HTTP %d: %.200s", resp.StatusCode, raw)
+		return "", 0, &exchangeError{status: resp.StatusCode, msg: fmt.Sprintf("token exchange: HTTP %d: %.200s", resp.StatusCode, raw)}
 	}
 	var tr tokenResponse
 	if err := json.Unmarshal(raw, &tr); err != nil || tr.AccessToken == "" || tr.ExpiresIn <= 0 {

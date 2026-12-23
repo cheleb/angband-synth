@@ -1,12 +1,14 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -29,6 +31,32 @@ type Credential struct {
 	Secret string            `json:"secret"`
 	Env    map[string]string `json:"env"` // variable → placeholder
 	Hosts  []string          `json:"hosts"`
+	// ByGrant marks the organization's access (plans/several-organizations.md, step 15): only for a user an admin
+	// granted it on the repository's organization (User spec.federated), for agents or for runs.
+	ByGrant bool `json:"byGrant,omitempty"`
+}
+
+// Chosen is each provider's choice as an agent or a run gets it: the one asked for, else the provider's default.
+func (cs Credentials) Chosen(asked map[string]string) map[string]string {
+	out := map[string]string{}
+	for prov, pr := range cs {
+		out[prov] = cmp.Or(asked[prov], pr.Default)
+	}
+	return out
+}
+
+// ByGrantSecrets are the secrets of the choices marked byGrant: the organization's access.
+func (cs Credentials) ByGrantSecrets() []string {
+	var out []string
+	for _, pr := range cs {
+		for _, c := range pr.Choices {
+			if c.ByGrant && !slices.Contains(out, c.Secret) {
+				out = append(out, c.Secret)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (cs Credentials) check() error {
@@ -92,7 +120,7 @@ func (cs Credentials) with(p Profile, asked map[string]string) (Profile, error) 
 			if len(cs) == 0 {
 				return Profile{}, fmt.Errorf("credential %s: this cluster's %s has no credentials (format 4): upgrade the chart", prov, ConfigMapName)
 			}
-			return Profile{}, fmt.Errorf("credential %s: no such provider (the cluster has %s)", prov, strings.Join(slices.Sorted(maps.Keys(cs)), ", "))
+			return Profile{}, refuse(Invalid, "credential %s: no such provider (the cluster has %s)", prov, strings.Join(slices.Sorted(maps.Keys(cs)), ", "))
 		}
 	}
 	out := p
@@ -110,7 +138,7 @@ func (cs Credentials) with(p Profile, asked map[string]string) (Profile, error) 
 		}
 		c, ok := pr.Choices[choice]
 		if !ok {
-			return Profile{}, fmt.Errorf("credential %s=%s: no such choice (the cluster has %s)", prov, choice, strings.Join(slices.Sorted(maps.Keys(pr.Choices)), ", "))
+			return Profile{}, refuse(Invalid, "credential %s=%s: no such choice (the cluster has %s)", prov, choice, strings.Join(slices.Sorted(maps.Keys(pr.Choices)), ", "))
 		}
 		if !slices.Contains(out.Secrets, c.Secret) {
 			out.Secrets = append(out.Secrets, c.Secret)
@@ -169,6 +197,46 @@ func UserCredentials(ctx context.Context, kc kubernetes.Interface, namespace str
 		out[prov] = choice
 	}
 	return out, nil
+}
+
+// SetUserCredentials replaces the preferences in namespace with prefs (provider → choice), each checked against the
+// cluster's choices: a provider left out goes back to the cluster's default. The ConfigMap's other keys stay. It
+// returns the preferences as stored.
+func SetUserCredentials(ctx context.Context, kc kubernetes.Interface, namespace string, cs Credentials, prefs map[string]string) (map[string]string, error) {
+	for prov, choice := range prefs {
+		pr, ok := cs[prov]
+		if !ok {
+			return nil, refuse(Invalid, "credential %s: no such provider (the cluster has %s)", prov, strings.Join(slices.Sorted(maps.Keys(cs)), ", "))
+		}
+		if _, ok := pr.Choices[choice]; !ok {
+			return nil, refuse(Invalid, "credential %s=%s: no such choice (the cluster has %s)", prov, choice, strings.Join(slices.Sorted(maps.Keys(pr.Choices)), ", "))
+		}
+	}
+	cms := kc.CoreV1().ConfigMaps(namespace)
+	cm, err := cms.Get(ctx, UserConfigMapName, metav1.GetOptions{})
+	create := apierrors.IsNotFound(err)
+	switch {
+	case create:
+		cm = &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: UserConfigMapName, Namespace: namespace}}
+	case err != nil:
+		return nil, err
+	}
+	if cm.Data == nil {
+		cm.Data = map[string]string{}
+	}
+	for prov := range cs {
+		delete(cm.Data, prov)
+	}
+	maps.Copy(cm.Data, prefs)
+	if create {
+		_, err = cms.Create(ctx, cm, metav1.CreateOptions{})
+	} else {
+		_, err = cms.Update(ctx, cm, metav1.UpdateOptions{})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return maps.Clone(prefs), nil
 }
 
 // UserNamespacePrefix starts a user's namespace: angband-u-<id> (plans/phase-7g-users.md, decision 2; the chart's

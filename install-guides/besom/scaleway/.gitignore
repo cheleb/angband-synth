@@ -1,0 +1,4 @@
+# Its settings hold the encryption salt and, if any were set, encrypted secrets: this repository is public.
+Pulumi.*.yaml
+.scala-build/
+.bsp/

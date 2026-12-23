@@ -16,10 +16,11 @@ CLUSTER=${E2E_CLUSTER:-angband-e2e}
 E2E_DIR=${E2E_DIR:-$ROOT/.scratch/e2e}
 export KUBECONFIG=$E2E_DIR/kubeconfig
 CREDS=$E2E_DIR/creds
-NS=angband-agents EGRESS=angband-egress FAKE_NS=angband-e2e-upstream
-# Every agents' namespace: the shared one and each user's (phase 7g), for trust-manager's CA bundle.
-AGENT_NAMESPACES=("$NS")
-while IFS= read -r id; do [ -n "$id" ] && AGENT_NAMESPACES+=("angband-u-$id"); done < <(yq '.users[].id' deploy/values/e2e.yaml)
+NS=angband-agents EGRESS=angband-egress FAKE_NS=angband-e2e-upstream API_NS=angband-api PERSONAL_NS=angband-user-secrets WEB_NS=angband-web
+# The users' ids and namespaces (phase 7g): angband-users makes the namespaces (phase 8, step 5a).
+USER_IDS=()
+while IFS= read -r id; do [ -n "$id" ] && USER_IDS+=("$id"); done < <(yq '.users[].id' deploy/values/e2e.yaml)
+DAN_ID=da400000-0000-4000-8000-000000000004   # = danID in the tests
 # Pinned like the READMEs.
 CERT_MANAGER=v1.21.3 TRUST_MANAGER=v0.26.0 OPENBAO=0.30.8 ESO=2.15.0
 
@@ -43,16 +44,20 @@ TAG=e2e
 BROKEN="angband-e2e-agent-broken-contract:$TAG angband-e2e-agent-broken-version:$TAG angband-e2e-agent-broken-trust:$TAG"
 if [[ ${E2E_PREBUILT:-} == 1 ]]; then
   # CI builds the images before this script, with a build cache kept between runs (.github/workflows/ci.yml).
-  docker image inspect angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-logs:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN >/dev/null
+  docker image inspect angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-web:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN >/dev/null
 else
+  # The web UI is compiled here, not in its image: a JDK, sbt and bun (web/README.md).
+  make web-content
+  docker build -q -f images/angband-web/Dockerfile -t angband-web:$TAG web/target/image >/dev/null
   # In parallel (the CI time budget: decision 10); each build's failure still stops the script.
   docker build -q -f images/angband-authz/Dockerfile -t angband-authz:$TAG . >/dev/null & b1=$!
   docker build -q -f images/angband-fake-upstream/Dockerfile -t angband-fake-upstream:$TAG . >/dev/null & b2=$!
   docker build -q -f images/angband-cache/Dockerfile -t angband-cache:$TAG . >/dev/null & b4=$!
   docker build -q -f images/angband-controller/Dockerfile -t angband-controller:$TAG . >/dev/null & b5=$!
-  docker build -q -f images/angband-logs/Dockerfile -t angband-logs:$TAG . >/dev/null & b6=$!
+  docker build -q -f images/angband-api/Dockerfile -t angband-api:$TAG . >/dev/null & b7=$!
+  docker build -q -f images/angband-users/Dockerfile -t angband-users:$TAG . >/dev/null & b8=$!
   docker build -q --target e2e -t angband-e2e-agent:$TAG images/agent >/dev/null & b3=$!   # images/agent without claude
-  wait $b1 && wait $b2 && wait $b3 && wait $b4 && wait $b5 && wait $b6
+  wait $b1 && wait $b2 && wait $b3 && wait $b4 && wait $b5 && wait $b7 && wait $b8
   # The broken agents (angband check's negative controls): small layers on the e2e target, built after it.
   for b in contract version trust; do docker build -q --target "broken-$b" -t "angband-e2e-agent-broken-$b:$TAG" images/agent >/dev/null; done
 fi
@@ -61,7 +66,7 @@ JDK=eclipse-temurin:21-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbc
 # Built FROM it, not tagged: a pulled multi-arch image keeps its index, and kind load then looks for every platform's
 # layers ("content digest … not found", CI's Docker); a build holds this machine's platform only.
 docker image inspect angband-e2e-jdk:$TAG >/dev/null 2>&1 || echo "FROM $JDK" | docker build -q -t angband-e2e-jdk:$TAG - >/dev/null
-kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-logs:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN angband-e2e-jdk:$TAG
+kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-web:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN angband-e2e-jdk:$TAG
 
 step "made-up credentials ($CREDS)"
 mkdir -p "$CREDS"; chmod 700 "$CREDS"
@@ -73,21 +78,30 @@ for who in alice bob; do   # each user's own subscription (personal secrets: pla
 done
 rm -f "$CREDS/claude-oauth"   # the environment's own, before 7g step 3
 [[ -s $CREDS/triage-token ]] || { umask 077; printf 'ghp_%s' "$(rnd 36)" > "$CREDS/triage-token"; }   # a triager (T109)
-for who in e2e-alice e2e-dan; do   # writers: a user, and someone who isn't one (T118)
+for who in e2e-alice e2e-bob e2e-carol e2e-dan; do   # writers: users, and someone who isn't one (T118, T119, T121)
   [[ -s $CREDS/writer-token-$who ]] || { umask 077; printf 'ghp_%s' "$(rnd 36)" > "$CREDS/writer-token-$who"; }
 done
 [[ -s $CREDS/mirror-read ]] || { umask 077; printf 'e2e-reader:%s' "$(rnd 32)" > "$CREDS/mirror-read"; }   # the fake manager's account
+[[ -s $CREDS/oauth-client-secret ]] || { umask 077; printf %s "$(rnd 40)" > "$CREDS/oauth-client-secret"; }   # the OAuth app's (T128)
+[[ -s $CREDS/web-db-password ]] || { umask 077; printf %s "$(rnd 40)" > "$CREDS/web-db-password"; }   # the web UI's database's
 if [[ ! -s $CREDS/github-app.pem ]]; then
   (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CREDS/github-app.pem" 2>/dev/null)
 fi
 openssl pkey -in "$CREDS/github-app.pem" -pubout -out "$CREDS/github-app.pub.pem" 2>/dev/null
-if [[ ! -s $CREDS/test-ca.key ]]; then
+# Another organization's App, its own key (step 14a, T145): the fake's org-b installation.
+if [[ ! -s $CREDS/github-app-org-b.pem ]]; then
+  (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$CREDS/github-app-org-b.pem" 2>/dev/null)
+fi
+openssl pkey -in "$CREDS/github-app-org-b.pem" -pubout -out "$CREDS/github-app-org-b.pub.pem" 2>/dev/null
+# A week's CA: made again when it has less than a day left (the fake's certificates, the gateway's and the API's
+# trust of it, all restarted below).
+if [[ ! -s $CREDS/test-ca.key ]] || ! openssl x509 -checkend 86400 -noout -in "$CREDS/test-ca.crt" >/dev/null 2>&1; then
   (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 \
     -keyout "$CREDS/test-ca.key" -out "$CREDS/test-ca.crt" -subj "/CN=Angband e2e test CA" 2>/dev/null)
 fi
 
 step "namespaces"
-for n in "${AGENT_NAMESPACES[@]}" $EGRESS $FAKE_NS openbao; do kubectl get ns $n >/dev/null 2>&1 || kubectl create namespace $n; done
+for n in $NS $EGRESS $API_NS $PERSONAL_NS $WEB_NS $FAKE_NS openbao; do kubectl get ns $n >/dev/null 2>&1 || kubectl create namespace $n; done
 
 step "Istio (deploy/istio/README.md)"
 istioctl install -y -f deploy/istio/overlay.yaml
@@ -96,7 +110,7 @@ step "cert-manager and trust-manager (deploy/cert-manager/README.md)"
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version $CERT_MANAGER \
   --namespace cert-manager --create-namespace -f deploy/cert-manager/cert-manager.values.yaml --wait
 helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager --version $TRUST_MANAGER \
-  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$(IFS=,; echo "${AGENT_NAMESPACES[*]}"),$EGRESS}" --wait
+  --namespace cert-manager -f deploy/cert-manager/trust-manager.values.yaml --set "app.targetNamespaces={$NS,$EGRESS,$PERSONAL_NS,$API_NS,$WEB_NS}" --wait
 kubectl get clusterissuer angband-ca >/dev/null 2>&1 || scripts/rotate-ca.sh init
 
 step "the fake upstream"
@@ -104,13 +118,17 @@ kubectl -n $FAKE_NS create secret tls angband-fake-upstream-ca --cert="$CREDS/te
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n $FAKE_NS create secret generic angband-fake-upstream-creds --from-file=pat="$CREDS/github-token" \
   --from-file=api-key="$CREDS/anthropic-api-key" --from-file=claude-oauth-alice="$CREDS/claude-oauth-alice" --from-file=claude-oauth-bob="$CREDS/claude-oauth-bob" --from-file=app-public-key.pem="$CREDS/github-app.pub.pem" \
-  --from-file=mirror-read="$CREDS/mirror-read" --from-file=triage-token="$CREDS/triage-token" \
-  --from-file=writer-token-e2e-alice="$CREDS/writer-token-e2e-alice" --from-file=writer-token-e2e-dan="$CREDS/writer-token-e2e-dan" \
+  --from-file=app-public-key-org-b.pem="$CREDS/github-app-org-b.pub.pem" \
+  --from-file=oauth-client-secret="$CREDS/oauth-client-secret" --from-file=mirror-read="$CREDS/mirror-read" --from-file=triage-token="$CREDS/triage-token" \
+  --from-file=writer-token-e2e-alice="$CREDS/writer-token-e2e-alice" --from-file=writer-token-e2e-bob="$CREDS/writer-token-e2e-bob" \
+  --from-file=writer-token-e2e-carol="$CREDS/writer-token-e2e-carol" --from-file=writer-token-e2e-dan="$CREDS/writer-token-e2e-dan" \
   --dry-run=client -o yaml | kubectl apply -f -
 sed "s|__ISSUER__|$ISSUER|" test/e2e/manifests/fake-upstream.yaml | kubectl apply -f -
-# Its CA, for the gateway (a Secret: DestinationRule credentialName) and angband-authz (a ConfigMap).
+# Its CA, for the gateway (a Secret: DestinationRule credentialName), angband-authz and angband-api (ConfigMaps).
 kubectl -n $EGRESS create secret generic angband-e2e-upstream-ca --from-file=ca.crt="$CREDS/test-ca.crt" --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n $EGRESS create configmap angband-e2e-upstream-ca --from-file=ca.crt="$CREDS/test-ca.crt" --dry-run=client -o yaml | kubectl apply -f -
+for n in $EGRESS $API_NS; do
+  kubectl -n $n create configmap angband-e2e-upstream-ca --from-file=ca.crt="$CREDS/test-ca.crt" --dry-run=client -o yaml | kubectl apply -f -
+done
 # The images keep their tag (e2e, pullPolicy Never): an unchanged manifest restarts nothing, so a rebuilt image would
 # never run (lesson 20). Restart what this script just built.
 kubectl -n $FAKE_NS rollout restart deploy/angband-fake-upstream >/dev/null
@@ -132,6 +150,10 @@ scripts/store.sh setup --env e2e --egress-namespace $EGRESS
 helm upgrade --install external-secrets external-secrets/external-secrets --version $ESO \
   --namespace external-secrets --create-namespace -f deploy/secret-store/external-secrets.values.yaml \
   --set scopedNamespace=$EGRESS --wait
+helm upgrade --install external-secrets-users external-secrets/external-secrets --version $ESO \
+  --namespace external-secrets -f deploy/secret-store/external-secrets-users.values.yaml --wait
+helm upgrade --install external-secrets-web external-secrets/external-secrets --version $ESO \
+  --namespace external-secrets -f deploy/secret-store/external-secrets-web.values.yaml --wait
 scripts/store.sh put --env e2e GITHUB_TOKEN "$CREDS/github-token"
 scripts/store.sh put --env e2e ANTHROPIC_API_KEY "$CREDS/anthropic-api-key"
 scripts/store.sh delete --env e2e CLAUDE_OAUTH 2>/dev/null || true   # the environment's own, before 7g step 3
@@ -140,29 +162,62 @@ scripts/store.sh delete --env e2e CLAUDE_OAUTH 2>/dev/null || true   # the envir
 scripts/store.sh setup-user --env e2e --user a11ce000-0000-4000-8000-000000000001
 scripts/store.sh put --env e2e --user a11ce000-0000-4000-8000-000000000001 CLAUDE_OAUTH - < "$CREDS/claude-oauth-alice"
 scripts/store.sh put --env e2e --user b0b00000-0000-4000-8000-000000000002 CLAUDE_OAUTH - < "$CREDS/claude-oauth-bob"
+# Dan isn't a user (yet): the tests make him one while everything runs (T123), and his value is here already.
+scripts/store.sh put --env e2e --user "$DAN_ID" CLAUDE_OAUTH - < "$CREDS/claude-oauth-bob"
 scripts/store.sh put --env e2e E2E_MIRROR_READ "$CREDS/mirror-read"
+scripts/store.sh put --env e2e --api GITHUB_OAUTH_CLIENT_SECRET "$CREDS/oauth-client-secret"
+scripts/store.sh put --env e2e --web DATABASE_PASSWORD "$CREDS/web-db-password"
 scripts/store.sh import-app-key --env e2e "$CREDS/github-app.pem"
+scripts/store.sh import-app-key --env e2e --owner org-b "$CREDS/github-app-org-b.pem"   # github-app-e2e_org-b
 
 step "Angband (the chart, with helm: deploy/values/e2e.yaml)"
 kubectl apply --server-side -f deploy/crds/
-# The chart owns its namespaces (labels included): the shared agents' one, each user's, the egress one. They exist
+# The first organization (step 17): no longer the catalog's own, but objects, as an operator renders them on OrbStack
+# (docs/installation.md, part AA): its GitHubInstallation, with the catalog's Transit key, linked to the
+# AnthropicOrganization e2e, with the fake's made-up IDs.
+CATALOG_DIR=$E2E_DIR/catalog
+mkdir -p "$CATALOG_DIR" && chmod 700 "$CATALOG_DIR"
+printf 'GH_APP_CLIENT_ID=Iv1.e2etest\nGH_APP_INSTALLATION_ID=4242\nGH_APP_SIGNER=transit:github-app-e2e\nGH_APP_OWNER=angband-e2e\n' > "$CATALOG_DIR/github-app.env"
+printf 'WIF_ORG_ID=e2e-org-0001\nWIF_RULE_ID=fdrl_e2etest0001\nWIF_WORKSPACE_ID=wrkspc_e2etest01\n' > "$CATALOG_DIR/wif_e2e.env"
+ANGBAND_CATALOG_DIR=$CATALOG_DIR scripts/render-anthropic-organization.sh e2e | kubectl apply -f - >/dev/null
+ANGBAND_CATALOG_DIR=$CATALOG_DIR scripts/render-installation.sh --first --anthropic e2e e2e angband-e2e | kubectl apply -f - >/dev/null
+# The chart owns its namespaces (labels included): the shared agents' one, the egress one, the API's. They exist
 # already (the store and trust-manager needed them), so mark them for helm to adopt, as ArgoCD does.
-for n in "${AGENT_NAMESPACES[@]}" $EGRESS; do
+for n in $NS $EGRESS $API_NS $PERSONAL_NS $WEB_NS; do
   kubectl label ns $n app.kubernetes.io/managed-by=Helm --overwrite >/dev/null
   kubectl annotate ns $n meta.helm.sh/release-name=angband meta.helm.sh/release-namespace=default --overwrite >/dev/null
 done
+# The users' namespaces are angband-users' since step 5a; on a cluster set up before, they're still the chart's
+# release's: keep, or the upgrade that stops rendering them deletes them (and the workspaces in them).
+for id in "${USER_IDS[@]}"; do
+  kubectl get ns "angband-u-$id" >/dev/null 2>&1 && kubectl annotate ns "angband-u-$id" helm.sh/resource-policy=keep --overwrite >/dev/null
+done
 # --force-conflicts: the tests edit the catalog's ConfigMap (their own field manager); the chart takes it back here.
-helm upgrade --install angband deploy/charts/angband --namespace default -f deploy/values/e2e.yaml --set cluster.apiServer.ip="$API_IP" --force-conflicts
-kubectl -n $EGRESS rollout restart deploy/angband-authz deploy/angband-cache deploy/angband-logs >/dev/null
+# Two addresses for the API server, the real one last: as on a managed cluster that publishes several (192.0.2.1 is nobody's).
+helm upgrade --install angband deploy/charts/angband --namespace default -f deploy/values/e2e.yaml --set cluster.apiServer.ip= --set "cluster.apiServer.ips={192.0.2.1,$API_IP}" --force-conflicts
+kubectl -n $EGRESS rollout restart deploy/angband-authz deploy/angband-cache deploy/angband-users >/dev/null
+kubectl -n $API_NS rollout restart deploy/angband-api >/dev/null
+kubectl -n $WEB_NS rollout restart deploy/angband-web >/dev/null
 kubectl -n $NS rollout restart deploy/angband-controller >/dev/null
 kubectl -n $EGRESS rollout status deploy/angband-authz --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-egress-gateway --timeout=180s
 kubectl -n $EGRESS rollout status deploy/angband-cache --timeout=180s
-kubectl -n $EGRESS rollout status deploy/angband-logs --timeout=180s
+kubectl -n $EGRESS rollout status deploy/angband-users --timeout=180s
+# Each user's namespace and bindings, then the personal values stored above (Carol has none: not Ready, by design).
+kubectl wait users --all --for=condition=Ready --timeout=120s
+# The repository the controller watches: its access to it (angband-users, then angband-authz's answer).
+kubectl wait repositories.angband.io --all --for=condition=Ready --timeout=120s
+# From before step 5b, in the egress namespace: no one reads them any more.
+kubectl -n $EGRESS delete externalsecrets -l app.kubernetes.io/managed-by=angband-users --ignore-not-found
+kubectl -n $PERSONAL_NS wait externalsecret angband-user-${USER_IDS[0]}-claude-oauth angband-user-${USER_IDS[1]}-claude-oauth --for=condition=Ready --timeout=120s
 kubectl -n $NS rollout status deploy/angband-controller --timeout=180s
-# The users' personal values reach angband-authz after their Secrets do (ESO, then the kubelet's sync of the projected
-# volume): wait until every replica has as many as there are Secrets, or the first `up --anthropic personal` is refused.
-want=$(kubectl -n $EGRESS get secrets -o name | grep -c '^secret/angband-user-' || true)
+kubectl -n $API_NS rollout status deploy/angband-api --timeout=180s
+kubectl -n angband-ingress rollout status deploy/angband-ingress --timeout=180s
+kubectl -n $WEB_NS rollout status deploy/angband-web-db --timeout=180s
+kubectl -n $WEB_NS rollout status deploy/angband-web --timeout=300s   # restarted until its database answers
+# The users' personal values reach angband-authz as their Secrets appear (a watch): wait until every replica has as many
+# as there are Secrets, or the first `up --anthropic personal` is refused.
+want=$(kubectl -n $PERSONAL_NS get secrets -o name | grep -c '^secret/angband-user-' || true)
 for _ in $(seq 1 60); do
   ok=1
   for p in $(kubectl -n $EGRESS get pods -l app=angband-authz -o name); do

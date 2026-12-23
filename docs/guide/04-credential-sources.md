@@ -49,7 +49,8 @@ The agent's placeholder is sent as `Authorization: Bearer` (`ANTHROPIC_AUTH_TOKE
 - Anthropic never connects to the cluster. Upload the cluster's **public keys** once (`jwks: {type: inline}`). The issuer URL is only compared, as text, with the token's `iss`.
   - The keys are at `kubectl get --raw /openid/v1/jwks`.
   - The issuer is at `kubectl get --raw /.well-known/openid-configuration` (OrbStack's is `https://kubernetes.default.svc.cluster.local`).
-- Inline keys never refresh by themselves. **Re-upload them after the cluster's signing key rotates** (`scripts/wif-rotate-jwks.sh`).
+- Inline keys never refresh by themselves. **Re-upload them after the cluster's signing key rotates**, to every
+  Anthropic organization that trusts the cluster: [the runbook](09-operations.md#the-clusters-signing-key-rotated).
 - The only network need is **outbound** access to `api.anthropic.com`, through the gateway's pass-through listener ([page 2](02-istio-egress-gateway.md)).
 
 **Account and setup requirements (found the hard way):**
@@ -75,6 +76,74 @@ The agent's placeholder is sent as `Authorization: Bearer` (`ANTHROPIC_AUTH_TOKE
 - **Refusals are an opaque `401 Authentication failed`.** The reason (an unknown `kid`, a mismatched subject, a missing workspace…) is only shown in the Console's **authentication history**. Keep the `request_id`.
 - **IDs are validated more strictly than their prefix.** An invented `fdrl_…` is refused as **malformed** (`400`) before authentication. To test a real refusal, use a **wrong organization ID**: it's well-formed and gets the `401` (T36).
 - The `400` messages are explicit (for example "federation_rule_id is not a well-formed fdrl_ tagged ID"). Use them to catch configuration mistakes.
+
+### More Anthropic organizations
+
+The catalog's `anthropic-wif` secret names one organization. **Another one is an `AnthropicOrganization` object**
+(cluster-scoped, `kubectl get anthorg`; [plans/anthropic-organizations.md](../../plans/anthropic-organizations.md),
+step 16): its organization, federation rule, and optionally its workspace and service account. IDs only: the exchange
+needs no secret, and the token endpoint and audience are the catalog's, unless the object sets its own (`audience`,
+`tokenUrl`, step 17a: a federation rule that asks for another audience; the endpoint only on a host angband-authz may
+call, or the object is `Refused`).
+
+```yaml
+apiVersion: angband.io/v1alpha1
+kind: AnthropicOrganization
+metadata: {name: acme}                  # a DNS label: GitHub organizations name it
+spec:
+  organizationId: 3f2a9c1e-…
+  federationRuleId: fdrl_…              # its rule, trusting this cluster's angband-authz (the rule above)
+  workspaceId: wrkspc_…                 # where the usage shows
+```
+
+- **Its organization sets it up first,** as above: a Team organization, a federation rule for this cluster's issuer
+  and keys, and the subject `system:serviceaccount:<egress-ns>:angband-authz`. Then the object.
+- **angband-authz checks it** within seconds, and every 10 minutes: one exchange with its IDs, the token dropped.
+  `kubectl get anthorg` shows `Accepted`: `Valid`; `Refused`, with Anthropic's answer (an unknown rule, an
+  organization that doesn't trust this cluster: read its authentication history); `Unreachable`, tried again; or
+  `NoCatalog`, with no `anthropic-wif` secret in the catalog to take the endpoint from, or one whose endpoint
+  angband-authz may not call (saying which). An accepted one that
+  Anthropic can't be asked about later stays accepted: an outage doesn't cut its agents off, and a changed spec is
+  checked anew.
+- **A GitHub organization names one** in its `GitHubInstallation`, `spec.anthropic: acme`, and its repositories'
+  federated tokens come from it (step 16b). For each grant with an `anthropic-wif` secret, angband-authz takes the
+  organization from the grant's repository (`angband.io/repo`):
+
+  | The repository's owner | Its federated tokens |
+  |---|---|
+  | one whose accepted `GitHubInstallation` links an accepted `AnthropicOrganization` | that organization's IDs, at the catalog secret's token endpoint and audience (or the organization's own, `tokenUrl`, `audience`) |
+  | the catalog's own installation's, on a catalog with IDs of its own (before step 17, or rolled back) | the catalog's settings, as before |
+  | another, unlinked, or linked to one that isn't accepted, or with no accepted installation | none: the grant isn't accepted (`NoAnthropicOrganization`), saying which and what to do |
+
+  On a catalog with IDs of its own, a grant naming no repository spends the catalog's, and so does any owner when the
+  catalog names no `owner` and Angband has no installation on it (one organization, as before).
+- **A catalog with no Anthropic organization of its own,** the default since step 17
+  ([below](#a-catalog-with-no-organization-of-its-own)):
+  an `anthropic-wif` secret with no IDs (`source: {type: anthropic-wif}`, an endpoint and audience at most) is the
+  defaults only. Every federated token is then a linked organization's, with no fallback: the catalog's own
+  organization gets none (`NoAnthropicOrganization`, until it is a `GitHubInstallation` like the others), nor a grant
+  naming no repository (`NoRepository`, the shared namespace's). angband-authz logs `anthropic-wif secret: linked
+  organizations only` (T157).
+- **An admin adds it,** or an operator (step 17e, [plans/catalog-free-organizations.md](../../plans/catalog-free-organizations.md),
+  decision 7), once its admins have set up the rule: `angband organizations anthropic add acme --organization-id
+  3f2a9c1e-… --federation-rule fdrl_… [--workspace wrkspc_…] [--service-account svac_…]`, or the web UI's
+  *Organizations*, *Add an Anthropic organization*. angband-api writes the object as that admin, labelled
+  `angband.io/created-by: angband-api`; the CLI and the page wait for the check. Its IDs are never shown again, and an
+  endpoint of its own (`tokenUrl`, `audience`) stays an operator's: the admission policy refuses an admin's object
+  with one, any change to one, and the removal of one an operator applied. Adding gives nothing the organization
+  didn't already give: without its rule trusting this cluster, it's only `Refused`. **Removing** one added this way
+  (`angband organizations anthropic remove acme`, or the page) needs no organization linked to it: angband-api names
+  those to unlink first. Its rule stays in its Anthropic Console, for its admins to delete.
+- **An admin links it** (16c): `angband organizations anthropic <org> acme` (or `none`), or the web UI's
+  *Organizations*; `angband organizations anthropic` lists the objects: names, states, who added them and which
+  organizations link each, never their IDs. Only to one that is
+  `Valid`. An operator still can by hand: `kubectl patch ghi <name> --type merge -p '{"spec":{"anthropic":"acme"}}'`.
+  Unlinked, angband-api refuses the organization's access there in words: a user's grant of it, and `up`/`extend`
+  with `federated`. The grant isn't touched: same secret, same placeholder; angband-authz picks the
+  token, and caches one per organization.
+- **The cluster's keys** go to each organization's rule: after a rotation of the signing key, upload them to every
+  one of them ([the runbook](09-operations.md#the-clusters-signing-key-rotated)). Each has its own admin, so its own
+  admin token.
 
 ## `github-app`: installation tokens
 
@@ -103,7 +172,7 @@ With Transit, angband-authz logs in to the store with a short ServiceAccount tok
 - One App and one key serve every scope: each request says which repositories and permissions it wants.
 - GitHub **adds `metadata:read`** on its own.
 - A token can never exceed the App's own permissions (T44: `Resource not accessible by integration`).
-- The catalog's `repositories` are the **ceiling**. An agent's grant can narrow further ([page 5](05-grants.md)). Agents with the same scope share one token; different scopes get different tokens (T65).
+- The App's installation is the limit; the catalog may add a `repositories` **ceiling**, optional and unused since decision 33. An agent's grant narrows to its own repository ([page 5](05-grants.md)). Agents with the same scope share one token; different scopes get different tokens (T65).
 
 **What a refusal looks like:**
 
@@ -112,6 +181,55 @@ With Transit, angband-authz logs in to the store with a short ServiceAccount tok
 | A repo outside the token | `404`, not `403` (T42) |
 | A push with `contents:read` | `403` (T43) |
 | An unknown installation | `404` at minting time (T47) |
+
+**Other organizations** ([plans/several-organizations.md](../../plans/several-organizations.md), step 14a; T145):
+- The catalog's `github-app` secrets say **what** a token may do (permissions, `installation: true`); their
+  `clientId`, `installationId` and key are **one** installation, the first. `owner` names its account (optional: with
+  it, `owner/repo` of that account means this installation).
+- **Or none,** the default since step 17 ([below](#a-catalog-with-no-organization-of-its-own)): a
+  `github-app` secret with no `clientId`, `installationId`, key or `owner` only says what the organizations'
+  installations ask for. Every organization is then a `GitHubInstallation`; a scope names `owner/repo`
+  (`OwnerRequired` otherwise), and an unscoped secret (`installation: true`) is used through each owner's placeholder,
+  its plain one meaning none. It needs the secret store (Transit), which signs for every App.
+- Another organization is a cluster object, a **`GitHubInstallation`** named after its owner (lower-cased): its App's
+  `clientId`, its `installationId`, and its key in Transit (`github-app-<env>_<owner>`). The catalog's secrets apply to
+  it, with their own permissions. **Adding one by hand** (step 14d): its key with `scripts/store.sh import-app-key
+  --owner`, its object from `scripts/render-installation.sh <env> <owner>`
+  ([another organization](../onboard-organization.md#another-organization)). **Or through angband-api** (step 14e,
+  `angband organizations add <owner>`): GitHub makes the App from Angband's manifest, the API imports its key and
+  writes the object, labelled `angband.io/created-by: angband-api`
+  ([through angband-api](../onboard-organization.md#through-angband-api), [page 15](15-api.md#organizations-onboarded-by-an-admin-step-14e)).
+- **angband-authz checks it:** it asks GitHub, as that App (a JWT signed with the object's key), `GET
+  /app/installations/{id}`, and accepts it only if the installation's account is the owner. Its
+  `status.conditions[Accepted]` says why not:
+
+  | Reason | Meaning |
+  |--------|---------|
+  | `Valid` | GitHub says the installation is the owner's |
+  | `WrongAccount` | it's another account's |
+  | `NotFound` | the App has no such installation |
+  | `Unauthorized` | GitHub refused the JWT: the key isn't that App's |
+  | `Duplicate` | the owner is the catalog's own installation |
+  | `NotInstalled` | no `installationId` yet |
+  | `NoSigner`, `NoCatalog`, `Unreachable` | no store to sign with, no `github-app` secret to say where GitHub is, GitHub not reached (tried again within 20 seconds; every object every 10 minutes) |
+- **The grant's scope picks the installation**, never the request: `owner/repo` is that owner's; a short name is the
+  catalog's own installation, when it has one (`OwnerRequired` otherwise). Each owner's repositories get their own token, from their own installation.
+- **Angband's writers name a repository in full when an installation names its owner** (step 14b, T146): angband-api in
+  the users' grants (`up`, and `extend`, which rewrites a short name from before), angband-users in the controller's,
+  the controller's runs as its watched list does. They read the catalog's `owner`s and the `GitHubInstallation`
+  objects. Once the catalog names its own, a repository of an owner nothing names is refused rather than written
+  short: a short name would be the catalog's organization's repository of that name. A catalog with no installation of
+  its own (step 17) is the same: every name full, an owner no object names refused. Only a catalog whose installation
+  names no `owner` (before step 14) keeps short names.
+- **angband-api and the controller ask GitHub through the right installation** (step 14c, T147): angband-api with an
+  accepted organization's own `GITHUB_APP_CHECK` placeholder (refusing, with `409`, an organization with no accepted
+  installation), the controller with each watched organization's `GITHUB_APP_TRIGGERS` placeholder. On a catalog with an installation of its own, **add
+  its `owner` before a second organization**: without it, the catalog's own repositories have no owner
+  placeholder, and the controller's grant, spanning two installations, has no plain one.
+- **A placeholder per owner:** `ANGBAND_PH_<NAME>__<OWNER>` (the owner upper-cased, `-` as `_`). The plain placeholder
+  means the scope's only owner; with several owners it's denied (`ambiguous_installation`). An owner outside the
+  scope is denied (`owner_not_in_scope`). Unscoped, an `installation: true` secret's plain placeholder is the first
+  installation, and each accepted organization's placeholder its whole installation.
 
 **Clients:**
 - `git` takes the token as the password, with username `x-access-token`;
@@ -125,6 +243,31 @@ With Transit, angband-authz logs in to the store with a short ServiceAccount tok
 - Install it on chosen repositories.
 - The **installation ID** is the number at the end of the installation's settings URL. The **client ID** is on the App's page. Both are identifiers, not secrets.
 - Save the private key with `chmod 600`, and load it with `--from-file`.
+
+## A catalog with no organization of its own
+
+Since step 17 ([plans/catalog-free-organizations.md](../../plans/catalog-free-organizations.md)) the catalog holds no
+private ID. It says what a token may do and where it's asked for; the organizations are cluster objects:
+
+| What | Where |
+|------|-------|
+| Each GitHub organization | a `GitHubInstallation`, the first one included (`scripts/render-installation.sh --first <env> <Owner>` from `github-app.env`, with the catalog's Transit key; the others from `github-app_<owner>.env`, or onboarded through angband-api) |
+| Each Anthropic organization | an `AnthropicOrganization` (`scripts/render-anthropic-organization.sh <name>`, from `wif_<name>.env`) |
+| Which Anthropic organization a GitHub organization spends | its `GitHubInstallation`'s `spec.anthropic` (`--anthropic <name>` when rendering it, or an admin's link) |
+| The catalog | `scripts/render-grants.sh <env>`: every `github-app` secret a template (permissions, hosts), the `anthropic-wif` secret its endpoint and audience only. No file needed |
+
+- **No fallback:** an owner with no accepted installation gets no GitHub token, and one unlinked no federated token,
+  whatever the catalog says. A grant naming no repository gets no federated token (`NoRepository`): the shared
+  namespace holds the controller and its grant, no agents.
+- **Names are always full** (`owner/repo`): angband-api, angband-users and the controller write them so, and angband-authz
+  refuses a short one in a grant written by hand (`OwnerRequired`).
+- **angband-authz logs** `anthropic-wif secret: linked organizations only` and `github-app secret: organizations'
+  installations only` at start. The organizations' own placeholders are the only way to an unscoped secret.
+- **An older catalog still reads as before** (an installation or IDs of its own): `scripts/render-grants.sh --with-ids
+  <env>` renders one, the rollback. angband-api then lists its organization first, with no link and a `detail`
+  saying what it is (an admin can't link it: an operator makes it an object first).
+- **Moving an environment** is one apply: the catalog re-rendered and the first organization's object together
+  ([docs/installation.md, part AA](../installation.md#aa-organizations-without-the-catalogs-on-orbstack)).
 
 ## Choosing between them
 

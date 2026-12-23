@@ -6,10 +6,12 @@ import (
 	"crypto/x509"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +25,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health"
 
+	"github.com/cheleb/angband-synth/api/v1alpha1"
+	"github.com/cheleb/angband-synth/internal/egress"
 	"github.com/cheleb/angband-synth/internal/store"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	authnv1 "k8s.io/api/authentication/v1"
@@ -111,8 +115,10 @@ func (s *server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 
 // Config is angband-authz's configuration. cmd/angband-authz fills it from the environment.
 type Config struct {
-	SecretsDir string        // mounted real values, one file per key
-	ValuesPoll time.Duration // how often SecretsDir is checked for new values (0 = 10 s)
+	SecretsDir string // mounted real values, one file per key
+	// PersonalNamespace holds the personal secrets, a Secret per user and key, watched ("": none).
+	PersonalNamespace string
+	ValuesPoll        time.Duration // how often SecretsDir is checked for new values (0 = 10 s)
 	// AgentNamespaceSelector selects the agents' namespaces (a label selector; "" = DefaultAgentNamespaceSelector):
 	// pods and AgentGrants are watched in every namespace, and trusted only in those.
 	AgentNamespaceSelector string
@@ -196,6 +202,8 @@ func Run(ctx context.Context, c Config) error {
 
 	srv := &server{identity: NewIdentity(log), grants: NewGrantStore(), namespaces: NewNamespaces(), log: log}
 	srv.grants.UserOf = srv.namespaces.User
+	federated := NewFederated()
+	srv.grants.FederatedOf = federated.Of
 	var serving atomic.Bool // the heartbeat: synced, and not stopping
 	if err := registerGauges(meter, func() GrantCounts { return countGrants(srv.policy.Load(), srv.grants.All(), time.Now()) }, serving.Load); err != nil {
 		return fmt.Errorf("metrics: %w", err)
@@ -225,14 +233,14 @@ func Run(ctx context.Context, c Config) error {
 	}
 	// Phase 8b: token traffic leaves through the gateway's pass-through listener (authz has no internet access).
 	tokenEgress := c.TokenEgress
-	base, err := tokenTransport(c.ExtraRootsFile)
+	base, err := egress.Transport(c.ExtraRootsFile)
 	if err != nil {
 		return err
 	}
 	if c.ExtraRootsFile != "" {
 		log.Warn("token endpoints: extra trusted roots (a test setting)", "file", c.ExtraRootsFile)
 	}
-	tokenClient := NewTokenClient(tokenEgress, base, 15*time.Second)
+	tokenClient := egress.Client(tokenEgress, base, 15*time.Second)
 	log.Info("token egress", "via", map[bool]string{true: tokenEgress, false: "direct"}[tokenEgress != ""])
 	var wifMu sync.Mutex
 	wifSources := map[string]*WIFSource{}
@@ -264,8 +272,10 @@ func Run(ctx context.Context, c Config) error {
 	newGitHubApp := func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource {
 		return &GitHubAppFamily{Name: name, Cfg: cfg, Signer: signer, Get: getApp}
 	}
+	// The personal secrets' values: an informer's, below (none without their namespace).
+	personal := NewPersonalValues()
 	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp, ExtraTokenHosts: c.ExtraTokenHosts,
-		UserValues: func(name string) map[string]string { return readUserValues(secretsDir, name, log) }}
+		UserValues: personal.Values}
 	// The secret store's Transit engine: the GitHub App's key stays in the store, which signs the App's JWTs.
 	if c.StoreAddr != "" {
 		sc, err := newStoreClient(c, mint)
@@ -330,7 +340,8 @@ func Run(ctx context.Context, c Config) error {
 	if err != nil {
 		return fmt.Errorf("dynamic client: %w", err)
 	}
-	status := &StatusWriter{Dyn: dyn, Log: log, Policy: srv.policy.Load, Now: time.Now, UserOf: srv.namespaces.User}
+	status := &StatusWriter{Dyn: dyn, Log: log, Policy: srv.policy.Load, Now: time.Now, UserOf: srv.namespaces.User,
+		FederatedOf: federated.Of}
 	grantFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dyn, 0, metav1.NamespaceAll, nil)
 	grantInf := grantFactory.ForResource(AgentGrantGVR).Informer()
 	upsertGrant := func(o any) {
@@ -376,9 +387,123 @@ func Run(ctx context.Context, c Config) error {
 		}
 	}
 
+	// The Users → their grants of the organization's access (step 15b): one given or taken back is a new look at
+	// the grants' status.
+	userInf := grantFactory.ForResource(v1alpha1.UserResource).Informer()
+	userInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc: func(o any) {
+			if u, ok := o.(*unstructured.Unstructured); ok && federated.Upsert(u) {
+				resyncStatus()
+			}
+		},
+		UpdateFunc: func(_, o any) {
+			if u, ok := o.(*unstructured.Unstructured); ok && federated.Upsert(u) {
+				log.Info("user's organization access changed", "user", u.GetName())
+				resyncStatus()
+			}
+		},
+		DeleteFunc: func(o any) {
+			if t, ok := o.(cache.DeletedFinalStateUnknown); ok {
+				o = t.Obj
+			}
+			if u, ok := o.(*unstructured.Unstructured); ok && federated.Delete(u.GetName()) {
+				resyncStatus()
+			}
+		},
+	})
+
+	// Other organizations' installations (plans/several-organizations.md, step 14a): every replica reads their status
+	// and decides with the accepted ones; the elected replica checks each against GitHub and writes it. An accepted one
+	// that comes or goes is a new look at the grants (UnknownInstallation).
+	installs := NewInstallationStore()
+	orgs := NewAnthropicOrgStore()
+	// The catalog alone; srv.policy is it with the accepted installations and Anthropic organizations.
+	var catalog atomic.Pointer[Policy]
+	compose := func() {
+		srv.policy.Store(catalog.Load().WithInstallations(installs.Accepted()).WithAnthropic(orgs.Accepted()))
+	}
+	checker := &InstallationChecker{Dyn: dyn, Log: log, Policy: catalog.Load, Signer: sources.Transit, Client: tokenClient, Now: time.Now}
+	checks := newPending() // installations to check, by name (the elected replica's)
+	checkAll := func() {
+		for _, n := range installs.Names() {
+			checks.add(n)
+		}
+	}
+	instInf := grantFactory.ForResource(v1alpha1.GitHubInstallationResource).Informer()
+	upsertInstall := func(o any) {
+		u, ok := o.(*unstructured.Unstructured)
+		if !ok {
+			return
+		}
+		if installs.Upsert(u) {
+			log.Info("organization installations changed", "accepted", slices.Sorted(maps.Keys(installs.Accepted())))
+			compose()
+			resyncStatus()
+		}
+		checks.add(u.GetName())
+	}
+	instInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    upsertInstall,
+		UpdateFunc: func(_, o any) { upsertInstall(o) },
+		DeleteFunc: func(o any) {
+			if t, ok := o.(cache.DeletedFinalStateUnknown); ok {
+				o = t.Obj
+			}
+			if u, ok := o.(*unstructured.Unstructured); ok && installs.Delete(u.GetName()) {
+				log.Info("organization installation removed", "installation", u.GetName())
+				compose()
+				resyncStatus()
+			}
+		},
+	})
+
+	// Anthropic organizations (plans/anthropic-organizations.md): the elected replica checks each with one token
+	// exchange and writes it (16a); every replica reads their status, and a grant's federated tokens are its
+	// repository's organization's linked one (16b). An accepted one that comes, goes or changes is a new look at the
+	// grants (NoAnthropicOrganization).
+	orgChecker := &AnthropicOrgChecker{Dyn: dyn, Log: log, Policy: catalog.Load, Mint: mint, Client: tokenClient, Now: time.Now}
+	orgChecks := newPending()
+	orgInf := grantFactory.ForResource(v1alpha1.AnthropicOrganizationResource).Informer()
+	checkOrgs := func() {
+		for _, n := range orgInf.GetStore().ListKeys() {
+			orgChecks.add(n)
+		}
+	}
+	addOrg := func(o any) {
+		u, ok := o.(*unstructured.Unstructured)
+		if !ok {
+			return
+		}
+		if orgs.Upsert(u) {
+			log.Info("anthropic organizations changed", "accepted", slices.Sorted(maps.Keys(orgs.Accepted())))
+			compose()
+			resyncStatus()
+		}
+		orgChecks.add(u.GetName())
+	}
+	orgInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    addOrg,
+		UpdateFunc: func(_, o any) { addOrg(o) },
+		DeleteFunc: func(o any) {
+			if t, ok := o.(cache.DeletedFinalStateUnknown); ok {
+				o = t.Obj
+			}
+			if u, ok := o.(*unstructured.Unstructured); ok && orgs.Delete(u.GetName()) {
+				log.Info("anthropic organization removed", "organization", u.GetName())
+				compose()
+				resyncStatus()
+			}
+		},
+	})
+
 	// The grants ConfigMap → the secret catalog (swapped in one step; a bad file keeps the previous one).
+	// One load at a time: the ConfigMap's events, the files' and the personal Secrets' each cause one, and the last to
+	// finish must have read the newest values.
 	var lastCM atomic.Pointer[corev1.ConfigMap]
+	var loading sync.Mutex
 	load := func(o any) {
+		loading.Lock()
+		defer loading.Unlock()
 		cm := o.(*corev1.ConfigMap)
 		lastCM.Store(cm)
 		p, err := ParseGrants([]byte(cm.Data["grants.yaml"]), readValue, sources)
@@ -388,17 +513,26 @@ func Run(ctx context.Context, c Config) error {
 			return
 		}
 		for _, sec := range p.Secrets {
-			if sec.Unavailable != "" {
+			switch {
+			case sec.LinkedOnly:
+				log.Info("anthropic-wif secret: linked organizations only", "secret", sec.Name)
+			case sec.Template:
+				log.Info("github-app secret: organizations' installations only", "secret", sec.Name)
+			}
+			if sec.Unavailable != "" && !sec.LinkedOnly {
 				log.Warn("secret unavailable", "secret", sec.Name, "err", sec.Unavailable)
 			}
 			if sec.Personal {
 				log.Info("personal secret", "secret", sec.Name, "users", len(sec.PerUser))
 			}
 		}
-		srv.policy.Store(p)
+		catalog.Store(p)
+		compose()
 		initSeries(p)
 		log.Info("secret catalog loaded", "secrets", len(p.Secrets), "resourceVersion", cm.ResourceVersion)
 		resyncStatus() // acceptance depends on the catalog (known secrets, ceilings)
+		checkAll()     // and the installations' (its owners, its API)
+		checkOrgs()    // and the Anthropic organizations' (its token endpoint)
 	}
 	cmFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(grantsNS),
 		informers.WithTweakListOptions(func(o *metav1.ListOptions) { o.FieldSelector = "metadata.name=" + grantsCM }))
@@ -407,11 +541,39 @@ func Run(ctx context.Context, c Config) error {
 		AddFunc:    load,
 		UpdateFunc: func(_, o any) { load(o) },
 		DeleteFunc: func(any) {
-			srv.policy.Store(nil)
+			catalog.Store(nil)
+			compose()
 			log.Warn("secret catalog deleted: denying everything")
 			resyncStatus()
 		},
 	})
+
+	// The personal secrets, in their own namespace (phase 8, step 5b): a user's new value is picked up as it appears.
+	synced := []cache.InformerSynced{nsInf.HasSynced, podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced, userInf.HasSynced, instInf.HasSynced,
+		orgInf.HasSynced}
+	changed := newPending()
+	startPersonal := func(<-chan struct{}) {}
+	if c.PersonalNamespace != "" {
+		f := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(c.PersonalNamespace))
+		inf := f.Core().V1().Secrets().Informer()
+		reg, err := inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+			AddFunc:    func(o any) { changed.add(personal.Upsert(o.(*corev1.Secret))) },
+			UpdateFunc: func(_, o any) { changed.add(personal.Upsert(o.(*corev1.Secret))) },
+			DeleteFunc: func(o any) {
+				if t, ok := o.(cache.DeletedFinalStateUnknown); ok {
+					o = t.Obj
+				}
+				if s, ok := o.(*corev1.Secret); ok {
+					changed.add(personal.Delete(s.Name))
+				}
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("personal secrets: %w", err)
+		}
+		synced = append(synced, reg.HasSynced) // the handler has them all, not only the cache
+		startPersonal = f.Start
+	}
 
 	lis, err := net.Listen("tcp", c.ListenAddr)
 	if err != nil {
@@ -437,7 +599,19 @@ func Run(ctx context.Context, c Config) error {
 		}
 	})
 
+	reloadPersonal := func() {
+		keys := changed.take()
+		if len(keys) == 0 {
+			return
+		}
+		log.Info("personal secret values changed", "keys", keys)
+		recordValuesReload()
+		if cm := lastCM.Load(); cm != nil {
+			load(cm)
+		}
+	}
 	stop := run.Done()
+	startPersonal(stop)
 	nsFactory.Start(stop)
 	podFactory.Start(stop)
 	cmFactory.Start(stop)
@@ -447,13 +621,71 @@ func Run(ctx context.Context, c Config) error {
 	go func() {
 		ctx, cancel := context.WithTimeout(run, 60*time.Second)
 		defer cancel()
-		if !cache.WaitForCacheSync(ctx.Done(), nsInf.HasSynced, podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced) {
-			err := fmt.Errorf("cache sync (is the AgentGrant CRD installed?): %w", ctx.Err())
+		if !cache.WaitForCacheSync(ctx.Done(), synced...) {
+			err := fmt.Errorf("cache sync (are the AgentGrant, User, GitHubInstallation and AnthropicOrganization CRDs installed? may it read the personal secrets' namespace?): %w", ctx.Err())
 			syncErr.Store(&err)
 			g.Stop()
 			return
 		}
+		reloadPersonal() // the users' values are in the catalog before the first decision
+		go func() {
+			for {
+				select {
+				case <-run.Done():
+					return
+				case <-changed.wake:
+					reloadPersonal()
+				}
+			}
+		}()
 		resyncStatus()
+		// The installations' checks, one at a time (each asks GitHub), and all of them again every 10 minutes: one
+		// suspended or reinstalled meanwhile shows. The Anthropic organizations' the same way (each asks Anthropic): a
+		// federation rule removed meanwhile shows.
+		// One GitHub or Anthropic couldn't be asked about (Unreachable: at a start, before the egress is up) is asked
+		// again soon, not 10 minutes later: until then, its organization has no GitHub, or no Claude.
+		go func() {
+			every := time.NewTicker(10 * time.Minute)
+			defer every.Stop()
+			soon := time.NewTicker(retryUnreachable)
+			defer soon.Stop()
+			for {
+				select {
+				case <-run.Done():
+					return
+				case <-every.C:
+					checkAll()
+					checkOrgs()
+				case <-soon.C:
+					for _, n := range unreachable(instInf.GetStore().List(), InstallationUnreachable) {
+						checks.add(n)
+					}
+					for _, n := range unreachable(orgInf.GetStore().List(), AnthropicOrgUnreachable) {
+						orgChecks.add(n)
+					}
+				case <-orgChecks.wake:
+					for _, n := range orgChecks.take() {
+						if !leading.Load() {
+							continue
+						}
+						if o, ok, _ := orgInf.GetStore().GetByKey(n); ok {
+							orgChecker.Sync(run, o.(*unstructured.Unstructured))
+						}
+					}
+				case <-checks.wake:
+					for _, n := range checks.take() {
+						if !leading.Load() {
+							continue
+						}
+						if o, ok, _ := instInf.GetStore().GetByKey(n); ok {
+							checker.Sync(run, o.(*unstructured.Unstructured))
+						}
+					}
+				}
+			}
+		}()
+		checkAll()
+		checkOrgs()
 		hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 		serving.Store(sigterm.Err() == nil) // not if SIGTERM came first
 		log.Info("caches synced, serving")
@@ -470,7 +702,7 @@ func Run(ctx context.Context, c Config) error {
 		lease = StatusLeaseName
 	}
 	go RunLeaderElection(ctx, LeaderConfig{Client: client, Namespace: grantsNS, Name: lease, Identity: id, Log: log},
-		func() { leading.Store(true); resyncStatus() },
+		func() { leading.Store(true); resyncStatus(); checkAll(); checkOrgs() },
 		func() { leading.Store(false) })
 
 	drain := c.Drain

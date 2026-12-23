@@ -14,6 +14,9 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/trigger"
 )
 
 // GitHub is the controller's GitHub client: the REST calls and the one GraphQL query plans/phase-7d-triggers.md
@@ -22,6 +25,18 @@ type GitHub struct {
 	BaseURL string // https://api.github.com
 	Token   string // GITHUB_TOKEN: a placeholder
 	HTTP    *http.Client
+	// Named, if set, says which owners' calls use their own placeholder (plans/several-organizations.md, step 14c):
+	// those the watched list names in full. A grant whose scope spans several owners has no plain placeholder, and
+	// each owner's calls go through its own installation, so one that fails stops only its own. Lower-cased.
+	Named map[string]bool
+}
+
+// token is the placeholder for a call on owner's repositories.
+func (g *GitHub) token(owner string) string {
+	if owner != "" && g.Named[strings.ToLower(owner)] {
+		return agent.OwnerPlaceholder(g.Token, owner)
+	}
+	return g.Token
 }
 
 // apiError is GitHub's answer to a failed call.
@@ -32,7 +47,18 @@ type apiError struct {
 
 func (e *apiError) Error() string { return fmt.Sprintf("github: %d %s", e.Status, e.Msg) }
 
+// do is a call on GitHub; a path under /repos/{owner}/ is that owner's (doAs, for one that doesn't say it).
 func (g *GitHub) do(ctx context.Context, method, path string, in, out any) error {
+	var owner string
+	if rest, ok := strings.CutPrefix(path, "/repos/"); ok {
+		owner, _, _ = strings.Cut(rest, "/")
+		owner, _ = url.PathUnescape(owner)
+	}
+	return g.doAs(ctx, owner, method, path, in, out)
+}
+
+// doAs is a call on owner's repositories, with its placeholder.
+func (g *GitHub) doAs(ctx context.Context, owner, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -45,7 +71,7 @@ func (g *GitHub) do(ctx context.Context, method, path string, in, out any) error
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+g.Token)
+	req.Header.Set("Authorization", "Bearer "+g.token(owner))
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	if in != nil {
@@ -79,7 +105,7 @@ func repoPath(owner, repo string) string {
 }
 
 // LabelledIssues are the open issues carrying a label (pull requests left out: GitHub lists them as issues too).
-func (g *GitHub) LabelledIssues(ctx context.Context, owner, repo, label string) ([]Issue, error) {
+func (g *GitHub) LabelledIssues(ctx context.Context, owner, repo, label string) ([]trigger.Issue, error) {
 	var raw []struct {
 		Number      int
 		Title, Body string
@@ -90,10 +116,10 @@ func (g *GitHub) LabelledIssues(ctx context.Context, owner, repo, label string) 
 	if err := g.do(ctx, http.MethodGet, repoPath(owner, repo)+"/issues?"+q.Encode(), nil, &raw); err != nil {
 		return nil, err
 	}
-	var out []Issue
+	var out []trigger.Issue
 	for _, r := range raw {
 		if r.PullRequest == nil {
-			out = append(out, Issue{Owner: owner, Repo: repo, Number: r.Number, Title: r.Title, Body: r.Body, URL: r.HTMLURL})
+			out = append(out, trigger.Issue{Owner: owner, Repo: repo, Number: r.Number, Title: r.Title, Body: r.Body, URL: r.HTMLURL})
 		}
 	}
 	return out, nil
@@ -140,7 +166,7 @@ func (g *GitHub) LastEdited(ctx context.Context, owner, repo string, n int) (tim
 		}
 		Errors []struct{ Message string }
 	}
-	if err := g.do(ctx, http.MethodPost, "/graphql", in, &out); err != nil {
+	if err := g.doAs(ctx, owner, http.MethodPost, "/graphql", in, &out); err != nil {
 		return time.Time{}, err
 	}
 	if len(out.Errors) > 0 || out.Data.Repository == nil || out.Data.Repository.Issue == nil {
@@ -165,6 +191,55 @@ func (g *GitHub) Permission(ctx context.Context, owner, repo, user string) (stri
 		return "none", nil
 	}
 	return out.Permission, err
+}
+
+// Installed finds a repository, ignoring case, among those this token reaches: the App is installed on it (and the
+// catalog's ceiling, if the secret has one, includes it). It returns owner/repo as GitHub spells it. Asking about the repository itself wouldn't
+// do: a public one answers whether the App is installed or not.
+func (g *GitHub) Installed(ctx context.Context, repository string) (string, bool, error) {
+	const perPage = 100
+	for page := 1; ; page++ {
+		var out struct {
+			Repositories []struct {
+				FullName string `json:"full_name"`
+			}
+		}
+		if err := g.do(ctx, http.MethodGet, fmt.Sprintf("/installation/repositories?per_page=%d&page=%d", perPage, page), nil, &out); err != nil {
+			return "", false, err
+		}
+		for _, r := range out.Repositories {
+			if strings.EqualFold(r.FullName, repository) {
+				return r.FullName, true, nil
+			}
+		}
+		if len(out.Repositories) < perPage {
+			return "", false, nil
+		}
+	}
+}
+
+// PermissionOf is an account's permission on the repository, like Permission, by the account's number: a handle can be
+// renamed, then taken by someone else.
+func (g *GitHub) PermissionOf(ctx context.Context, owner, repo string, id int64) (string, error) {
+	var u struct{ Login string }
+	if err := g.doAs(ctx, owner, http.MethodGet, fmt.Sprintf("/user/%d", id), nil, &u); err != nil {
+		return "", err
+	}
+	var out struct {
+		Permission string
+		User       struct{ ID int64 }
+	}
+	err := g.do(ctx, http.MethodGet, repoPath(owner, repo)+"/collaborators/"+url.PathEscape(u.Login)+"/permission", nil, &out)
+	if e, ok := err.(*apiError); ok && e.Status == http.StatusNotFound {
+		return "none", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if out.User.ID != id { // renamed between the two calls
+		return "none", nil
+	}
+	return out.Permission, nil
 }
 
 // RemoveLabel takes a label off; it says whether this call removed it (false: it wasn't there, someone else took it).

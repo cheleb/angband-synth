@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"regexp"
@@ -20,7 +21,8 @@ import (
 const (
 	// LabelAgent is the agent's name on its pod (angband-authz's caller identity), grant, StatefulSet and volume.
 	LabelAgent = "angband.io/agent"
-	// AnnotationRepo records owner/repo on the StatefulSet: a name can't be reused for another repository.
+	// AnnotationRepo records owner/repo on the StatefulSet (a name can't be reused for another repository) and on the
+	// grant (angband-authz checks the organization's access on its owner).
 	AnnotationRepo = "angband.io/repo"
 	// Container is the agent's container; Workspace is where its volume is mounted.
 	Container    = "agent"
@@ -40,6 +42,8 @@ type Spec struct {
 	GatewayIP string // the gateway Service's ClusterIP, for hostAliases
 	// Credentials choose, per provider, the credential added to the profile (format 4; default: the provider's).
 	Credentials map[string]string
+	// Scoped is how the grant's scopes name the repository (Installations.ScopeName); "" is Repo, the short name.
+	Scoped string
 }
 
 var (
@@ -51,7 +55,7 @@ var (
 func ParseRepo(s string) (owner, repo string, err error) {
 	owner, repo, ok := strings.Cut(s, "/")
 	if !ok || !ghName.MatchString(owner) || !ghName.MatchString(repo) || strings.HasPrefix(repo, ".") || strings.HasPrefix(owner, "-") {
-		return "", "", fmt.Errorf("%q: want owner/repo", s)
+		return "", "", refuse(Invalid, "%q: want owner/repo", s)
 	}
 	return owner, repo, nil
 }
@@ -69,7 +73,7 @@ func Name(repo string) (string, error) {
 // CheckName checks an agent name.
 func CheckName(n string) error {
 	if len(n) > 50 || !dnsLabel.MatchString(n) {
-		return fmt.Errorf("%q is not a lower-case DNS label of at most 50 characters", n)
+		return refuse(Invalid, "%q is not a lower-case DNS label of at most 50 characters", n)
 	}
 	return nil
 }
@@ -92,7 +96,14 @@ func (s Spec) check(c *Config) (Profile, error) {
 	}
 	p, ok := c.Profiles[s.Profile]
 	if !ok {
-		return Profile{}, fmt.Errorf("no profile %q (the cluster has %s)", s.Profile, strings.Join(slices.Sorted(maps.Keys(c.Profiles)), ", "))
+		return Profile{}, refuse(Invalid, "no profile %q (the cluster has %s)", s.Profile, strings.Join(slices.Sorted(maps.Keys(c.Profiles)), ", "))
+	}
+	// A GitHub App secret reaches the agent's repository only (decision 33): angband-authz refuses it unscoped, and
+	// angband-api asks GitHub about the repository for the scoped ones. Said here, with the profile's name.
+	for _, x := range p.Secrets {
+		if strings.HasPrefix(x, "GITHUB_APP_") && !slices.Contains(p.RepoScoped, x) {
+			return Profile{}, refuse(Invalid, "profile %s holds %s without scoping it to the repository (repoScoped): a GitHub App secret reaches the agent's repository only", s.Profile, x)
+		}
 	}
 	// The profile plus one credential per provider: the grant and the environment are built from both.
 	return c.Credentials.with(p, s.Credentials)
@@ -106,8 +117,9 @@ func Grant(c *Config, s Spec) (*v1alpha1.AgentGrant, error) {
 		return nil, err
 	}
 	g := &v1alpha1.AgentGrant{
-		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentGrant"},
-		ObjectMeta: metav1.ObjectMeta{Name: s.Name, Namespace: s.Namespace, Labels: Labels(s.Name)},
+		TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentGrant"},
+		ObjectMeta: metav1.ObjectMeta{Name: s.Name, Namespace: s.Namespace, Labels: Labels(s.Name),
+			Annotations: map[string]string{AnnotationRepo: s.Owner + "/" + s.Repo}},
 		Spec: v1alpha1.AgentGrantSpec{
 			Secrets:   slices.Clone(p.Secrets),
 			Hosts:     slices.Clone(p.Hosts),
@@ -121,7 +133,7 @@ func Grant(c *Config, s Spec) (*v1alpha1.AgentGrant, error) {
 		if g.Spec.Scopes == nil {
 			g.Spec.Scopes = map[string]v1alpha1.Scope{}
 		}
-		g.Spec.Scopes[sec] = v1alpha1.Scope{Repositories: []string{s.Repo}}
+		g.Spec.Scopes[sec] = v1alpha1.Scope{Repositories: []string{cmp.Or(s.Scoped, s.Repo)}}
 	}
 	return g, nil
 }

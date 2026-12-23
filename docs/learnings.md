@@ -618,3 +618,969 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **`kubectl auth can-i create pods/exec` always says no.** kubectl doesn't parse a subresource out of the resource name, so the check said no even for a user whose `exec` works. Ask with `--subresource exec`. Before trusting a "no" from a check, test it on someone who should get a "yes".
 - **A procedure that lives only in a PR description is lost at the merge.** #108's steps for OrbStack (store, sync, catalog, trust-manager, context) were written for that PR, while page 14's "Adding a user" had a different order: trust-manager before the sync, which can't work because the namespace doesn't exist yet. It also had no catalog step. Running it once showed the right order; the page now says it, and notes which steps are once per environment.
 - **A terminal never ends its input.** `angband exec -T` passed the terminal's stdin to the command, as a pipe, so `claude -p` waited for piped input that never came. It gave up after 3 s with a warning. `kubectl exec` sends stdin only with `-i`; `exec` now sends it only when it is piped or redirected. A test needs a terminal that stays open: under `script(1)` with an empty stdin, the terminal sends end-of-input and the bug hides.
+
+## 36. CI runs `wiremap check` (2026-12-10)
+
+- **A check runs where every change passes.** §35's drift (anchors still quoting an old `go` line) is now a failed job: `wiremap` runs on every pull request, push and weekly run, documentation included, since an anchor can quote any file. A Go bump in `go.mod` (Renovate's too) now fails until its anchors are moved, which is the point: the model learns about it in the same PR.
+- **Pin a downloaded tool by a checksum you keep.** The release publishes a `.sha256` next to the archive, but whoever can replace the one can replace the other. The workflow pins the version and the sha256 it was read with; a new version is a reviewed change of both.
+
+## 37. The controller's Jobs carry no identity (2026-12-10)
+
+- **Whoever creates a pod chooses its ServiceAccount.** Any pod may name any ServiceAccount of its namespace, so the right to create Jobs in an agents' namespace was the right to run as whatever account lives there. RBAC can't look inside a Job; the controller's Jobs policy now holds a run to the namespace's `default` account, with its token neither mounted (`automountServiceAccountToken: false`, which runs already set) nor projected into a volume. Both fields count: `serviceAccount`, deprecated, still names an account.
+- **Check the Job, not the pod.** The Job controller creates the pods, as itself, so a policy bound to angband-controller never sees them. What a run's pod may be has to be checked in the Job's template.
+- **A new refusal is proven by taking its rule away.** With the three rules removed from the live policy, the four new T113 cases failed; put back, they passed. A dry run never checks that a named ServiceAccount exists, so the test needs none.
+
+## 38. Phase 8, step 1: the API's contract (2026-12-11)
+
+- **Hiding Kubernetes means translating its words, not just leaving out its objects.** The CLI's status shows the pod's phase, the grant's condition and the volume's phase. The contract maps each to a small enum of Angband's own: an agent `starting`, `ready`, `failing` or `missing`, and a workspace `ready`, `pending`, `lost` or `missing`. Kubernetes' wording only appears in a free-text `detail`. A test fails if a Kubernetes word (namespace, pod, Job, ConfigMap, AgentGrant…) appears anywhere in the file, descriptions included, since client authors read those too.
+- **A long operation needs a waiting model that survives a disconnect.** `up` takes minutes. The API keeps no background task: the start lives with the request, streamed as server-sent events or answered once done, and asking again resumes it, because `up` was already idempotent. A stateless API with several replicas then needs nothing more.
+- **Don't relay Kubernetes' exec channels to clients.** `exec` has its own protocol, `angband.exec.v1` (`api/exec.md`): six channels, the exit code as a frame, and a problem when the command can't run. Otherwise clients would depend on Kubernetes' framing, which changed from SPDY to WebSocket in 1.30.
+- **In YAML flow mappings, a comma ends the value.** `{description: Who it is, when known.}` parses as a description plus a key `when known.`. kin-openapi rejects it ("extra sibling fields"), which is how it was found. Quote any description written inside braces.
+
+## 39. Phase 8, step 2a: angband-api, read-only (2026-12-11)
+
+- **Base64 has more than one spelling.** An Ed25519 signature is 64 bytes, so 86 base64 characters with 4 unused bits in the last one. Go's lenient decoder ignores those bits, so one token could be written several ways and all would verify. A test that changed the last two characters passed or failed depending on the random key. The tokens now decode with `RawURLEncoding.Strict()`, and the test changes a character in the middle, plus one case that rewrites only the unused bits. Taking the strict decoding away makes that case fail.
+- **The strongest test of impersonation takes the user's rights away.** With envtest's RBAC, deleting Alice's RoleBinding turns her `/v1/agents` into a 403, while the API's own identity (an admin there) could read everything. If the API ever acted as itself, this test would pass through.
+- **oapi-codegen's strict middleware is given the operation id.** So the operations open without a token are a set of ids (`GetInfo` and the two login calls), not path prefixes. A stream (SSE) is a response type of our own with the generated `Visit…Response` method, flushing through `http.ResponseController`. The logging wrapper needs `Unwrap` for that flush to reach the connection.
+- **Decoding JSON into a value that already holds data merges maps.** A test decoded Bob's `/v1/me` into the variable that held Alice's, and Bob seemed to have her preference. Decode each answer into a fresh value.
+- **A tool added to `tools/go.mod` needs `go -C tools mod tidy` too.** `make verify` checks both modules; adding oapi-codegen left the tools' `go.sum` untidy, as merging master had left the main one in §38's PR.
+- **A service the chart doesn't deploy isn't in the model yet.** The wiremap topology is the chart, so `cmd/angband-api` adds no node until 2b deploys it. The Update found nothing to change, and that is the right answer.
+
+## 40. Phase 8, step 2b: angband-api deployed (2026-12-11)
+
+- **Kubernetes checks a ServiceAccount's impersonation on the ServiceAccount.** An `Impersonate-User` of the form `system:serviceaccount:<ns>:<name>` is authorized as `impersonate` on the resource `serviceaccounts`, named `<name>`, in `<ns>`, not on `users`. The e2e users and OrbStack's are ServiceAccounts, so a ClusterRole on `users` would have refused them all. The chart renders a Role in each ServiceAccount's namespace instead, by name. A plain user or a group goes in the ClusterRole, by name. A rule with no names is never rendered, because empty `resourceNames` means anyone.
+- **Helm reads YAML numbers as floats.** `toString` of a GitHub id above 10⁷ prints `1.2345678e+07`, which the API would refuse or mismatch. The chart converts it through `int64` first, and its test uses an id of nine digits.
+- **Istio's own `Gateway` is enough for an ingress.** The plan said Gateway API, but neither cluster has its CRDs, and installing them would be a new prerequisite for the same result. An injected gateway Deployment (`inject.istio.io/templates: gateway`) with `networking.istio.io/v1` `Gateway` and `VirtualService` is the egress gateway's pattern, already proven here. The e2e tests reach it by port-forward, with the cluster's CA and the API's name as SNI: a real client's path, minus the LoadBalancer.
+- **A shared helper moves into its own package before a second service imports it.** angband-api needed angband-authz's egress client (dial the pass-through listener, verify the real host). Importing `internal/authz` would have pulled Envoy's protos into the API's binary. It became `internal/egress`, which both use.
+- **Test the client against the fake with the real client.** The fake GitHub's device flow is tested by driving `api.GitHubLogin` against it, so the two can't drift apart unnoticed. The person's step, typing the code on github.com, is the fake's own door: a POST with that person's token.
+- **A fix pushed to a branch after its PR merged is lost.** The by-hand checklist (OAuth app, client ID, `githubId`) went to the 2a branch minutes after #126 merged, so master never had it. It was found missing in 2b and brought back. Check that a PR is still open before pushing to its branch.
+- **A test that finds an object by name breaks when a second one shares it.** The ingress gateway's NetworkPolicy is named `gateway` too, in its own namespace. `TestAccessLogOTLP` kept the last `gateway` it saw and failed on master once OrbStack turned the API on. No values file had both the API and access logs on, so 2b's own CI was green. It now matches the namespace as well as the name.
+
+## 41. Phase 8, step 3: angband-api's actions (2026-12-11)
+
+- **An error the user can act on needs a kind, not only a sentence.** `internal/agent` said everything with
+  `fmt.Errorf`, which is fine for a CLI that prints it and exits 1. Behind an API, a profile that doesn't exist and a
+  cluster that failed both came out as `500 internal`. The errors a caller can act on are now an `agent.Refusal` with
+  a kind (invalid, name taken, refused, unavailable, too slow). The API maps each to a problem code and keeps the
+  CLI's sentence as the detail. The CLI prints them as before.
+- **A stream must not answer 200 before it knows it can answer.** A run's output waits up to a minute for the pod.
+  Writing the header first would turn a "never started" into a 200 with an empty body. The writer answers 200 at its
+  first byte; until then, an error is still a problem.
+- **A server-sent stream has a writer and a pinger.** The ping goroutine could write after the handler returned, once
+  the stream had ended. The shared writer has a `closed` flag, set under the same lock as each write.
+- **A terminal's end of input is a hang-up.** Through Kubernetes' exec with a TTY, closing stdin killed the shell
+  before it wrote anything. That is a terminal closing, not a bug, and `api/exec.md` now says it. Likewise a
+  terminal's size applies beside the command, not before it: `stty size` right at the start sees `0 0`.
+- **client-go's port-forward ends for good at the first connection reset.** After each WebSocket, the ingress gateway
+  resets the connection, because the client's close crosses its own. The test port-forward then refused every
+  later connection, and the next test failed with "connection refused" at the start of a request Envoy had served. The
+  e2e's port-forward now starts again when it ends. A user going through the LoadBalancer loses that one connection
+  only.
+- **Decoding into a reused value merges maps, again.** §39's lesson came back with preferences: a `{}` answer decoded
+  into the variable that held `{"anthropic":"personal"}` kept it. Each answer goes into a fresh value.
+- **No new wiremap edge.** Everything step 3 adds goes to the Kubernetes API server as the user: exec, creating and
+  deleting StatefulSets and grants, pod logs. By convention, the API server is not a node. `wiremap check` passes
+  unchanged.
+
+## 42. Phase 8, step 4a: the CLI through the API (2026-12-11)
+
+- **A thin client keeps its output by answering in the old types.** The CLI's printing works on `internal/agent`'s
+  `Status`, `RunStatus`, `Result` and `Decision`. The API client turns the API's answers back into them, so `status`
+  and `runs` print the same either way. A test checks that `internal/api`'s words and the client's inverse give back
+  the original. Only two things differ, and the guide says so: where a change goes, and `logs --json`.
+- **Two ways behind one interface, chosen once.** Each command calls a `backend`, either the kubeconfig's or the
+  API's, chosen before the command runs. A kubectl flag still means the kubeconfig (break-glass); without a login,
+  nothing changes. The kubeconfig is no longer loaded for a command that doesn't use it: a user of the API may have
+  none.
+- **The exec protocol is its own package.** The client needs the channel numbers and frames. Importing them from
+  `internal/api` would have put the whole server in the CLI. `internal/execproto` holds them for both.
+- **Tests must never pick up the developer's own login.** The CLI reads `~/…/angband/login.json` by default. The unit
+  tests and every e2e CLI run without a login of their own set `ANGBAND_LOGIN` to a file that doesn't exist.
+  Otherwise, on a machine with a real login, the kubeconfig tests would have gone to a real API.
+- **A saved address must outlive a restarted port-forward.** The e2e logins save the port-forward's address. Since
+  §41, the port-forward starts again after a reset, so it now starts on the same local port.
+- **Only tracked files are formatted.** `make lint` runs `gofmt` on `git ls-files`. A new file isn't checked until
+  it is added, so CI found what the local lint didn't (step 3). `git add -N` on new files before linting closes the gap.
+
+
+## 43. Phase 8, step 4b: the kubeconfig for admins, angband-logs retired (2026-12-12)
+
+- **"For admins only" means the kubeconfig's way is asked for, never fallen into.** Without a login, a user command
+  no longer quietly reads `$KUBECONFIG`. It refuses and points at `angband login`. A kubectl flag (`--kubeconfig`,
+  `--context`, `-n`) still chooses the kubeconfig, and `cache` always takes it. Users keep their RBAC (decision 14):
+  this changes the default, not the boundary.
+- **A service folded into the API leaves nothing behind but a Role's name.** angband-logs' Go code, its image, chart
+  template, values, NetworkPolicy, CI build and digest pinning all went. Its Role `angband-agent-logs` stays, since it
+  still grants the gateway Service's address to the kubeconfig's `up`. Renaming it would mean deleting and binding it
+  again on every cluster, for nothing.
+- **Tests that move to a user's namespace carry the namespace with them.** Phase 9's checks looked things up in the
+  shared namespace (`E.ns`). Once Alice runs the agents, each helper that checks a StatefulSet, grant, pod or volume
+  takes the user's namespace instead. Decisions through the API don't name the agent, so T81 tells two agents apart
+  by the path each one calls.
+- **A test CA with a lifetime needs renewing in the script that made it.** The e2e CA lasts 7 days. A week after
+  setup, angband-api's login to the fake GitHub failed with "certificate has expired", which looked like a code
+  failure. `setup.sh` now makes the CA again when it has less than a day left, and restarts everything that trusts it.
+
+## 44. Phase 8, step 5a: users as objects, angband-users (2026-12-12)
+
+- **A reconciler that writes RBAC should bind ClusterRoles, not write Roles.** Kubernetes lets you create a Role only
+  if you hold every permission in it, or have `escalate`. To write the users' Roles, angband-users would have needed
+  everything an agent operator can do, in every namespace. Instead, the chart defines the rules once as ClusterRoles,
+  and angband-users binds them per namespace, with `bind` limited to those three names. Its rights are now "make
+  RoleBindings to these", not "grant anything".
+- **What RBAC can't scope, an admission policy can.** angband-users must write ConfigMaps, NetworkPolicies and
+  RoleBindings in namespaces that don't exist when the chart is rendered, so its ClusterRole is cluster-wide. A
+  ValidatingAdmissionPolicy, matched on its ServiceAccount, holds those writes to namespaces labelled as a user's,
+  checks the namespaces it makes, and forbids deleting one.
+- **A powerful ServiceAccount never lives where users create pods.** A pod may name any ServiceAccount in its own
+  namespace. angband-users runs in the egress namespace, as `scripts/user-context.sh`'s accounts live in
+  `angband-users`, not in an agents' namespace.
+- **Copy from the shared namespace instead of rendering twice.** The agents' defaults, the NetworkPolicies and the CA
+  bundle are copied from the shared namespace, so the chart stays their only source. A watch on the source keeps the
+  copies current, and trust-manager no longer needs a list of every user's namespace.
+- **Parity is about effect, not objects.** The objects changed (Roles became ClusterRoles, bindings were renamed),
+  so a YAML diff against 7g would fail for no reason. The test expands every binding into the
+  (group, resource, name, verb) tuples each subject holds in each namespace, and compares those with a fixture of 7g's
+  render. It caught a removed rule when tried; Go's test cache had first hidden that (`-count=1`).
+- **Taking objects over from Helm needs care on both sides.** A Helm upgrade deletes what the new chart no longer
+  renders, a namespace included, unless the live object has `helm.sh/resource-policy: keep`. `setup.sh` sets it
+  before the upgrade, and ArgoCD's `Prune=false` does the same on OrbStack. On the reconciler's side, an object has
+  only one controller: trust-manager's bundle copies, owned by its Bundle, are deleted and recreated rather than
+  applied over.
+- **An envtest as admin can't catch a cache wider than the RBAC.** The manager watched ExternalSecrets cluster-wide,
+  but angband-users may read them only in the egress namespace. On kind, the cache never synced and nothing was
+  reconciled, while envtest, running as admin, passed. Each cached type's scope must match its Role:
+  `cache.ByObject` limits ExternalSecrets to the egress namespace, and ConfigMaps and NetworkPolicies to its own
+  label outside the shared namespace.
+- **An admission policy's rules apply to deletes too, on the old object.** "What it writes carries the user's
+  label" refused deleting trust-manager's unlabelled bundle copy. The label rule now covers writes only; a delete is
+  still held to a user's namespace.
+- **ArgoCD and Helm must not see the reconciler's objects as theirs.** Its objects carry
+  `app.kubernetes.io/managed-by: angband-users` and never the chart's labels, which ArgoCD would take for its own and
+  prune.
+- **An e2e cleanup shouldn't go through the path under test.** T116's `down` went through the API and the tests'
+  port-forward; when that broke (CI, a reset after a WebSocket), the agent stayed, and the next run's `up` found it
+  already there and never wrote a fresh `allow`. Cleanups now delete with the tests' own rights.
+- **Retrying hid the cause, and not for long.** §41 restarted the tests' port-forward when it ended, but only when the
+  tests' own client dialled. The CLI is another process: it got an EOF, and a retry of its read-only commands then met
+  a closed port. The cause is client-go's `PortForwarder`, which carries every connection on one stream connection and
+  closes it at the first error on any. The e2e now forwards each connection on its own, so a reset ends only that one,
+  as through a LoadBalancer. The retry is gone. Checked by logging the resets: 4 in a run of 100 passing tests.
+- **A label does nothing until something selects it.** 5a labelled the shared namespace `angband.io/trust-bundle`, and
+  its PR and docs said the Bundle selected it, but `pki.yaml` still selected `angband.io/agents`. On OrbStack,
+  trust-manager then failed to patch the users' copies, which angband-users controls, and ArgoCD showed `angband` as
+  Degraded. Kind didn't show it: trust-manager's `targetNamespaces` there left out the users' namespaces, so it skipped
+  them. `TestUsers` now checks the selector against both namespaces' labels.
+- **`Prune=false` keeps an object, but ArgoCD still tracks it.** A user's namespace from before 5a stayed, as meant,
+  and kept the application OutOfSync. Once its `User` is Ready, an admin hands it over by removing the tracking
+  annotation: `kubectl annotate namespace angband-u-<id> argocd.argoproj.io/tracking-id-`.
+
+## 45. Phase 8, step 5b: a user needs no Kubernetes account (2026-12-12)
+
+- **Impersonate one kind of name, made for it.** The API used to act as each user's `kube` subject, which took three
+  forms (a user, a group, a ServiceAccount), each with its own impersonation rule. Acting as `angband:user:<id>` for
+  everyone leaves one form, which nobody authenticates with. So an admission policy can check it with one regular
+  expression, and the same binding serves a user with no Kubernetes account.
+- **A rule without `resourceNames` means everyone.** With no active user, the impersonation list must have no rule at
+  all, not a rule with an empty list. The renderer, its unit test and the admission policy each hold that.
+- **`escalate` can be limited to one object.** angband-users must write a ClusterRole that grants what it doesn't hold
+  itself. With `resourceNames` on that one ClusterRole, and an admission policy on its content, `escalate` gives no
+  more than the list needs. With server-side apply, even the first create is authorized with the name.
+- **Nobody should share the rules of one object with a GitOps tool.** The list has a name of its own, which the chart
+  binds but never renders; otherwise ArgoCD would put back its own version at each sync.
+- **Watching a namespace beats mounting a list.** angband-authz mounted one Secret per user, so its Deployment changed
+  with each user. It now watches the personal Secrets' namespace: a value is in use within a second of its sync. The
+  price is the right to read every Secret there, which is why nothing else lives in that namespace.
+- **One External Secrets release, one namespace.** `scopedNamespace` takes a single namespace; the alternative is
+  cluster-wide rights on Secrets. A second release with the controller only costs one small pod and keeps both scopes,
+  in Kubernetes and in the store.
+- **A configuration check can outlive its reason.** "runAs labeller, but there are no users" was right when users were
+  a list in the values. They now come and go while everything runs, so the check was removed.
+- **A new image must be pinned where the others are.** The digest PR updates only the images a values file already
+  pins. 5a left angband-users on `master` on OrbStack, so after 5b the node reused its cached 5a image, which refused
+  the new configuration and crash-looped. `TestOrbStackPinsOurImages` now checks that every image of ours is pinned.
+
+## 46. Phase 8, step 6a: signing up (2026-12-12)
+
+- **An id derived from the account makes signing up idempotent.** A random id needs a lock or a search to avoid two
+  `User`s for one account. A UUID v5 of the GitHub number needs neither: the second create says "already exists".
+- **A field GitOps renders can't be changed at runtime.** With `state: active` in the chart, ArgoCD would let a
+  suspended user back in at its next sync. The chart now leaves the state out and the CRD defaults it. The default is
+  applied before admission, so the policy still sees `active`, and refuses it, when the API omits the state.
+- **Let Kubernetes decide who is an admin.** The API has no admin check of its own: it acts as the caller, and the
+  ClusterRole bound to the listed admins answers. The one rule RBAC can't say, what an admin may change, is the
+  admission policy's.
+- **A device code works once.** GitHub answers with the token a single time, so "not a user" can't be followed by a
+  sign-up with the same code. Signing up is its own flow rather than a step after a failed login.
+
+## 47. Phase 8, step 6b: personal secrets through the API (2026-12-12)
+
+- **Write-only can be the store's rule, not a promise.** OpenBao's KV engine splits `data/` (the values) from
+  `metadata/` (names, dates, deletion). A policy with `create` and `update` on the first and `read` and `delete` on the
+  second shows when a value was stored and never what it is. `+` in a policy path is one segment, so it can't list users.
+- **One role for all users moves one check to the API.** The store can't tell whom the API acts for. The id comes from
+  the token only, and the worst a stolen API can do is replace values.
+- **Between a merge and its digest PR, the old image runs with the new chart.** The API refuses unknown configuration
+  fields, so a new field would have stopped its new pods in that window (it did for angband-users, after 5b). New
+  settings that the old image must ignore go in the environment.
+- **A prerequisite set up by hand must not stop the pod.** The store CA's ConfigMap is mounted `optional`, and it and
+  the token are read at each use: the API starts without them, and works as soon as they come.
+- **External Secrets doesn't back off on a missing value** when `deletionPolicy` is `Delete`: no value is a normal
+  state (`SecretDeleted`), looked at again at each `refreshInterval`. A user's first value comes within a minute.
+- **`make secrets` reads commits, not the working tree.** Run before committing, it says nothing about the change. Run
+  it after the commit and before the push. This time it was a false alarm, in the API description oapi-codegen embeds.
+
+## 48. Phase 8, step 7a: repositories as objects (2026-12-13)
+
+- **What the chart computes from a list must move when the list becomes objects.** The controller's GitHub access and
+  its admission policy's parameters came from `controller.repositories`, at render time. With `Repository` objects they
+  must change while everything runs, so a service writes them. It isn't the controller: a component that writes its own
+  access has no limit.
+- **Server-side apply doesn't take back what someone else added to a set.** `repositories` in an AgentGrant is a set:
+  an apply, even a forced one, leaves the items another manager owns. To put a widened grant back, use an update.
+- **But only an apply can create under a Role that names the object.** A plain create doesn't carry the name, so
+  `resourceNames` refuses it. Hence an apply to create, and an update to change.
+- **One parameter object per policy.** A ValidatingAdmissionPolicy with several parameter objects requires all of them
+  to pass, so "one of the `Repository` objects" can't be said that way. A single list, written by a controller, can.
+- **One grant for many is all or nothing.** One repository outside the ceiling stops every trigger. The `Ready`
+  condition now says which one; checking before declaring is 7b's job.
+- **An answer belongs to a generation.** angband-authz's "accepted" for the previous scope says nothing about the new
+  one. Until it answers, a new repository waits, and those already watched stay watched.
+
+## 49. Phase 8, step 7b: declaring a repository (2026-12-13)
+
+- **A service that needs a token can be a caller like the others.** angband-api keeps no GitHub token. It calls through
+  the gateway with a placeholder and an AgentGrant of its own, so angband-authz mints, caches and logs, and the API
+  holds nothing to steal. It took a namespace label, a pod label, one grant and one port.
+- **"Is the App installed here?" is a question for the installation, not the repository.** A public repository answers
+  whether the App is there or not. `GET /installation/repositories` lists what the token really reaches, and gives the
+  exact spelling, which matters: the ceiling compares short names with their case.
+- **The first real declaration was refused, rightly.** On a personal account's repository, GitHub makes only the owner
+  an admin; collaborators get `write` at most. The fake had an admin who wasn't the owner, which only an organization
+  allows. The test repositories moved to an organization, `AngbandSpikeOrg`.
+- **An App's installation doesn't follow a transferred repository.** The token was still minted, but no longer reached
+  it. The repositories, the App and the installation ID in the catalog had to move together, while GitHub's redirects
+  made the old names look fine.
+- **Match people by number on both sides.** `GET /user/<id>` gives today's handle, and the permission's answer carries
+  the account's number again: a handle renamed or taken in between can't pass for someone else.
+- **Two ceilings that must agree need a test.** What can be declared (`GITHUB_APP_CHECK`) and what can be watched
+  (`GITHUB_APP_TRIGGERS`) are two lists in one file. If they differ, one user's declaration could stop everyone's
+  triggers.
+- **Whoever writes a command isn't whoever pays for it.** With `labeller`, a repository's admin writes the command and
+  the labeller's credentials run it. With `federated`, the organization pays, so that choice is an admin's.
+- **Ask Kubernetes who is an admin, don't copy the list.** The API asks with a SelfSubjectAccessReview as the caller, so
+  the chart's ClusterRole stays the one answer. The policy does need the ids, and the chart renders both.
+
+## 50. Tokens that outlived their expiry: the laptop slept (2026-12-13)
+
+- **Go's monotonic clock stops while the machine sleeps.** `time.Now()` carries two clocks, and `Before` compares the
+  monotonic one when both sides have it. On Linux it doesn't count suspended time. After a 22-minute sleep,
+  angband-authz still took a GitHub token for valid when it had expired: `401 Bad credentials` at each poll, until the
+  monotonic clock caught up.
+- **An expiry is a wall-clock time.** `.Round(0)` drops the monotonic reading, and the comparison then uses the wall
+  clock. Durations (`time.Since`, timeouts) should keep the monotonic clock: there it protects from clock changes.
+- **The 401 didn't look like an expiry.** The log said which token was minted and when: no renewal at 80% of its life
+  was the clue, and the Mac's sleep log (`pmset -g log`) matched.
+- **A fake clock hides this.** `clock.Add(d)` moves both clocks together, which a sleep doesn't, so every expiry test
+  passed. Go offers no way to move only one: the new tests check that the stored time has no monotonic part.
+
+## 51. Importing a generated web project (2026-12-13)
+
+- **Clean the import before its first push.** A public history keeps everything: large images, sample secrets. The
+  commit was rewritten while it was still local.
+- **A hand-written client needs a check that can fail.** The contract's test has a case for each kind of drift, on
+  altered copies of the API's file. One of them found the check looping forever on a type that refers to itself.
+- **Tapir documents every list as optional**, though reading one fails when it's missing. Compared as is, the check
+  would have missed the API making a list optional. The module's own list schema says "required".
+- **YAML reads `on` and `off` as booleans.** An enum holding them isn't a list of strings, and the check read it as no
+  enum at all: it now compares any value.
+- **A single-page app needs its paths on the server.** `/login` worked in development, where Vite answers everything,
+  and gave a 404 in the image. `staticResourceGetServerEndpoint` also answers below its path (`/login/anything`), so
+  the pages use exact paths.
+- **sbt has no lock file**, so a vulnerability scanner has nothing to read. The build writes one, in Gradle's format.
+
+## 52. Logging in with a browser, without giving the browser anything (2026-12-13)
+
+- **The state and the PKCE verifier stop two different thefts.** The state ties GitHub's answer to the browser that
+  asked: without it, someone's own code can be slipped into another's browser, who then works in their account. The
+  verifier ties the code to who asked for it: a code read in a log or a history is worth nothing.
+- **Who makes them is who checks them.** The web backend keeps both with the browser's login in progress, so the API
+  stays without state. The API has the client secret, so the web backend never does.
+- **What a login learns has to travel with its refusal.** To register someone, the web UI needs their account as GitHub
+  gave it, not as the browser says. A typed field of the problem carries it, not its text. An account two users share
+  gets no such field: that is an admin's mistake, and mustn't lead to a registration.
+- **One path segment can be the whole policy.** External Secrets may read `<env>/+`, one segment: a value under
+  `<env>/api/` is out of its reach without a word changed, and the API's role reads that path only.
+- **Don't let a check you skipped look like one that passed.** `go test` alone skips the tests that need a real API
+  server, in half a second: `make test` runs them.
+
+## 53. Sessions, and asking to join (2026-12-14)
+
+- **Let the API say who is an admin, every time.** The web backend keeps no list of admins and no right of its own: it
+  asks for the users' list with the person's token, and a refusal is the answer. An admin who loses their role loses
+  the page at their next click.
+- **Two writes that can't be one: the one that counts first.** Approving creates the user, then notes it in the
+  database. If it stops in between, the person still waits in the list, approving again finishes, and refusing is
+  refused, since the API knows them already.
+- **`SameSite=Strict` isn't sent after GitHub's redirect, and that's fine.** The page it lands on needs no session; what
+  the page then asks, from our own site, sends the cookie. Only the login's own cookie has to be `Lax`.
+- **`SameSite` is about the site, `Origin` about the host.** Another host of the same domain is the same site. Checking
+  `Origin` on everything that changes something closes that.
+- **One stand-in for the tests and for development.** It serves the client's own Tapir endpoints, so it can't answer
+  what the contract doesn't allow, and the tests go through the real client. The same journey on kind, against the real
+  API, then worked the first time.
+- **Two implementations, one list of tests.** The in-memory registrations of the tests pass what PostgreSQL's pass:
+  otherwise the other tests would prove something about a fake only.
+- **A refused write that escapes `either`.** zio-magnum 4.2.1's `zUpdate` ran the statement outside `attempt`: what
+  PostgreSQL refused was a defect, and the wait held one of ZIO's own threads. The test of a refused write found it;
+  fixed upstream in 4.2.2.
+- **zio-http gives a server's port only once routes are installed.** Asking first waits forever: twenty tests hung, each
+  until its timeout.
+- **Tapir's documents describe a server.** They add the 400 it would answer to an unreadable body: for a client's
+  contract check, that answer has to be left out.
+- **A strict content policy finds what you didn't write.** A library sets one inline style: it's allowed by its hash,
+  not with `unsafe-inline`.
+- **Headless Chrome is never narrower than 500 pixels.** A "phone" screenshot made by the window's size is cut off on
+  the right, whatever the page does. Emulate the device instead.
+
+## 54. Deploying a web application that isn't trusted (2026-12-14)
+
+- **The safest right is the one that isn't there.** The web UI has no Kubernetes token, no store role and no way to the
+  internet. "It can't create a user by itself" is then a short test, not an argument.
+- **A stand-in agrees with whoever wrote it.** Ours told a suspended user so at every call; the real API ends their
+  session, and only the next login says why. The module's tests passed, and the first run against the real API didn't.
+- **Test what the database says as if someone else wrote it.** A line inserted by hand, with a number that isn't the
+  account's, is refused at the approval, because angband-api asks GitHub.
+- **One External Secrets release per namespace adds up.** Three now. It is the price of none of them being able to read
+  every Secret, and each new one is a values file and a command.
+- **PostgreSQL's image reads its password once,** when its volume is empty. The store's copy can change without it.
+- **Since PostgreSQL 18, its image keeps data in a directory per major version.** The volume goes one level higher than in
+  older examples, and a new major version starts empty beside the old data.
+- **PostgreSQL's first start listens on its socket before its port.** A readiness probe over the socket says yes too early.
+- **A scan that always fails is one nobody reads.** Debian leaves some vulnerabilities open, so the image's scan fails only
+  on what a newer version fixes, and counts the others. Try it on an old image first: it has to be able to fail.
+- **An image pinned by digest can't be turned on before it exists.** The chart and the first publication come in one pull
+  request, the environment that pins it in the next.
+- **"Built when its inputs change" never builds what was there before the rule.** The web image's publishing job came in a
+  pull request that changed nothing in the image, so the merge published nothing. The next change to the image did.
+
+## 55. What answers may not be what you deployed (2026-12-16)
+
+- **Look at the certificate's issuer, not only at "verified".** OrbStack puts its own HTTPS proxy before the cluster's
+  LoadBalancer. The web UI answered, its certificate was valid, and it wasn't ours.
+- **`curl --cacert` on macOS adds a CA to the system's, where Go's `RootCAs` replaces them.** So one said yes and the CLI's `--ca`
+  would say no, for the same address. To check who signed, use `openssl s_client` with `-CAfile`, against the gateway's IP.
+
+## 56. An installation guide is only true once it has run on an empty cluster (2026-12-16)
+
+- **Install what is waited for before what waits.** Namespaces, platform, secrets, then Angband: every certificate and secret was
+  ready 25 seconds after the chart. The order we grew in (the chart first) starts with everything denied.
+- **A slow link looks like a broken installation.** `istioctl` gave up after 5 minutes on a pod that was only downloading, and
+  ArgoCD on a 45 MB repository. A node downloads one image at a time, so one big image holds up all the others.
+- **`--take-ownership` (Helm 3.17) adopts objects made by hand,** without the labels and annotations `test/e2e/setup.sh` writes. ArgoCD then
+  took the release over from Helm with no pod restarted.
+- **ArgoCD can read the chart from one repository and the values from another** (`sources`, with a `ref`). Nobody needs a fork of this one
+  to keep private values.
+- **ArgoCD says `Progressing` for as long as a LoadBalancer Service has no address.** On kind, for ever.
+- **Made-up accounts test more than expected.** The provider's refusal (`invalid x-api-key`, `Integration not found`) proves the way out, the
+  swap and the store's signature, with no real credential at risk.
+- **Writing for someone else's cluster shows the assumptions.** One API server address, no annotations on the load balancer's Service, no pull
+  secret for agents: none matters on a laptop, each can stop an installation elsewhere.
+
+## 57. Three limits that looked alike, and one that wasn't (2026-12-16)
+
+- **Two were a list and a map in the chart.** `cluster.apiServer.ips` and `api.ingress.annotations`, with the objects of every existing environment
+  unchanged (compared before and after).
+- **The third is a question of rights.** A registry password for agents' pods must be a Secret in each person's namespace, made while Angband runs by
+  angband-users, which has no right on Secrets on purpose. Look at who would have to do the work before calling a change small.
+- **A new folder is "code" to CI until told otherwise.** The installation guide's pull request ran every end-to-end test for examples nothing there
+  reads. The default is the safe one; adding a folder includes saying which jobs read it.
+
+## 58. A name that isn't in the DNS isn't hidden (2026-12-16)
+
+- **Ask who calls it before publishing it.** The API was public because the CLI needed it. The browser never calls it: the web UI's server does, inside.
+- **A gateway answers to the name the client sends,** not to what the DNS says. Without a record, anyone who knows the address and guesses the name still
+  gets in. What isn't public needs a port the public Service doesn't have.
+- **A public certificate publishes the name too,** in the certificate logs. What stays inside takes Angband's own CA.
+
+## 59. A live page, and the connections it leaves behind (2026-12-16)
+
+- **A test that fails one time in three was right.** "The page is closed: so is our connection to angband-api" looked like a flaky test. Opening
+  30 streams and leaving at 0, 5, 12, 20 ms showed it: left while it was being opened, a stream stayed open for ever. The answer came once nobody was
+  there to read it, or to close it.
+- **Give a stream an HTTP client of its own,** and shut the client down with it. Cancelling a request on a shared one doesn't cover the moment
+  between the answer and its first reader.
+- **`EventSource` reopens a connection that drops, not one that is refused.** A single 503, as while a server restarts, stops it for good: the page
+  has to try again itself.
+- **A page can be right and unreadable.** Looking at it in a browser showed dark text on a dark background, and a checkbox whose tick our security
+  policy blocked. No test says so.
+- **Made-up samples invent behavior.** Ours showed `example.com` denied by the gateway. In the cluster that request never gets there: the network
+  drops it, so there is no verdict to show. The end-to-end test said so; the stand-in had agreed with us.
+
+## 60. Silence, an end, and a cut look the same (2026-12-17)
+
+- **A time limit on the first answer is a limit on silence.** angband-api answers a run's output with its first byte, so that an error can still be an
+  error. `claude -p` writes nothing until it's done: our 30 seconds, right for every other call, would have cut every real run.
+- **A stream that stops doesn't say why.** The run ended, the API restarted, or the connection dropped: all three are the end of an answer. Ask
+  something else, here the run's state, and tell the page explicitly. Otherwise `EventSource` reads a finished output again, for ever.
+- **The state comes after the fact.** For a second after its last line, the cluster still said `running`. The stand-in changed both at once, so only the
+  end-to-end test saw it.
+- **Start over when you can't resume.** The decisions have times to resume from; text has none. Reading it again from the start is simple and right.
+- **The contract check pays for itself.** It refused a duration we had as 64 bits and the API hadn't, before any page existed.
+
+## 61. "My" run wasn't mine (2026-12-17)
+
+- **The first real look at the runs' page showed nothing.** The person who put the label on expected their run; the trigger ran for the organization, in
+  a namespace no user reads. Every part was right, and the result was useless.
+- **Our tests started their runs as Alice, so Alice saw them.** The one deployment we have started them another way. Try a new page on the real setup, with
+  what really happens there.
+- **An empty page must say why it may be empty.** "You have no run" was true, and sent the reader looking for a bug.
+
+## 62. A new view needs a right, not a filter (2026-12-17)
+
+- **The organization's runs for admins took one small Role.** The API acts as the caller, so it asks Kubernetes in the shared namespace and passes on the
+  answer. There is no "is this person an admin" in our code to get wrong.
+- **A read-only view is three rights:** list the Jobs, list the pods, get the log. The test asks Kubernetes what an admin can't do, not only what they can.
+- **A message shown to people goes stale too.** The issue's comment said "people with access to the cluster", true before there was a web UI. It now says who
+  can follow the run, and where.
+
+## 63. Removing something its own work still needs (2026-12-17)
+
+- **Deleting a `Repository` took away the access its running work reports with.** The run went on, and its issue said "running" for ever. Ask of each delete:
+  who still needs this, and how long?
+- **There was a second way in:** taking the last trigger away drops the same access. Look for everything that causes the effect, not only for the button.
+- **Say it before doing it.** The controller writes "a run is going" on the object, then starts the run. The delete names the version it read. Whichever comes
+  first, the other is refused, with no lock.
+- **Believe the runs, not the label.** Someone can leave a label behind; a run ends.
+
+## 64. "The past, then what's new" leaves a hole (2026-12-17)
+
+- **A decision made 70 ms after the page opened never showed.** The API read the log's past, then followed the log from its end, and the line fell between
+  the two. The test failed now and then for days, and looked like a slow machine.
+- **Overlap, then drop what was sent.** Following now starts a minute before the past was read. Reading twice is safe; reading with a gap isn't.
+- **Reproduce the timing, not the load.** A test that writes a line exactly between the two reads failed every time with the old code.
+
+## 65. What people want, and what runs (2026-12-17)
+
+- **Two stores are fine when each answers one question.** The database says what someone prepared; the cluster says what is up. Trouble starts when one copies
+  the other by itself. Here a person presses *Apply*, or *Keep what runs*.
+- **So don't store "is it up" in the database.** It would be wrong as soon as someone used the CLI. The page asks, each time.
+- **Put the checks where the effect is.** A row gives no right, so saving needs few checks, and changing one behind our back gains nothing: *Up* asks
+  GitHub and Kubernetes, as the person.
+- **A list read again every 5 seconds mustn't redraw the form someone is typing in.** Keep what they write apart from what the server says.
+
+## 66. A name isn't an identity (2026-12-17)
+
+- **Stop an agent, start it again at once, and the new start said "up" while looking at the old one.** The old pod has the same name, and stays ready for a
+  second or two. The clone went into a workspace that was being deleted. 2 runs in 9.
+- **Ask who owns the pod, not only its name and its state.** A start now waits for a pod of its own StatefulSet, by its UID. The deletion mark isn't enough:
+  Kubernetes puts it on a moment later.
+- **The command line had the bug too.** Nobody types `down` and `up` within a second; two buttons on a page make it ordinary.
+- **One pass says little about a race.** The test passed the first time. It was repeated because the code left a doubt, and that found it.
+- **What must outlive the page belongs to the server.** The API stops a start when its client goes away, so the client is our server, and the page only
+  watches. Sending the whole state at each change, rather than what changed, makes a reload need nothing special.
+
+## 67. Fail closed, but on the right lines (2026-12-18)
+
+- **The agent's page showed requests "denied" with nothing in them.** angband-api took every line of angband-authz naming the agent as a decision, and
+  reported anything but an *allow* as a *deny*. Its pod being mapped became a refusal.
+- **Failing closed is for verdicts, not for everything in the log.** First choose the lines that are verdicts, by their kind; then be strict with them.
+- **Our tests looked for the line they caused,** so they never saw the others. The first real use did. A test now refuses a decision with no request.
+- **The same lines had no namespace,** so they reached anyone with an agent of that name. Choosing by kind closed that too.
+
+## 68. Splitting a suite: what every half needs (2026-12-18)
+
+- **The e2e job took 44 minutes; two halves side by side take 21.** The images, built one after the other, took 8 of them; built side by side
+  with `docker buildx bake` and a warm cache, under a minute. The tests split by their length: the six longest are one half.
+- **A half is defined by one list, run in one and skipped in the other.** No test is lost, and a new one lands somewhere without anyone choosing.
+- **But some tests are everyone's.** The NetworkPolicy probe must pass first on each cluster; the first half left it out, and its tests
+  refused to run. A split's list is of the tests that may go to one half; what every half needs runs in both.
+- **Side by side isn't faster when the work is the same everywhere.** Six Dockerfiles each compiled every dependency: on four CPUs, together or one
+  after the other, 7 minutes. One `go build` shares it; each image's build stage is replaced by its program (a named build context takes the
+  place of the stage of that name), so the image is still the release's. The flags are read from the Dockerfiles, never copied.
+- **A make variable eats `$`:** `-run '^(TestA)$'` passed through `make` loses its anchor. The halves' patterns have none.
+
+## 69. A relay is as bounded as what it reads with (2026-12-18)
+
+- **zio-http reads a WebSocket into a queue without bound.** Its own source says so. A writer sent 250 MB in under a second
+  to a reader that had taken 43 frames: everything waited in the reader's memory. Its sends do wait for the socket, so only
+  the reading side has no brake.
+- **The JDK's WebSocket reads a frame when asked** (`request(1)`). Asking only once the previous frame is passed on
+  carries the brake through the relay: in the test, a page reading a frame every 50 ms held the source to 63 frames in
+  3 seconds. A terminal's `yes` with a slow browser now slows the command, not our memory.
+- **zio-http upgrades whatever subprotocol the client offers,** without one if it doesn't match, and its client accepts a
+  server that answers none. A protocol's name is checked by us, on both sides.
+- **A WebSocket opens with a `GET`,** so a guard that lets reads through lets it through too: the terminal checks the
+  `Origin` itself.
+- **A listener that hands frames on must wait for each hand-over before asking for the next one,** or two frames in a
+  row can swap places. The relay did; the tests' pretend page didn't, and in CI (#205) it once read the close before the
+  `exit` frame that came just ahead of it.
+- **A process started with `&` from my shell pauses between my turns:** an hour-long test ran four minutes in fifty. Long
+  tests go in a background task of their own.
+
+## 70. A button's action is read when it's clicked, or never again (2026-12-18)
+
+Step 10d, the settings page.
+
+- **An action kept in a `val` reads the form once, when the page is built.** `val save =
+  PersonalEndpoint.choose(Defaults(chosen.map(_.now())))` would have saved the choices as they were on arrival, whatever
+  the person picked: the ZIO is lazy, its argument isn't. A `def`, passed by name to the button, reads them at each click.
+- **A field that sends a secret empties itself as it sends,** before the answer: whatever comes back, the page holds no
+  value. The page never gets one back either, so *Replace* stands in for *Show*.
+- **A secret's value is a type of its own whose `toString` hides it** (`SecretValue`, `PersonalSecretValue`), so that
+  nothing printing a request, an error or a log line can leak it. The test looks for the value in every log line the
+  server wrote, and finds none.
+
+## 71. A CRD's rules have a cost budget, and YAML has its own escapes (2026-12-18)
+
+Step 12a, the `Profile` object.
+
+- **The API server refuses a CRD whose CEL rules may cost too much,** estimated from the worst case: `env` as a map,
+  with one rule over its keys and one over its values (`self.all(k, self[k].matches(...))`), went 1.4 times over the
+  budget, even with `MaxProperties`. A list of `{name, placeholder}` (`listType=map`) with a `Pattern` on each field
+  says the same with no CEL at all: patterns are free. Try a CRD on a real API server (`kubectl apply --dry-run=server`)
+  before writing the code around it; `controller-gen` doesn't estimate.
+- **What the chart can't put in the schema goes in an admission policy with parameters** (`paramKind: ConfigMap`): the
+  providers' hosts and the catalog's secrets are the installation's, not the CRD's. `parameterNotFoundAction: Deny`
+  refuses everything if the ConfigMap is missing, rather than letting anything through.
+- **`\'` is not an escape in a double-quoted YAML string.** A CEL message with an apostrophe inside `"..."` either breaks the
+  document or needs `\\'`; rewording it is simpler.
+- **Moving data from a ConfigMap to objects keeps the readers' code** when one function (`agent.LoadConfig`) fills the
+  same structure from both, by format version: the older format still reads as before, so an older cluster and a newer
+  CLI still agree.
+- **Deleting the kind cluster orphans its store's keys.** OpenBao's data lives in the cluster, its unseal key and root
+  token in `~/.config/angband-store/kind-angband-e2e`: `kind delete` alone leaves a key for a store that's gone, and the
+  next setup unseals a fresh, uninitialised one (`400`). Set the folder aside (`.old-<date>`) with the cluster, or keep
+  the cluster and let `make e2e-cluster` upgrade it.
+
+## 72. A policy has one parameter: whoever computes it owns a ConfigMap of its own (2026-12-18)
+
+Step 12b, profiles declared through the API.
+
+- **A declared profile triggers may use needed the controller's runs' limits to follow it,** and those were the
+  chart's: an admission policy's parameter, computed from the values. A policy binding names one ConfigMap, so the
+  floor (the chart's) and what follows the objects (angband-users') can't be two keys of two writers: angband-users
+  reads the chart's ConfigMap and writes the whole parameter into another, `angband-controller-limits`.
+- **A new name, not a taken-over one:** had angband-users started writing the chart's ConfigMap, ArgoCD would prune
+  it once the chart stopped rendering it (it carries ArgoCD's tracking), and the policies would deny every run until
+  angband-users wrote it again. A new name leaves the old one to be pruned harmlessly.
+- **Until the image that writes it runs, nothing does:** the chart and the images arrive in two merges (the code, then
+  its digests), and the policies say `parameterNotFoundAction: Deny`. Between the two, runs are refused rather than
+  let through.
+- **The API checks what the cluster checks, for words:** the CRD and the admission policies hold every profile,
+  `kubectl`'s too; angband-api says the same first, naming the host or the secret, and passes on a policy's own
+  message when it's the policy that refuses.
+
+## 73. A component library styles the native elements, and the page's policy may refuse what it draws (2026-12-19)
+
+Step 12c, the profiles page.
+
+- **WebAwesome's native styles reach a plain `<input type="checkbox">`:** sized like a text field, and its check mark
+  is an `::after` masked with a `data:` SVG. The page's Content Security Policy (`default-src 'self'`) refuses that
+  image: every checked box logged an error and showed no mark. Native checkboxes (`appearance: auto`, and the
+  `::after` taken away) in a class of the page's own fix both, without loosening the policy.
+- **Look at the page in a browser, with its console:** the tests went through the API and were green; only the
+  screenshot and the console showed it.
+
+## 74. An agent's push can't touch CI: its App has no *Workflows* permission, and should keep none (2026-12-19)
+
+The first triggered run on the declared `orca`, on OrbStack (issue "Add CI check on PR").
+
+- **The run worked up to the push:** Orca wrote `.github/workflows/ci.yml`, tested it, reviewed it and committed it.
+  The token reached GitHub and was accepted. Then GitHub refused the branch: a GitHub App needs *Workflows* to create or
+  change a workflow file, and ours has only *Contents* and *Pull requests*.
+- **The access log says less than it seems:** the push (`POST …/git-receive-pack`) answers `200` even when a branch is
+  refused. The refusal is in git's report, in the body, which the gateway doesn't log. A 200 with a short answer
+  (202 bytes here) and no pull request afterwards is the sign.
+- **Keep the refusal:** a workflow runs on its own pull request, on GitHub's runners, with the repository's Actions
+  secrets. Granting *Workflows* would let an agent run code there, outside the gateway that is the whole point. GitHub
+  makes this check for us; a person writes CI.
+- **"Succeeded" doesn't mean a pull request:** the run exited 0, because Orca reports a failed push and goes on. The
+  end-of-run comment lists the run's PRs, and here it listed none.
+
+## 75. Two names for one repository: check the full name, scope the short one (2026-12-19)
+
+Step 13a: GitHub decides who may start an agent on a repository.
+
+- **A scope holds the short name only** (`angband-spike`), because the token is minted for one installation, under
+  one owner. Asking GitHub about the name the *caller* typed would let someone admin of `their-account/angband-spike`
+  pass for the installation's `angband-spike`. The check asks GitHub about the name the installation lists, and the
+  agent is made with that spelling.
+- **Derive what's needed from what the credential can do**, not from its name: the catalog says each App secret's
+  `permissions`; one that may write needs `write` on GitHub. A catalog that can't be read needs the most, never less.
+- **Ask again where access is renewed:** `extend` moves an expiry, so it's where losing access on GitHub can count
+  without a background job.
+
+
+## 76. A new writer for old objects: let its policy adopt them, and split reading from writing (2026-12-19)
+
+Step 13b: angband-api, not the user, writes the users' `AgentGrant`s.
+
+- **Objects from before the change have none of the new labels.** The API's admission policy requires
+  `angband.io/created-by: angband-api` and the user's label. A policy that also required them on the *old* object
+  would refuse every `extend` of an agent started before the upgrade. It accepts an old object with no `created-by`
+  (a user's), never the controller's. Each write the API makes puts its labels back, so the next one finds them.
+- **Read as the caller, write as yourself.** The grant is read with the user's rights (they keep `get`), and written
+  with the API's own. So the API needs `create`, `update` and `patch` on grants, but no `get`, and no `delete`: the
+  StatefulSet owns the grant, and garbage collection removes it.
+- **A parity test that guards a past design must say what changed on purpose.** The 7g parity test compares users'
+  rules with 7g's. It now removes the three grant verbs on purpose, with the reason, rather than being rewritten.
+
+## 77. A strict parser makes a new field an ordered change (2026-12-19)
+
+Step 13c: the catalog gains `installation: true`, which angband-authz needs before it refuses unscoped App secrets.
+
+- **The catalog is parsed strictly** (`UnmarshalStrict`): a field the running version doesn't know makes the whole
+  catalog fail to load. So the new field can't go first. The code goes first, then the catalog, and between the two
+  the one grant that needs the field (angband-api's own) isn't accepted.
+- **List what a new refusal would refuse, before it's live.** One `jq` over `kubectl get agentgrants -A` showed that,
+  on OrbStack, the only unscoped App secret was angband-api's own: the window is a few minutes of `503` at starts,
+  not broken agents.
+- **A rule with two sides needs both reachable.** A github-app secret whose key was missing wasn't "scopable", so a
+  grant could neither scope it (`ScopeNotAllowed`) nor leave it unscoped (`ScopeRequired`). Whether a secret may be
+  scoped is about its kind, not about its key being there.
+## 78. A list kept beside the source of truth drifts: drop it last, and guard its absence (2026-12-19)
+
+Step 13d: the catalog's `repositories` lists go, once GitHub decides (13a), angband-api writes the grants (13b) and
+no App secret is held unscoped (13c).
+
+- **A copy of GitHub's answer is a second place to forget.** Each new repository needed the installation *and* four
+  catalog lists, two of which had to stay equal; a repository declared outside the controller's list stopped it
+  watching all of them. With the installation as the only list, there is one step and nothing to keep in sync.
+- **Remove the copy only when nothing reads it.** The order was: the check that replaces it (13a), the writer that can
+  be trusted to apply it (13b), the refusal that makes "no list" safe (13c), then the list. In that order, each pull
+  request worked alone, and rolling back 13d is putting the lists back, with no code change.
+- **Turn the old consistency test around.** A test compared two lists; now one checks that the shipped catalogs
+  have none on the API's and the controller's secrets, and that only `GITHUB_APP_CHECK` is `installation: true`. The
+  feature that stays optional (a ceiling) keeps one e2e user: `GITHUB_APP_RO` in the e2e catalog (T65).
+- **Error messages carry the old procedure.** "Adds the repository to Angband's configuration" was still in the API's
+  refusal; a grep for the removed step's words finds them in code as well as in docs.
+
+## 79. A merge patch of a struct with `omitempty` can't say "false" (2026-12-19)
+
+Step 15a: an admin grants a user the organization's Claude access per GitHub organization, `spec.federated` on the
+`User`, written with a JSON merge patch.
+
+- **`omitempty` turns `false` into "unchanged".** Marshalling the Go struct `{Agents: false, Runs: true}` sends
+  `{"runs": true}`, so a merge patch keeps the old `agents: true`. The fix: build the patch by hand, `null` for each
+  field that is off (which removes it), and `null` for the whole entry when it covers nothing.
+- **A CEL rule on optional booleans needs `has()`.** With `omitempty`, a `false` field is absent, and `self.agents`
+  on an absent field is an error, not `false`: `has(self.agents) && self.agents || has(self.runs) && self.runs`.
+- **An admission rule written for one field can forbid another by accident.** "An admin can't change their own
+  `User`" was meant for the state; it would also have kept an admin from granting themselves. The rule now compares
+  the state, not the request's author alone.
+- **A required boolean in a request body isn't checked** by the generated strict server: absent decodes as `false`.
+  The spec says so instead (one left out is `false`), since a `PUT` replaces the grant anyway.
+
+## 80. A rule enforced in three places needs each to see the same facts (2026-12-20)
+
+Step 15b: the organization's Claude access only with an admin's grant, checked by angband-api (`up`, `extend`), the
+controller (a labeller's run) and angband-authz (any grant in a user's namespace).
+
+- **Each place names "the organization's access" its own way, so say where they meet.** angband-api and the
+  controller read the agents' configuration, where nothing told the federated choice apart but its name: a
+  `byGrant: true` marker on the choice. angband-authz reads the catalog, where it is the secret's kind
+  (`anthropic-wif`). A mismatch fails closed: angband-authz refuses what the others let through.
+- **A grant didn't say which organization it is for.** Its scopes hold short repository names until step 14, and an
+  agent's StatefulSet holds `owner/repo`, which angband-authz doesn't read. The grant now carries the same annotation
+  (`angband.io/repo`), and angband-authz holds its scopes to it, so the annotation can't name another organization
+  than the one the token reaches. A grant from before has none: `extend` copies it from the StatefulSet, so a running
+  agent recovers without being started again.
+- **A check on a person's grant has to follow the grant.** Taking access back should stop a running agent, not only
+  the next start: angband-authz watches the `User`s and re-checks every grant when one's `federated` changes (T150c).
+- **Cut where the tests would have to change for another reason.** The plan's 15b also ended the runs that run as no
+  one (`runAs: federated`), but most trigger tests use them; that part moved to 15d, which changes the triggers'
+  default anyway. The e2e users get their grants at the start of the run, so every older test keeps its meaning.
+
+## 81. Ready doesn't mean a pod's NetworkPolicies are in force (2026-12-20)
+
+#234's CI: the NetworkPolicy probe reached the API server from its brand-new pod once, right after the pod was Ready,
+and every lockdown test after it refused to run. The rerun passed; nothing in the change touched a policy.
+
+- **The CNI programs a pod's policies on its own time**, after the kubelet reports the pod Ready. A check made at
+  once can see the pod still open.
+- **Wait for the state you expect, with a bound**, as the probe already did for its allow policy to open and to
+  close: up to 30 s for the pod to be closed. A cluster that never enforces policies still fails, only later.
+
+## 82. Before proposing a safeguard, look for it in the code (2026-12-20)
+
+Asked whether a run should need a further check when the issue isn't the labeller's, I described a gap (the text
+changing between the label and the run) and proposed refusing an issue edited after its label. Step 15c was planned
+on it. Starting it, the controller turned out to have done exactly that since phase 7d (T110).
+
+- **A design answer about existing behaviour starts with a search**, not with what the code probably does: here,
+  `grep edited internal/controller` would have shown it in a second.
+- **Say so as soon as it's found**, and shrink the step to what is new (here, the record of what ran: the text's
+  hash in the comment and on the Job), rather than build the plan as written.
+
+## 83. A default that needs a person breaks where there is none; a stored value is better reinterpreted than removed (2026-12-20)
+
+Step 15d made a person's own subscription the default and every run its labeller's. Two things came up that the plan
+hadn't said.
+
+- **A default tied to a person has nowhere to go without one.** The operator's shared namespace has no user, so
+  `personal` can't serve there: its agents now ask for `--anthropic federated` explicitly (the e2e operator's ups
+  too). A hidden per-namespace default would have hidden the choice; the refusal already says what to do.
+- **An enum value already stored is a contract.** Repositories hold `runAs: federated` (the CRD's old default was
+  materialized at creation). Removing the value would have made them invalid at their next update; keeping its
+  name with a meaning that fits the new rule (the labeller, on the organization's access, granted for runs) let
+  every stored object keep working, and moved only the default (`labeller`).
+- **A config field the binary reads strictly goes with the chart that renders it.** `controller.credentials` is
+  gone from both at once, and the chart refuses it with why, rather than rendering a ConfigMap the new controller
+  would refuse to start on.
+
+## 84. A configuration read once needs its checksum on the pod; a refusal names every way out (2026-12-20)
+
+On OrbStack, `controller.allowPersonal: true` was merged (#243), ArgoCD synced it, and the ConfigMap said `true`, yet
+a label was still refused: the controller reads its configuration once, at start, and nothing restarted it. The pod
+ran on the old value for 13 minutes, until `kubectl -n angband-agents rollout restart deployment/angband-controller`.
+
+- **Every pod that reads a file once at start carries a checksum of it in its template.** angband-users and
+  angband-cache already had one; the controller didn't. A chart test now checks that a changed value changes it.
+- **A synced ConfigMap is not a running configuration.** The check after a values change is the pod's start time
+  against the ConfigMap's change, or the behaviour itself, not ArgoCD's Synced.
+- **A refusal says what to do, for every case, not only the one the code was written for.** The subscription
+  refusal named the admin's grant only when it was missing; a labeller who had the grant got
+  `(controller.allowPersonal)` and nothing else. It now names both ways: an admin allows subscriptions, or the
+  labeller prefers the organization's access (granted first, when it isn't).
+
+## 85. A placeholder is a whole token, not a prefix; an object named by its key needs no duplicate check (2026-12-21)
+
+Step 14a gave `github-app` secrets a placeholder per organization, `ANGBAND_PH_<NAME>__<OWNER>`. angband-authz found
+placeholders with `strings.Contains`, longest first. That was enough while no placeholder was another's prefix, but an
+owner placeholder the grant doesn't have (`ANGBAND_PH_GITHUB_APP_RW__ORG_C`) contains the plain one: it would have been
+swapped for the plain secret's token, with `__ORG_C` left after it, and sent to GitHub: a broken credential and a
+puzzling `401`, instead of a clear deny that names the owner.
+
+- **Read each placeholder as a whole token** (the regexp's longest match), and refuse one that is a known
+  placeholder plus `__…` when that owner isn't the caller's (`owner_not_in_scope`). Swapping a prefix out of a longer
+  token is never right; it only looked right because no secret's name began with another's.
+- **A new variant of an old name is a new way for the old matching to go wrong.** The unit test for an owner outside
+  the scope is the one that would have caught it; write it before trusting the matcher.
+- **When an object's name is its key, the API server keeps it unique.** A `GitHubInstallation` is named after its
+  owner, lower-cased (a CEL rule), and its owner can't change: two objects can't claim one organization, so the only
+  duplicate left to check is against the catalog.
+
+## 86. When two writers must agree on a spelling, one decides and the other copies (2026-12-21)
+
+Step 14b made Angband name a repository `owner/repo` in a grant when an installation names its owner. Three writers
+do it: angband-api (the users' grants), angband-users (the controller's grant and the watched list), and the
+controller (its runs' grants). The runs' admission policy compares each run's repository, **as a string**, with
+angband-users' list.
+
+- **The controller doesn't decide the form; it copies the list's entry** for the repository, spelling included. Had it
+  read the catalog and the `GitHubInstallation` objects too, any moment when the two read different states (a
+  catalog just changed, an object just made) would refuse runs. And the case of `Org-A/x` versus `org-a/x` would be
+  a second way to disagree.
+- **When the short form is ambiguous, unknown means "refuse", not "short".** Once the catalog names its owner, a
+  short name means that organization's repository. Writing `x` for `org-c/x`, an organization nobody installed,
+  would reach `org-a/x`. A full name nobody accepts is refused instead (`UnknownInstallation`, or "Angband isn't
+  installed on org-c" before anything is written).
+- **A grant from before is rewritten at its next write, not migrated.** `extend` turns a short name into the full
+  one. Every grant that is never extended expires. Nothing has to walk the cluster.
+
+## 87. A fixture keyed by a short name can't test what a full name is for (2026-12-21)
+
+Step 14c's test needed Bob to write `angband-e2e/angband-spike` and have no access to `org-b/angband-spike`. The fake
+GitHub kept people's roles and admin rights by short name: one `angband-spike` key covered both repositories, so the
+fixture could not express the case the step exists for.
+
+- **Key a test fixture by what production keys by**: here `owner/repo`. Keep a short name as an alias, for the first
+  account only, so the older tests still read as they did.
+- **A failure the code must contain needs a switch in the fixture.** "An installation stops working" was a door on
+  the fake (suspend, resume) that refuses that account's old and new tokens. Deleting the installation, the only
+  way before, tests acceptance, not containment.
+- **Where several things share one grant, one bad member stops them all.** angband-users leaves a repository whose
+  installation isn't accepted out of the controller's grant, so the grant stays accepted for the other
+  organizations' repositories.
+
+## 88. A setting one environment needs goes in its private file; a hand-written object gets a script (2026-12-21)
+
+Step 14d is a second organization by hand. It needs two settings: the catalog's `owner`, and an object for the new
+organization. The plan put the `owner` in `deploy/catalog/grants.yaml`, but the kind environments render that file
+too, against other Apps. And the object is an App's IDs, which stay out of git.
+
+- **Put a value that's one environment's in that environment's private file,** next to the other IDs it belongs
+  with: `GH_APP_OWNER` in `github-app.env`. A shared template stays the same for every environment, and applying it
+  changes nothing until the private file says so.
+- **When a hand step writes an object, give it a script that prints the object:**
+  `scripts/render-installation.sh <env> <owner> | kubectl apply -f -`. The script checks what the API server would
+  refuse (the login, the number), it derives the name and the key the same way every time, and a test can run it.
+  A YAML snippet in a page gets copied with its typos.
+- **Check that what a test's script reads cannot come from the machine running it:** both scripts take
+  `ANGBAND_CATALOG_DIR`, so the test never reads the real `~/.config`.
+
+## 89. Test isolation on a private repository: GitHub answers a public one for any token (2026-12-21)
+
+On OrbStack, the agent on the second organization's repository read the first organization's `angband-spike` with
+`200`, which looked like a leak. That repository is public: GitHub answers reads of public data for any token, even
+one from another installation, or none at all. The e2e fake GitHub answers `404` for anything outside the token, so
+it never showed this.
+
+- **Check isolation against something only the token's installation can reach:** a private repository, or the
+  token's own list (`gh api /installation/repositories`). A `200` on a public repository proves nothing.
+- **A refusal from angband-authz isn't JSON.** With an expired grant, `gh` printed `invalid character 'a' looking for
+  beginning of value`: angband-authz's plain-text refusal, not GitHub's answer. Its log (`"deny"`, `reason`) says
+  which.
+
+## 90. An OpenBao policy can't say "only new keys under this prefix" (2026-12-21)
+
+Step 14e wanted angband-api to create `github-app-<env>_*` Transit keys and nothing else. Transit's
+`keys/<name>/import` refuses a name that exists ("the import path cannot be used with an existing key"), so `import`
+alone is create-only; `import_version` is the swap to keep out. No policy says both:
+
+- **`*` only works at the end of a path, and `+` stands for one whole segment:** `transit/keys/github-app-e2e_*/import`
+  isn't a glob, it's a literal; `transit/keys/github-app-e2e_*` matches `…_org-c/import` and `…_org-c/import_version` alike.
+- **Among matching rules, the one whose first wildcard comes later wins,** not a deny: a deny on
+  `transit/keys/+/import_version` loses to an allow on `transit/keys/github-app-e2e_*`.
+
+So the API gets `transit/keys/+/import` (any new key) and `transit/wrapping_key`. What makes that safe is elsewhere: a
+key signs nothing until a `GitHubInstallation` names it, and the admission policy holds the API to
+`github-app-<env>_<name>` there.
+
+- **Read the policy-matching rules before designing a prefix rule:** priority goes by where the first wildcard is, then
+  by length; it's not "most specific deny wins".
+- **Look for a path that refuses by itself,** as `import` on an existing key does, and let the policy name that path.
+- **Test it as the role, in the store:** T148 logs in as the API's role in `openbao-0` and tries `import_version`,
+  `sign`, `read`, `delete` and an import over an existing key.
+
+## 91. A dotted key in a values file is one key, and Helm ignores it silently (2026-12-21)
+
+`organizations.enabled: true` under `api:` in OrbStack's values looked like `--set api.organizations.enabled=true`.
+In YAML it's one key named `organizations.enabled`, which no template reads: ArgoCD synced it, the chart rendered as
+before, and the first sign was angband-api's `403` ("only an Angband admin manages organizations"), since the
+admins had no right on `GitHubInstallations` without it.
+
+- **Refuse what the chart can't mean:** `templates/checks.yaml` fails on a dotted key in the values' first two levels
+  (the chart's own have none), naming the nesting to write.
+- **A feature that is off should say so, before saying who you aren't:** angband-api now answers `501` with the value
+  to set, for every organizations call, before its admin check.
+- **Check a values change by its effect, not its sync:** `helm template … | grep` for what it should add (here the
+  `angband-api-installations` policy) before merging.
+
+## 92. A handler that ends the server's wait must have written its answer first: Shutdown, not Close (2026-12-21)
+
+`angband organizations add` serves a page on `127.0.0.1` and waits for GitHub's redirect to `/installed`; that
+handler signals the wait, and the command then returned and called `srv.Close()`. Close cuts open connections,
+including the one still carrying the "Installed" page. In CI, Go's client saw its kept-alive connection die and
+retried the GET on a new one: `connection refused` (`TestOrganizations`, once, on Linux under `-race`; 60 local runs
+passed).
+
+- **Stop a server whose handlers end its own wait with `Shutdown`** (bounded by a timeout): it lets the handler's
+  response reach the browser before the listener goes.
+- **A retried idempotent request hides the first failure:** `connection refused` on a server that answered a moment
+  ago means the server was closed under a request, not that it never listened.
+
+## 93. An interactive harness may run its own setup, and call home, whatever its credential (2026-12-22)
+
+On OrbStack, `claude` started interactively in an agent ended with `Failed to connect to platform.claude.com`. The
+subscription was fine: its calls to `api.anthropic.com` were allowed with `CLAUDE_OAUTH`. With a fresh HOME,
+`claude` runs its first-run setup even when `CLAUDE_CODE_OAUTH_TOKEN` is set, and that setup's login step goes to
+`platform.claude.com`, a host no agent may reach. Nothing in angband-authz's log showed it: the lockdown refuses an
+unknown host before angband-authz is asked. The tests only ran `claude -p`, which skips the setup.
+
+- **Test a harness the way people start it,** interactively too, not only its batch mode.
+- **A failure with no deny in angband-authz's log is a host outside every grant:** look for the name in the error,
+  not in the grant.
+- **A harness's state goes where its settings go: the image.** The agent image's `claude` is a wrapper that marks
+  the setup done in `~/.claude.json`, keeping the rest (`TestClaudeWrapper`); the pod spec stays harness-free.
+
+## 94. A form to another site, from pages whose policy says `form-action 'none'`: a page of its own (2026-12-22)
+
+GitHub's App manifest flow starts with a form the browser posts to GitHub, with the manifest in it; a script can't
+do it for the page (a cross-site `fetch` gets no page to show, and GitHub wants the person on its own). The web UI's
+pages all say `form-action 'none'`, and they should: no form of theirs goes anywhere. Loosening that for every page,
+to `https://github.com`, would let any injected markup post to GitHub.
+
+- **The one page that must post elsewhere is served apart,** with its own policy: `onboard/<org>` answers the form
+  and nothing else (`default-src 'none'`, no script, `form-action` GitHub's origin only, taken from the address
+  angband-api gives). The terminal was the precedent.
+- **Where the other site sends the browser back, a `SameSite=Strict` cookie isn't sent:** the redirect is a
+  navigation from GitHub. So the page it lands on is a page of the app, and its own calls, from Angband's origin,
+  carry the session. The code GitHub adds is one-time, and the page takes it out of the address at once.
+
+## 95. A link to a page the server serves apart must say so to the app's router (2026-12-22)
+
+On OrbStack, *Continue on GitHub* on the Organizations page showed the app's "Page not found": frontroute's
+`LinkHandler` takes every same-origin link without a `rel` (or with `rel="replace"`) as one of the app's routes,
+and the router has no `onboard/<org>`, a page the server serves with its own policy (learning 94). Reloading
+worked: the server was right, the browser never asked it. The server's tests and e2e play the browser's requests,
+not its scripts, so none saw it.
+
+- **A link to a server's document carries a `rel`** (`noopener`, as the terminal's has): the router leaves it to the
+  browser. Any link to a path outside `Pages.all`/`Pages.lists` needs one.
+- **A test that asks the server for a page doesn't show how the page gets there:** the way in is the client's.
+
+## 96. A check that gates access mustn't take it away when it can't ask (2026-12-22)
+
+Step 16a checked each `AnthropicOrganization` every 10 minutes and wrote `Unreachable` when Anthropic couldn't be
+asked: harmless while nothing read the result. Step 16b makes an accepted organization the source of its linked
+GitHub organizations' tokens, so one failed re-check would have refused every grant there until the next one
+succeeded, ten minutes later: an outage of the check, turned into an outage of the agents, which mint their own
+tokens and would have been refused anyway if Anthropic were really down.
+
+- **An answer saying no changes the state; no answer leaves it.** `Refused` (Anthropic said no) takes the object
+  away; `Unreachable` on an object already accepted at this generation keeps it, with a warning in the log
+  (`TestAnthropicOrgUnreachableKeepsAccepted`). A changed spec has no previous answer: it's checked anew.
+- **When a result starts being read, re-read how it's written.** A status that was informative becomes a gate the
+  day something decides with it.
+
+## 97. A runbook is checked like code: the command it names must exist and cover the case (2026-12-22)
+
+Step 16d wrote the key rotation runbook (decision 9 of `plans/anthropic-organizations.md`). Guide 9 and page 4 already
+said `scripts/wif-rotate-jwks.sh`, but the script only ever lived in the frozen `spike/` (the cheatsheet said so), and
+it knew one issuer: the catalog's. With several Anthropic organizations, it would have fixed one of them during an
+outage and left the others refused.
+
+- **Run every command a runbook names, at least its dry run,** when writing it: a path that doesn't exist is found
+  then, not during the incident. `scripts/wif-rotate-jwks.sh` with no argument lists what to do and changes nothing.
+- **When one thing becomes many, the runbook lists them from the cluster** (`kubectl get anthropicorganizations`),
+  not from memory, and says which ones it can't do (no local IDs: their admin does it).
+
+## 98. A fallback that was harmless with one of a kind turns into a leak with many (2026-12-22)
+
+Step 16b kept a fallback for the one-organization catalog: an owner with no installation spends the catalog's Anthropic
+organization when the catalog names no owner. Planning step 17, the catalog was to stop naming its owner; with the
+fallback still there, an organization nobody linked would have spent the catalog's organization, the opposite of
+"0 means no federation".
+
+- **A fallback is tied to what makes it safe.** 17a keeps it only while the catalog has an Anthropic organization of its
+  own (IDs on its `anthropic-wif` secret); without, there is nothing to fall back to, by construction, not by a second
+  setting (`TestCatalogFreeFederated`, T157).
+- **Before removing a special case, list what still reads it.** The catalog's settings were also the endpoint of every
+  organization's check and the source of grants naming no repository: each needed its own answer (defaults,
+  `NoRepository`) before the IDs could go.
+
+## 99. Move the test environment to the new shape before the real one: it finds what unit tests can't (2026-12-23)
+
+Step 17c rendered the e2e catalog with no installation or IDs of its own, and `angband-e2e` as a `GitHubInstallation`,
+before part AA does the same on OrbStack. Three things came out that no unit test had seen:
+
+- **A check run at start needs its own retry.** angband-authz checked the new object before the egress was up, got
+  `Unreachable`, and waited for the 10-minute round: CI's setup timed out, while two local runs, faster to start,
+  passed. The catalog's inline installation had never been checked, so the case didn't exist before. An `Unreachable`
+  object is now asked again within 20 seconds; on OrbStack it would have been `AngbandSpikeOrg` without GitHub after a
+  restart.
+- **Tests that bypass a writer bypass its rules.** The e2e tests start runs straight through `agent.Client`, without
+  the controller that names the repository in full: their grants were short, and refused. In production only the
+  controller starts runs. The fix was in the tests, but it showed which writer owns which rule.
+- **A message written for one shape lies in the next.** With a refused token endpoint, the Anthropic organizations'
+  check said "no anthropic-wif secret in the catalog": true when the catalog's IDs were the organization, wrong once
+  the secret is only the endpoint. It now names the secret and why.
+
+**How to apply:** when a step changes the shape of an environment, change the test environment's shape in the same
+step, and run it on CI before the real one; a green local run doesn't prove timing.
+
+## 100. A router that doesn't backtrack: a literal segment beside a parameter hides the parameter's routes (2026-12-23)
+
+Step 17e added `DELETE /api/organizations/anthropic/{name}` to the web app, beside `DELETE /api/organizations/{owner}`.
+At once `GET` and `POST /api/organizations/anthropic` answered 404 and 405, with the static pages' headers: Tapir
+had put them in the `{owner}` group, and zio-http's routing tree, given a literal `anthropic` at that position, went
+down the literal branch, found no two-segment route there, and fell through to the static catch-all. It never came
+back to `{owner}`.
+
+- **Give each kind of object a path of its own,** never a literal where another route has a parameter: Anthropic
+  organizations are `/api/anthropic-organizations`, as angband-api's.
+- **A 404 or 405 carrying the wrong route's headers names the router, not the handler.** The API's answers say
+  `no-store`; this one didn't, so it came from another group. A probe of the existing `GET` showed the new route had
+  broken an old one.

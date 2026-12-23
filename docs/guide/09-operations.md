@@ -2,6 +2,8 @@
 
 ## Setup order
 
+**Installing on a cluster of your own? Follow [`install-guides/helm`](../../install-guides/helm/README.md).** What was done by hand on ours, step by step with its checks, is recorded in [`docs/installation.md`](../installation.md).
+
 Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bootstrap and the secrets. (The spike's fully manual order is in `spike/secret-injection/README.md`.)
 
 | # | Step | Who |
@@ -14,7 +16,7 @@ Since phase 1, **ArgoCD deploys Angband from git.** What stays by hand is the bo
 | 4 | `deploy/values/<env>.yaml`: namespaces, API server endpoint, provider hosts, image | operator, through git |
 | 5 | `scripts/render-argocd.sh <env> \| kubectl apply -f -`: the AppProject `angband` and two Applications, the CRD and the chart. ArgoCD then creates the namespaces, the gateway, the routes, angband-authz and the policies | cluster admin |
 | 6 | The secret store and External Secrets, then the values: `scripts/store.sh init`, `setup`, `put`, and the GitHub App's key into Transit with `import-app-key` ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md)); federation and App setup ([page 4](04-credential-sources.md)) | credential owner |
-| 7 | The catalog: `scripts/render-grants.sh <env> \| kubectl apply -f -` (the template `deploy/catalog/grants.yaml`; the private IDs in `~/.config/angband-catalog/<kube context>/`). It stays manual while it holds private IDs (`catalog.create: false`) | credential owner |
+| 7 | The catalog: `scripts/render-grants.sh <env> \| kubectl apply -f -` (the template `deploy/catalog/grants.yaml`, no private ID since step 17), then each organization: its `GitHubInstallation` (`scripts/render-installation.sh --first <env> <Owner>` for the first), its `AnthropicOrganization`, linked ([page 4](04-credential-sources.md#a-catalog-with-no-organization-of-its-own)); their IDs in `~/.config/angband-catalog/<kube context>/` | credential owner |
 | 8 | Who may run agents: the values' `users`, each with a namespace of their own ([page 14](14-users.md)), or RoleBindings in the shared namespace ([page 6](06-agents.md)); then agents with the CLI (`angband up <owner/repo>`) | cluster admin, then users |
 
 Steps 6–7 need the namespaces, so they come after step 5. Until they're done, angband-authz denies everything. The gateway certificate and the agents' CA bundle need no manual step: the chart asks cert-manager and trust-manager for them.
@@ -50,7 +52,7 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | Rotate a static secret | `scripts/store.sh put --env <env> <KEY> <file>`: in use within about 2 minutes, no restart |
 | Rotate the GitHub App key | generate a second key on GitHub (two can be active) → `store.sh import-app-key …` (in Transit; or `store.sh put … GITHUB_APP_PRIVATE_KEY` while it's a file) → wait for `github app token minted` with the new `key` fingerprint in angband-authz's log → delete the old key on GitHub, and the new `.pem` |
 | The store's pod restarted | it comes back sealed: `scripts/store.sh unseal`. Agents keep working meanwhile |
-| The cluster's signing key rotated | `scripts/wif-rotate-jwks.sh` (re-uploads the inline JWKS to Anthropic) |
+| The cluster's signing key rotated | re-upload its keys to every Anthropic organization: [below](#the-clusters-signing-key-rotated) |
 | Add a provider host | add it to `providers` in `deploy/values/<env>.yaml` (`tokenEndpoint: true` if angband-authz mints tokens there); ArgoCD creates the ServiceEntry, route, DestinationRule and gateway server, and adds the host to the gateway certificate (measured: served about 4 minutes after the push). Still by hand: the catalog secret's `hosts`, the agents' `hostAliases` |
 | Run tests that change managed objects | pause auto-sync first (`kubectl -n argocd patch application angband --type=merge -p '{"spec":{"syncPolicy":{"automated":null}}}'`), or self-heal undoes the changes mid-run. Afterwards, re-apply `scripts/render-argocd.sh <env>`: ArgoCD restores everything |
 | Rotate the CA | automatic, by cron: `angband-rotate-ca run` every night does one step when due (every 180 days: a new CA, 2 days of overlap, the switch, then the old CA removed a day later). Check with `angband-rotate-ca status`; [`deploy/cert-manager/README.md`](../../deploy/cert-manager/README.md). A JVM build server running since before the new CA fails after the switch: restart it ([page 6](06-agents.md#trusting-the-ca-per-client)) |
@@ -59,6 +61,28 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | Stop federation entirely | delete the federation rule in Anthropic's Console or Admin API; federated secrets become unavailable |
 | Look at angband-authz | Grafana's **Angband / angband-authz** dashboard: log in as in [`deploy/monitoring/README.md`](../../deploy/monitoring/README.md) (step 4), the password read into a file, never onto the screen |
 | See what is exported | logs (angband-authz's and the gateway's access logs) and metrics go over OTLP to the collector. Until a log store exists (phase 4b part 2), the collector only counts log records (`debug/logs` in its log); `kubectl logs` remains where to read them. To see records' content for a while: `--set 'config.exporters.debug/logs.verbosity=detailed'` on the collector's `helm upgrade`, then back to `basic` |
+
+### The cluster's signing key rotated
+
+Each Anthropic organization's federation rule trusts the cluster's public keys, uploaded inline: they never refresh
+by themselves (decision 9 of [plans/anthropic-organizations.md](../../plans/anthropic-organizations.md)). After the
+cluster's ServiceAccount signing key rotates, every exchange fails with an opaque `401` (the Console's
+authentication history says *unknown kid*), `AngbandMintFailures` fires for `anthropic-wif`, and the
+`AnthropicOrganization`s go `Refused`. A planned rotation, where the cluster serves the old and new keys together for a while: upload them **before the
+new key signs**, and nothing fails.
+
+1. `scripts/wif-rotate-jwks.sh`: the cluster's key IDs, and each issuer to upload them to: the catalog's
+   (`--catalog`), then every `AnthropicOrganization` (`kubectl get anthropicorganizations`). One with the catalog's
+   IDs is done with `--catalog`; one with no `wif_<name>.env` locally: its admin uploads them
+   (`scripts/wif-rotate-jwks.sh --keys`, pasted in the issuer in the Console).
+2. For each: `ANTHROPIC_AUTH_TOKEN=<an org:admin token of that organization> scripts/wif-rotate-jwks.sh --apply
+   --catalog` (or `--apply <name>`; `WIF_ISSUER_ID` in `wif.env` or `wif_<name>.env`, in
+   `~/.config/angband-catalog/<kube context>/`).
+3. Check: within 10 minutes every `AnthropicOrganization` is `Valid` again (`kubectl get anthropicorganizations`);
+   angband-authz's log `federated token minted`.
+
+An organization missed keeps failing alone: its GitHub organizations' federated agents and runs get no token, the
+others work.
 
 ## Our images: by digest, or by tag
 
@@ -77,7 +101,7 @@ angband-authz, angband-controller and angband-cache are published by CI as `ghcr
 - **A new image is private at first.** GitHub makes a new container package private, and a cluster that pulls
   without credentials gets `denied` (ImagePullBackOff). After CI first publishes it, open the package's settings
   (`https://github.com/users/<owner>/packages/container/<image>/settings`) and change its visibility to public.
-  GitHub's API can't do it. angband-logs needed it (7g step 2b).
+  GitHub's API can't do it. angband-logs (7g step 2b, since retired) and angband-api needed it.
 - **CI compares a push with the last successful run on the branch**, not with the previous push. Only one run per
   branch may wait: a newer push replaces it, and its changes would otherwise be built by no one (#76's new Go version
   was skipped that way).
@@ -126,7 +150,7 @@ Details that matter when recreating them:
 | `token exchange: HTTP 401` (federation) | the rule doesn't match: look in the Console's authentication history with the `request_id` |
 | `token exchange: HTTP 400 … not a well-formed …` | a malformed ID in the federation settings |
 | `installation token: HTTP 404` (GitHub) | a wrong installation ID, or the App isn't installed on the account |
-| GitHub `404` on a repo the agent should see | the repo is outside the token's scope (the grant's `scopes`, or the catalog ceiling) |
+| GitHub `404` on a repo the agent should see | the repo is outside the token's scope (the grant's `scopes`), or not in the App's installation |
 | curl exit 35 from an agent | an unknown host: no gateway listener for that name |
 | curl exit 60 from an agent | the pod doesn't trust our CA (check the per-client setting, [page 6](06-agents.md)) |
 | `503 … CERTIFICATE_VERIFY_FAILED` | the upstream's certificate is bad (expired, wrong name) |
@@ -144,7 +168,7 @@ Details that matter when recreating them:
 | Identity by pod IP needs no source NAT between agents and the gateway | Recheck on the production network plugin |
 | Upstream attribution is per service account (Anthropic) or per App (GitHub) | Per-agent attribution exists only in our logs |
 | Measured on one quiet node | Recheck latency, start-up timing and IP preservation on the target cluster |
-| Users are a list in the values, written by hand | No sign-up, no quotas per user; a user's store token is a file handed to them ([page 14](14-users.md#not-yet)) |
+| Users are a list in the values, or sign up and wait for an admin | No quotas per user ([page 14](14-users.md#not-yet)) |
 | Not tested: other harnesses (`codex`, `opencode`, `pi`, `gemini`) | `claude` and Orca are, on OrbStack (Orca: 2026-12-07, angband-orca's plan 1) |
 
 ## What changes for production

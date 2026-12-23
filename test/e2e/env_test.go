@@ -18,13 +18,11 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -41,7 +39,7 @@ var (
 	wantCtx     = flag.String("context", "", "the kube context the tests must run against (default: kind-angband-e2e, or orbstack with -real)")
 	credsDir    = flag.String("creds", "", "the local files with the values loaded in the cluster (default: .scratch/e2e/creds, or ~/.config/angband-spike with -real)")
 	ignoreProbe = flag.Bool("ignore-probe", false, "run the tests even if the NetworkPolicy probe failed (mutation runs only: decision 9)")
-	repoFlag    = flag.String("repo", "", "owner/name of the test repository (default: angband-e2e/angband-spike, or AngbandSpike/angband-spike with -real)")
+	repoFlag    = flag.String("repo", "", "owner/name of the test repository (default: angband-e2e/angband-spike, or AngbandSpikeOrg/angband-spike with -real)")
 )
 
 // E is the test environment, set up once by TestMain.
@@ -77,7 +75,7 @@ func setup() (*env, error) {
 	ctxName, creds, repo, image := "kind-angband-e2e", "../../.scratch/e2e/creds", "angband-e2e/angband-spike", "angband-e2e-agent:e2e"
 	if e.real {
 		home, _ := os.UserHomeDir()
-		ctxName, creds, repo, image = "orbstack", filepath.Join(home, ".config/angband-spike"), "AngbandSpike/angband-spike", "angband/agent:dev"
+		ctxName, creds, repo, image = "orbstack", filepath.Join(home, ".config/angband-spike"), "AngbandSpikeOrg/angband-spike", "angband/agent:dev"
 	}
 	e.creds = firstNonEmpty(*credsDir, creds)
 	e.repo = firstNonEmpty(*repoFlag, repo)
@@ -113,67 +111,29 @@ func setup() (*env, error) {
 	if err := e.applyFile(ctx, "manifests/agentgrants.yaml"); err != nil {
 		return nil, fmt.Errorf("grants: %w", err)
 	}
+	if !e.real {
+		// OrbStack's users have theirs by hand (docs/installation.md).
+		if err := e.federatedBaseline(ctx); err != nil {
+			return nil, fmt.Errorf("the users' grants of the organization's access: %w", err)
+		}
+	}
 	return e, nil
 }
 
-// probeOK: the NetworkPolicy probe passed. Every test needs it (agent() checks): on a cluster that doesn't
-// enforce NetworkPolicy, the lockdown tests would pass or fail for the wrong reasons.
-var probeOK bool
-
-// TestNetworkPolicyProbe runs first (it's the first test of the first e2e file). In the agents' namespace, a probe
-// pod (the agents' policies select every pod) must not reach the API server's endpoint; an allow policy for that
-// pod alone must open it, and its removal close it again. Policies are additive, so the probe adds an allow
-// rather than a deny.
-func TestNetworkPolicyProbe(t *testing.T) {
-	es, err := E.kc.DiscoveryV1().EndpointSlices("default").List(bg(t), metav1.ListOptions{LabelSelector: "kubernetes.io/service-name=kubernetes"})
-	if err != nil || len(es.Items) == 0 || len(es.Items[0].Endpoints) == 0 {
-		t.Fatalf("the API server's EndpointSlice: %v", err)
-	}
-	ip, port := es.Items[0].Endpoints[0].Addresses[0], *es.Items[0].Ports[0].Port
-	pod := E.agentPod(t, "netpol-probe", "", agentOpts{noLabel: true})
-	pod.Labels["app"] = "netpol-probe"
-	E.deletePod(t, pod.Name)
-	if _, err := E.kc.CoreV1().Pods(E.ns).Create(bg(t), pod, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { E.deletePod(t, pod.Name) })
-	E.waitReady(t, pod.Name)
-	reach := func() bool { return E.sh(t, pod.Name, fmt.Sprintf("nc -z -w 4 %s %d", ip, port)).exit == 0 }
-
-	if reach() {
-		t.Fatalf("the probe reaches the API server (%s:%d) under the agents' policies: NetworkPolicy isn't enforced", ip, port)
-	}
-	np := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: "e2e-probe-allow", Namespace: E.ns},
-		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app": "netpol-probe"}},
-			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
-			Egress: []networkingv1.NetworkPolicyEgressRule{{
-				To:    []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: ip + "/32"}}},
-				Ports: []networkingv1.NetworkPolicyPort{{Port: ptr.To(intstr.FromInt32(port))}},
-			}},
-		},
-	}
-	nps := E.kc.NetworkingV1().NetworkPolicies(E.ns)
-	if _, err := nps.Create(bg(t), np, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	removed := false
-	remove := func() {
-		if !removed {
-			removed = true
-			_ = nps.Delete(bg(t), np.Name, metav1.DeleteOptions{})
+// federatedBaseline gives Alice and Bob, and only them, the organization's access on the test repository's
+// organization, for agents and runs (step 15b: without it, the default credential, federated, is refused): exactly
+// that, whatever a test left. Carol has none.
+func (e *env) federatedBaseline(ctx context.Context) error {
+	owner, _, _ := strings.Cut(e.repo, "/")
+	for _, id := range []string{aliceID, bobID} {
+		for _, p := range []string{`{"spec":{"federated":null}}`,
+			fmt.Sprintf(`{"spec":{"federated":{%q:{"agents":true,"runs":true}}}}`, strings.ToLower(owner))} {
+			if _, err := e.dyn.Resource(userGVR).Patch(ctx, id, types.MergePatchType, []byte(p), metav1.PatchOptions{}); err != nil {
+				return err
+			}
 		}
 	}
-	t.Cleanup(remove)
-	if !eventually(30*time.Second, 2*time.Second, reach) {
-		t.Fatal("an allow policy for the probe doesn't open the API server: NetworkPolicy isn't enforced as written")
-	}
-	remove()
-	if !eventually(30*time.Second, 2*time.Second, func() bool { return !reach() }) {
-		t.Fatal("the probe still reaches the API server after the allow policy was removed")
-	}
-	probeOK = true
+	return nil
 }
 
 func firstNonEmpty(a, b string) string {
@@ -185,7 +145,7 @@ func firstNonEmpty(a, b string) string {
 
 // applyFile server-side applies every object of a YAML file (AgentGrants).
 func (e *env) applyFile(ctx context.Context, path string) error {
-	objs, err := readObjects(path)
+	objs, err := readObjects(path, e.repo)
 	if err != nil {
 		return err
 	}
@@ -197,14 +157,14 @@ func (e *env) applyFile(ctx context.Context, path string) error {
 	return nil
 }
 
-func readObjects(path string) ([]*unstructured.Unstructured, error) {
-	f, err := os.Open(path)
+// readObjects reads a manifest's objects, __REPO__ the test repository (owner/name: step 17, full names everywhere).
+func readObjects(path, repo string) ([]*unstructured.Unstructured, error) {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	var out []*unstructured.Unstructured
-	dec := utilyaml.NewYAMLOrJSONDecoder(f, 4096)
+	dec := utilyaml.NewYAMLOrJSONDecoder(strings.NewReader(strings.ReplaceAll(string(b), "__REPO__", repo)), 4096)
 	for {
 		u := &unstructured.Unstructured{}
 		if err := dec.Decode(&u.Object); errors.Is(err, io.EOF) {

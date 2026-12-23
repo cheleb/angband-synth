@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -20,11 +22,13 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 
+	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
 )
 
@@ -66,7 +70,7 @@ func (e *env) newIssue(t *testing.T, title string) int {
 		e.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", e.repo, out.Number), map[string]string{"state": "closed"})
 	})
 	bornMu.Lock()
-	bornOf[out.Number] = born
+	bornOf[fmt.Sprintf("%s#%d", e.repo, out.Number)] = born
 	bornMu.Unlock()
 	return out.Number
 }
@@ -74,8 +78,8 @@ func (e *env) newIssue(t *testing.T, title string) int {
 // When each issue was made: a fake restarted since an earlier run numbers its issues from 1 again, so a Job counts
 // for an issue only if it's newer than the issue.
 var (
-	bornOf = map[int]time.Time{}
-	bornMu sync.Mutex // T108–T110 run in parallel
+	bornOf = map[string]time.Time{} // owner/repo#number
+	bornMu sync.Mutex               // T108–T110 run in parallel
 )
 
 func (e *env) labelIssue(t *testing.T, who string, n int, label string) {
@@ -127,18 +131,23 @@ func countComments(s issueState, part string) int {
 	return n
 }
 
-// issueJobs are the controller's Jobs for an issue.
+// issueJobs are the controller's Jobs for an issue, in every namespace: since step 15d, its labeller's.
 func (e *env) issueJobs(t *testing.T, n int) []batchv1.Job {
-	l, err := e.kc.BatchV1().Jobs(e.ns).List(bg(t), metav1.ListOptions{LabelSelector: fmt.Sprintf("angband.io/created-by=angband-controller,angband.io/issue=%d", n)})
+	return e.issueJobsIn(t, metav1.NamespaceAll, n)
+}
+
+// issueJobsIn are the controller's Jobs for an issue in one namespace.
+func (e *env) issueJobsIn(t *testing.T, ns string, n int) []batchv1.Job {
+	l, err := e.kc.BatchV1().Jobs(ns).List(bg(t), metav1.ListOptions{LabelSelector: fmt.Sprintf("angband.io/created-by=angband-controller,angband.io/issue=%d", n)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out []batchv1.Job
 	for _, j := range l.Items {
 		bornMu.Lock()
-		born := bornOf[n]
+		born := bornOf[fmt.Sprintf("%s#%d", e.repo, n)]
 		bornMu.Unlock()
-		if j.CreationTimestamp.After(born) {
+		if j.CreationTimestamp.After(born) && j.Annotations[agent.AnnotationRepo] == e.repo {
 			out = append(out, j)
 		}
 	}
@@ -157,10 +166,11 @@ func TestController(t *testing.T) {
 	// T108–T110 in parallel: only T108 starts a run (T109 and T110 are refused), and each waits for a poll. The group
 	// ends before T111, which needs no other run (maxRuns 1).
 	t.Run("labels", func(t *testing.T) {
+		// The labels are Alice's: since step 15d a run is its labeller's, who must be a user (TestLabeller).
 		t.Run("T108 a label by a writer: a run, its PR, its end on the issue", func(t *testing.T) {
 			t.Parallel()
 			t108 = E.newIssue(t, "T108 a triggered run")
-			E.labelIssue(t, owner, t108, "angband:e2e")
+			E.labelIssue(t, aliceWriter, t108, "angband:e2e")
 			s := E.waitIssue(t, t108, 3*time.Minute, "done", func(s issueState) bool { return slices.Contains(s.labels, "angband:done") })
 			if !slices.Equal(s.labels, []string{"angband:done"}) || !hasComment(s, "Started run `") || !hasComment(s, "succeeded") || !hasComment(s, "/pull/") {
 				t.Fatalf("labels %v, comments %q: want done, started, succeeded with its PR", s.labels, s.comments)
@@ -180,10 +190,34 @@ func TestController(t *testing.T) {
 			}
 		})
 
+		t.Run("T151 what ran is the text vouched for, and the comment says which", func(t *testing.T) {
+			t.Parallel()
+			const title = "T151 the text vouched for"
+			n := E.newIssue(t, title)
+			const body = "the text it runs"
+			E.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", E.repo, n), map[string]string{"body": body})
+			time.Sleep(1100 * time.Millisecond) // GitHub's times are to the second: an edit in the label's second counts
+			// Edited after the label, by its author: refused (T110), and labelled again, it runs.
+			E.labelIssue(t, aliceWriter, n, "angband:e2e-fail")
+			E.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", E.repo, n), map[string]string{"title": title + "!"})
+			E.waitIssue(t, n, time.Minute, "refused", func(s issueState) bool { return hasComment(s, "edited after the label") })
+			time.Sleep(1100 * time.Millisecond)
+			E.labelIssue(t, aliceWriter, n, "angband:e2e-fail")
+			s := E.waitIssue(t, n, 2*time.Minute, "started", func(s issueState) bool { return hasComment(s, "Started run `") })
+			sum := sha256.Sum256([]byte(title + "!\n\n" + body))
+			task := hex.EncodeToString(sum[:])
+			if !hasComment(s, "; SHA-256 `"+task[:12]+"`)") || !hasComment(s, "(last edited 20") {
+				t.Errorf("the Started comment doesn't give the text's hash %s and its last edit: %q", task[:12], s.comments)
+			}
+			if j := E.issueJobs(t, n); len(j) != 1 || j[0].Annotations["angband.io/task-sha256"] != task {
+				t.Errorf("the run's Job: %d, want one with the text's hash %s", len(j), task)
+			}
+		})
+
 		t.Run("T110 an issue edited after its label: refused", func(t *testing.T) {
 			t.Parallel()
 			n := E.newIssue(t, "T110 edited after the label")
-			E.labelIssue(t, owner, n, "angband:e2e")
+			E.labelIssue(t, aliceWriter, n, "angband:e2e")
 			E.gh(t, owner, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", E.repo, n), map[string]string{"body": "something else to do"})
 			s := E.waitIssue(t, n, time.Minute, "refused", func(s issueState) bool { return hasComment(s, "Not started") })
 			if len(s.labels) != 0 || !hasComment(s, "edited after the label") || len(E.issueJobs(t, n)) != 0 {
@@ -195,10 +229,10 @@ func TestController(t *testing.T) {
 
 	t.Run("T111 maxRuns 1: the second issue waits, then runs; T112 its failure is on the issue; T114 a controller restart mid-run", func(t *testing.T) {
 		a := E.newIssue(t, "T111 a long run")
-		E.labelIssue(t, owner, a, "angband:e2e-sleep")
+		E.labelIssue(t, aliceWriter, a, "angband:e2e-sleep")
 		E.waitIssue(t, a, time.Minute, "running", func(s issueState) bool { return slices.Contains(s.labels, "angband:running") })
 		b := E.newIssue(t, "T111 waits, then fails")
-		E.labelIssue(t, owner, b, "angband:e2e-fail")
+		E.labelIssue(t, aliceWriter, b, "angband:e2e-fail")
 		E.waitIssue(t, b, time.Minute, "told to wait", func(s issueState) bool { return hasComment(s, "Waiting") })
 		if len(E.issueJobs(t, b)) != 0 {
 			t.Fatal("a second run while maxRuns is 1")
@@ -242,7 +276,7 @@ func TestController(t *testing.T) {
 			}
 			return u
 		}
-		rw := map[string]any{"GITHUB_APP_RW": map[string]any{"repositories": []any{"angband-spike"}}}
+		rw := map[string]any{"GITHUB_APP_RW": map[string]any{"repositories": []any{E.scoped(t, E.repo)}}} // as the watched list names it
 		create := func(d dynamic.Interface, u *unstructured.Unstructured) error {
 			_, err := d.Resource(agent.GrantGVR).Namespace(E.ns).Create(bg(t), u.DeepCopy(), metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
 			return err
@@ -265,22 +299,58 @@ func TestController(t *testing.T) {
 		refused("a repository not watched", create(dyn, grant("t113-run-ab12c", true, []any{"GITHUB_APP_RW"},
 			map[string]any{"GITHUB_APP_RW": map[string]any{"repositories": []any{"angband-spike-other"}}}, exp)), "one watched repository")
 		refused("not its label", create(dyn, grant("t113-run-ab12c", false, []any{"ANTHROPIC_FEDERATED"}, nil, exp)), "only grants it created")
-		// Its own grant (the chart's) and anyone else's: not its to change or delete.
+		// Its own grant (angband-users') and anyone else's: not its to change or delete.
 		err := dyn.Resource(agent.GrantGVR).Namespace(E.ns).Delete(bg(t), "angband-controller", metav1.DeleteOptions{DryRun: []string{metav1.DryRunAll}})
 		refused("deleting its own grant", err, "only grants it created")
-		// A Job: a privileged container is refused; the control, a run's Job, is accepted.
-		job := func(privileged bool) *batchv1.Job {
+		// Nor what it watches (phase 8, step 7a): the list its policy reads, and the Repositories.
+		if _, err := kc.CoreV1().ConfigMaps(E.ns).Patch(bg(t), "angband-controller-repositories", types.MergePatchType,
+			[]byte(`{"data":{"repos":"angband-spike,angband-spike-other"}}`), metav1.PatchOptions{DryRun: []string{metav1.DryRunAll}}); !apierrors.IsForbidden(err) {
+			t.Errorf("widening the watched list: %v, want forbidden", err)
+		}
+		if err := dyn.Resource(v1alpha1.RepositoryResource).Delete(bg(t), v1alpha1.RepositoryName(E.repo), metav1.DeleteOptions{DryRun: []string{metav1.DryRunAll}}); !apierrors.IsForbidden(err) {
+			t.Errorf("deleting a Repository: %v, want forbidden", err)
+		}
+		// A Job: each change below to a run's Job is refused; the control, a run's Job as it is, is accepted.
+		job := func(change func(*corev1.PodSpec)) *batchv1.Job {
+			pod := corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: ptr.To(false),
+				Containers: []corev1.Container{{Name: "agent", Image: "angband-e2e-agent:e2e", Command: []string{"true"}}}}
+			if change != nil {
+				change(&pod)
+			}
 			return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "t113-run-ab12c", Namespace: E.ns,
 				Labels: map[string]string{"angband.io/created-by": "angband-controller", "angband.io/issue": "1"}},
-				Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever,
-					Containers: []corev1.Container{{Name: "agent", Image: "angband-e2e-agent:e2e", Command: []string{"true"},
-						SecurityContext: &corev1.SecurityContext{Privileged: ptr.To(privileged)}}}}}}}
+				Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: pod}}}
 		}
-		_, err = kc.BatchV1().Jobs(E.ns).Create(bg(t), job(true), metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
-		refused("a privileged Job", err, "a privileged container")
+		createJob := func(j *batchv1.Job) error {
+			_, err := kc.BatchV1().Jobs(E.ns).Create(bg(t), j, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+			return err
+		}
+		refused("a privileged Job", createJob(job(func(p *corev1.PodSpec) {
+			p.Containers[0].SecurityContext = &corev1.SecurityContext{Privileged: ptr.To(true)}
+		})), "a privileged container")
+		// No identity in the cluster: another ServiceAccount, by either field (a dry run never checks it exists), or a
+		// token of the default one, mounted or projected.
+		refused("a Job with a ServiceAccount", createJob(job(func(p *corev1.PodSpec) { p.ServiceAccountName = "angband-controller" })),
+			"a ServiceAccount other than default")
+		refused("a Job with the deprecated serviceAccount", createJob(job(func(p *corev1.PodSpec) { p.DeprecatedServiceAccount = "angband-controller" })),
+			"a ServiceAccount other than default")
+		refused("a Job mounting a token", createJob(job(func(p *corev1.PodSpec) { p.AutomountServiceAccountToken = nil })),
+			"a mounted ServiceAccount token")
+		refused("a Job projecting a token", createJob(job(func(p *corev1.PodSpec) {
+			p.Volumes = []corev1.Volume{{Name: "token", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
+				Sources: []corev1.VolumeProjection{{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token"}}}}}}}
+		})), "a projected ServiceAccount token")
 		// (Pod Security restricted refuses the control's pod spec at the pod, not the Job: the Job itself is accepted.)
-		if _, err := kc.BatchV1().Jobs(E.ns).Create(bg(t), job(false), metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
-			t.Errorf("the control: an unprivileged Job: %v", err)
+		if err := createJob(job(nil)); err != nil {
+			t.Errorf("the control: a run's Job: %v", err)
+		}
+		if err := createJob(job(func(p *corev1.PodSpec) { p.ServiceAccountName = "default" })); err != nil {
+			t.Errorf("the control: a run's Job naming the default ServiceAccount: %v", err)
+		}
+		// The same Jobs are the admin's to create: the policy binds the controller alone.
+		if _, err := E.kc.BatchV1().Jobs(E.ns).Create(bg(t), job(func(p *corev1.PodSpec) { p.ServiceAccountName = "angband-controller" }),
+			metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
+			t.Errorf("the control: a Job with a ServiceAccount, as admin: %v", err)
 		}
 		// And RBAC still bounds it: no Secrets.
 		if _, err := kc.CoreV1().Secrets(E.ns).List(bg(t), metav1.ListOptions{}); !apierrors.IsForbidden(err) {

@@ -37,7 +37,7 @@ func (c *Client) Contract(ctx context.Context, name string) (int, error) {
 		return 0, err
 	}
 	if !r.OK {
-		return 0, fmt.Errorf("agent %s: its image %s: run `angband check %s` for every rule, `angband down %s` to remove it",
+		return 0, refuse(Refused, "agent %s: its image %s: run `angband check %s` for every rule, `angband down %s` to remove it",
 			name, r.Detail, name, name)
 	}
 	v, _ := strconv.Atoi(r.Detail[len("version "):])
@@ -77,7 +77,7 @@ func contractVersion(code int, content string) Result {
 
 // Check runs the contract's rules in a running agent: the declared version, then the probes. One result per rule.
 func (c *Client) Check(ctx context.Context, name string) ([]Result, error) {
-	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
+	cfg, err := LoadConfig(ctx, c.KC, c.Dyn, c.Namespace)
 	if err != nil {
 		return nil, err
 	}

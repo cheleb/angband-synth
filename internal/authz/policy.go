@@ -1,9 +1,11 @@
 package authz
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,7 +28,7 @@ type SecretSpec struct {
 	// to one of its hosts (a corporate repository manager's read account: plans/phase-7f-artifact-cache.md, 13).
 	Inject *InjectSpec `json:"inject,omitempty"`
 	// Scope "user": a personal secret (plans/phase-7g-users.md, decision 5), such as a Claude subscription. Its value
-	// is each user's own, from users/<id>/<NAME>; an agent gets the value of its namespace's user, never another's.
+	// is each user's own (PersonalValues); an agent gets the value of its namespace's user, never another's.
 	Scope string `json:"scope,omitempty"`
 }
 
@@ -95,6 +97,184 @@ var httpToken = regexp.MustCompile(`^[a-z0-9!#$%&'*+.^_|~-]+$`)
 type Policy struct {
 	Secrets  []*Secret
 	personal bool // some secret is personal: each request takes its user's values
+	// installs are the other organizations' accepted installations, by owner (lower-cased): GitHubInstallations,
+	// not the catalog. Set with WithInstallations; the catalog's own is each github-app secret's (Secret.Owner).
+	installs map[string]Installation
+	// anthropic are the accepted AnthropicOrganizations' IDs, by name (plans/anthropic-organizations.md, decision 4):
+	// an installation's link names one. Set with WithAnthropic.
+	anthropic map[string]WIFConfig
+	newWIF    func(name string, cfg WIFConfig) CredentialSource // Sources.WIF: a linked organization's tokens
+	// tokenHosts are Sources.ExtraTokenHosts: where a linked organization's own tokenUrl may point.
+	tokenHosts []string
+}
+
+// WithAnthropic is the same policy with these accepted Anthropic organizations (IDs only, by name): a new snapshot.
+func (p *Policy) WithAnthropic(orgs map[string]WIFConfig) *Policy {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	c.anthropic = orgs
+	return &c
+}
+
+// anthropicOf is the Anthropic organization a repository's owner spends with an anthropic-wif secret (decision 4):
+// nil for the catalog's own settings, else a linked organization's IDs; why is non-empty when it has none.
+//
+// With catalog (an anthropic-wif secret with IDs of its own), the catalog's settings are its installation's: an owner
+// that is a github-app secret's own, or any owner when the catalog names none and Angband has no installation on it
+// (one organization, as before step 16). Without (step 17, decision 3), there is no fallback. Another owner's are its
+// GitHubInstallation's link, to an accepted AnthropicOrganization.
+func (p *Policy) anthropicOf(owner string, catalog bool) (cfg *WIFConfig, why string) {
+	if catalog && p.catalogOwner(owner) {
+		return nil, ""
+	}
+	in, ok := p.installs[ownerKey(owner)]
+	switch {
+	case !ok && catalog && !p.namesOwner():
+		return nil, ""
+	case !ok && p.catalogOwner(owner):
+		return nil, fmt.Sprintf("%s is the catalog's own installation, and the catalog's anthropic-wif secret has no Anthropic organization of its own "+
+			"(make %s a GitHubInstallation, linked: plans/catalog-free-organizations.md)", owner, owner)
+	case !ok:
+		return nil, fmt.Sprintf("Angband has no accepted installation on %s, so no Anthropic organization there", owner)
+	case in.Anthropic == "":
+		return nil, fmt.Sprintf("%s is linked to no Anthropic organization, so no federation there "+
+			"(an operator links it: kubectl patch ghi <its installation> --type merge -p '{\"spec\":{\"anthropic\":\"<name>\"}}')", owner)
+	}
+	c, ok := p.anthropic[in.Anthropic]
+	if !ok {
+		return nil, fmt.Sprintf("%s is linked to the Anthropic organization %s, which isn't accepted (kubectl get anthorg %s)", owner, in.Anthropic, in.Anthropic)
+	}
+	return &c, ""
+}
+
+const (
+	linkedOnly   = "no Anthropic organization of its own: a repository's organization's, linked to it"
+	noRepository = "the grant names no repository, so no Anthropic organization (the catalog's has no IDs of its own)"
+)
+
+// namesOwner is whether a github-app secret of the catalog names its installation's account.
+func (p *Policy) namesOwner() bool {
+	return slices.ContainsFunc(p.Secrets, func(s *Secret) bool { return s.Kind == "github-app" && s.Owner != "" })
+}
+
+// federatedFor is an anthropic-wif secret as a grant for repository owner uses it: the catalog's, or with the
+// owner's Anthropic organization's IDs at the secret's own token endpoint, or unavailable (why).
+func (p *Policy) federatedFor(s *Secret, owner string) *Secret {
+	if s.Kind != "anthropic-wif" || (s.Unavailable != "" && !s.LinkedOnly) {
+		return s
+	}
+	if owner == "" {
+		if !s.LinkedOnly {
+			return s
+		}
+		c := *s
+		c.Source, c.Unavailable = nil, "anthropic-wif: "+noRepository
+		return &c
+	}
+	cfg, why := p.anthropicOf(owner, !s.LinkedOnly)
+	if cfg == nil && why == "" {
+		return s
+	}
+	c := *s
+	switch {
+	case why != "":
+		c.Source, c.Unavailable = nil, "anthropic-wif: "+why
+	case s.WIF == nil || p.newWIF == nil:
+		c.Source, c.Unavailable = nil, "anthropic-wif: not available in this process"
+	default:
+		// The secret's endpoint and audience are the defaults; the organization's own, if any, win (decision 2).
+		w := *cfg
+		own := checkTokenEndpoint(w.TokenURL, p.tokenHosts) // the secret's was checked as the catalog loaded
+		w.TokenURL, w.Audience = cmp.Or(w.TokenURL, s.WIF.TokenURL), cmp.Or(w.Audience, s.WIF.Audience)
+		if err := own; err != nil {
+			c.Source, c.Unavailable = nil, "anthropic-wif: "+err.Error()
+		} else {
+			c.WIF, c.Source, c.Unavailable = &w, p.newWIF(s.Name, w), ""
+		}
+	}
+	return &c
+}
+
+// WithInstallations is the same catalog with these accepted installations (by owner, lower-cased): a new snapshot,
+// the receiver unchanged. One whose owner is a github-app secret's own is left out: the catalog's comes first.
+func (p *Policy) WithInstallations(in map[string]Installation) *Policy {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	c.installs = map[string]Installation{}
+	for k, v := range in {
+		if !p.catalogOwner(k) {
+			c.installs[ownerKey(k)] = v
+		}
+	}
+	return &c
+}
+
+// catalogOwner is whether an owner is a github-app secret's own installation.
+func (p *Policy) catalogOwner(owner string) bool {
+	if p == nil {
+		return false
+	}
+	for _, s := range p.Secrets {
+		if s.Kind == "github-app" && s.Owner != "" && ownerKey(s.Owner) == ownerKey(owner) {
+			return true
+		}
+	}
+	return false
+}
+
+// GitHubAPI is the API the catalog's github-app secrets call (the first one's, by name): where angband-authz checks a
+// GitHubInstallation. "" when there is none.
+func (p *Policy) GitHubAPI() string {
+	if p == nil {
+		return ""
+	}
+	for _, s := range p.Secrets {
+		if s.Kind == "github-app" {
+			return cmp.Or(s.APIURL, defaultGitHubAPI)
+		}
+	}
+	return ""
+}
+
+// WIFEndpoint is where an AnthropicOrganization's tokens are exchanged (plans/anthropic-organizations.md): the token
+// endpoint and audience of the catalog's first anthropic-wif secret, by name. False with none.
+// wifUnavailable is why the catalog's anthropic-wif secrets have no endpoint (WIFEndpoint): the first one's, by name;
+// "" when it has none.
+func (p *Policy) wifUnavailable() string {
+	if p == nil {
+		return ""
+	}
+	var out, first string
+	for _, s := range p.Secrets {
+		if s.Kind == "anthropic-wif" && s.WIF == nil && s.Unavailable != "" && (first == "" || s.Name < first) {
+			out, first = s.Name+": "+s.Unavailable, s.Name
+		}
+	}
+	return out
+}
+
+func (p *Policy) WIFEndpoint() (WIFConfig, bool) {
+	if p == nil {
+		return WIFConfig{}, false
+	}
+	var names []string
+	byName := map[string]*Secret{}
+	for _, s := range p.Secrets {
+		if s.Kind == "anthropic-wif" && s.WIF != nil {
+			names = append(names, s.Name)
+			byName[s.Name] = s
+		}
+	}
+	if len(names) == 0 {
+		return WIFConfig{}, false
+	}
+	sort.Strings(names)
+	w := byName[names[0]].WIF
+	return WIFConfig{TokenURL: w.TokenURL, Audience: w.Audience}, true
 }
 
 // ParseGrants builds a Policy. readValue returns the real value of a secret by name.
@@ -104,7 +284,7 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 	if err := yaml.UnmarshalStrict(data, &f); err != nil {
 		return nil, fmt.Errorf("parse grants: %w", err)
 	}
-	p := &Policy{}
+	p := &Policy{newWIF: src.WIF, tokenHosts: src.ExtraTokenHosts}
 	names := make([]string, 0, len(f.Secrets))
 	for n := range f.Secrets {
 		names = append(names, n)
@@ -178,11 +358,22 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 				sec.Value = NormalizeValue(v)
 			}
 		case "anthropic-wif":
-			switch err := spec.Source.WIFConfig.validate(); {
+			if checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts) == nil {
+				cfg := spec.Source.WIFConfig
+				sec.WIF = &cfg
+			}
+			w := spec.Source.WIFConfig
+			noIDs := w.FederationRuleID == "" && w.OrganizationID == "" && w.WorkspaceID == "" && w.ServiceAccountID == ""
+			switch err := w.validate(); {
+			case noIDs && sec.WIF != nil:
+				// Step 17: no Anthropic organization of its own. Its endpoint and audience are the defaults a
+				// repository's linked organization's tokens are minted with (federatedFor).
+				sec.LinkedOnly, sec.Unavailable = true, "anthropic-wif: "+linkedOnly
+			case checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts) != nil:
+				// First: without IDs, the endpoint is all there is to say about it.
+				sec.Unavailable = "anthropic-wif: " + checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts).Error()
 			case err != nil:
 				sec.Unavailable = "anthropic-wif: " + err.Error()
-			case checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts) != nil:
-				sec.Unavailable = "anthropic-wif: " + checkTokenEndpoint(spec.Source.WIFConfig.TokenURL, src.ExtraTokenHosts).Error()
 			case src.WIF == nil:
 				sec.Unavailable = "anthropic-wif: not available in this process"
 			default:
@@ -190,7 +381,22 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 			}
 		case "github-app":
 			cfg := spec.Source.GitHubAppConfig
-			if err := cfg.validate(); err != nil {
+			// Scopable even when unavailable: a grant's meaning doesn't depend on the key being there (its requests
+			// are denied meanwhile).
+			sec.Scopable, sec.Ceiling, sec.Installation, sec.Owner, sec.APIURL = true, cfg.Repositories, cfg.Installation, cfg.Owner, cfg.APIURL
+			// Step 17 (decision 1): no installation of its own, only what the organizations' installations ask for.
+			sec.Template = cfg.ClientID == "" && cfg.InstallationID == "" && cfg.PrivateKey == "" && cfg.Signer == nil && cfg.Owner == ""
+			if sec.Template {
+				if err := checkTokenEndpoint(cfg.APIURL, src.ExtraTokenHosts); err != nil {
+					sec.Unavailable = "github-app: " + err.Error()
+				} else if src.GitHubApp == nil {
+					sec.Unavailable = "github-app: not available in this process"
+				} else if src.Transit == nil {
+					sec.Unavailable = "github-app: no installation of its own, and no secret store configured to sign for the organizations' (ANGBAND_STORE_ADDR)"
+				} else {
+					sec.Source = src.GitHubApp(n, cfg, nil)
+				}
+			} else if err := cfg.validate(); err != nil {
 				sec.Unavailable = "github-app: " + err.Error()
 			} else if err := checkTokenEndpoint(cfg.APIURL, src.ExtraTokenHosts); err != nil {
 				sec.Unavailable = "github-app: " + err.Error()
@@ -201,7 +407,6 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 					sec.Unavailable = "github-app: signer.transit, but no secret store configured (ANGBAND_STORE_ADDR)"
 				} else {
 					sec.Source = src.GitHubApp(n, cfg, src.Transit(cfg.Signer.Transit.Key))
-					sec.Scopable, sec.Ceiling = true, cfg.Repositories
 				}
 			} else if pemData, err := readValue(cfg.PrivateKey); err != nil {
 				sec.Unavailable = "github-app: private key " + cfg.PrivateKey + ": " + err.Error()
@@ -209,7 +414,10 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 				sec.Unavailable = "github-app: private key " + cfg.PrivateKey + ": " + err.Error()
 			} else {
 				sec.Source = src.GitHubApp(n, cfg, &LocalSigner{Key: key})
-				sec.Scopable, sec.Ceiling = true, cfg.Repositories
+			}
+			// Other organizations' installations sign with their own Transit keys (decision 9).
+			if f, ok := sec.Source.(*GitHubAppFamily); ok {
+				f.Transit = src.Transit
 			}
 		default:
 			return nil, fmt.Errorf("secret %s: unsupported source type %q", n, typ)

@@ -25,8 +25,11 @@ jobs:
   # if:, not the workflow with paths-ignore: a skipped job satisfies a required check, a workflow that never starts
   # leaves it pending forever. A push to master skips them the same way when it's documentation only (its merged PR
   # was, and ran nothing costly); the weekly run always runs everything.
+  # A change to the web UI only (web/, images/angband-web/) runs the web job, and the web UI's end-to-end tests alone:
+  # nothing in Go reads them. The web job also runs for api/openapi.yaml, which the web UI's client of the API is checked against.
   # A change to values files only (deploy/values/, e2e's aside), such as the digest PR's, runs the chart job alone:
-  # it lints, renders and validates every values file, and nothing else reads them. A dispatch is classified like a
+  # it lints, renders and validates every values file, and nothing else reads them. The same for the installation guides'
+  # example files and the chart's own tests (install-guides/, test/chart/), which that job runs, vets and checks. A dispatch is classified like a
   # pull request, its branch against master (the digest PR's checks come from one); a dispatch on master, with no
   # change against master, runs everything.
   # On a push, the tests are skipped when the merged PR's last successful run tested this very tree: a squash merge onto
@@ -45,11 +48,16 @@ jobs:
       # The checks (test, verify, vuln, chart, e2e, agent-image): what changed, unless it was tested as it is.
       test: ${{ steps.files.outputs.code == 'true' && steps.tested.outputs.tested != 'true' }}
       chart: ${{ steps.files.outputs.chart == 'true' && steps.tested.outputs.tested != 'true' }}
+      web: ${{ steps.files.outputs.web == 'true' && steps.tested.outputs.tested != 'true' }}
+      # The end-to-end tests: all of them, or the web UI's alone (the e2e job chooses, by test).
+      e2e: ${{ (steps.files.outputs.code == 'true' || steps.files.outputs.web == 'true') && steps.tested.outputs.tested != 'true' }}
       tested: ${{ steps.tested.outputs.tested == 'true' }}
       authz: ${{ steps.images.outputs.authz }}
       cache: ${{ steps.images.outputs.cache }}
       controller: ${{ steps.images.outputs.controller }}
-      logs: ${{ steps.images.outputs.logs }}
+      users: ${{ steps.images.outputs.users }}
+      api: ${{ steps.images.outputs.api }}
+      webimage: ${{ steps.images.outputs.web }}
     steps:
       # The code, for go list: which of the module's packages each image is built from (scripts/image-changed.sh).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,7 +95,7 @@ jobs:
           # The changed files: a pull request's; on a push, since the base step's commit; on a
           # dispatch, the branch against master. The schedule, a new branch, or a list that can't be read (or is
           # cut at GitHub's 300 files) builds every image.
-          all() { for i in authz cache controller logs; do echo "$i=true" >> "$GITHUB_OUTPUT"; done; exit 0; }
+          all() { for i in authz cache controller users api web; do echo "$i=true" >> "$GITHUB_OUTPUT"; done; exit 0; }
           case "$EVENT" in
             pull_request) files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') || all ;;
             push) [ -n "$BEFORE" ] && [ "${BEFORE//0/}" != "" ] || all
@@ -98,7 +106,7 @@ jobs:
           [ "$(printf '%s\n' "$files" | grep -c .)" -lt 300 ] || all
           # An image's inputs: go.mod, go.sum, its images/ folder, and the module's packages its command imports. A
           # change to a package it doesn't import (internal/agent for angband-authz) builds nothing.
-          for i in authz cache controller logs; do
+          for i in authz cache controller users api web; do
             built=$(printf '%s\n' "$files" | scripts/image-changed.sh "$i") || all
             echo "$i=$built" >> "$GITHUB_OUTPUT"
             if [ "$built" = true ]; then echo "$i: inputs changed"; else echo "$i: unchanged, not built"; fi
@@ -114,7 +122,7 @@ jobs:
         run: |
           # A pull request's files, a push's (since the base step's commit), or a dispatch's (its branch against
           # master). The schedule, a new branch, or a list that can't be read run everything.
-          everything() { echo "$1: running everything"; printf 'code=true\nchart=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
+          everything() { echo "$1: running everything"; printf 'code=true\nchart=true\nweb=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
           # A renamed file counts under both names: a Go file moved into docs/ is still a code change.
           case "$EVENT" in
             pull_request) files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') ||
@@ -131,14 +139,22 @@ jobs:
           esac
           printf '%s\n' "$files"
           # Documentation only: at least one file, and none outside *.md, docs/ and plans/. Values only: the same,
-          # with deploy/values/*.yaml allowed too (but e2e.yaml: the e2e job installs it). No grep -q: under
+          # with deploy/values/*.yaml (but e2e.yaml: the e2e job installs it), install-guides/ and test/chart/ allowed
+          # too: what the chart job reads, and nothing else does. No grep -q: under
           # pipefail, grep exiting first could fail printf and turn "code changed" into "documentation only".
           others=$(printf '%s\n' "$files" | grep -Ev '\.md$|^docs/|^plans/' || true)
-          rest=$(printf '%s\n' "$others" | grep -Ev '^deploy/values/[^/]+\.yaml$' || true)
+          # The web UI's inputs, its job's included; then what is left without its own files.
+          if printf '%s\n' "$others" | grep -E '^web/|^images/angband-web/|^api/openapi\.yaml$|^Makefile$|^\.github/workflows/ci\.yml$' >/dev/null; then
+            echo "the web UI's inputs changed"; echo web=true >> "$GITHUB_OUTPUT"
+          fi
+          noweb=$(printf '%s\n' "$others" | grep -Ev '^web/|^images/angband-web/' || true)
+          rest=$(printf '%s\n' "$others" | grep -Ev '^deploy/values/[^/]+\.yaml$|^install-guides/|^test/chart/' || true)
           if [ -n "$files" ] && [ -z "$others" ]; then
             echo "documentation only: the costly jobs are skipped"; printf 'code=false\nchart=false\n' >> "$GITHUB_OUTPUT"
+          elif [ -n "$files" ] && [ -z "$noweb" ]; then
+            echo "the web UI only: its job, its end-to-end tests"; printf 'code=false\nchart=false\n' >> "$GITHUB_OUTPUT"
           elif [ -n "$files" ] && [ -z "$rest" ] && ! printf '%s\n' "$others" | grep -Fx deploy/values/e2e.yaml >/dev/null; then
-            echo "values files only: the chart job alone"; printf 'code=false\nchart=true\n' >> "$GITHUB_OUTPUT"
+            echo "values files, the guides' examples or the chart's tests only: the chart job alone"; printf 'code=false\nchart=true\n' >> "$GITHUB_OUTPUT"
           else
             printf 'code=true\nchart=true\n' >> "$GITHUB_OUTPUT"
           fi
@@ -229,6 +245,53 @@ jobs:
             tools/go.sum
       - run: make vuln
 
+  # The web UI (web/): format, compile, tests, the pages' production build, its packages' known vulnerabilities, and its
+  # image's (built here for the scan; the web-image job publishes it). The weekly run too: new vulnerabilities in
+  # unchanged packages.
+  web:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    timeout-minutes: 30
+    services:
+      postgres: # the registrations' tests; a made-up password, web/docker-compose.yml's
+        image: postgres:18-alpine
+        env: {POSTGRES_USER: docker, POSTGRES_PASSWORD: docker, POSTGRES_DB: angband_web}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: sbt
+      - uses: sbt/setup-sbt@95665340d6dfc3a033181b5434050fc8f64a0fa3 # v1.6.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: format, compile, tests, the pages
+        env:
+          TEST_DATABASE_URL: jdbc:postgresql://localhost:5432/angband_web
+        run: make web
+      - name: the image
+        run: make web-image
+      - name: install osv-scanner
+        env:
+          OSV_VERSION: v2.7.1
+          OSV_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8 # osv-scanner_linux_amd64
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/$OSV_VERSION/osv-scanner_linux_amd64"
+          echo "$OSV_SHA256  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"; echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: known vulnerabilities
+        run: make web-vuln
+      - name: known vulnerabilities in the image
+        run: make web-image-vuln
+
   secrets:
     runs-on: ubuntu-latest
     steps:
@@ -241,6 +304,30 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: tools/go.sum
       - run: make secrets
+
+  # The Wiremap model (wiremap/) still matches the repository: every anchor's snippet is where it says, and the files
+  # are canonical. Every run, like secrets: an anchor can quote any file, a doc or go.mod included, and the check takes
+  # milliseconds. The release is pinned by version and by its sha256 here, not the one published next to it.
+  wiremap:
+    runs-on: ubuntu-latest
+    env:
+      WIREMAP_VERSION: v0.1.0
+      WIREMAP_SHA256: a69f18a38276a8188c618fc8efa1d52ed81e07837f8697410b17bdbb63af8b0b # wiremap-linux-x86_64.tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install wiremap
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/wiremap.tar.gz" \
+            "https://github.com/ghostdogpr/wiremap/releases/download/$WIREMAP_VERSION/wiremap-linux-x86_64.tar.gz"
+          echo "$WIREMAP_SHA256  $RUNNER_TEMP/wiremap.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/wiremap.tar.gz" -C "$RUNNER_TEMP" wiremap
+          "$RUNNER_TEMP/wiremap" --version
+      - name: the model matches the repository
+        run: |
+          # A problem fails the job: update wiremap/ with the wiremap skill's Update mode (CLAUDE.md).
+          "$RUNNER_TEMP/wiremap" check
 
   chart:
     runs-on: ubuntu-latest
@@ -276,7 +363,8 @@ jobs:
       authz: ${{ steps.authz.outputs.digest }}
       cache: ${{ steps.cache.outputs.digest }}
       controller: ${{ steps.controller.outputs.digest }}
-      logs: ${{ steps.logs.outputs.digest }}
+      users: ${{ steps.users.outputs.digest }}
+      api: ${{ steps.api.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -325,26 +413,86 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/angband-controller:${{ github.sha }}
             ghcr.io/${{ github.repository_owner }}/angband-controller:master
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        id: logs
-        if: needs.changes.outputs.logs == 'true'
+        id: users
+        if: needs.changes.outputs.users == 'true'
         with:
           context: .
-          file: images/angband-logs/Dockerfile
+          file: images/angband-users/Dockerfile
           platforms: linux/amd64,linux/arm64
           build-args: REVISION=${{ github.sha }}
           push: ${{ github.event_name == 'push' }}
           tags: |
-            ghcr.io/${{ github.repository_owner }}/angband-logs:${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/angband-logs:master
+            ghcr.io/${{ github.repository_owner }}/angband-users:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/angband-users:master
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: api
+        if: needs.changes.outputs.api == 'true'
+        with:
+          context: .
+          file: images/angband-api/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: REVISION=${{ github.sha }}
+          push: ${{ github.event_name == 'push' }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/angband-api:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/angband-api:master
+
+  # The web UI's image: compiled once (Java's and JavaScript's code is the same everywhere), then assembled for both
+  # architectures. On master only, after its job, or without it when the merged PR's run tested this tree.
+  web-image:
+    runs-on: ubuntu-latest
+    needs: [changes, web]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.webimage == 'true' && github.event_name == 'push' &&
+      (needs.web.result == 'success' || needs.changes.outputs.tested == 'true')
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      web: ${{ steps.web.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: sbt
+      - uses: sbt/setup-sbt@95665340d6dfc3a033181b5434050fc8f64a0fa3 # v1.6.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - run: make web-content
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: web
+        with:
+          context: web/target/image
+          file: images/angband-web/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: REVISION=${{ github.sha }}
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/angband-web:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/angband-web:master
 
   # After CI published images on master: a PR pinning their digests in the values files that pin them
   # (plans/image-digests.md, scripts/image-digests.sh), then CI dispatched on it for its checks.
   digests:
     runs-on: ubuntu-latest
-    needs: image
+    needs: [image, web-image]
+    # Either may be skipped (nothing of its own to build); one that failed stops the PR, as its digests would be missing.
     if: >-
-      !cancelled() && needs.image.result == 'success' && github.event_name == 'push' &&
-      (needs.image.outputs.authz != '' || needs.image.outputs.cache != '' || needs.image.outputs.controller != '' || needs.image.outputs.logs != '')
+      !cancelled() && needs.image.result != 'failure' && needs.web-image.result != 'failure' && github.event_name == 'push' &&
+      (needs.web-image.outputs.web != '' || needs.image.outputs.authz != '' || needs.image.outputs.cache != '' || needs.image.outputs.controller != '' || needs.image.outputs.users != '' ||
+       needs.image.outputs.api != '')
     permissions:
       contents: write      # the branch bot/image-digests
       pull-requests: write # its PR
@@ -356,13 +504,17 @@ jobs:
           AUTHZ: ${{ needs.image.outputs.authz }}
           CACHE: ${{ needs.image.outputs.cache }}
           CONTROLLER: ${{ needs.image.outputs.controller }}
-          LOGS: ${{ needs.image.outputs.logs }}
+          USERS: ${{ needs.image.outputs.users }}
+          API: ${{ needs.image.outputs.api }}
+          WEB: ${{ needs.web-image.outputs.web }}
         run: |
           args=()
           [ -n "$AUTHZ" ] && args+=("authz=$AUTHZ")
           [ -n "$CACHE" ] && args+=("cache=$CACHE")
           [ -n "$CONTROLLER" ] && args+=("controller=$CONTROLLER")
-          [ -n "$LOGS" ] && args+=("logs=$LOGS")
+          [ -n "$USERS" ] && args+=("users=$USERS")
+          [ -n "$API" ] && args+=("api=$API")
+          [ -n "$WEB" ] && args+=("web=$WEB")
           scripts/image-digests.sh "${args[@]}"
 
   # The agent image (images/agent), every target up to claude, on each architecture's own runner: no emulation.
@@ -390,12 +542,19 @@ jobs:
   # End-to-end, stage 1 (plans/phase-5-e2e.md): kind, everything installed the documented way, every provider
   # faked, made-up credentials only. Not a required check until it has been green for a week (decision 10).
   # It doesn't wait for the test job (the longest job, started at once), and skips TestUnits, which the test job
-  # runs anyway.
+  # runs anyway. The suite runs in two halves side by side, each on a cluster of its own (test/e2e/shard.sh): one
+  # cluster ran it in 26 minutes, each half takes about 13. A change to the web UI alone runs the web UI's tests
+  # only, on one cluster.
   e2e:
+    name: e2e (${{ matrix.half }})
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.test == 'true' && github.event_name != 'schedule'
-    timeout-minutes: 45
+    if: needs.changes.outputs.e2e == 'true' && github.event_name != 'schedule'
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false # a half that fails says nothing about the other: let it finish
+      matrix:
+        half: ${{ fromJSON(needs.changes.outputs.test == 'true' && '["1","2"]' || '["web"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -420,89 +579,52 @@ jobs:
           curl -fsSL "https://github.com/istio/istio/releases/download/$ISTIO/$f.sha256" | sha256sum -c -
           tar -xzf "$f" -C "$HOME/.local/bin" istioctl && rm "$f"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      # The images, with a build cache kept between runs (GitHub's cache, one scope per image); setup.sh uses them.
+      # The Go programs, compiled once with each Dockerfile's own go build line (test/e2e/programs.sh): six Dockerfiles
+      # each compiling every dependency, side by side on four CPUs, took 7 minutes.
+      - name: the Go programs, compiled once
+        run: test/e2e/programs.sh "$RUNNER_TEMP/programs"
+      # The images, side by side (test/e2e/docker-bake.hcl), with a build cache kept between runs (GitHub's cache, one
+      # scope per image, which both halves share); setup.sh uses them. The Go ones take their programs from the step
+      # above, in place of their Dockerfile's build stage: their final stage is the release's.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          PROGRAMS: ${{ runner.temp }}/programs
+        with:
+          source: . # the checked-out tree, not a Git context
+          files: test/e2e/docker-bake.hcl
+          load: true
+      # The web UI, compiled here too: waiting for the web job's would start this one, the longest, later.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: sbt
+      - uses: sbt/setup-sbt@95665340d6dfc3a033181b5434050fc8f64a0fa3 # v1.6.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - run: make web-content
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
-          file: images/angband-authz/Dockerfile
-          tags: angband-authz:e2e
+          context: web/target/image
+          file: images/angband-web/Dockerfile
+          tags: angband-web:e2e
           load: true
-          cache-from: type=gha,scope=e2e-authz
-          cache-to: type=gha,scope=e2e-authz,mode=max
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: images/angband-cache/Dockerfile
-          tags: angband-cache:e2e
-          load: true
-          cache-from: type=gha,scope=e2e-cache
-          cache-to: type=gha,scope=e2e-cache,mode=max
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: images/angband-controller/Dockerfile
-          tags: angband-controller:e2e
-          load: true
-          cache-from: type=gha,scope=e2e-controller
-          cache-to: type=gha,scope=e2e-controller,mode=max
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: images/angband-logs/Dockerfile
-          tags: angband-logs:e2e
-          load: true
-          cache-from: type=gha,scope=e2e-logs
-          cache-to: type=gha,scope=e2e-logs,mode=max
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: images/angband-fake-upstream/Dockerfile
-          tags: angband-fake-upstream:e2e
-          load: true
-          cache-from: type=gha,scope=e2e-fake
-          cache-to: type=gha,scope=e2e-fake,mode=max
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: images/agent
-          target: e2e                  # images/agent without claude
-          tags: angband-e2e-agent:e2e
-          load: true
-          cache-from: type=gha,scope=e2e-agent
-          cache-to: type=gha,scope=e2e-agent,mode=max
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: images/agent
-          target: broken-contract           # angband check's negative controls (T88)
-          tags: angband-e2e-agent-broken-contract:e2e
-          load: true
-          cache-from: type=gha,scope=e2e-agent
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: images/agent
-          target: broken-version           # angband check's negative controls (T88)
-          tags: angband-e2e-agent-broken-version:e2e
-          load: true
-          cache-from: type=gha,scope=e2e-agent
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: images/agent
-          target: broken-trust           # angband check's negative controls (T88)
-          tags: angband-e2e-agent-broken-trust:e2e
-          load: true
-          cache-from: type=gha,scope=e2e-agent
       - name: the cluster (test/e2e/setup.sh)
         env:
           E2E_PREBUILT: "1"
         run: test/e2e/setup.sh
-      - name: stage 1
-        run: make e2e E2E_ARGS='-skip TestUnits'
+      - name: stage 1, its half
+        env:
+          HALF: ${{ matrix.half }}
+        run: make e2e E2E_ARGS="$(test/e2e/shard.sh "$HALF")"
       - name: the cluster's state and logs
         if: failure()
         run: test/e2e/dump-logs.sh "$RUNNER_TEMP/e2e-logs"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: e2e-logs
+          name: e2e-logs-${{ matrix.half }}
           path: ${{ runner.temp }}/e2e-logs
           retention-days: 7

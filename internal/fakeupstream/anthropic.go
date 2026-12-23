@@ -18,7 +18,7 @@ func (f *Fake) anthropic(w http.ResponseWriter, r *http.Request) {
 		f.federate(w, r)
 		return
 	}
-	ok, subscriber := f.anthropicAuth(r)
+	ok, subscriber, org := f.anthropicAuth(r)
 	if !ok {
 		anthropicError(w, http.StatusUnauthorized, "authentication_error", "invalid x-api-key")
 		return
@@ -35,6 +35,9 @@ func (f *Fake) anthropic(w http.ResponseWriter, r *http.Request) {
 		out := map[string]any{"input_tokens": n/4 + 1}
 		if subscriber != "" {
 			out["subscriber"] = subscriber // whose subscription answered: the tests tell users' values apart
+		}
+		if org != "" {
+			out["organization"] = org // whose federated token: the tests tell Anthropic organizations apart (16b)
 		}
 		writeJSON(w, http.StatusOK, out)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/messages":
@@ -96,20 +99,21 @@ func (f *Fake) messages(w http.ResponseWriter, r *http.Request) {
 	event("message_stop", map[string]string{"type": "message_stop"})
 }
 
-// anthropicAuth says whether the request is authenticated and, for a subscription's token, whose it is.
-func (f *Fake) anthropicAuth(r *http.Request) (bool, string) {
+// anthropicAuth says whether the request is authenticated and, for a subscription's token, whose it is, or for a
+// federated one, which organization it was exchanged for.
+func (f *Fake) anthropicAuth(r *http.Request) (ok bool, subscriber, org string) {
 	if k := r.Header.Get("x-api-key"); k != "" {
-		return f.cfg.APIKey != "" && k == f.cfg.APIKey, ""
+		return f.cfg.APIKey != "" && k == f.cfg.APIKey, "", ""
 	}
 	if r.Header.Get("Authorization") != "" {
 		c := credential(r)
 		if who, ok := f.cfg.Subscriptions[c]; ok && c != "" { // a subscription's token: static, never minted here
-			return true, who
+			return true, who, ""
 		}
-		_, ok := f.lookup(c, "anthropic")
-		return ok, ""
+		t, ok := f.lookup(c, "anthropic")
+		return ok, "", t.owner
 	}
-	return false, ""
+	return false, "", ""
 }
 
 // federate is the jwt-bearer exchange: the assertion must be signed by the cluster (its JWKS), for this issuer,
@@ -125,11 +129,15 @@ func (f *Fake) federate(w http.ResponseWriter, r *http.Request) {
 		anthropicError(w, http.StatusBadRequest, "invalid_request_error", "unsupported grant")
 		return
 	}
-	if in.FederationRuleID != f.cfg.FederationRuleID {
+	org, known := f.cfg.Federations[in.FederationRuleID]
+	if in.FederationRuleID == f.cfg.FederationRuleID {
+		org, known = f.cfg.OrganizationID, true
+	}
+	if !known {
 		anthropicError(w, http.StatusBadRequest, "invalid_request_error", "unknown federation rule")
 		return
 	}
-	if in.OrganizationID != f.cfg.OrganizationID { // Anthropic's answer to a well-formed but wrong organization
+	if in.OrganizationID != org { // Anthropic's answer to a well-formed but wrong organization
 		anthropicError(w, http.StatusUnauthorized, "authentication_error", "assertion rejected")
 		return
 	}
@@ -144,7 +152,7 @@ func (f *Fake) federate(w http.ResponseWriter, r *http.Request) {
 		anthropicError(w, http.StatusUnauthorized, "authentication_error", "assertion rejected")
 		return
 	}
-	tok := f.mint("sk-ant-oat01-fake-", issued{kind: "anthropic", expires: f.cfg.Now().Add(time.Hour)})
+	tok := f.mint("sk-ant-oat01-fake-", issued{kind: "anthropic", owner: org, expires: f.cfg.Now().Add(time.Hour)})
 	writeJSON(w, http.StatusOK, map[string]any{"access_token": tok, "token_type": "Bearer", "expires_in": 3600})
 }
 

@@ -31,11 +31,11 @@ func TestSubscription(t *testing.T) {
 		}
 		op = newUser(t, t, "angband-e2e-sub", true)
 	} else {
-		op, _ = chartUser(t, "e2e-alice", aliceID)
+		op, _ = apiUser(t, apiConnect(t), "e2e-alice", aliceID)
 		ns = "angband-u-" + aliceID
 	}
 	const name = "t99"
-	t.Cleanup(func() { op.run(t, "", "down", name, "--yes") })
+	t.Cleanup(func() { agentDown(t, op.ns, name) }) // the tests' rights: a broken port-forward can't leave it behind
 	if r := op.run(t, "", "up", E.repo, "--name", name, "--anthropic", "personal", "--ttl", "20m"); r.code != 0 {
 		t.Fatalf("up: %s", r)
 	}

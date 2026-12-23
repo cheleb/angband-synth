@@ -7,6 +7,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -21,11 +22,20 @@ type StoreExpect struct {
 	StoreNamespace  string // OpenBao's namespace; its StatefulSet and Service are both called "openbao"
 	ESONamespace    string // External Secrets' namespace
 	EgressNamespace string // ESO must be scoped to it, and trust-manager must write the store CA there
-	CertNamespace   string // cert-manager's namespace: the store CA's Certificate, trust-manager
-	RealSecrets     string // the Secret angband-authz reads, written by the ExternalSecret of the same name
-	Keys            []string
-	MaxStale        time.Duration // the ExternalSecret's last refresh must be younger (its controller is running)
-	Now             time.Time
+	// PersonalNamespace holds the users' personal secrets, with an ESO of its own (external-secrets-users). "": no
+	// personal secrets.
+	PersonalNamespace string
+	// APINamespace is angband-api's, which stores the personal secrets: it needs the store CA, and the store to let it
+	// in. "": no API, or no personal secrets.
+	APINamespace string
+	// WebNamespace is the web UI's, whose database's password comes from the store, with an ESO of its own
+	// (external-secrets-web). "": no web UI.
+	WebNamespace  string
+	CertNamespace string // cert-manager's namespace: the store CA's Certificate, trust-manager
+	RealSecrets   string // the Secret angband-authz reads, written by the ExternalSecret of the same name
+	Keys          []string
+	MaxStale      time.Duration // the ExternalSecret's last refresh must be younger (its controller is running)
+	Now           time.Time
 }
 
 // ExternalSecretGVR is External Secrets' ExternalSecret.
@@ -37,6 +47,8 @@ const (
 	StoreTLS       = "openbao-tls"
 	StoreName      = "openbao"
 	esoController  = "external-secrets"
+	esoUsers       = "external-secrets-users"
+	esoWeb         = "external-secrets-web"
 	esoWebhook     = "external-secrets-webhook"
 	esoCertControl = "external-secrets-cert-controller"
 )
@@ -68,7 +80,29 @@ func CheckStore(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interf
 		r.ok("Certificate %s/%s Ready, until %s", c.ns, c.name, na)
 	}
 
-	for _, name := range []string{esoController, esoWebhook} {
+	scopes := map[string]string{esoController: e.EgressNamespace}
+	names, writes := []string{esoController, esoWebhook}, []string{e.EgressNamespace}
+	if e.PersonalNamespace != "" {
+		scopes[esoUsers] = e.PersonalNamespace
+		names, writes = append(names, esoUsers), append(writes, e.PersonalNamespace)
+	}
+	if e.WebNamespace != "" {
+		scopes[esoWeb] = e.WebNamespace
+		names, writes = append(names, esoWeb), append(writes, e.WebNamespace)
+	}
+	if e.APINamespace != "" {
+		writes = append(writes, e.APINamespace)
+		l, err := kc.NetworkingV1().NetworkPolicies(e.StoreNamespace).List(ctx, metav1.ListOptions{})
+		switch {
+		case err != nil:
+			r.fail("OpenBao's NetworkPolicy: %v", err)
+		case len(l.Items) > 0 && !admits(l.Items, e.APINamespace):
+			r.fail("OpenBao's NetworkPolicy doesn't let angband-api in from %s: `helm upgrade openbao` with deploy/secret-store/openbao.values.yaml", e.APINamespace)
+		default:
+			r.ok("OpenBao lets angband-api in")
+		}
+	}
+	for _, name := range names {
 		d, err := kc.AppsV1().Deployments(e.ESONamespace).Get(ctx, name, metav1.GetOptions{})
 		switch {
 		case err != nil:
@@ -78,8 +112,8 @@ func CheckStore(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interf
 		default:
 			r.ok("%s ready, version %s", name, imageTag(d))
 		}
-		if name == esoController && err == nil {
-			checkESOScope(&r, d, e.EgressNamespace)
+		if want := scopes[name]; want != "" && err == nil {
+			checkESOScope(&r, d, want)
 		}
 	}
 	if _, err := kc.AppsV1().Deployments(e.ESONamespace).Get(ctx, esoCertControl, metav1.GetOptions{}); err == nil {
@@ -87,16 +121,34 @@ func CheckStore(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interf
 	}
 
 	if d, err := kc.AppsV1().Deployments(e.CertNamespace).Get(ctx, "trust-manager", metav1.GetOptions{}); err == nil {
-		if targets, ok := argValue(d, "--target-namespaces="); ok && !slices.Contains(strings.Split(targets, ","), e.EgressNamespace) {
-			r.fail("trust-manager can't write in %s: the store CA won't reach ESO (README step 1)", e.EgressNamespace)
-		} else {
-			r.ok("trust-manager may write the store CA in %s", e.EgressNamespace)
+		targets, ok := argValue(d, "--target-namespaces=")
+		for _, ns := range writes {
+			if ok && !slices.Contains(strings.Split(targets, ","), ns) {
+				r.fail("trust-manager can't write in %s: the store CA won't be there (deploy/secret-store/README.md)", ns)
+			} else {
+				r.ok("trust-manager may write the store CA in %s", ns)
+			}
 		}
 	}
 	if e.RealSecrets != "" {
 		checkRealSecrets(ctx, &r, kc, dyn, e)
 	}
 	return r
+}
+
+// admits says whether one of the policies lets angband-api's pods in from ns.
+func admits(nps []networkingv1.NetworkPolicy, ns string) bool {
+	for _, np := range nps {
+		for _, in := range np.Spec.Ingress {
+			for _, p := range in.From {
+				if p.NamespaceSelector != nil && p.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] == ns &&
+					(p.PodSelector == nil || p.PodSelector.MatchLabels["app"] == "angband-api") {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // checkRealSecrets checks the ExternalSecret is syncing, and the Secret has every key (names only: values are
@@ -142,15 +194,15 @@ func checkRealSecrets(ctx context.Context, r *Report, kc kubernetes.Interface, d
 	r.ok("Secret %s has %v", e.RealSecrets, e.Keys)
 }
 
-func checkESOScope(r *Report, d *appsv1.Deployment, egress string) {
+func checkESOScope(r *Report, d *appsv1.Deployment, want string) {
 	ns, _ := argValue(d, "--namespace=")
 	switch {
 	case ns == "":
-		r.fail("External Secrets isn't scoped: it may write Secrets in every namespace (scopedNamespace, scopedRBAC)")
-	case ns != egress:
-		r.fail("External Secrets is scoped to %s, want %s", ns, egress)
+		r.fail("%s isn't scoped: it may write Secrets in every namespace (scopedNamespace, scopedRBAC)", d.Name)
+	case ns != want:
+		r.fail("%s is scoped to %s, want %s", d.Name, ns, want)
 	default:
-		r.ok("External Secrets scoped to %s, no cluster-wide stores", ns)
+		r.ok("%s scoped to %s, no cluster-wide stores", d.Name, ns)
 	}
 	for _, a := range d.Spec.Template.Spec.Containers[0].Args {
 		if a == "--enable-cluster-store-reconciler=true" {

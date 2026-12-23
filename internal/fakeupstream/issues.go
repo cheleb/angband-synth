@@ -18,7 +18,12 @@ import (
 // User is someone other than the owner (the PAT) who acts on the repositories, by token.
 type User struct {
 	Login      string
-	Permission string // admin, maintain, write, triage or read (the role); the API's permission field maps it
+	Permission string   // admin, maintain, write, triage or read (the role); the API's permission field maps it
+	ID         int64    // the account's number (/user's id): what angband-api matches a login on
+	AdminOf    []string // repositories where they're admin, whatever Permission says: owner/repo, or a short name of the first installation's
+	// Roles are their roles on some repositories (owner/repo, or a short name of the first installation's), instead of
+	// Permission: read, or none (decision 33's tests: someone the App's installation reaches who may not write).
+	Roles map[string]string
 }
 
 type issue struct {
@@ -249,6 +254,12 @@ func (f *Fake) issuesAPI(w http.ResponseWriter, r *http.Request, who caller, own
 			for _, u := range f.cfg.Users {
 				if u.Login == rest[1] {
 					role = u.Permission
+					if r, ok := u.Roles[f.repoKey(u.Roles, owner, repo)]; ok {
+						role = r
+					}
+					if slices.Contains(u.AdminOf, full) || (owner == f.cfg.Owner && slices.Contains(u.AdminOf, repo)) {
+						role = "admin"
+					}
 				}
 			}
 		}
@@ -256,7 +267,7 @@ func (f *Fake) issuesAPI(w http.ResponseWriter, r *http.Request, who caller, own
 		if perm == "" {
 			perm = "none"
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"permission": perm, "role_name": role, "user": map[string]string{"login": rest[1]}})
+		writeJSON(w, http.StatusOK, map[string]any{"permission": perm, "role_name": role, "user": map[string]any{"login": rest[1], "id": f.githubID(rest[1])}})
 	case len(rest) == 1 && rest[0] == "pulls" && r.Method == http.MethodGet:
 		if !need("pull_requests", "read") {
 			return true
@@ -305,7 +316,7 @@ func (f *Fake) graphql(w http.ResponseWriter, r *http.Request, who caller) {
 	full := v.Owner + "/" + v.Name
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if v.Owner != f.cfg.Owner || !slices.Contains(f.cfg.Repos, v.Name) || !who.sees(v.Name) || v.Number < 1 || v.Number > len(f.issues[full]) ||
+	if !f.hasRepo(v.Owner, v.Name) || !who.sees(v.Owner, v.Name) || v.Number < 1 || v.Number > len(f.issues[full]) ||
 		!who.can("issues", "read") {
 		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"repository": nil},
 			"errors": []map[string]string{{"type": "NOT_FOUND", "message": "Could not resolve to a Repository"}}})
@@ -329,7 +340,16 @@ func allIn(want, have []string) bool {
 }
 
 // InstallationToken mints an installation token for tests that don't go through the App's JWT (angband-controller's
-// unit tests): for these repositories, with these permissions, an hour long.
+// unit tests): on the first installation, for these repositories, with these permissions, an hour long.
 func (f *Fake) InstallationToken(repos []string, perms map[string]string) string {
-	return f.mint("ghs_", issued{kind: "github", repos: slices.Clone(repos), perms: perms, expires: f.cfg.Now().Add(time.Hour)})
+	return f.mint("ghs_", issued{kind: "github", owner: f.cfg.Owner, repos: slices.Clone(repos), perms: perms, expires: f.cfg.Now().Add(time.Hour)})
+}
+
+// repoKey is the key of m that names owner/repo: owner/repo itself, else the short name for the first installation's
+// account (the tests from before several organizations name repositories short).
+func (f *Fake) repoKey(m map[string]string, owner, repo string) string {
+	if _, ok := m[owner+"/"+repo]; ok || owner != f.cfg.Owner {
+		return owner + "/" + repo
+	}
+	return repo
 }

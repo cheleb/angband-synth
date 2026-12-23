@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,33 +27,82 @@ type Config struct {
 	InstallationID string
 	Owner          string   // the installation's account
 	Repos          []string // the installation's repositories (names, without owner)
-	GitRoot        string   // bare repositories: <GitRoot>/<owner>/<repo>.git ("" = no git)
+	// More installations, each its own App and key on another account (plans/several-organizations.md, step 14a).
+	Installations []Installation
+	// Accounts are organizations Angband's App isn't installed on yet, with their repositories: an App made from a
+	// manifest there and installed gets them (manifest.go, step 14e).
+	Accounts      map[string][]string
+	GitRoot       string // bare repositories: <GitRoot>/<owner>/<repo>.git ("" = no git)
+	OAuthClientID string // the OAuth app angband-api logs people in with (oauth.go)
+	OAuthSecret   string // its client secret (the browser's login)
+	OAuthCallback string // its callback URL
 	// Anthropic
 	APIKey           string            // the static key (ANTHROPIC_API_KEY)
 	Subscriptions    map[string]string // Claude subscriptions' tokens (CLAUDE_OAUTH), as Bearer → whose (count_tokens says)
 	FederationRuleID string
 	OrganizationID   string
-	Issuer           string    // the projected token's iss
-	Subject          string    // the projected token's sub (system:serviceaccount:<ns>:<sa>)
-	Audience         string    // the projected token's aud (default https://api.anthropic.com)
-	JWKS             KeySource // the cluster's signing keys
+	Federations      map[string]string // more organizations' federation rules (step 16): rule → organization
+	Issuer           string            // the projected token's iss
+	Subject          string            // the projected token's sub (system:serviceaccount:<ns>:<sa>)
+	Audience         string            // the projected token's aud (default https://api.anthropic.com)
+	JWKS             KeySource         // the cluster's signing keys
 	Now              func() time.Time
 	// A corporate repository manager (angband-cache's external backend, phase 7f)
 	MirrorCredential string // user:password it requires (Basic); "" = it refuses everything
 }
 
+// Installation is one of the fake's GitHub App installations: an App (its client ID and key) on an account.
+type Installation struct {
+	ID        string
+	ClientID  string
+	PublicKey *rsa.PublicKey
+	Owner     string
+	Repos     []string
+}
+
+// installations are the first (Config's own fields) and the others.
+func (f *Fake) installations() []Installation {
+	first := Installation{ID: f.cfg.InstallationID, ClientID: f.cfg.AppClientID, PublicKey: f.cfg.AppPublicKey, Owner: f.cfg.Owner, Repos: f.cfg.Repos}
+	f.dmu.Lock()
+	defer f.dmu.Unlock()
+	return slices.Concat([]Installation{first}, f.cfg.Installations, f.installed)
+}
+
+// hasRepo is whether owner/repo exists (an installation's account and one of its repositories).
+func (f *Fake) hasRepo(owner, repo string) bool {
+	for _, in := range f.installations() {
+		if in.Owner == owner && slices.Contains(in.Repos, repo) {
+			return true
+		}
+	}
+	return false
+}
+
 // Fake is the handler for every name it serves; it routes by Host.
 type Fake struct {
-	cfg    Config
-	mu     sync.Mutex
-	tokens map[string]issued  // installation and federated tokens it minted
-	issues map[string][]issue // by owner/repo (issues.go)
-	pulls  map[string][]pull
-	git    http.Handler
+	cfg     Config
+	mu      sync.Mutex
+	tokens  map[string]issued  // installation, federated and OAuth tokens it minted
+	devices map[string]*device // device-flow logins, by device code (oauth.go)
+	codes   map[string]*code   // browsers' logins approved and not finished, by code (oauth.go)
+	issues  map[string][]issue // by owner/repo (issues.go)
+	pulls   map[string][]pull
+	git     http.Handler
+	// suspended are installations' accounts whose tokens GitHub refuses, old and new (a suspended installation): the
+	// tests' door, suspend (github.go).
+	suspended map[string]bool
+	// Apps made from manifests, their codes, and their installations (manifest.go), under dmu.
+	dmu           sync.Mutex
+	apps          []*createdApp
+	manifestCodes map[string]manifestCode
+	installed     []Installation
+	nextApp       int64
 }
 
 type issued struct {
-	kind    string // "github" or "anthropic"
+	kind    string // "github", "oauth" (a person's, from the device flow) or "anthropic"
+	owner   string // a github token's installation's account; an anthropic token's organization
+	login   string // an oauth token's person
 	repos   []string
 	perms   map[string]string
 	expires time.Time
@@ -66,7 +116,7 @@ func New(cfg Config) *Fake {
 	if cfg.Audience == "" {
 		cfg.Audience = "https://api.anthropic.com"
 	}
-	f := &Fake{cfg: cfg, tokens: map[string]issued{}, issues: map[string][]issue{}, pulls: map[string][]pull{}}
+	f := &Fake{cfg: cfg, tokens: map[string]issued{}, devices: map[string]*device{}, codes: map[string]*code{}, issues: map[string][]issue{}, pulls: map[string][]pull{}, suspended: map[string]bool{}, manifestCodes: map[string]manifestCode{}}
 	if cfg.GitRoot != "" {
 		f.git = gitHandler(cfg.GitRoot)
 	}
@@ -108,13 +158,18 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // mint records a token the fake issued and returns it.
 func (f *Fake) mint(prefix string, t issued) string {
-	b := make([]byte, 20)
-	_, _ = rand.Read(b)
-	tok := prefix + hex.EncodeToString(b)
+	tok := f.mintID(prefix)
 	f.mu.Lock()
 	f.tokens[tok] = t
 	f.mu.Unlock()
 	return tok
+}
+
+// mintID is a random identifier.
+func (f *Fake) mintID(prefix string) string {
+	b := make([]byte, 20)
+	_, _ = rand.Read(b)
+	return prefix + hex.EncodeToString(b)
 }
 
 // lookup returns a live issued token.

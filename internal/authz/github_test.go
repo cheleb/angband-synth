@@ -399,7 +399,10 @@ secrets:
     source: {type: github-app, clientId: __GH_APP_CLIENT_ID__, installationId: __GH_APP_INSTALLATION_ID__, privateKey: GITHUB_APP_PRIVATE_KEY}
 runs:
   spike-1: {secrets: [GITHUB_TOKEN], hosts: [api.github.com]}
-  spike-5: {secrets: [GITHUB_APP_RO, NO_KEY, BAD_KEY, UNSET_IDS], hosts: [api.github.com]}
+  spike-5:
+    secrets: [GITHUB_APP_RO, NO_KEY, BAD_KEY, UNSET_IDS]
+    hosts: [api.github.com]
+    scopes: {GITHUB_APP_RO: {repositories: [angband-spike]}, NO_KEY: {repositories: [r]}, BAD_KEY: {repositories: [r]}, UNSET_IDS: {repositories: [r]}}
 `
 	keyPEM := pemOf(t, "RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(appKey(t)))
 	file := func(name string) (string, error) {
@@ -462,7 +465,8 @@ runs:
 	if d.Allow {
 		t.Fatal("github.com is not in spike-5's hosts in this test: must be denied")
 	}
-	f.grants["spike-5"] = &AgentGrant{Name: "spike-5", Spec: AgentGrantSpec{Secrets: []string{"GITHUB_APP_RO"}, Hosts: []string{"github.com"}}}
+	f.grants["spike-5"] = &AgentGrant{Name: "spike-5", Spec: AgentGrantSpec{Secrets: []string{"GITHUB_APP_RO"}, Hosts: []string{"github.com"},
+		Scopes: map[string]Scope{"GITHUB_APP_RO": {Repositories: []string{"angband-spike"}}}}}
 	if d = f.auth("spike-5", "github.com", map[string]string{"authorization": "Basic " + basic}); !d.Allow || d.Set["authorization"] != want {
 		t.Fatalf("git Basic auth: %+v", d)
 	}

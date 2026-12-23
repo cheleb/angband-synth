@@ -1,6 +1,10 @@
 service angband-agent {
   call angband-egress-gateway
 }
+service angband-api on go {
+  call angband-egress-gateway
+  write openbao
+}
 service angband-authz on go {
   call angband-egress-gateway
 }
@@ -20,36 +24,56 @@ service angband-egress-gateway {
   call repo.scala-sbt.org
   call repo1.maven.org
 }
-service angband-logs on go
+service angband-users on go
+service angband-web on scala {
+  call angband-api
+  write angband_web
+}
 job angband-run {
   call angband-egress-gateway
 }
+store angband_web on postgres
+store openbao on openbao outside
 external api.anthropic.com outside
 external api.github.com outside
 external github.com outside
 external repo.maven.apache.org outside
 external repo.scala-sbt.org outside
 external repo1.maven.org outside
+actor user {
+  call angband-api via angband-ingress
+  call angband-web via angband-ingress
+}
 
 group angband {
+  member angband-api
   member angband-authz
   member angband-cache
   member angband-controller
   member angband-egress-gateway
-  member angband-logs
+  member angband-users
+  member angband-web
+  member angband_web
 }
 group angband-agents {
   member angband-agent
   member angband-controller
   member angband-run
 }
+group angband-api {
+  member angband-api
+}
 group angband-egress {
   member angband-authz
   member angband-cache
   member angband-egress-gateway
-  member angband-logs
+  member angband-users
 }
 group angband-u-04514825-751c-41dc-a831-3b199576fa1e {
   member angband-agent
   member angband-run
+}
+group angband-web {
+  member angband-web
+  member angband_web
 }

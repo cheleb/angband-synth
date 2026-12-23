@@ -3,23 +3,48 @@
 namespaces:
   agents: angband-agents      # agent pods and their AgentGrants
   egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets
+  api: angband-api            # angband-api, alone (api.enabled)
+  ingress: angband-ingress    # the ingress gateway in front of it (api.enabled)
+  web: angband-web            # the web UI and its database, alone (web.enabled)
+  userSecrets: angband-user-secrets   # the users' personal secrets, no pod (secretStore.personalKeys)
   create: true                # Namespace objects (never deleted by ArgoCD: Delete=false,Prune=false)
 
 # Users (plans/phase-7g-users.md, decisions 1-3): each runs agents in a namespace of their own, angband-u-<id>, which
-# only they (and cluster admins) can drive: the chart binds angband-agent-operator there for their kube subject, and
-# nowhere else. id is a lowercase UUID, generated once (uuidgen | tr A-F a-f): it names everything durable, so a GitHub
-# handle or a Kubernetes name can change. github is the handle a label's author is matched to (7g step 4); kube is who
-# Kubernetes authenticates, {user: <name>} or {group: <name>}. A user removed from the list keeps their namespace
-# (Delete=false), so their workspaces aren't lost by an edit. Each namespace must also be one of trust-manager's
-# targetNamespaces (the CA bundle): angband-check-prereqs says so if not. The shared namespace (namespaces.agents)
+# only they (and cluster admins) can drive. Each entry is a User object (phase 8, decision 20); angband-users
+# (below) makes the namespace and binds the agents' rules there for them, and nowhere else. id is a
+# lowercase UUID, generated once (uuidgen | tr A-F a-f): it names everything durable, so a GitHub handle or a Kubernetes
+# name can change. github is the handle a label's author is matched to (7g step 4); kube is who Kubernetes
+# authenticates, {user: <name>} or {group: <name>}, only for a user who also uses kubectl: through angband-api they're
+# angband:user:<id> (phase 8, decision 20). A user removed from the list keeps their namespace (its User goes,
+# and what it owned: the bindings, copies and personal secrets), so their workspaces aren't lost by an edit. The CA
+# bundle reaches their namespace through angband-users, not trust-manager. The shared namespace (namespaces.agents)
 # stays, for the controller and for those bound there by hand.
+# Someone who signs up (api.signup) isn't in this list. Adding them here too must keep the id they have already (`kubectl
+# get users`): two Users for one GitHub account are refused.
+# githubId (plans/phase-8-api-and-web.md, decision 8) is the GitHub account's number, which angband-api matches a
+# login on (a handle can be renamed, then taken): `gh api users/<handle> --jq .id`. Required: each entry is a User.
 users: []
-# - {id: 7c1e2a4e-5b8d-4f61-9a0c-3d2e1f4b5a6c, github: alice, kube: {user: alice@example.com}}
+# - {id: 7c1e2a4e-5b8d-4f61-9a0c-3d2e1f4b5a6c, github: alice, githubId: 1234567, kube: {user: alice@example.com}}
+
+# angband-users (plans/phase-8-api-and-web.md, step 5): renders each active User (one per entry above) into its
+# namespace and what follows from it, and keeps the list of whom angband-api may act as. In the egress namespace: never where users can create pods.
+reconciler:
+  name: angband-users
+  image:
+    repository: ghcr.io/cheleb/angband-users
+    tag: master
+    digest: ""                          # set it to pin: repository@digest wins over the tag
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 10m, memory: 48Mi}
+    limits: {memory: 192Mi}
 
 cluster:
   # The API server's endpoint (the kubernetes EndpointSlice), not the Service: NetworkPolicy is checked after
-  # Service translation. Required.
-  apiServer: {ip: "", port: 443}
+  # Service translation. Required: ip, or ips when the cluster publishes several (managed ones often do). Each is an
+  # address, or a range (10.0.0.0/28) where they change within one: as small as possible, Angband's services reach it all.
+  # kubectl get endpointslice kubernetes -n default -o jsonpath='{.endpoints[*].addresses[*]}:{.ports[0].port}{"\n"}'
+  apiServer: {ip: "", ips: [], port: 443}
   dns: {namespace: kube-system, podLabels: {k8s-app: kube-dns}}
   istiod: {namespace: istio-system, podLabels: {app: istiod}}
   # "Public" for the gateway's upstream traffic: everything except private, shared and link-local ranges.
@@ -63,19 +88,117 @@ gateway:
 # angband-cache (plans/phase-7f-artifact-cache.md): the shared artifact cache, deployed when a provider has cache:
 # true. One replica on a ReadWriteOnce volume; the admin API is reached through the API server's service proxy, by
 # people bound to the Role angband-cache-admin (bound to nobody here).
-# angband-logs (plans/phase-7g-users.md, decision 13): `angband logs` goes through it, and users no longer read
-# angband-authz's pods' logs: it answers for one agents' namespace, to whoever may read pods' logs there.
-logs:
-  name: angband-logs
+
+# angband-api (plans/phase-8-api-and-web.md): the HTTP API (api/openapi.yaml). People log in with GitHub (device flow,
+# through the API), get its own tokens, and every call is made in Kubernetes as them (impersonation of their kube
+# subject, and only of the users' subjects: its ClusterRole names them). It runs alone in namespaces.api, reached
+# through an ingress gateway of its own (namespaces.ingress) at https://<host>; it reaches GitHub through the egress
+# gateway's pass-through listener. Off by default: it needs a GitHub OAuth app (docs/guide/15-api.md).
+api:
+  enabled: false
+  name: angband-api
   replicas: 1
   image:
-    repository: ghcr.io/cheleb/angband-logs
+    repository: ghcr.io/cheleb/angband-api
     tag: master
     digest: ""                          # set it to pin: repository@digest wins over the tag
     pullPolicy: IfNotPresent
+  host: ""                              # required: the name clients reach the API at (its certificate's)
+  # true: angband-api is not published. The ingress gateway serves host on port 8444 only, which the public Service
+  # doesn't have: behind a Service of its own, <ingress.name>-internal (ClusterIP), for clients in the cluster or through
+  # a port-forward, with a certificate from pki.issuer. The web UI stays public, and doesn't need this: it calls
+  # angband-api directly. A name that works in the cluster without DNS: angband-ingress-internal.angband-ingress.svc
+  internal: false
+  # The GitHub OAuth app (GitHub: Settings, Developer settings, OAuth Apps), with Enable Device Flow ticked, and its
+  # callback URL the web UI's (webLogin below; unused without it). Its client ID is not a secret; the CLI's login
+  # (device flow) needs no client secret.
+  # The two URLs change only for tests; their hosts must be providers.
+  github:
+    clientId: ""                        # required
+    url: https://github.com
+    apiUrl: https://api.github.com
+  # Logging in with a browser (the web UI's): where GitHub sends it back, https://<web.host>/login/callback, the OAuth
+  # app's callback URL too. "" = off. It needs the app's client secret, in the store at angband/<env>/api/<secret>
+  # (scripts/store.sh put --env <env> --api <secret> -); the API reads it at each login.
+  webLogin:
+    callbackUrl: ""
+    secret: GITHUB_OAUTH_CLIENT_SECRET
+  # The users (ids, as in users[] or `kubectl get users`) who approve, suspend and reject users through the API.
+  admins: []
+  # Signing up (angband signup): any GitHub account may ask to join, and is pending until an admin approves it.
+  signup:
+    enabled: false
+    maxPending: 50                      # how many may wait at once
+  # Declaring repositories (angband repositories): whoever is admin of one on GitHub may have its labelled issues start
+  # runs, as the labeller. Needs the controller, and the secret in the catalog: the GitHub App's, with metadata: read
+  # and the same repositories as the controller's (deploy/catalog/grants.yaml).
+  repositories:
+    enabled: false
+    secret: GITHUB_APP_CHECK
+  # Onboarding GitHub organizations (plans/several-organizations.md, step 14e): an admin has Angband's App created on
+  # an organization through GitHub's manifest flow; angband-api imports its key into the store's Transit engine, as
+  # github-app-<env>_<owner>, and keeps nothing else. Needs secretStore.transit.enabled, and the store's API role
+  # allowed to import (scripts/store.sh setup, run again after 14e).
+  organizations:
+    enabled: false
+  tokenTTL: 12h                         # how long an API token lasts (at least 1m)
+  minClientVersions: {}                 # client name → the oldest version accepted, e.g. {angband-cli: 1.0.0}
+  # The tokens' Ed25519 signing key: a Secret with key tls.key (PKCS #8), from cert-manager (pki.enabled), or made by
+  # hand. The same key across renewals: a new one logs everyone out.
+  signingKey: angband-api-signing
   resources:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 128Mi}
+  ingress:
+    name: angband-ingress               # the gateway's Deployment, ServiceAccount and Service
+    selector: angband-ingress           # pod label istio=<selector>
+    serviceType: LoadBalancer           # ClusterIP where nothing outside the cluster calls it (the e2e tests)
+    annotations: {}                     # the Service's: the cloud provider's settings (a static address, a private load balancer)
+    tlsSecret: angband-api-tls          # the certificate for host, from cert-manager (pki.enabled) or by hand
+    issuer: ""                          # their ClusterIssuer (the web UI's only, with internal); "" = pki.issuer (a private CA: clients must trust it)
+    replicas: 1
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: "1", memory: 512Mi}
+
+# angband-web (plans/phase-8-api-and-web.md, step 8; docs/guide/16-web.md): the web UI, at https://<host> through the same
+# ingress gateway as the API. Its server holds people's sessions, in memory (one replica), and calls angband-api with
+# their tokens; it has no right of its own. Off by default: it needs api.webLogin, and its database's password in the
+# store (docs/guide/16-web.md).
+web:
+  enabled: false
+  name: angband-web
+  image:
+    repository: ghcr.io/cheleb/angband-web
+    tag: master
+    digest: ""                          # set it to pin: repository@digest wins over the tag
+    pullPolicy: IfNotPresent
+  host: ""                              # required: the name browsers reach it at (its certificate's)
+  tlsSecret: angband-web-tls            # the certificate for host, in namespaces.ingress: cert-manager's, from the API's issuer, or by hand
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 768Mi}             # a JVM: three quarters at most for its heap
+  # PostgreSQL: who asked to join, and what admins answered. Never who may do what.
+  database:
+    name: angband-web-db                # its Deployment, Service, volume, and the Secret with the password
+    user: angband_web
+    passwordKey: DATABASE_PASSWORD      # in the store, at angband/<env>/web/<passwordKey> (scripts/store.sh put --web)
+    # The chart's own: small, one pod, no backup.
+    image:
+      repository: postgres
+      tag: 18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+      pullPolicy: IfNotPresent
+    size: 1Gi
+    storageClass: ""                    # "" = the cluster's default class
+    resources:
+      requests: {cpu: 10m, memory: 64Mi}
+      limits: {memory: 256Mi}
+    # One outside instead: its url, jdbc:postgresql://<host>/<database>?sslmode=verify-full, without the password, and
+    # where it is, since the web UI may reach nothing else.
+    external:
+      url: ""
+      cidrs: []
+      port: 5432
 
 cache:
   name: angband-cache
@@ -133,8 +256,9 @@ secretStore:
   refreshInterval: 1m
   keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, GITHUB_APP_PRIVATE_KEY]   # without GITHUB_APP_PRIVATE_KEY once it is in Transit
   # Personal secrets (the catalog's scope: user, such as CLAUDE_OAUTH): each user's own value, at
-  # angband/<env>/users/<id>/<KEY> (scripts/store.sh put --user), synced into Secret angband-user-<id>-<key> in the
-  # egress namespace and mounted by angband-authz as users/<id>/<KEY>. Never also in keys.
+  # angband/<env>/users/<id>/<KEY> (scripts/store.sh put --user), synced into Secret angband-user-<id>-<key> in
+  # namespaces.userSecrets, which angband-authz watches. It needs its own External Secrets there, and the store role
+  # angband-<env>-users (deploy/secret-store/README.md). Never also in keys.
   personalKeys: []
   # The GitHub App's key in the store's Transit engine (scripts/store.sh import-app-key): the store signs the App's
   # JWTs and angband-authz never holds the key. The catalog then says signer: {transit: {key: github-app-<env>}}.
@@ -142,7 +266,8 @@ secretStore:
     enabled: false
     mount: transit
     role: ""                            # default angband-<env>-authz (scripts/store.sh setup)
-    # The store's pods, for angband-authz's egress NetworkPolicy (the store's own policy must admit angband-authz).
+    # The store's pods, for the egress NetworkPolicies of angband-authz and (even without Transit) angband-api, which
+    # stores the personal secrets. The store's own policy must admit both.
     namespace: openbao
     podLabels: {app.kubernetes.io/name: openbao}
     port: 8200
@@ -203,18 +328,22 @@ agents:
   # Credentials, chosen apart from the profile (plans/phase-7g-users.md, decisions 6-7): for each provider, exactly
   # one choice is added to every agent's and run's grant and environment, the default unless another is asked for
   # (angband up --anthropic personal, or --credential anthropic=personal; runs: controller.credentials). A profile may
-  # not name a credential's secret or variable: the CLI refuses it.
+  # not name a credential's secret or variable: the CLI refuses it. A choice marked byGrant is the organization's access:
+  # only for a user an admin granted it on the repository's organization, for agents or for runs (angband users
+  # federated; docs/guide/14-users.md). angband-authz holds every anthropic-wif secret to the same grant.
   credentials:
     anthropic:
-      default: federated
+      default: personal                 # a person's own subscription, for agents and runs (step 15d)
       choices:
-        federated: {secret: ANTHROPIC_FEDERATED, env: {ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED}, hosts: [api.anthropic.com]}   # the organization's
+        federated: {secret: ANTHROPIC_FEDERATED, env: {ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED}, hosts: [api.anthropic.com], byGrant: true}   # the organization's
         personal: {secret: CLAUDE_OAUTH, env: {CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH}, hosts: [api.anthropic.com]}        # a person's subscription
   # What a grant holds besides its credentials (angband up --profile): what the agent may touch, and its tools. env
-  # maps variables to placeholders only: the CLI refuses anything else. What actually limits an agent is still the
-  # catalog's ceilings, checked by angband-authz.
+  # maps variables to placeholders only: the CLI refuses anything else. What actually limits an agent is still its
+  # grant, checked by angband-authz: an App secret scoped to the repository GitHub lets its user reach (decision 33).
   # A profile may also set its workspace size (workspace: {size: 10Gi}), for builds whose caches need room. It applies
   # to agents created after: a StatefulSet's volume template can't change.
+  # Each one is rendered as a Profile object (kubectl get profiles), with no declaredBy: the configuration's. The
+  # admission policy angband-profiles holds them, and any other, to the providers' hosts.
   profiles:
     repo-rw:
       secrets: [GITHUB_APP_RW]
@@ -225,10 +354,11 @@ agents:
         GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
 
 # angband-controller (plans/phase-7d-triggers.md, docs/guide/13-triggers.md): an open issue labelled by someone with
-# write permission starts a run of a trigger's command, on the organization's access (credentials below; a person's
-# subscription is refused, asked for or as the default). Off by default, and no default trigger: an environment opts in. Its catalog secret (secret) must be a
-# github-app secret with issues: write and pull_requests: read, its ceiling covering the repositories; the App needs
-# issues: write first.
+# write permission starts a run of a trigger's command. The run is the labeller's (step 15d), who must be one of the
+# users: in their namespace, on their own choices (agents.credentials, their subscription by default, which needs
+# allowPersonal), or on the organization's access with runAs: federated. Off by default, and no default trigger: an environment opts in. Its catalog secret (secret) must be a
+# github-app secret with issues: write and pull_requests: read (with no list of repositories, or one covering them);
+# the App needs issues: write first.
 controller:
   enabled: false
   name: angband-controller
@@ -240,14 +370,20 @@ controller:
   pollInterval: 60s                     # at least 15s: one GitHub call per repository and trigger each time
   maxRuns: 2                            # runs at once, cluster-wide (at least 1); past it, issues wait
   deadline: ""                          # the runs' deadline; "" = agents.runs.deadline
-  repositories: []                      # owner/repo it watches
+  # What it watches is the cluster's Repository objects (phase 8, step 7). The chart makes one per owner/repo here, each
+  # with all the triggers here; others can be made apart, with their own.
+  repositories: []
   triggers: []                          # [{label, profile, command: [argument templates: {{.Task}}, {{.Number}}, …], runAs}]
-  # A trigger's runAs (plans/phase-7g-users.md, decision 10): federated (the default: the organization's
-  # credentials below, in the shared namespace), labeller (the label's author, who must be one of users: in their
-  # namespace, with their own default credentials), or labeller-or-federated (the author if a user, else federated).
-  allowPersonal: false                  # true lets a labeller's run use its author's subscription: check its terms first
+  profiles: []                          # more of agents.profiles that Repositories' triggers may use (those of triggers above always): their Profile says triggers: true
+  # A trigger's runAs (plans/phase-7g-users.md, decision 10; step 15d): the run is always its labeller's, and runAs says
+  # which access it uses. labeller (the default): their own choices, else agents.credentials' defaults; federated: the
+  # organization's, which an admin must have granted the labeller on the repository's organization, for runs (angband
+  # users federated); labeller-or-federated: the same as labeller since 15d.
+  # allowPersonal: true lets a run use its labeller's subscription, the default since 15d. Off, such a run is refused,
+  # with what to do. Whether the subscription's terms allow unattended runs is the operator's call: read them first
+  # (plans/claude-subscription.md, decision 7).
+  allowPersonal: false
   secret: GITHUB_APP_TRIGGERS
-  credentials: {anthropic: federated}   # federated runs' credentials (agents.credentials); never CLAUDE_OAUTH
   resources:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 128Mi}

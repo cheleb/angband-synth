@@ -28,6 +28,9 @@ type RunOptions struct {
 	Labels      map[string]string // extra labels (the controller's)
 	Annotations map[string]string // extra annotations on the Job (the controller's)
 	Credentials map[string]string // provider → choice (format 4); a provider left out gets its default
+	// Scoped is how the grant's scopes name the repository (step 14b; the controller's: as its watched list names
+	// it); "" is Repo, the short name.
+	Scoped string
 }
 
 // StartRun starts a run and returns its name: the grant first, Accepted before the pod starts, then the Job, which
@@ -41,7 +44,7 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 	if o.Profile == "" {
 		o.Profile = DefaultProfile
 	}
-	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
+	cfg, err := LoadConfig(ctx, c.KC, c.Dyn, c.Namespace)
 	if err != nil {
 		return "", err
 	}
@@ -57,7 +60,8 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 	}
 	r := RunSpec{
 		Spec: Spec{Name: name, Namespace: c.Namespace, Owner: o.Owner, Repo: o.Repo, Profile: o.Profile,
-			ExpiresAt: time.Now().Add(o.Deadline + GrantMargin), GatewayIP: gw.Spec.ClusterIP, Credentials: o.Credentials},
+			ExpiresAt: time.Now().Add(o.Deadline + GrantMargin), GatewayIP: gw.Spec.ClusterIP, Credentials: o.Credentials,
+			Scoped: o.Scoped},
 		Deadline: o.Deadline, TTL: cfg.RunTTL(), Command: o.Command, Labels: o.Labels, Annotations: o.Annotations,
 	}
 	grant, err := RunGrant(cfg, r)
@@ -91,7 +95,7 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 	// 3. The Job owns the grant: when Kubernetes deletes the finished Job (its TTL), or someone stops it, the grant
 	// goes with it.
 	owner := fmt.Sprintf(`{"metadata":{"ownerReferences":[{"apiVersion":"batch/v1","kind":"Job","name":%q,"uid":%q}]}}`, created.Name, created.UID)
-	if _, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Patch(ctx, name, types.MergePatchType, []byte(owner), metav1.PatchOptions{}); err != nil {
+	if _, err := c.grants().Namespace(c.Namespace).Patch(ctx, name, types.MergePatchType, []byte(owner), metav1.PatchOptions{}); err != nil {
 		return name, fmt.Errorf("run %s started, but its grant has no owner (it expires at %s regardless): %w", name, grant.Spec.ExpiresAt.Format(time.RFC3339), err)
 	}
 	c.say("run %s: started (%s, deadline %s)", name, o.Owner+"/"+o.Repo, o.Deadline)
@@ -228,9 +232,9 @@ func (c *Client) Output(ctx context.Context, name string, follow bool, w io.Writ
 	})
 	if err != nil {
 		if pod != nil {
-			return fmt.Errorf("run %s: its pod hasn't started: %s", name, podState(pod))
+			return refuse(TooSlow, "run %s: its pod hasn't started: %s", name, podState(pod))
 		}
-		return fmt.Errorf("run %s has no pod after a minute", name)
+		return refuse(TooSlow, "run %s has no pod after a minute", name)
 	}
 	rc, err := c.KC.CoreV1().Pods(c.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{Container: Container, Follow: follow}).Stream(ctx)
 	if err != nil {

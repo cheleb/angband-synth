@@ -1,0 +1,195 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: githubinstallations.angband.io
+spec:
+  group: angband.io
+  names:
+    kind: GitHubInstallation
+    listKind: GitHubInstallationList
+    plural: githubinstallations
+    shortNames:
+    - ghi
+    singular: githubinstallation
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.owner
+      name: Owner
+      type: string
+    - jsonPath: .spec.installationId
+      name: Installation
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Accepted")].status
+      name: Accepted
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Accepted")].reason
+      name: Reason
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          GitHubInstallation is a GitHub organization Angband works in, beyond the catalog's own (plans/several-organizations.md,
+          decision 2): its GitHub App's installation there, and the store's Transit key that signs for that App. Its name is the
+          organization's login, lower-cased, so an organization has at most one. angband-authz checks it (decision 3): it asks
+          GitHub, as the App, whose installation it is, and writes status.conditions[Accepted]; True only when that account is
+          the owner. A grant reaches an organization's repositories (scopes with owner/repo) only through an accepted one.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              GitHubInstallationSpec says which App, installed where, and which key signs for it. None of it is secret: the key
+              stays in the store.
+            properties:
+              anthropic:
+                description: |-
+                  The AnthropicOrganization the organization's Claude access (federated) on the owner's repositories comes from
+                  (plans/anthropic-organizations.md, decision 2), by name. None: no federation on them, only people's own
+                  subscriptions. Read from step 16b.
+                maxLength: 63
+                pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                type: string
+              clientId:
+                description: 'The App''s client ID (Iv23…), or its numeric App ID:
+                  the App JWT''s issuer.'
+                maxLength: 64
+                pattern: ^[A-Za-z0-9._-]+$
+                type: string
+              installationId:
+                description: |-
+                  The App's installation on the owner. Empty until it's installed (the web UI's onboarding, step 14e): not accepted
+                  meanwhile.
+                maxLength: 20
+                pattern: ^[0-9]+$
+                type: string
+              owner:
+                description: The organization's (or account's) login, as GitHub spells
+                  it.
+                maxLength: 39
+                pattern: ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$
+                type: string
+              signer:
+                description: 'Where the App''s key is: the store''s Transit engine
+                  signs with it.'
+                properties:
+                  transit:
+                    description: TransitKey is a key of the store's Transit engine,
+                      by name.
+                    properties:
+                      key:
+                        maxLength: 128
+                        pattern: ^[a-z0-9][a-z0-9_-]*$
+                        type: string
+                    required:
+                    - key
+                    type: object
+                required:
+                - transit
+                type: object
+            required:
+            - clientId
+            - owner
+            - signer
+            type: object
+            x-kubernetes-validations:
+            - message: 'owner can''t change: create another object'
+              rule: self.owner == oldSelf.owner
+          status:
+            description: GitHubInstallationStatus is written by angband-authz.
+            properties:
+              conditions:
+                description: |-
+                  Accepted: whether GitHub says this installation is the owner's, as this App. Grants reach the owner's
+                  repositories only while it's True.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: 'the name is the owner, lower-cased: one object per organization'
+          rule: self.metadata.name == self.spec.owner.lowerAscii()
+    served: true
+    storage: true
+    subresources:
+      status: {}

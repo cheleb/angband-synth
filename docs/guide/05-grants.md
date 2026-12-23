@@ -43,6 +43,12 @@ angband-authz writes the result to **`status.conditions[Accepted]`**:
 | `True` / `Valid` | the agent may work |
 | `False` / `UnknownSecret` | a secret isn't in the catalog. The message names it (T60). |
 | `False` / `ScopeNotAllowed` | a repository is outside the secret's ceiling, or the secret can't be scoped (T65) |
+| `False` / `ScopeRequired` | a `github-app` secret without a scope, which the catalog doesn't mark `installation: true` (T144) |
+| `False` / `NoAnthropicOrganization` | an `anthropic-wif` secret, for a repository whose organization has no Anthropic organization: its `GitHubInstallation` is unlinked, or linked to one that isn't accepted, or Angband has no accepted installation there ([page 4](04-credential-sources.md#more-anthropic-organizations), T155) |
+| `False` / `NoRepository` | an `anthropic-wif` secret with no IDs of its own (step 17's catalog), in a grant naming no repository, such as the shared namespace's: no organization to take an Anthropic organization from ([page 4](04-credential-sources.md#more-anthropic-organizations), T157) |
+| `False` / `OwnerRequired` | a `github-app` secret with no installation of its own (step 17's catalog), and a scope naming a repository without its owner: name it `owner/repo` ([page 4](04-credential-sources.md#github-app-installation-tokens)) |
+| `False` / `FederatedNotGranted` | in a user's namespace, an `anthropic-wif` secret (the organization's access) and no admin's grant to that user on the organization the grant names (`angband.io/repo`), for agents, or for runs if the controller wrote it ([page 14](14-users.md#the-organizations-claude-access-by-grant), T150) |
+| `False` / `UnknownInstallation` | a scope names `owner/repo` of an organization Angband has no accepted installation on: neither the catalog's `owner` nor an accepted `GitHubInstallation` ([page 4](04-credential-sources.md#github-app-installation-tokens), T145) |
 | `False` / `NoCatalog` | no catalog loaded |
 
 A refused grant **denies everything** for its agent. The deny log says `grant for agent X not accepted (Reason)`. The status is rewritten whenever the catalog changes, since acceptance depends on it.
@@ -70,9 +76,25 @@ The agent's first request is then allowed, with 0 denies (T63). `angband up` doe
 
 ## Per-agent scope
 
-- A `github-app` secret's `repositories` in the catalog are its **ceiling**.
-- A grant's `scopes.<SECRET>.repositories` must be a **subset**, or the grant is `ScopeNotAllowed`.
-- Without a scope, the agent gets the whole ceiling.
+- **GitHub decides which repositories** (decision 33): the catalog lists none, angband-api asks GitHub whether the
+  user may reach the repository before it writes the grant ([page 15](15-api.md)), and the App's installation is the
+  limit of every token.
+- A `github-app` secret may still have `repositories` in the catalog, as a **ceiling**: a grant's
+  `scopes.<SECRET>.repositories` must then be a **subset**, or the grant is `ScopeNotAllowed`. Since step 17 a ceiling names
+  `owner/repo`; a short name in it is the catalog's own installation's repository, on a catalog that has one.
+- **A scope's repository is `owner/repo`**, that owner's installation ([page 4](04-credential-sources.md#github-app-installation-tokens)).
+  Since step 17 the catalog has no installation of its own, so a short name is refused (`OwnerRequired`); `angband
+  extend` rewrites one from before. On a catalog that still has one (step 14a, the rollback), a short name means it.
+  Angband writes `owner/repo` itself (step 14b) for every owner a `GitHubInstallation` names
+  ([onboarding one](../onboard-organization.md#another-organization), step 14d).
+- **A grant's repository** (its annotation `angband.io/repo`, which Angband writes) is where its federated tokens'
+  Anthropic organization comes from: its owner's link. A grant without one gets none (`NoRepository`).
+- **A `github-app` secret must be scoped** (decision 33, step 13c): a grant that holds one without a scope is
+  `ScopeRequired`, so no grant reaches the whole installation by default. The one exception is a secret the catalog
+  marks **`installation: true`** (in its `source`): `GITHUB_APP_CHECK` only, with which angband-api lists the
+  installation's repositories (`metadata: read`). Such a secret, unscoped, gets the whole installation.
+- A profile holding a `GITHUB_APP_*` secret not in its `repoScoped` makes no grant: `up` says so, with the profile's
+  name, and angband-api refuses to declare one.
 - **Tokens are cached per scope.** Scopes are sorted first, so `[a, b]` and `[b, a]` share a token. Agents with the same scope share one token, and different scopes get different tokens (T65: two repo agents each read only their own repo; a third grant with the same scope reused a token).
 
 ## Who may manage grants

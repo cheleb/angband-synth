@@ -29,10 +29,20 @@ spec:
         - {name: FAKE_REPOS, value: "angband-spike,angband-spike-other"}
         - {name: FAKE_APP_CLIENT_ID, value: Iv1.e2etest}           # = deploy/values/e2e.yaml
         - {name: FAKE_INSTALLATION_ID, value: "4242"}
+        # Another organization (step 14a, T145): its own App and key, and a repository of the same name.
+        - {name: FAKE_INSTALLATIONS, value: "org-b:4343:Iv1.e2eorgb:angband-spike"}
+        - {name: FAKE_ACCOUNTS, value: "org-c:angband-spike org-d:angband-spike"}      # not installed on: Alice onboards them, through angband-api (T148) and the web UI (T153)
         - {name: FAKE_FEDERATION_RULE_ID, value: fdrl_e2etest0001}
         - {name: FAKE_ORGANIZATION_ID, value: e2e-org-0001}
+        - {name: FAKE_FEDERATIONS, value: "fdrl_e2etest0002:e2e-org-0002"}   # a second Anthropic organization (step 16, T154)
         - {name: FAKE_ISSUER, value: "__ISSUER__"}
         - {name: FAKE_SUBJECT, value: "system:serviceaccount:angband-egress:angband-authz"}
+        - {name: FAKE_OAUTH_CLIENT_ID, value: Ov23e2etestoauth}     # = deploy/values/e2e.yaml api.github.clientId
+        - {name: FAKE_OAUTH_CALLBACK, value: "https://web.angband-e2e.test/login/callback"}   # = api.webLogin.callbackUrl there
+        # GitHub accounts' numbers (= deploy/values/e2e.yaml users[].githubId); e2e-dan is no user.
+        - {name: FAKE_GITHUB_IDS, value: "e2e-alice=90001,e2e-bob=90002,e2e-carol=90003,e2e-dan=90004"}
+        - {name: FAKE_GITHUB_ADMINS, value: "e2e-bob=angband-spike-other,e2e-alice=org-b/angband-spike"}   # who may declare it (T127, T147)
+        - {name: FAKE_GITHUB_ROLES, value: "e2e-carol=angband-spike-other:read,e2e-bob=org-b/angband-spike:none"}   # read only: no read-write agent there (T142); Bob not on org-b (T147)
         ports: [{containerPort: 8443}]
         readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
         securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}

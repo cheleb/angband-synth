@@ -1,5 +1,8 @@
 // Command angband runs long-lived agents, one per repository (plans/phase-6-cli.md).
 //
+//	angband login [--api URL] [--ca FILE] [--address HOST:PORT]
+//	angband signup [--api URL] [--ca FILE] [--address HOST:PORT]
+//	angband logout
 //	angband up <owner/repo> [--name N] [--profile P] [--ttl 8h]
 //	angband exec <agent> [-T] -- <command…>
 //	angband extend <agent> [--ttl 8h]
@@ -7,11 +10,18 @@
 //	angband check <agent>
 //	angband logs <agent> [--since 10m] [-f] [--json]
 //	angband down <agent> [--keep-workspace] [--yes]
+//	angband users | users add <handle> | users approve|suspend|reject <handle|id> [--yes]
+//	angband users federated <handle|id> <organization> agents|runs|both|none
+//	angband secrets | secrets set|delete <name>
+//	angband repositories | repositories declare|remove <owner/repo> [--yes]
+//	angband repositories trigger <owner/repo> <label> [--profile P] [--run-as labeller] -- <command…> | untrigger <owner/repo> <label>
 //	angband cache stats | ls [<host>/<prefix>] [--limit 100] | rm <host>/<prefix> [--yes] | rm --all [--yes]
 //
-// It talks to the cluster as kubectl does: --kubeconfig, else $KUBECONFIG, else ~/.kube/config; the current context
-// or --context; the namespace -n, else the context's, else angband-agents. Commands that change something print the
-// context and namespace first. It needs the Roles angband-agent-operator (agents' namespace) and angband-agent-logs
+// Once logged in (angband login), a user command goes through angband-api, as the user GitHub says they are, in
+// their own namespace (plans/phase-8-api-and-web.md, decision 14). Otherwise, or with --kubeconfig, --context or -n
+// (break-glass), and always for angband cache, it talks to the cluster as kubectl does: --kubeconfig, else
+// $KUBECONFIG, else ~/.kube/config; the current context or --context; the namespace -n, else the context's, else
+// angband-agents. Commands that change something say first where the change goes. It needs the Roles angband-agent-operator (agents' namespace) and angband-agent-logs
 // (egress namespace), bound by the cluster admin; angband cache needs angband-cache-admin (egress namespace). It never
 // reads a Secret: agents hold placeholders only.
 package main
@@ -23,6 +33,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/cheleb/angband-synth/internal/api/gen"
 	"io"
 	"os"
 	"os/signal"
@@ -47,6 +58,9 @@ const DefaultNamespace = "angband-agents"
 
 const usage = `usage: angband [global flags] <command> [flags] [args]
 
+  login               log in to angband-api with GitHub; user commands then go through it  --api --ca --address
+  signup              ask to join, with GitHub: an admin then approves you   --api --ca --address
+  logout              forget the login
   up <owner/repo>     start an agent for the repository (or resume a start)   --name --profile --ttl
                       --anthropic federated|personal (or --credential provider=choice, repeatable)
   exec <agent> -- …   run a command in the agent, in its clone               -T (no terminal)
@@ -55,27 +69,54 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   check <agent>       check the agent's image against the agent image contract
   logs <agent>        angband-authz's decisions for the agent               --since -f --json
   down <agent|run>    delete the agent, its grant and its workspace; or stop a run --keep-workspace --yes
-  runs [<run>]        the runs in the namespace (started by angband-controller), or one
-  output <run>        the run's output                                       -f
+  runs [<run>]        your runs (started by angband-controller), or one      --organization (an admin's)
+  output <run>        the run's output                                       -f --organization
+  users               the users, those waiting for approval first (an admin's)
+  users add <handle>  make a GitHub account a user, who hasn't asked to join
+  users approve <who> let a user in: their GitHub handle or id; also reject (a pending one), suspend --yes
+  users federated <who> <org> agents|runs|both|none
+                      grant a user the organization's Claude access in a GitHub organization, or take it back
+  organizations       the GitHub organizations Angband works in (an admin's)
+  organizations add <org>  onboard one: GitHub creates Angband's App there, from a browser here  --app-name
+                      also remove <org> --yes (one onboarded here)
+  organizations anthropic [<org> <name>|none]  the Anthropic organizations, or link one's Claude access to one
+  organizations anthropic add <name>  add one, its federation rule trusting this cluster  --organization-id
+                      --federation-rule (also --workspace --service-account); also remove <name> --yes (one added here)
+  secrets             your personal secrets (such as your Claude subscription) and when you stored them
+  secrets set <name>  store yours, from a prompt or a pipe; also delete <name>
+  repositories        the declared repositories: their labelled issues start runs
+  repositories declare <owner/repo>  declare one you're an admin of, on GitHub; also remove <owner/repo> --yes
+  repositories trigger <owner/repo> <label> -- …  what a label starts ({{.Task}}: the issue)  --profile --run-as
+                      also untrigger <owner/repo> <label>
   cache stats         angband-cache: size, entries, hosts, hits and misses  --egress-namespace
   cache ls [prefix]   what angband-cache holds under <host>/<path>          --limit
   cache rm <prefix>   wipe it: the next request downloads again             --all --yes
 
-global flags, before or after the command: --kubeconfig, --context, -n/--namespace (as kubectl)
+global flags, before or after the command: --api URL (angband-api's way, with the login saved for that URL);
+--kubeconfig, --context, -n/--namespace (as kubectl: the kubeconfig's way, an admin's, even when logged in; cache
+always goes that way)
 `
+
+const orgFlag = "the organization's runs (a trigger's runAs: federated), which Angband's admins may read"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// global are the kubectl-like flags every command takes.
-type global struct{ kubeconfig, context, namespace string }
+// global are the flags every command takes: kubectl's, and angband-api's URL.
+type global struct{ kubeconfig, context, namespace, api string }
 
 func (g *global) add(fs *flag.FlagSet) {
 	fs.StringVar(&g.kubeconfig, "kubeconfig", "", "the kubeconfig file (default $KUBECONFIG, else ~/.kube/config)")
 	fs.StringVar(&g.context, "context", "", "the kubeconfig context (default: the current one)")
 	fs.StringVar(&g.namespace, "namespace", "", "the agents' namespace (default: the context's, else "+DefaultNamespace+")")
 	fs.StringVar(&g.namespace, "n", "", "short for --namespace")
+	fs.StringVar(&g.api, "api", "", "angband-api's URL, https://host (default: the saved login's)")
+}
+
+// kubeconfigAsked says whether a kubectl flag asks for the kubeconfig's way.
+func (g *global) kubeconfigAsked() bool {
+	return g.kubeconfig != "" || g.context != "" || g.namespace != ""
 }
 
 // parse parses flags anywhere among the arguments (angband up o/r --ttl 2h) and returns the others. The caller
@@ -108,7 +149,7 @@ func command(args []string) (string, []string) {
 	for len(args) > 0 {
 		a := args[0]
 		name, _, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		if !strings.HasPrefix(a, "-") || a == "-" || a == "--" || !slices.Contains([]string{"kubeconfig", "context", "namespace", "n"}, name) {
+		if !strings.HasPrefix(a, "-") || a == "-" || a == "--" || !slices.Contains([]string{"kubeconfig", "context", "namespace", "n", "api"}, name) {
 			break
 		}
 		if hasValue || len(args) == 1 {
@@ -133,7 +174,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("angband "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c.g.add(fs)
-	// The command line after "--" (exec) isn't angband's.
+	// The command line after "--" (exec, a trigger's) isn't angband's.
 	var tail []string
 	if i := slices.Index(args, "--"); i >= 0 {
 		args, tail = args[:i], args[i+1:]
@@ -147,8 +188,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		noTTY, all            bool
 		limit                 int
 		egressNS              string
+		caFile, address       string
+		runAs                 string
+		organization          bool
+		anthNew               gen.AnthropicOrganizationNew
 	)
 	switch cmd {
+	case "login", "signup":
+		fs.StringVar(&caFile, "ca", "", "a PEM file of the CA that signs the API's certificate, when it isn't a public one")
+		fs.StringVar(&address, "address", "", "host:port to connect to in place of the API's host (a port-forward, a name not in DNS yet)")
 	case "up":
 		fs.StringVar(&name, "name", "", "the agent's name (default: the repository's, lower-cased)")
 		fs.StringVar(&profile, "profile", agent.DefaultProfile, "what the agent's grant holds (the cluster's angband-agents profiles)")
@@ -157,8 +205,24 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "down":
 		fs.BoolVar(&keep, "keep-workspace", false, "keep the workspace volume (the clone and HOME)")
 		fs.BoolVar(&yes, "yes", false, "don't ask for confirmation")
+	case "users":
+		fs.BoolVar(&yes, "yes", false, "suspend: don't ask for confirmation")
+	case "organizations":
+		fs.BoolVar(&yes, "yes", false, "remove: don't ask for confirmation")
+		fs.StringVar(&name, "app-name", "", "add: the App's name on GitHub (default angband-<org>)")
+		fs.StringVar(&anthNew.OrganizationId, "organization-id", "", "anthropic add: the organization's ID, in its Anthropic Console")
+		fs.StringVar(&anthNew.FederationRuleId, "federation-rule", "", "anthropic add: its federation rule's ID (fdrl_…), the one that trusts this cluster")
+		fs.Func("workspace", "anthropic add: a workspace's ID (wrkspc_…), optional", func(v string) error { anthNew.WorkspaceId = &v; return nil })
+		fs.Func("service-account", "anthropic add: a service account's ID (svac_…), optional", func(v string) error { anthNew.ServiceAccountId = &v; return nil })
+	case "repositories":
+		fs.BoolVar(&yes, "yes", false, "remove: don't ask for confirmation")
+		fs.StringVar(&profile, "profile", "", "trigger: what its runs' grants hold")
+		fs.StringVar(&runAs, "run-as", "", "trigger: labeller (the default), or an admin's federated or labeller-or-federated")
+	case "runs":
+		fs.BoolVar(&organization, "organization", false, orgFlag)
 	case "output":
 		fs.BoolVar(&follow, "f", false, "follow: until the run ends")
+		fs.BoolVar(&organization, "organization", false, orgFlag)
 	case "logs":
 		fs.StringVar(&since, "since", "10m", "how far back")
 		fs.BoolVar(&follow, "f", false, "follow: print new decisions as they come")
@@ -176,23 +240,43 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2},
-		"runs": {0, 1}, "output": {1, 1}}
+		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 4}, "secrets": {0, 2}, "repositories": {0, 3}, "organizations": {0, 3}, "logout": {0, 0}}
 	n, ok := want[cmd]
 	if !ok {
 		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)
 		return 2
 	}
-	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) || (cmd == "cache" && !cacheArgs(pos, all)) {
+	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) && cmd != "repositories" || (cmd == "cache" && !cacheArgs(pos, all)) || (cmd == "users" && !usersArgs(pos)) ||
+		(cmd == "secrets" && !secretsArgs(pos)) || (cmd == "organizations" && !organizationsArgs(pos)) || (cmd == "repositories" && !repositoriesArgs(pos, tail)) {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	ac, err := c.client()
-	if err != nil {
-		fmt.Fprintln(stderr, "angband:", err)
-		return 1
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	switch cmd {
+	case "login", "signup":
+		return c.login(ctx, cmd == "signup", caFile, address)
+	case "logout":
+		return c.logout()
+	}
+	if cmd == "cache" {
+		ac, err := c.client()
+		if err != nil {
+			return c.fail(err)
+		}
+		return c.cache(ctx, ac, pos, egressNS, limit, yes, all)
+	}
+	b, err := c.backend()
+	if err != nil {
+		return c.fail(err)
+	}
+	if organization {
+		a, ok := b.(api)
+		if !ok {
+			return c.fail(errors.New("--organization goes through angband-api (angband login); with a kubeconfig, they're the runs of the agents' namespace: -n " + DefaultNamespace))
+		}
+		a.Organization = true
+	}
 
 	switch cmd {
 	case "up":
@@ -210,14 +294,22 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err != nil {
 			return c.fail(err)
 		}
-		c.target(ac)
-		ac.Progress = func(f string, a ...any) { fmt.Fprintf(stdout, f+"\n", a...) }
-		return c.fail(ac.Up(ctx, agent.UpOptions{Owner: owner, Repo: repo, Name: name, Profile: profile, TTL: *ttl, Credentials: chosen}))
+		c.target(b)
+		return c.fail(b.Up(ctx, agent.UpOptions{Owner: owner, Repo: repo, Name: name, Profile: profile, TTL: *ttl, Credentials: chosen},
+			func(line string) { fmt.Fprintln(stdout, line) }))
+	case "users":
+		return c.users(ctx, b, pos, yes)
+	case "secrets":
+		return c.secrets(ctx, b, pos)
+	case "organizations":
+		return c.organizations(ctx, b, pos, name, anthNew, yes)
+	case "repositories":
+		return c.repositories(ctx, b, pos, tail, profile, runAs, yes)
 	case "exec":
-		return c.exec(ctx, ac, pos[0], tail, noTTY)
+		return c.exec(ctx, b, pos[0], tail, noTTY)
 	case "extend":
-		c.target(ac)
-		at, err := ac.Extend(ctx, pos[0], *ttl)
+		c.target(b)
+		at, err := b.Extend(ctx, pos[0], *ttl)
 		if err != nil {
 			return c.fail(err)
 		}
@@ -228,7 +320,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if len(pos) == 1 {
 			one = pos[0]
 		}
-		l, err := ac.List(ctx, one)
+		l, err := b.List(ctx, one)
 		if err != nil {
 			return c.fail(err)
 		}
@@ -247,7 +339,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_ = w.Flush()
 		return 0
 	case "check":
-		rs, err := ac.Check(ctx, pos[0])
+		rs, err := b.Check(ctx, pos[0])
 		if err != nil {
 			return c.fail(err)
 		}
@@ -281,25 +373,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stdout, x.Line())
 			}
 		}
-		l, err := ac.Logs(ctx, pos[0], time.Now().Add(-d))
-		if err != nil {
-			return c.fail(err)
-		}
-		for _, x := range l {
-			emit(x)
-		}
-		if follow {
-			return c.fail(ac.Follow(ctx, pos[0], emit))
-		}
-		return 0
-	case "cache":
-		return c.cache(ctx, ac, pos, egressNS, limit, yes, all)
+		return c.fail(b.Decisions(ctx, pos[0], time.Now().Add(-d), follow, emit))
 	case "runs":
 		var one string
 		if len(pos) == 1 {
 			one = pos[0]
 		}
-		l, err := ac.Runs(ctx, one)
+		l, err := b.Runs(ctx, one)
 		if err != nil {
 			return c.fail(err)
 		}
@@ -321,16 +401,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_ = w.Flush()
 		return 0
 	case "output":
-		return c.fail(ac.Output(ctx, pos[0], follow, stdout))
+		return c.fail(b.Output(ctx, pos[0], follow, stdout))
 	case "down":
-		c.target(ac)
+		c.target(b)
 		// Asked before anything reaches the cluster: an agent or a run goes the same way, with its grant.
 		q := fmt.Sprintf("delete %s: an agent with its grant%s, or a run with its pod and grant?", pos[0], map[bool]string{false: " and workspace", true: ""}[keep])
 		if !yes && !c.confirm(q) {
 			fmt.Fprintln(stderr, "angband: nothing deleted")
 			return 1
 		}
-		isRun, err := ac.IsRun(ctx, pos[0])
+		isRun, err := b.IsRun(ctx, pos[0])
 		if err != nil {
 			return c.fail(err)
 		}
@@ -338,13 +418,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if keep {
 				return c.fail(fmt.Errorf("run %s: --keep-workspace is for agents (a run's workspace goes with its pod): nothing deleted", pos[0]))
 			}
-			if err := ac.DownRun(ctx, pos[0]); err != nil {
+			if err := b.DownRun(ctx, pos[0]); err != nil {
 				return c.fail(err)
 			}
 			fmt.Fprintf(stdout, "run %s down\n", pos[0])
 			return 0
 		}
-		if err := ac.Down(ctx, pos[0], keep); err != nil {
+		if err := b.Down(ctx, pos[0], keep); err != nil {
 			return c.fail(err)
 		}
 		fmt.Fprintf(stdout, "agent %s down\n", pos[0])
@@ -397,8 +477,8 @@ func contextNamespace(raw clientcmdapi.Config, name string) string {
 }
 
 // target says where a change goes, before making it: switching contexts for something else is easy to forget.
-func (c *cli) target(ac *agent.Client) {
-	fmt.Fprintf(c.stderr, "context %s, namespace %s\n", c.ctx, ac.Namespace)
+func (c *cli) target(b backend) {
+	fmt.Fprintln(c.stderr, b.Where())
 }
 
 // confirm asks on stderr and reads one answer; anything but y or yes (or no answer) is no.
@@ -420,7 +500,7 @@ func (c *cli) fail(err error) int {
 // exec runs the command in the agent; a terminal when stdin and stdout are one (claude interactive), unless -T.
 // Without a terminal, stdin goes to the command only when it isn't a terminal itself (piped or redirected): a terminal
 // never ends its input, so a command reading it (claude -p waits for piped input) would wait for nothing.
-func (c *cli) exec(ctx context.Context, ac *agent.Client, name string, cmd []string, noTTY bool) int {
+func (c *cli) exec(ctx context.Context, ac backend, name string, cmd []string, noTTY bool) int {
 	o := agent.ExecOptions{Command: cmd, Stdin: c.stdin, Stdout: c.stdout, Stderr: c.stderr}
 	in, isFile := c.stdin.(*os.File)
 	out, outFile := c.stdout.(*os.File)
@@ -457,7 +537,7 @@ func (c *cli) cache(ctx context.Context, ac *agent.Client, pos []string, egressN
 		arg = pos[1]
 	}
 	if egressNS == "" {
-		cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Namespace)
+		cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
 		if err != nil {
 			return c.fail(fmt.Errorf("%w (or say where angband-cache runs: --egress-namespace)", err))
 		}

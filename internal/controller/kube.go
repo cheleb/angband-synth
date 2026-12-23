@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -11,13 +13,17 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 // KubeRuns are runs in the cluster, through internal/agent: the same Jobs and grants as every run.
 type KubeRuns struct {
-	Agents      *agent.Client     // in the shared agents' namespace
-	Namespaces  []string          // every namespace its runs may be in (Config.Namespaces)
-	Credentials map[string]string // the federated runs' credentials (Config.Credentials)
+	Agents *agent.Client // in the shared agents' namespace
+	Users  *userdir.Dir  // the active Users, whose namespaces its runs are in
+	Log    *slog.Logger
+	// Repositories is the watched list's ConfigMap, in the shared namespace (<controller>-repositories): its runs'
+	// grants name their repository as it does. Empty: short names.
+	Repositories string
 }
 
 // in is the client for a namespace ("": the shared one).
@@ -30,19 +36,77 @@ func (k *KubeRuns) in(ns string) *agent.Client {
 	return &c
 }
 
+// namespaces are those its runs may be in: the shared one (runs started before step 15d), then each active user's.
+func (k *KubeRuns) namespaces() []string {
+	out := []string{k.Agents.Namespace}
+	if k.Users != nil {
+		for _, u := range k.Users.All() {
+			out = append(out, agent.UserNamespace(u.ID))
+		}
+	}
+	return out
+}
+
 // Start starts a run for the issue (its labels and annotations say which).
 func (k *KubeRuns) Start(ctx context.Context, s Start) (string, error) {
-	creds := s.Credentials
-	if creds == nil {
-		creds = k.Credentials
+	scoped, err := k.scoped(ctx, s.Owner, s.Repo)
+	if err != nil {
+		return "", err
 	}
 	return k.in(s.Namespace).StartRun(ctx, agent.RunOptions{Owner: s.Owner, Repo: s.Repo, Profile: s.Profile, Deadline: s.Deadline,
-		Command: s.Command, Labels: s.Labels, Annotations: s.Annotations, Credentials: creds})
+		Command: s.Command, Labels: s.Labels, Annotations: s.Annotations, Credentials: s.Credentials, Scoped: scoped})
+}
+
+// watched is the watched list (angband-users', the <controller>-repositories ConfigMap its admission policy holds
+// runs to): each repository as its grant names it, owner/repo or the short name (step 14b). Nil without one.
+func (k *KubeRuns) watched(ctx context.Context) ([]string, error) {
+	if k.Repositories == "" {
+		return nil, nil
+	}
+	cm, err := k.Agents.KC.CoreV1().ConfigMaps(k.Agents.Namespace).Get(ctx, k.Repositories, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("the watched repositories (ConfigMap %s): %w", k.Repositories, err)
+	}
+	if cm.Data["repos"] == "" {
+		return nil, nil
+	}
+	return strings.Split(cm.Data["repos"], ","), nil
+}
+
+// scoped is how a run's grant names its repository: as the watched list does, spelling included. Not in the list:
+// the short name, which the policy refuses, as before.
+func (k *KubeRuns) scoped(ctx context.Context, owner, repo string) (string, error) {
+	list, err := k.watched(ctx)
+	if err != nil {
+		return "", err
+	}
+	full := owner + "/" + repo
+	for _, r := range list {
+		if strings.EqualFold(r, full) {
+			return r, nil
+		}
+	}
+	return "", nil
+}
+
+// Named are the owners the watched list names in full, lower-cased: their calls use their own placeholder (step 14c).
+func (k *KubeRuns) Named(ctx context.Context) (map[string]bool, error) {
+	list, err := k.watched(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, r := range list {
+		if owner, _, ok := strings.Cut(r, "/"); ok {
+			out[strings.ToLower(owner)] = true
+		}
+	}
+	return out, nil
 }
 
 // Preferences are a user's own choices, in their namespace (the controller's Role there reads angband-user).
 func (k *KubeRuns) Preferences(ctx context.Context, namespace string) (map[string]string, error) {
-	cfg, err := agent.LoadConfig(ctx, k.Agents.KC, namespace)
+	cfg, err := agent.LoadConfig(ctx, k.Agents.KC, k.Agents.Dyn, namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -58,8 +122,14 @@ func (k *KubeRuns) Preferences(ctx context.Context, namespace string) (map[strin
 // one after its TTL).
 func (k *KubeRuns) List(ctx context.Context) ([]Run, error) {
 	var out []Run
-	for _, ns := range k.Namespaces {
+	for _, ns := range k.namespaces() {
 		all, err := k.in(ns).Runs(ctx, "")
+		if ns != k.Agents.Namespace && apierrors.IsForbidden(err) {
+			// A user just made, or just suspended: angband-users binds and unbinds the controller there in its own time.
+			// One user's namespace doesn't stop the others' runs.
+			k.Log.Warn("runs: not allowed in a user's namespace (yet, or no longer): skipped", "namespace", ns)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,6 +41,51 @@ type Client struct {
 	Namespace string
 	// Progress, if set, receives one line per step.
 	Progress func(format string, args ...any)
+	// Grants, if set, writes the grants (create, update, patch): angband-api's own identity, while everything else is
+	// the caller's (decision 33: users can't write a grant, so only what the API checked reaches angband-authz).
+	// GrantLabels go on every grant it writes. Unset, the grants are written with Dyn, as the rest.
+	Grants      dynamic.Interface
+	GrantLabels map[string]string
+	// Installations, if set, say how the grants name the repository (step 14b): up and extend write owner/repo when an
+	// installation names the owner. Unset, the short name, as before.
+	Installations *Installations
+}
+
+// grants is where the grants are written.
+func (c *Client) grants() dynamic.NamespaceableResourceInterface {
+	if c.Grants != nil {
+		return c.Grants.Resource(GrantGVR)
+	}
+	return c.Dyn.Resource(GrantGVR)
+}
+
+// patchGrant merge-patches a grant with the writer, putting GrantLabels back: a grant from before them is adopted.
+func (c *Client) patchGrant(ctx context.Context, name string, patch map[string]any) error {
+	if len(c.GrantLabels) > 0 {
+		meta, _ := patch["metadata"].(map[string]any)
+		if meta == nil {
+			meta = map[string]any{}
+			patch["metadata"] = meta
+		}
+		meta["labels"] = c.GrantLabels
+	}
+	p, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	_, err = c.grants().Namespace(c.Namespace).Patch(ctx, name, types.MergePatchType, p, metav1.PatchOptions{})
+	return c.grantErr(name, err)
+}
+
+// grantErr says, when a user's kubeconfig can't write a grant, that angband-api writes them.
+func (c *Client) grantErr(name string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if c.Grants == nil && apierrors.IsForbidden(err) {
+		return fmt.Errorf("grant %s: %w (where angband-api runs, it writes the grants: angband login, then without -n)", name, err)
+	}
+	return fmt.Errorf("grant %s: %w", name, err)
 }
 
 func (c *Client) say(format string, args ...any) {
@@ -55,6 +101,9 @@ type UpOptions struct {
 	Profile     string // default "repo-rw"
 	TTL         time.Duration
 	Credentials map[string]string // provider → choice (format 4); a provider left out gets its default
+	// Granted says whether the caller may have a choice marked byGrant (the organization's access); nil: anyone may,
+	// angband-authz still checks. Asked before anything is made.
+	Granted func(provider, choice string) error
 }
 
 // DefaultProfile is the profile up uses without --profile.
@@ -74,7 +123,7 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	if o.Profile == "" {
 		o.Profile = DefaultProfile
 	}
-	cfg, err := LoadConfig(ctx, c.KC, c.Namespace)
+	cfg, err := LoadConfig(ctx, c.KC, c.Dyn, c.Namespace)
 	if err != nil {
 		return err
 	}
@@ -94,12 +143,26 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 		}
 	}
 	o.Credentials = chosen
+	if o.Granted != nil {
+		final := cfg.Credentials.Chosen(chosen)
+		for _, prov := range slices.Sorted(maps.Keys(final)) {
+			if c, ok := cfg.Credentials[prov].Choices[final[prov]]; ok && c.ByGrant {
+				if err := o.Granted(prov, final[prov]); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if err := c.Installations.NotInstalled(o.Owner); err != nil {
+		return err
+	}
 	gw, err := c.KC.CoreV1().Services(cfg.Gateway.Namespace).Get(ctx, cfg.Gateway.Name, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("the egress gateway's Service (its address goes in the agent's hostAliases): %w", err)
 	}
 	spec := Spec{Name: o.Name, Namespace: c.Namespace, Owner: o.Owner, Repo: o.Repo, Profile: o.Profile,
-		ExpiresAt: time.Now().Add(o.TTL), GatewayIP: gw.Spec.ClusterIP, Credentials: o.Credentials}
+		ExpiresAt: time.Now().Add(o.TTL), GatewayIP: gw.Spec.ClusterIP, Credentials: o.Credentials,
+		Scoped: c.Installations.ScopeName(o.Owner, o.Repo)}
 	grant, err := Grant(cfg, spec)
 	if err != nil {
 		return err
@@ -113,7 +176,7 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	switch {
 	case err == nil:
 		if r := existing.Annotations[AnnotationRepo]; r != o.Owner+"/"+o.Repo {
-			return fmt.Errorf("agent %s already exists, for %s: choose another name with --name", o.Name, r)
+			return refuse(Taken, "agent %s already exists, for %s: choose another name with --name", o.Name, r)
 		}
 	case apierrors.IsNotFound(err):
 		existing = nil
@@ -138,11 +201,12 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 		c.say("agent %s: created (pod %s)", o.Name, PodName(o.Name))
 	}
 	// 3. The StatefulSet owns the grant: deleting the agent deletes its grant (garbage collection).
-	owner := fmt.Sprintf(`{"metadata":{"ownerReferences":[{"apiVersion":"apps/v1","kind":"StatefulSet","name":%q,"uid":%q}]}}`, existing.Name, existing.UID)
-	if _, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Patch(ctx, o.Name, types.MergePatchType, []byte(owner), metav1.PatchOptions{}); err != nil {
-		return fmt.Errorf("grant %s: owner: %w", o.Name, err)
+	owner := map[string]any{"metadata": map[string]any{"ownerReferences": []any{map[string]any{
+		"apiVersion": "apps/v1", "kind": "StatefulSet", "name": existing.Name, "uid": string(existing.UID)}}}}
+	if err := c.patchGrant(ctx, o.Name, owner); err != nil {
+		return fmt.Errorf("owner: %w", err)
 	}
-	if err := c.waitReady(ctx, o.Name, 3*time.Minute); err != nil {
+	if err := c.waitReady(ctx, o.Name, existing, 3*time.Minute); err != nil {
 		return err
 	}
 	// 4. The image follows a contract version this package supports (docs/guide/10-agent-images.md), or nothing is
@@ -163,7 +227,7 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("clone %s: exit %d: %s", CloneURL(cfg, spec), code, strings.TrimSpace(errb.String()))
+		return refuse(Refused, "clone %s: exit %d: %s", CloneURL(cfg, spec), code, strings.TrimSpace(errb.String()))
 	}
 	c.say("agent %s up: %s at %s", o.Name, o.Owner+"/"+o.Repo, strings.TrimSpace(out.String()))
 	return nil
@@ -177,8 +241,15 @@ func (c *Client) applyGrant(ctx context.Context, g interface{ DeepCopyObject() r
 	u := &unstructured.Unstructured{Object: m}
 	unstructured.RemoveNestedField(u.Object, "status")
 	unstructured.RemoveNestedField(u.Object, "metadata", "creationTimestamp")
-	res := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace)
-	cur, err := res.Get(ctx, u.GetName(), metav1.GetOptions{})
+	labels := u.GetLabels()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	maps.Copy(labels, c.GrantLabels)
+	u.SetLabels(labels)
+	// Read with the caller's rights, written with the writer's.
+	cur, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Get(ctx, u.GetName(), metav1.GetOptions{})
+	res := c.grants().Namespace(c.Namespace)
 	switch {
 	case apierrors.IsNotFound(err):
 		_, err = res.Create(ctx, u, metav1.CreateOptions{})
@@ -188,10 +259,7 @@ func (c *Client) applyGrant(ctx context.Context, g interface{ DeepCopyObject() r
 		cur.SetLabels(u.GetLabels())
 		_, err = res.Update(ctx, cur, metav1.UpdateOptions{})
 	}
-	if err != nil {
-		return fmt.Errorf("grant %s: %w", u.GetName(), err)
-	}
-	return nil
+	return c.grantErr(u.GetName(), err)
 }
 
 // accepted is the grant's Accepted condition: status, reason, message ("" if missing).
@@ -228,18 +296,24 @@ func (c *Client) waitAccepted(ctx context.Context, name string, d time.Duration)
 	case s == "True":
 		return nil
 	case s == "False":
-		return fmt.Errorf("grant %s not accepted by angband-authz: %s: %s", name, r, m)
+		return refuse(Refused, "grant %s not accepted by angband-authz: %s: %s", name, r, m)
 	default:
-		return fmt.Errorf("grant %s: no verdict from angband-authz within %s (is it running?): %v", name, d, err)
+		return refuse(Unavailable, "grant %s: no verdict from angband-authz within %s (is it running?): %v", name, d, err)
 	}
 }
 
-func (c *Client) waitReady(ctx context.Context, name string, d time.Duration) error {
+// waitReady waits for set's pod. Right after a down, the pod of that name is still the old agent's: ready, on a
+// workspace that may be going away with it.
+func (c *Client) waitReady(ctx context.Context, name string, set *appsv1.StatefulSet, d time.Duration) error {
 	var last string
 	err := wait.PollUntilContextTimeout(ctx, time.Second, d, true, func(ctx context.Context) (bool, error) {
 		p, err := c.KC.CoreV1().Pods(c.Namespace).Get(ctx, PodName(name), metav1.GetOptions{})
 		if err != nil {
 			last = err.Error()
+			return false, nil
+		}
+		if !metav1.IsControlledBy(p, set) {
+			last = "the previous agent of that name is still stopping"
 			return false, nil
 		}
 		last = podState(p)
@@ -248,7 +322,7 @@ func (c *Client) waitReady(ctx context.Context, name string, d time.Duration) er
 		}), nil
 	})
 	if err != nil {
-		return fmt.Errorf("agent %s not ready within %s: %s", name, d, last)
+		return refuse(TooSlow, "agent %s not ready within %s: %s", name, d, last)
 	}
 	return nil
 }
@@ -265,11 +339,57 @@ func podState(p *corev1.Pod) string {
 // Extend moves the agent's grant's expiry to now + ttl.
 func (c *Client) Extend(ctx context.Context, name string, ttl time.Duration) (time.Time, error) {
 	at := time.Now().Add(ttl).UTC().Truncate(time.Second)
-	p := fmt.Sprintf(`{"spec":{"expiresAt":%q}}`, at.Format(time.RFC3339))
-	if _, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Patch(ctx, name, types.MergePatchType, []byte(p), metav1.PatchOptions{}); err != nil {
-		return time.Time{}, fmt.Errorf("grant %s: %w", name, err)
+	patch := map[string]any{"spec": map[string]any{"expiresAt": at.Format(time.RFC3339)}}
+	// The grant names its repository (angband-authz checks the organization's access on its owner): a grant from
+	// before it did gets it from its StatefulSet.
+	if c.KC != nil {
+		if set, err := c.KC.AppsV1().StatefulSets(c.Namespace).Get(ctx, StatefulSetName(name), metav1.GetOptions{}); err == nil {
+			if r := set.Annotations[AnnotationRepo]; r != "" {
+				patch["metadata"] = map[string]any{"annotations": map[string]any{AnnotationRepo: r}}
+				scopes, err := c.renamedScopes(ctx, name, r)
+				if err != nil {
+					return time.Time{}, err
+				}
+				if len(scopes) > 0 {
+					patch["spec"].(map[string]any)["scopes"] = scopes
+				}
+			}
+		}
+	}
+	if err := c.patchGrant(ctx, name, patch); err != nil {
+		return time.Time{}, err
 	}
 	return at, nil
+}
+
+// renamedScopes are the grant's scopes on its repository whose name changes with Installations (step 14b): a grant
+// from before them, with the short name, gets the full one at its extension. Nil when nothing changes, or without
+// Installations.
+func (c *Client) renamedScopes(ctx context.Context, name, repository string) (map[string]any, error) {
+	if c.Installations == nil {
+		return nil, nil
+	}
+	owner, repo, err := ParseRepo(repository)
+	if err != nil {
+		return nil, nil
+	}
+	if err := c.Installations.NotInstalled(owner); err != nil {
+		return nil, err
+	}
+	want := c.Installations.ScopeName(owner, repo)
+	g, err := c.Dyn.Resource(GrantGVR).Namespace(c.Namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil, nil // the patch says it
+	}
+	scopes, _, _ := unstructured.NestedMap(g.Object, "spec", "scopes")
+	out := map[string]any{}
+	for k, v := range scopes {
+		repos, _, _ := unstructured.NestedStringSlice(map[string]any{"s": v}, "s", "repositories")
+		if len(repos) == 1 && repos[0] != want && (strings.EqualFold(repos[0], repo) || strings.EqualFold(repos[0], repository)) {
+			out[k] = map[string]any{"repositories": []any{want}}
+		}
+	}
+	return out, nil
 }
 
 // Status is one agent's state.
@@ -279,6 +399,8 @@ type Status struct {
 	Grant      string // Accepted, or why not
 	ExpiresAt  time.Time
 	Workspace  string // the volume's phase
+	// Secrets and Hosts are the grant's: what the agent may use and reach.
+	Secrets, Hosts []string
 }
 
 // List is the state of every agent in the namespace (name == "") or of one.
@@ -305,6 +427,8 @@ func (c *Client) List(ctx context.Context, name string) ([]Status, error) {
 			if e, ok, _ := unstructured.NestedString(g.Object, "spec", "expiresAt"); ok {
 				st.ExpiresAt, _ = time.Parse(time.RFC3339, e)
 			}
+			st.Secrets, _, _ = unstructured.NestedStringSlice(g.Object, "spec", "secrets")
+			st.Hosts, _, _ = unstructured.NestedStringSlice(g.Object, "spec", "hosts")
 			s, r, m, _ := c.accepted(ctx, n)
 			switch s {
 			case "True":
@@ -414,9 +538,39 @@ type Decision struct {
 	Record map[string]any
 }
 
+// Past is what was read of an agent's decisions: where following them starts, so that none is missed in between.
+type Past struct {
+	Decisions []Decision
+	since     time.Time
+	read      time.Time // when the reading started
+}
+
+// overlap is how much of the past following reads again: for a decision made while it was read, and for a node's clock
+// that isn't ours.
+const overlap = time.Minute
+
+// key tells a record from another.
+func (d Decision) key() string {
+	b, _ := json.Marshal(d.Record)
+	return string(b)
+}
+
+// DirectLogs and DirectFollow read angband-authz's records for an agent of c's namespace straight from its pods'
+// logs, with c's own rights: for angband-api, which reads them as itself (pods/log in angband-authz's namespace)
+// for the namespace of the user it has authenticated (plans/phase-8-api-and-web.md, decision 10). cfg is the
+// agents' configuration of that namespace (LoadConfig), read as the user.
+func (c *Client) DirectLogs(ctx context.Context, cfg *Config, name string, since time.Time) (*Past, error) {
+	return c.directLogs(ctx, cfg, name, since)
+}
+
+func (c *Client) DirectFollow(ctx context.Context, cfg *Config, name string, past *Past, emit func(Decision)) error {
+	return c.directFollow(ctx, cfg, name, past, emit)
+}
+
 // directLogs reads angband-authz's records for the agent since a time from its pods' logs, from every replica, in
-// time order: for whoever may read them (an admin); users go through angband-logs (logs.go).
-func (c *Client) directLogs(ctx context.Context, cfg *Config, name string, since time.Time) ([]Decision, error) {
+// time order: for whoever may read them (an admin, or angband-api for a user's namespace).
+func (c *Client) directLogs(ctx context.Context, cfg *Config, name string, since time.Time) (*Past, error) {
+	read := time.Now()
 	pods, err := c.authzPods(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -435,19 +589,31 @@ func (c *Client) directLogs(ctx context.Context, cfg *Config, name string, since
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Decision) int { return a.Time.Compare(b.Time) })
-	return out, nil
+	return &Past{Decisions: out, since: since, read: read}, nil
 }
 
-// directFollow streams angband-authz's new records for the agent from its pods' logs, until ctx ends (directLogs).
-func (c *Client) directFollow(ctx context.Context, cfg *Config, name string, emit func(Decision)) error {
+// directFollow streams angband-authz's records for the agent from its pods' logs, until ctx ends: those that aren't in
+// past, which directLogs read. Its end is read again, without what it has: a decision made between the two isn't lost.
+func (c *Client) directFollow(ctx context.Context, cfg *Config, name string, past *Past, emit func(Decision)) error {
 	pods, err := c.authzPods(ctx, cfg)
 	if err != nil {
 		return err
 	}
+	from := past.read.Add(-overlap)
+	if from.Before(past.since) {
+		from = past.since
+	}
+	seen := map[string]bool{}
+	for _, d := range past.Decisions {
+		if !d.Time.Before(from.Truncate(time.Second)) { // the log's start is to the second
+			seen[d.key()] = true
+		}
+	}
+	st := metav1.NewTime(from)
 	ch, errs := make(chan Decision), make(chan error, len(pods))
 	for _, p := range pods {
 		go func() {
-			r, err := c.KC.CoreV1().Pods(cfg.Authz.Namespace).GetLogs(p, &corev1.PodLogOptions{Follow: true, TailLines: ptr.To[int64](0)}).Stream(ctx)
+			r, err := c.KC.CoreV1().Pods(cfg.Authz.Namespace).GetLogs(p, &corev1.PodLogOptions{Follow: true, SinceTime: &st}).Stream(ctx)
 			if err != nil {
 				errs <- fmt.Errorf("angband-authz's log (%s): %w", p, err)
 				return
@@ -473,7 +639,9 @@ func (c *Client) directFollow(ctx context.Context, cfg *Config, name string, emi
 	for done := 0; done < len(pods); {
 		select {
 		case d := <-ch:
-			emit(d)
+			if !d.Time.Before(past.since) && !seen[d.key()] {
+				emit(d)
+			}
 		case err := <-errs:
 			if err != nil {
 				return err
@@ -502,12 +670,12 @@ func (c *Client) authzPods(ctx context.Context, cfg *Config) ([]string, error) {
 	return names, nil
 }
 
-// decisionFor parses a log line and keeps it if it is about the agent.
 // decisionFor reads a decision about the agent in namespace. A line with no namespace (angband-authz before 7g) is
-// taken as the agent's: there was one agents' namespace then.
+// taken as the agent's: there was one agents' namespace then. Only a request's verdict is a decision: angband-authz
+// names the agent in other lines too (its pod mapped, removed), which have no request, and no namespace.
 func decisionFor(line, namespace, agent string) (Decision, bool) {
 	var m map[string]any
-	if json.Unmarshal([]byte(strings.TrimSpace(line)), &m) != nil || m["agent"] != agent {
+	if json.Unmarshal([]byte(strings.TrimSpace(line)), &m) != nil || m["agent"] != agent || (m["msg"] != "allow" && m["msg"] != "deny") {
 		return Decision{}, false
 	}
 	if ns, ok := m["namespace"].(string); ok && ns != "" && ns != namespace {
@@ -524,7 +692,11 @@ func decisionFor(line, namespace, agent string) (Decision, bool) {
 // Line is a decision on one line: time, decision, method host path, and the reason of a deny.
 func (d Decision) Line() string {
 	str := func(k string) string { s, _ := d.Record[k].(string); return s }
-	line := fmt.Sprintf("%s %-5s %s %s%s", d.Time.Local().Format("15:04:05.000"), str("msg"), str("method"), str("host"), str("path"))
+	verdict := str("msg") // angband-authz's record
+	if verdict == "" {
+		verdict = str("verdict") // angband-api's decision
+	}
+	line := fmt.Sprintf("%s %-5s %s %s%s", d.Time.Local().Format("15:04:05.000"), verdict, str("method"), str("host"), str("path"))
 	if r := str("reason"); r != "" {
 		line += "  (" + r + ")"
 	}

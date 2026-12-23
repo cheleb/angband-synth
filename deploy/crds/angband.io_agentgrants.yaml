@@ -82,9 +82,12 @@ spec:
                   description: Scope narrows a github-app secret for one agent.
                   properties:
                     repositories:
+                      description: |-
+                        Repositories by name: owner/repo, or a short name, which means the catalog's own installation (decision 5 of
+                        plans/several-organizations.md). An owner/repo of another organization goes through its GitHubInstallation.
                       items:
-                        maxLength: 100
-                        pattern: ^[A-Za-z0-9._-]+$
+                        maxLength: 140
+                        pattern: ^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/)?[A-Za-z0-9._-]+$
                         type: string
                       maxItems: 32
                       minItems: 1

@@ -1,0 +1,76 @@
+# Angband's values for one environment: copy it to your private configuration repository and change what is marked CHANGE.
+# Every setting, with its default: deploy/charts/angband/values.yaml. No secret goes here: those go into the store (2-secrets.md).
+
+cluster:
+  # CHANGE. kubectl get endpointslice kubernetes -n default -o jsonpath='{.endpoints[*].addresses[*]}:{.ports[0].port}{"\n"}'
+  # Every address it prints, or the range they stay in (production.md, "The network").
+  apiServer: {ips: [192.0.2.10], port: 443}
+  # The pods that answer DNS, if they aren't labelled k8s-app=kube-dns in kube-system:
+  # dns: {namespace: kube-system, podLabels: {k8s-app: kube-dns}}
+
+# Where the real values are in the store: angband/<env>/<KEY>. CHANGE env: every command of the guide uses the same name.
+secretStore:
+  env: production
+  transit: {enabled: true}              # the GitHub App's key stays in the store, which signs with it
+  # Each key must be in the store: one that's missing stops all of them from refreshing.
+  keys: [ANTHROPIC_API_KEY]
+  personalKeys: [CLAUDE_OAUTH]          # each user's own Claude subscription, stored by them
+
+# The catalog: which secrets exist, and where each may go. Here because this file is private: it holds your account's IDs.
+# The sources, Anthropic's federation among them: docs/guide/04-credential-sources.md.
+catalog:
+  create: true
+  secrets:
+    ANTHROPIC_API_KEY: {placeholder: ANGBAND_PH_ANTHROPIC_API_KEY, hosts: [api.anthropic.com], surfaces: [x-api-key], source: {type: file}}
+    CLAUDE_OAUTH: {placeholder: ANGBAND_PH_CLAUDE_OAUTH, hosts: [api.anthropic.com], surfaces: [authorization], source: {type: file}, scope: user}
+    GITHUB_APP_RW:
+      placeholder: ANGBAND_PH_GITHUB_APP_RW
+      hosts: [github.com, api.github.com]
+      surfaces: [authorization]
+      source:
+        type: github-app
+        clientId: Iv23xxxxxxxxxxxxxxxx      # CHANGE: the GitHub App's client ID
+        installationId: "12345678"          # CHANGE: the number at the end of the installation's URL
+        signer: {transit: {key: github-app-production}}   # CHANGE: github-app-<env>
+        # No list of repositories: the installation's are the limit, and each agent's grant scopes it to its own.
+        permissions: {contents: write, pull_requests: write}
+
+# The agents' image (1 in 3-angband.md: you build it) and how they reach Anthropic when nobody chooses.
+agents:
+  image: registry.example.com/angband/agent:1     # CHANGE
+  git: {name: angband-agent, email: angband-agent@users.noreply.github.com}
+  credentials:
+    anthropic:
+      default: api-key
+      choices:
+        api-key: {secret: ANTHROPIC_API_KEY, env: {ANTHROPIC_API_KEY: ANGBAND_PH_ANTHROPIC_API_KEY}, hosts: [api.anthropic.com]}
+
+# The people. CHANGE: id: uuidgen | tr A-F a-f, once per person; githubId: gh api users/<handle> --jq .id
+users:
+- {id: 11111111-1111-4111-8111-111111111111, github: alice, githubId: 1234567}
+
+api:
+  enabled: true
+  host: api.angband.example.com             # CHANGE
+  # Only the web UI on the internet, the API inside the cluster (production.md). Then no DNS record for the API, and host:
+  # angband-ingress-internal.angband-ingress.svc
+  # internal: true
+  github: {clientId: Ov23lixxxxxxxxxxxxxx}  # CHANGE: the OAuth app's client ID (not the GitHub App's)
+  admins: [11111111-1111-4111-8111-111111111111]   # CHANGE: who approves the others
+  webLogin: {callbackUrl: "https://web.angband.example.com/login/callback"}   # CHANGE: https://<web.host>/login/callback
+  # A public certificate instead of one from Angband's own CA (production.md):
+  # ingress: {issuer: letsencrypt}
+  # Your provider's load balancer settings go there too: ingress: {annotations: {…}}
+
+web:
+  enabled: true
+  host: web.angband.example.com             # CHANGE
+  # A managed PostgreSQL instead of the chart's small one (production.md):
+  # database: {external: {url: "jdbc:postgresql://db.example.com/angband?sslmode=verify-full", cidrs: [192.0.2.20/32]}}
+
+# Needs the monitoring (1-platform.md, step 5). Without it, remove this block.
+telemetry:
+  otlpEndpoint: otel-collector-opentelemetry-collector.monitoring.svc:4317
+  logs: true
+  accessLogProvider: angband-access-log-otlp
+  grafanaDashboard: true

@@ -35,10 +35,30 @@ func grantFromUnstructured(u *unstructured.Unstructured) (*AgentGrant, error) {
 			spec.Scopes[k] = Scope{Repositories: v.Repositories}
 		}
 	}
-	return &AgentGrant{Namespace: obj.Namespace, Name: obj.Name, Generation: obj.Generation, Spec: spec}, nil
+	return &AgentGrant{Namespace: obj.Namespace, Name: obj.Name, Generation: obj.Generation, Spec: spec,
+		Repo: obj.Annotations[AnnotationRepo], CreatedBy: obj.Labels[LabelCreatedBy]}, nil
 }
 
 // acceptedCondition is the Accepted condition currently on the object (empty map if none).
+// retryUnreachable is how soon an object whose check couldn't reach GitHub or Anthropic is checked again.
+const retryUnreachable = 20 * time.Second
+
+// unreachable are the objects whose Accepted condition, for their current generation, says reason (Unreachable): those
+// to check again soon.
+func unreachable(objs []any, reason string) []string {
+	var out []string
+	for _, o := range objs {
+		u, ok := o.(*unstructured.Unstructured)
+		if !ok {
+			continue
+		}
+		if c := acceptedCondition(u); c["reason"] == reason && c["observedGeneration"] == u.GetGeneration() {
+			out = append(out, u.GetName())
+		}
+	}
+	return out
+}
+
 func acceptedCondition(u *unstructured.Unstructured) map[string]any {
 	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
 	for _, c := range conds {
@@ -57,6 +77,8 @@ type StatusWriter struct {
 	Policy func() *Policy
 	Now    func() time.Time
 	UserOf func(namespace string) string // the namespace's user, for personal secrets (nil: none)
+	// FederatedOf is a user's grants of the organization's access (nil: none).
+	FederatedOf func(user string) map[string]v1alpha1.FederatedAccess
 }
 
 func (w *StatusWriter) Sync(u *unstructured.Unstructured) {
@@ -67,6 +89,9 @@ func (w *StatusWriter) Sync(u *unstructured.Unstructured) {
 	} else {
 		if w.UserOf != nil {
 			g.User = w.UserOf(g.Namespace)
+		}
+		if w.FederatedOf != nil && g.User != "" {
+			g.Federated = w.FederatedOf(g.User)
 		}
 		ok, reason, msg = CheckGrant(w.Policy(), g)
 	}

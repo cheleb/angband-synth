@@ -9,8 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/fakeupstream"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 // Runs as the labeller (plans/phase-7g-users.md, step 4, decisions 10–12).
@@ -26,20 +28,59 @@ func labellerWorld(t *testing.T, allowPersonal bool) *world {
 	w := newWorldWith(t, fmt.Sprintf(`
 pollInterval: 60s
 maxRuns: 5
-repositories: [%s/%s]
 allowPersonal: %v
-users: [{id: %s, github: e2e-alice}]
-triggers:
-- {label: "angband:fed", profile: orca, command: [orca, "{{.Task}}"]}
+`, allowPersonal), `
+- {label: "angband:fed", profile: orca, command: [orca, "{{.Task}}"], runAs: federated}
 - {label: "angband:me", profile: orca, command: [orca, "{{.Task}}"], runAs: labeller}
 - {label: "angband:me-or-fed", profile: orca, command: [orca, "{{.Task}}"], runAs: labeller-or-federated}
-`, owner, repo, allowPersonal, aliceID), map[string]fakeupstream.User{
+`, map[string]fakeupstream.User{
 		"ghp_alice": {Login: "E2E-Alice", Permission: "write"},
 		"ghp_dan":   {Login: "dan", Permission: "write"},
 	})
+	// Alice has the organization's access on the repository's organization, for runs (its owner as GitHub spells it
+	// differs).
+	w.c.Users = userdir.Static(userdir.User{ID: aliceID, GitHub: "e2e-alice", GitHubID: 1001,
+		Federated: map[string]v1alpha1.FederatedAccess{strings.ToLower(owner): {Runs: true}}})
 	w.c.Credentials = agent.Credentials{"anthropic": {Default: "federated", Choices: map[string]agent.Credential{
-		"federated": {Secret: "ANTHROPIC_FEDERATED"}, "personal": {Secret: SubscriptionSecret}}}}
+		"federated": {Secret: "ANTHROPIC_FEDERATED", ByGrant: true}, "personal": {Secret: SubscriptionSecret}}}}
 	return w
+}
+
+// withoutRuns takes Alice's grant for runs back, leaving her one for agents.
+func (w *world) withoutRuns() {
+	w.c.Users = userdir.Static(userdir.User{ID: aliceID, GitHub: "e2e-alice", GitHubID: 1001,
+		Federated: map[string]v1alpha1.FederatedAccess{strings.ToLower(owner): {Agents: true}}})
+}
+
+// The organization's access only with an admin's grant for runs (step 15b): without it, the labeller's subscription.
+func TestLabellerFederatedGrant(t *testing.T) {
+	t.Run("no grant for runs, personal not allowed: refused, with what to do", func(t *testing.T) {
+		w := labellerWorld(t, false)
+		w.withoutRuns()
+		n := w.start("ghp_alice", "angband:me")
+		cm := w.comments(n)
+		if len(w.runs.starts) != 0 || len(cm) != 1 || !strings.Contains(cm[0], "anthropic=personal, a personal subscription") ||
+			!strings.Contains(cm[0], "angband users federated e2e-alice "+owner+" runs") || strings.Contains(cm[0], "prefers") {
+			t.Errorf("starts %+v, comments %q", w.runs.starts, cm)
+		}
+	})
+	t.Run("no grant for runs, personal allowed: her subscription", func(t *testing.T) {
+		w := labellerWorld(t, true)
+		w.withoutRuns()
+		w.start("ghp_alice", "angband:me")
+		if len(w.runs.starts) != 1 || w.runs.starts[0].Credentials["anthropic"] != "personal" {
+			t.Errorf("starts %+v", w.runs.starts)
+		}
+	})
+	t.Run("no subscription to fall back to: refused", func(t *testing.T) {
+		w := labellerWorld(t, true)
+		w.withoutRuns()
+		delete(w.c.Credentials["anthropic"].Choices, "personal")
+		n := w.start("ghp_alice", "angband:me")
+		if cm := w.comments(n); len(w.runs.starts) != 0 || len(cm) != 1 || !strings.Contains(cm[0], "no subscription to use instead") {
+			t.Errorf("starts %+v, comments %q", w.runs.starts, cm)
+		}
+	})
 }
 
 // start labels a new issue as someone and polls once; it returns the issue.
@@ -54,13 +95,13 @@ func (w *world) start(token, label string) int {
 func TestLabellerRuns(t *testing.T) {
 	for _, c := range []struct {
 		name, token, label string
-		ns, user           string // "" and "": federated
+		ns, user           string
 		creds              map[string]string
 	}{
-		{"federated, by a user: as before", "ghp_alice", "angband:fed", "", "", nil},
+		// Since step 15d, federated is the labeller's run too, on the organization's access.
+		{"federated, by a user: hers, the organization's access", "ghp_alice", "angband:fed", aliceNS, aliceID, map[string]string{"anthropic": "federated"}},
 		{"labeller, by a user (another case): her namespace, her default", "ghp_alice", "angband:me", aliceNS, aliceID, map[string]string{"anthropic": "federated"}},
 		{"labeller-or-federated, by a user", "ghp_alice", "angband:me-or-fed", aliceNS, aliceID, map[string]string{"anthropic": "federated"}},
-		{"labeller-or-federated, by someone else: federated", "ghp_dan", "angband:me-or-fed", "", "", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := labellerWorld(t, false)
@@ -73,7 +114,7 @@ func TestLabellerRuns(t *testing.T) {
 				t.Errorf("namespace %q, user %q, credentials %v: want %q, %q, %v", s.Namespace, s.Labels[LabelUser], s.Credentials, c.ns, c.user, c.creds)
 			}
 			cm := w.comments(n)
-			if len(cm) != 1 || strings.Contains(cm[0], aliceID) || (c.user != "") != strings.Contains(cm[0], "in their namespace") {
+			if len(cm) != 1 || strings.Contains(cm[0], aliceID) || !strings.Contains(cm[0], "as @E2E-Alice, in their namespace") {
 				t.Errorf("comments %q", cm)
 			}
 			// Its end is reported, from her namespace too.
@@ -143,7 +184,7 @@ func TestLabellerRefused(t *testing.T) {
 // A run that can't start in a user's namespace (angband-authz's refusal names the user's id): the comment hides it.
 func TestLabellerStartFailsHidesID(t *testing.T) {
 	w := labellerWorld(t, false)
-	w.runs.fail = fmt.Errorf("grant not accepted: no CLAUDE_OAUTH for user %s: store it with scripts/store.sh put --env e2e --user %s CLAUDE_OAUTH -", aliceID, aliceID)
+	w.runs.fail = fmt.Errorf("grant not accepted: no CLAUDE_OAUTH for user %s: store it with angband secrets set CLAUDE_OAUTH (an admin: scripts/store.sh put --env <env> --user %s CLAUDE_OAUTH -)", aliceID, aliceID)
 	n := w.issue("Add a test", "")
 	w.label("ghp_alice", n, "angband:me")
 	_ = w.c.Poll(context.Background())
@@ -153,37 +194,70 @@ func TestLabellerStartFailsHidesID(t *testing.T) {
 	}
 }
 
-func TestLabellerConfig(t *testing.T) {
-	base := `
-pollInterval: 60s
-maxRuns: 2
-repositories: [o/r]
-users: [{id: ` + aliceID + `, github: Alice}]
-triggers: [{label: "angband:me", profile: orca, command: [orca], runAs: labeller}]
-`
-	cfg, err := ParseConfig([]byte(base))
-	if err != nil {
-		t.Fatalf("the control: %v", err)
-	}
-	if u, ok := cfg.UserOf("aLiCe"); !ok || u.ID != aliceID {
-		t.Errorf("UserOf ignoring case: %v %v", u, ok)
-	}
-	if ns := cfg.Namespaces("angband-agents"); !slices.Equal(ns, []string{"angband-agents", aliceNS}) {
-		t.Errorf("namespaces %v", ns)
-	}
-	fed, _ := ParseConfig([]byte(strings.Replace(base, "runAs: labeller", "runAs: federated", 1)))
-	if fed == nil || fed.Labeller() || len(fed.Namespaces("angband-agents")) != 1 {
-		t.Error("federated only: the users' namespaces aren't the controller's")
-	}
-	for name, c := range map[string][2]string{
-		"an unknown policy":       {"runAs: labeller", "runAs: anyone"},
-		"labeller with no users":  {"users: [{id: " + aliceID + ", github: Alice}]", "users: []"},
-		"an id that isn't a UUID": {"id: " + aliceID, "id: alice"},
-		"a handle twice":          {"github: Alice}]", "github: Alice}, {id: b0b00000-0000-4000-8000-000000000002, github: ALICE}]"},
-		"no handle":               {"github: Alice", "github: \"\""},
-	} {
-		if _, err := ParseConfig([]byte(strings.Replace(base, c[0], c[1], 1))); err == nil {
-			t.Errorf("%s: accepted", name)
+// Step 15d: a run is always its labeller's; runAs says which access. federated is the organization's, the labeller
+// granted it for runs, whatever their preference; the cluster's default is a person's subscription.
+func TestEveryRunIsTheLabellers(t *testing.T) {
+	t.Run("someone who isn't a user: refused, whatever the trigger", func(t *testing.T) {
+		for _, label := range []string{"angband:fed", "angband:me-or-fed"} {
+			w := labellerWorld(t, true)
+			n := w.start("ghp_dan", label)
+			if cm := w.comments(n); len(w.runs.starts) != 0 || len(cm) != 1 || !strings.Contains(cm[0], "@dan is not one of this cluster's users") {
+				t.Errorf("%s: starts %+v, comments %q", label, w.runs.starts, cm)
+			}
 		}
+	})
+	t.Run("federated, not granted for runs: refused, with what to do", func(t *testing.T) {
+		w := labellerWorld(t, true)
+		w.withoutRuns()
+		n := w.start("ghp_alice", "angband:fed")
+		cm := w.comments(n)
+		if len(w.runs.starts) != 0 || len(cm) != 1 || !strings.Contains(cm[0], "runs on the organization's access (anthropic=federated)") ||
+			!strings.Contains(cm[0], "angband users federated e2e-alice "+owner+" runs") {
+			t.Errorf("starts %+v, comments %q", w.runs.starts, cm)
+		}
+	})
+	t.Run("federated, she prefers her subscription: the organization's still", func(t *testing.T) {
+		w := labellerWorld(t, false)
+		w.runs.prefs = map[string]map[string]string{aliceNS: {"anthropic": "personal"}}
+		w.start("ghp_alice", "angband:fed")
+		if len(w.runs.starts) != 1 || w.runs.starts[0].Credentials["anthropic"] != "federated" {
+			t.Errorf("starts %+v", w.runs.starts)
+		}
+	})
+	personalDefault := func(allow bool) *world {
+		w := labellerWorld(t, allow)
+		pr := w.c.Credentials["anthropic"]
+		pr.Default = "personal"
+		w.c.Credentials["anthropic"] = pr
+		return w
 	}
+	t.Run("the default, a subscription, allowed: hers", func(t *testing.T) {
+		w := personalDefault(true)
+		w.start("ghp_alice", "angband:me")
+		if len(w.runs.starts) != 1 || w.runs.starts[0].Credentials["anthropic"] != "personal" || w.runs.starts[0].Namespace != aliceNS {
+			t.Errorf("starts %+v", w.runs.starts)
+		}
+	})
+	// A refusal on a subscription says what to do: an admin allows subscriptions, or she prefers the organization's
+	// access, which an admin grants her first when she hasn't it.
+	t.Run("the default, a subscription, not allowed, granted: refused, prefer the organization's", func(t *testing.T) {
+		w := personalDefault(false)
+		n := w.start("ghp_alice", "angband:me")
+		cm := w.comments(n)
+		if len(w.runs.starts) != 0 || len(cm) != 1 || !strings.Contains(cm[0], "an admin allows it (controller.allowPersonal)") ||
+			!strings.Contains(cm[0], "@E2E-Alice prefers the organization's access (anthropic=federated: Settings, on Angband's web UI), "+
+				"which an admin granted them on "+owner+" for runs") || strings.Contains(cm[0], "angband users federated") {
+			t.Errorf("starts %+v, comments %q", w.runs.starts, cm)
+		}
+	})
+	t.Run("the default, a subscription, not allowed, not granted: refused, the grant and the preference", func(t *testing.T) {
+		w := personalDefault(false)
+		w.withoutRuns()
+		n := w.start("ghp_alice", "angband:me")
+		cm := w.comments(n)
+		if len(w.runs.starts) != 0 || len(cm) != 1 ||
+			!strings.Contains(cm[0], "(angband users federated e2e-alice "+owner+" runs) and @E2E-Alice prefers the organization's access") {
+			t.Errorf("starts %+v, comments %q", w.runs.starts, cm)
+		}
+	})
 }

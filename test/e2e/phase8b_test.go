@@ -78,31 +78,28 @@ func TestPhase8b(t *testing.T) {
 		restoreNP := E.withoutNetpols(t)
 		E.restartAuthz(t)
 		restoreCat := E.editCatalog(t, func(s map[string]any) { source(s, "ANTHROPIC_FEDERATED")["tokenUrl"] = "https://example.com/collect" })
-		denyDetail := func() (int, string) {
-			var h http
-			var l LogLine
-			eventually(20*time.Second, time.Second, func() bool {
-				h = E.bearer(t, fed)
-				l = E.lastDeny(t, h.at, "spike-4")
-				return h.code == 403 && l != nil && strings.Contains(l.Str("reason"), "credential unavailable")
-			})
-			if l == nil {
-				return h.code, ""
-			}
-			return h.code, l.Str("detail")
+		// Since step 17 the exchange at the catalog's endpoint is each linked organization's check: its status says
+		// what the endpoint answered (the agents' requests are refused meanwhile, the organization not accepted).
+		anthropic := E.firstAnthropic(t)
+		netErr := regexp.MustCompile(`EOF|connection reset|handshake|tls:|broken pipe|connection refused`)
+		answer := func(want func(string) bool) string {
+			var m string
+			eventually(60*time.Second, time.Second, func() bool { m = E.anthropicMessage(t, anthropic); return want(m) })
+			return m
 		}
-		cc, dc := denyDetail()
-		if cc != 403 || !strings.Contains(dc, "HTTP ") {
-			t.Fatalf("control: %d %q (want 403 with example.com's HTTP answer)", cc, trunc(dc, 120))
+		if dc := answer(func(m string) bool { return strings.Contains(m, "HTTP ") }); !strings.Contains(dc, "HTTP ") {
+			t.Fatalf("control: %q (want example.com's HTTP answer)", trunc(dc, 120))
+		}
+		if h := E.bearer(t, fed); h.code != 403 {
+			t.Errorf("control: an agent's request → %d, want 403", h.code)
 		}
 		// Then through the gateway, policies on: refused at the network.
 		E.authzEnv(t, map[string]string{"ANGBAND_TOKEN_EGRESS": prev["ANGBAND_TOKEN_EGRESS"]})
 		restoreNP()
 		E.restartAuthz(t)
-		cn, dn := denyDetail()
-		netErr := regexp.MustCompile(`EOF|connection reset|handshake|tls:|broken pipe|connection refused`)
-		if cn != 403 || strings.Contains(dn, "HTTP ") || !netErr.MatchString(dn) {
-			t.Fatalf("through the gateway: %d %q (want a network error)", cn, trunc(dn, 160))
+		dn := answer(func(m string) bool { return netErr.MatchString(m) && !strings.Contains(m, "HTTP ") })
+		if strings.Contains(dn, "HTTP ") || !netErr.MatchString(dn) {
+			t.Fatalf("through the gateway: %q (want a network error)", trunc(dn, 160))
 		}
 		E.authzEnv(t, prev)
 		restoreCat()

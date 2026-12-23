@@ -55,6 +55,7 @@ spec:
     route: [{destination: {host: {{ . }}, port: {number: 443}}}]
   {{- end }}
 {{- end }}
+{{- $apiGitHub := include "angband.apiGitHubHosts" . | fromJsonArray }}
 {{- $providerHosts := list }}
 {{- range .Values.providers }}{{ $providerHosts = append $providerHosts .host }}{{ end }}
 {{- range .Values.providers }}
@@ -108,7 +109,7 @@ spec:
   {{- if not $backend }}
   - {number: 80, name: http, protocol: HTTP, targetPort: 443}
   {{- end }}
-  {{- if or .tokenEndpoint $backend }}
+  {{- if or .tokenEndpoint $backend (has .host $apiGitHub) }}
   - {number: 443, name: tls, protocol: TLS}
   {{- end }}
   {{- if $.Values.testUpstreams.enabled }}

@@ -1,7 +1,10 @@
 package controller
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,16 +14,21 @@ import (
 	"strings"
 	"time"
 
+	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/trigger"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 // The labels and annotations on a run the controller started (its Job, pod and grant).
 const (
-	LabelCreatedBy     = "angband.io/created-by"
-	CreatedBy          = "angband-controller"
-	LabelIssue         = "angband.io/issue" // the issue's number; the repository is the run's angband.io/repo
-	LabelUser          = "angband.io/user"  // the user a labeller's run acts as (their id; the namespace's own label)
-	AnnotationTrigger  = "angband.io/trigger"
+	LabelCreatedBy    = "angband.io/created-by"
+	CreatedBy         = "angband-controller"
+	LabelIssue        = "angband.io/issue" // the issue's number; the repository is the run's angband.io/repo
+	LabelUser         = "angband.io/user"  // the user a labeller's run acts as (their id; the namespace's own label)
+	AnnotationTrigger = "angband.io/trigger"
+	// AnnotationTask is the SHA-256 of the text a run got (title, blank line, body): what its labeller vouched for.
+	AnnotationTask     = "angband.io/task-sha256"
 	AnnotationReported = "angband.io/reported" // "true" once the run's end is on the issue
 )
 
@@ -42,13 +50,13 @@ type Run struct {
 
 // Start says which run to start, and where.
 type Start struct {
-	Namespace           string // "": the shared agents' namespace
+	Namespace           string // the labeller's (since 15d, never the shared one)
 	Owner, Repo         string
 	Profile             string
 	Command             []string
 	Deadline            time.Duration
 	Labels, Annotations map[string]string
-	Credentials         map[string]string // provider → choice; nil: the controller's own (Config.Credentials)
+	Credentials         map[string]string // provider → choice
 }
 
 // Runs is how the controller starts and watches runs (internal/agent in the cluster, a fake in the tests).
@@ -63,8 +71,15 @@ type Runs interface {
 
 // Controller is one poll after another.
 type Controller struct {
-	Cfg      *Config
-	GitHub   *GitHub
+	Cfg *Config
+	// Repositories are what it watches, asked at each poll (KubeRepositories). With an error, those it could read.
+	Repositories func(ctx context.Context) ([]Repository, error)
+	// Running says on each repository which issues have a run going; nil: nowhere (some tests).
+	Running Running
+	Users   *userdir.Dir // the active Users: who a label's author is
+	GitHub  *GitHub
+	// Named, if set, says at each poll which owners' calls use their own placeholder (GitHub.Named; KubeRuns.Named).
+	Named    func(ctx context.Context) (map[string]bool, error)
 	Runs     Runs
 	Log      *slog.Logger
 	Deadline time.Duration // 0: the agents' ConfigMap's
@@ -72,12 +87,22 @@ type Controller struct {
 	Credentials agent.Credentials
 	Now         func() time.Time
 	waiting     map[string]bool // issues told they wait for a free run (once each, per process)
+	watched     []string        // the repositories last logged
+	going       Going           // as of this poll
 }
 
 // Poll reports the runs that ended, then starts runs for the labelled issues, within MaxRuns.
 func (c *Controller) Poll(ctx context.Context) error {
 	if c.waiting == nil {
 		c.waiting = map[string]bool{}
+	}
+	if c.Named != nil {
+		// Unread, the last poll's stay: a run's report needs them as much as a new label.
+		if named, err := c.Named(ctx); err != nil {
+			c.Log.Warn("the watched list: not read", "err", err)
+		} else {
+			c.GitHub.Named = named
+		}
 	}
 	runs, err := c.Runs.List(ctx)
 	if err != nil {
@@ -86,20 +111,35 @@ func (c *Controller) Poll(ctx context.Context) error {
 	var errs []error
 	active := 0
 	busy := map[string]bool{}
+	c.going = Going{}
 	for _, r := range runs {
 		if !r.Ended {
 			active++
 			busy[key(r.Owner, r.Repo, r.Issue)] = true
+			c.going.add(r.Owner, r.Repo, r.Issue)
 			continue
 		}
 		if !r.Reported {
-			errs = append(errs, c.report(ctx, r))
+			if err := c.report(ctx, r); err != nil {
+				errs = append(errs, err)
+				c.going.add(r.Owner, r.Repo, r.Issue)
+			}
 		}
 	}
-	for _, full := range c.Cfg.Repositories {
-		owner, repo, _ := strings.Cut(full, "/")
-		for i := range c.Cfg.Triggers {
-			t := &c.Cfg.Triggers[i]
+	if c.Running != nil {
+		errs = append(errs, c.Running.Set(ctx, c.going))
+	}
+	repos, err := c.Repositories(ctx)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if err == nil || len(repos) > 0 {
+		c.logWatched(repos)
+	}
+	for _, rp := range repos {
+		owner, repo, full := rp.Owner, rp.Repo, rp.Owner+"/"+rp.Repo
+		for i := range rp.Triggers {
+			t := &rp.Triggers[i]
 			issues, err := c.GitHub.LabelledIssues(ctx, owner, repo, t.Label)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s, label %s: %w", full, t.Label, err))
@@ -154,7 +194,7 @@ func (c *Controller) tellWaiting(ctx context.Context, owner, repo string, n int)
 }
 
 // consider checks a labelled issue, claims it and starts its run; it says whether a run started.
-func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, error) {
+func (c *Controller) consider(ctx context.Context, t *trigger.Trigger, is trigger.Issue) (bool, error) {
 	o, r, n := is.Owner, is.Repo, is.Number
 	refuse := func(why string) (bool, error) {
 		c.Log.Info("refused", "repo", o+"/"+r, "issue", n, "label", t.Label, "why", why)
@@ -203,12 +243,19 @@ func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, 
 		return refuse("the issue was edited after the label was put on; put it on again to run what it says now")
 	}
 	// Whose identity the run acts with (plans/phase-7g-users.md, decision 10).
-	as, why, err := c.runAs(ctx, t, labelled.Actor)
+	as, why, err := c.runAs(ctx, t, labelled.Actor, o)
 	if err != nil {
 		return false, err
 	}
 	if why != "" {
 		return refuse(why)
+	}
+	// Said on the Repository first, so that it can't be removed under the run. If it just was, nothing starts. A claim that
+	// fails after this is forgotten at the next poll.
+	if c.Running != nil {
+		if err := c.Running.Add(ctx, o, r, c.going.add(o, r, n)); err != nil {
+			return false, err
+		}
 	}
 	// The claim: the label's removal is the lock (a 404: someone else has it).
 	removed, err := c.GitHub.RemoveLabel(ctx, o, r, n, t.Label)
@@ -219,24 +266,30 @@ func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, 
 		return false, err
 	}
 	command, err := t.Render(is)
+	// What runs, said: the text's hash and its last edit, so that anyone can tell afterwards what was vouched for.
+	sum := sha256.Sum256([]byte(is.Task))
+	task := hex.EncodeToString(sum[:])
+	text := "never edited"
+	last := edited
+	if renamed.After(last) {
+		last = renamed
+	}
+	if !last.IsZero() {
+		text = "last edited " + last.UTC().Format(time.RFC3339)
+	}
 	if err == nil {
-		labels := map[string]string{LabelCreatedBy: CreatedBy, LabelIssue: strconv.Itoa(n)}
-		if as.user.ID != "" {
-			labels[LabelUser] = as.user.ID
-		}
+		labels := map[string]string{LabelCreatedBy: CreatedBy, LabelIssue: strconv.Itoa(n), LabelUser: as.user.ID}
 		var name string
 		name, err = c.Runs.Start(ctx, Start{Namespace: as.namespace, Owner: o, Repo: r, Profile: t.Profile, Command: command,
-			Deadline: c.Deadline, Labels: labels, Annotations: map[string]string{AnnotationTrigger: t.Label}, Credentials: as.credentials})
+			Deadline: c.Deadline, Labels: labels, Annotations: map[string]string{AnnotationTrigger: t.Label, AnnotationTask: task},
+			Credentials: as.credentials})
 		if err == nil {
 			c.Log.Info("run started", "run", name, "repo", o+"/"+r, "issue", n, "label", t.Label, "by", labelled.Actor,
 				"runAs", t.RunAs, "user", as.user.ID, "namespace", as.namespace)
-			where := ""
-			if as.user.ID != "" {
-				where = fmt.Sprintf(", as @%s, in their namespace", labelled.Actor)
-			}
 			return true, c.GitHub.Comment(ctx, o, r, n, fmt.Sprintf(
-				"Started run `%s` (label `%s`, put on by @%s%s). People with access to the cluster: `angband output %s -f`.",
-				name, t.Label, labelled.Actor, where, name))
+				"Started run `%s` as @%s, in their namespace (label `%s`, put on by them), on the issue's title and body as "+
+					"they were then (%s; SHA-256 `%s`). @%s can follow it on Angband's web UI, or with `angband output %s -f`.",
+				name, labelled.Actor, t.Label, text, task[:12], labelled.Actor, name))
 		}
 	}
 	c.Log.Warn("run not started", "repo", o+"/"+r, "issue", n, "user", as.user.ID, "err", err)
@@ -245,24 +298,21 @@ func (c *Controller) consider(ctx context.Context, t *Trigger, is Issue) (bool, 
 		c.GitHub.Comment(ctx, o, r, n, "The run couldn't start: "+trim(hideID(err.Error(), as.user.ID), 300)))
 }
 
-// target is where a run goes and what it acts as.
+// target is where a run goes and what it acts as: its labeller's namespace, identity and credentials.
 type target struct {
-	namespace   string            // "": the shared one
-	user        User              // zero: no one
-	credentials map[string]string // nil: the controller's
+	namespace   string
+	user        userdir.User
+	credentials map[string]string
 }
 
 // runAs is a trigger's policy applied to the label's author: the run's target, or why it is refused (a comment on the
-// issue). An error is the cluster's (tried again at the next poll).
-func (c *Controller) runAs(ctx context.Context, t *Trigger, actor string) (target, string, error) {
-	if t.RunAs == RunAsFederated {
-		return target{}, "", nil
-	}
-	u, ok := c.Cfg.UserOf(actor)
+// issue). An error is the cluster's (tried again at the next poll). Since step 15d every run is its labeller's, in their
+// namespace: runAs only says which access it uses. labeller and labeller-or-federated (the same since 15d): the
+// labeller's own choices, else the cluster's defaults (their subscription); federated: the organization's access, which
+// an admin must have granted the labeller on the repository's organization, for runs.
+func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor, owner string) (target, string, error) {
+	u, ok := c.Users.ByHandle(actor)
 	if !ok {
-		if t.RunAs == RunAsLabellerOrFederated {
-			return target{}, "", nil
-		}
 		return target{}, fmt.Sprintf("the label `%s` runs as the person who put it on, and @%s is not one of this cluster's users", t.Label, actor), nil
 	}
 	ns := agent.UserNamespace(u.ID)
@@ -274,21 +324,65 @@ func (c *Controller) runAs(ctx context.Context, t *Trigger, actor string) (targe
 	if err != nil {
 		return target{}, "", err
 	}
-	// Every provider resolved, as the run will have it: the user's choice, else the cluster's default.
+	granted := u.Federated[strings.ToLower(owner)].Runs
+	grantIt := fmt.Sprintf("an admin grants it (angband users federated %s %s runs)", u.GitHub, owner)
+	// Every provider resolved, as the run will have it: the trigger's, else the user's choice, else the cluster's default.
 	creds := map[string]string{}
 	for _, prov := range slices.Sorted(maps.Keys(c.Credentials)) {
 		pr := c.Credentials[prov]
-		choice := prefs[prov]
-		if choice == "" {
-			choice = pr.Default
+		choice := cmp.Or(prefs[prov], pr.Default)
+		if t.RunAs == v1alpha1.RunAsFederated {
+			if org := pick(pr, func(cr agent.Credential) bool { return cr.ByGrant }); org != "" {
+				if !granted {
+					return target{}, fmt.Sprintf("the label `%s` runs on the organization's access (%s=%s), which no admin granted "+
+						"@%s on %s for runs: %s", t.Label, prov, org, actor, owner, grantIt), nil
+				}
+				creds[prov] = org
+				continue
+			}
+		}
+		// The organization's access only with an admin's grant on the repository's organization, for runs (step
+		// 15b); else the labeller's own subscription. A refusal on a subscription says what to do instead: an admin
+		// allows subscriptions, or the labeller prefers the organization's access (once granted it).
+		org := pick(pr, func(cr agent.Credential) bool { return cr.ByGrant })
+		prefer := fmt.Sprintf("@%s prefers the organization's access (%s=%s: Settings, on Angband's web UI)", actor, prov, org)
+		ask := ""
+		switch {
+		case org == "":
+		case pr.Choices[choice].ByGrant && !granted: // preferred, not granted: the grant is what's missing
+			ask = fmt.Sprintf(", or an admin grants @%s the organization's access on %s for runs (angband users federated %s %s runs)",
+				actor, owner, u.GitHub, owner)
+		case granted:
+			ask = fmt.Sprintf(", or %s, which an admin granted them on %s for runs", prefer, owner)
+		default:
+			ask = fmt.Sprintf(", or an admin grants @%s the organization's access on %s for runs (angband users federated %s %s runs) "+
+				"and %s", actor, owner, u.GitHub, owner, prefer)
+		}
+		if pr.Choices[choice].ByGrant && !granted {
+			personal := pick(pr, func(cr agent.Credential) bool { return cr.Secret == SubscriptionSecret })
+			if personal == "" {
+				return target{}, fmt.Sprintf("@%s's credential is %s=%s, the organization's access, which no admin granted them "+
+					"on %s for runs, and this cluster has no subscription to use instead: %s", actor, prov, choice, owner, grantIt), nil
+			}
+			choice = personal
 		}
 		creds[prov] = choice
 		if pr.Choices[choice].Secret == SubscriptionSecret && !c.Cfg.AllowPersonal {
 			return target{}, fmt.Sprintf("@%s's credential is %s=%s, a personal subscription, and this cluster doesn't let a "+
-				"triggered run use one (controller.allowPersonal)", actor, prov, choice), nil
+				"triggered run use one: an admin allows it (controller.allowPersonal)%s", actor, prov, choice, ask), nil
 		}
 	}
 	return target{namespace: ns, user: u, credentials: creds}, "", nil
+}
+
+// pick is a provider's first choice, by name, that is so ("": none).
+func pick(pr agent.Provider, so func(agent.Credential) bool) string {
+	for _, n := range slices.Sorted(maps.Keys(pr.Choices)) {
+		if so(pr.Choices[n]) {
+			return n
+		}
+	}
+	return ""
 }
 
 // PreferenceError is a user's preference the controller can't use (not one of the cluster's choices): the user's to

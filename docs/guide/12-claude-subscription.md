@@ -18,8 +18,11 @@ agent:  claude  (CLAUDE_CODE_OAUTH_TOKEN=ANGBAND_PH_CLAUDE_OAUTH)
   `authorization`. Sent anywhere else, its placeholder is denied and counted as a leak, like any other.
 - **The credential `anthropic: personal`** (chart value `agents.credentials`, phase 7g) adds `CLAUDE_OAUTH` and
   `CLAUDE_CODE_OAUTH_TOKEN` to the agent's grant and environment, in place of `federated`'s `ANTHROPIC_FEDERATED`
-  and `ANTHROPIC_AUTH_TOKEN`. It's chosen apart from the profile: any profile, either credential. Federation stays
-  the default.
+  and `ANTHROPIC_AUTH_TOKEN`. It's chosen apart from the profile: any profile, either credential. **It is the
+  default since step 15d** ([plan](../../plans/several-organizations.md)), for agents and runs; the organization's
+  access (`federated`) is an admin's grant per user and organization ([page 14](14-users.md#the-organizations-claude-access-by-grant)),
+  and spends the Anthropic organization that GitHub organization is linked to (step 16, [page 4](04-credential-sources.md#more-anthropic-organizations));
+  a subscription is the user's, whatever the organization.
 - **What Claude Code does with it** (Claude Code 2.1.332, checked on OrbStack, then by T99 in stage 2):
   - it accepts the placeholder as is: there's no local check of the token's format;
   - it sends it only to `api.anthropic.com`, as `Authorization: Bearer`, on `/api/claude_code/settings`,
@@ -33,22 +36,24 @@ each user's value lives at `angband/<env>/users/<id>/CLAUDE_OAUTH`. An agent get
 value, never another's, whatever its grant says: one catalog entry, one `--anthropic personal`, for everyone.
 
 - **The environment:** `scope: user` on the catalog's `CLAUDE_OAUTH`, and `secretStore.personalKeys: [CLAUDE_OAUTH]`
-  in its values, in place of `secretStore.keys`. The chart writes one ExternalSecret per user, into a Secret
-  `angband-user-<id>-claude-oauth` in the egress namespace (never the user's), and angband-authz mounts them all.
-  Adding a user rolls angband-authz once.
-- **A user's value:** the admin runs `scripts/store.sh setup-user --env E --user <id>` once. It makes a store token
-  that can write that user's values and nothing else, in a file to hand to them (same path on their machine). The user
-  then runs `claude setup-token`, and `scripts/store.sh put --env E --user <id> CLAUDE_OAUTH -`. An admin can also
-  store it with the environment's writer.
-- **Refused, with what to do:** `--anthropic personal` in a namespace with no user (the shared `angband-agents`), or
-  for a user with no value: angband-authz doesn't accept the grant, and `up` stops with its message. There's no
-  fallback to anyone else's subscription.
+  in its values, in place of `secretStore.keys`. angband-users writes one ExternalSecret per user, into a
+  Secret `angband-user-<id>-claude-oauth` in `angband-user-secrets` (never the user's namespace), which angband-authz
+  watches: adding a user restarts nothing. That namespace needs its own External Secrets
+  ([`deploy/secret-store/README.md`](../../deploy/secret-store/README.md#the-users-personal-secrets)).
+- **A user's value:** they run `claude setup-token`, then `angband secrets set CLAUDE_OAUTH` and paste it
+  ([page 14](14-users.md#personal-secrets)). Without angband-api, an admin stores it with `scripts/store.sh put --env E
+  --user <id> CLAUDE_OAUTH -`, or hands the user a store token that writes their values and nothing else
+  (`scripts/store.sh setup-user`).
+- **Refused, with what to do:** `personal` (asked for, or the default) in a namespace with no user (the shared
+  `angband-agents`: there, ask for `--anthropic federated`), or for a user with no value: angband-authz doesn't
+  accept the grant, and `up` stops with its message. There's no fallback to anyone else's subscription.
 - **Unlike the environment's keys,** a missing personal value stops nothing else: each user's key has its own
   ExternalSecret.
 
-A triggered run may use its author's subscription only when it runs as them (`runAs: labeller`) and the cluster
-allows it (`controller.allowPersonal: true`): [page 13](13-triggers.md#whose-run-it-is). Users overall:
-[page 14](14-users.md).
+A triggered run is always its labeller's since step 15d, and may use their subscription only if the cluster allows it
+(`controller.allowPersonal: true`, off in the chart: **whether the subscription's terms allow unattended runs is
+yours to check**, decision 7 of [the plan](../../plans/claude-subscription.md)): [page 13](13-triggers.md#whose-run-it-is).
+Users overall: [page 14](14-users.md).
 
 **On OrbStack, `CLAUDE_OAUTH` is personal** since 7g step 6 (#108): `secretStore.personalKeys`, and `scope: user` in
 `deploy/catalog/grants.yaml`. Its value is yours, at `angband/orbstack/users/<your id>/CLAUDE_OAUTH`, and only agents
@@ -60,6 +65,15 @@ in your namespace get it. "Setting it up" below is the environment-wide way, for
 angband-authz only catches *placeholders* sent where they may not go, and lets requests without one through
 unchanged. So an agent led astray by a prompt could push that token to GitHub, which its grant allows, and nothing
 would notice. The login happens on your machine instead, and the token goes straight into the store.
+
+**Nor `claude`'s first-run setup.** Started interactively with a fresh HOME, `claude` runs it even with
+`CLAUDE_CODE_OAUTH_TOKEN` set, and its login step calls `platform.claude.com`, which no agent may reach: the session
+ended with `Failed to connect to platform.claude.com`, on the subscription all the same (angband-authz had let its
+calls to `api.anthropic.com` through). The agent image's `claude` is a wrapper
+([`images/agent/claude-wrapper.sh`](../../images/agent/claude-wrapper.sh)) that sets `hasCompletedOnboarding: true`
+in `~/.claude.json`, keeping the rest, before it runs the real one. `claude -p` never had the problem. In an agent
+started from an older image: `angband exec <agent> -- sh -c 'jq ".hasCompletedOnboarding = true" ~/.claude.json >
+/tmp/c && cat /tmp/c > ~/.claude.json'`.
 
 ## Setting it up
 

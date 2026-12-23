@@ -20,6 +20,7 @@ import (
 
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/controller"
+	"github.com/cheleb/angband-synth/internal/userdir"
 )
 
 func env(k, def string) string {
@@ -57,13 +58,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 
-	// The triggers against the cluster's profiles: each exists, none holds a person's subscription.
-	agents, err := agent.LoadConfig(ctx, kc, ns)
+	// The cluster's credentials: a run resolves its labeller's choices with them. (The triggers are the Repository
+	// objects', which angband-users checks.)
+	agents, err := agent.LoadConfig(ctx, kc, dyn, ns)
 	if err != nil {
 		fatal("the agents' defaults", err)
-	}
-	if err := cfg.Check(agents); err != nil {
-		fatal("triggers", err)
 	}
 	var deadline time.Duration
 	if cfg.Deadline != "" {
@@ -79,22 +78,31 @@ func main() {
 	if err != nil {
 		fatal("gateway", err)
 	}
+	// The users: a label's author may be one, by their handle, and their namespaces may have its runs.
+	users, err := userdir.Watch(ctx, dyn, log)
+	if err != nil {
+		fatal("users", err)
+	}
+	runs := &controller.KubeRuns{Agents: &agent.Client{KC: kc, Dyn: dyn, REST: rc, Namespace: ns}, Users: users, Log: log,
+		Repositories: os.Getenv("ANGBAND_REPOSITORIES_CONFIGMAP")}
 	c := &controller.Controller{
-		Cfg:    cfg,
-		GitHub: &controller.GitHub{BaseURL: env("ANGBAND_GITHUB_API", "https://api.github.com"), Token: os.Getenv("GITHUB_TOKEN"), HTTP: httpc},
-		Runs: &controller.KubeRuns{Agents: &agent.Client{KC: kc, Dyn: dyn, REST: rc, Namespace: ns}, Namespaces: cfg.Namespaces(ns),
-			Credentials: cfg.Credentials},
-		Log:         log,
-		Deadline:    deadline,
-		Credentials: agents.Credentials,
+		Cfg:          cfg,
+		Repositories: controller.KubeRepositories(dyn),
+		Running:      controller.KubeRunning{Dyn: dyn},
+		Users:        users,
+		GitHub:       &controller.GitHub{BaseURL: env("ANGBAND_GITHUB_API", "https://api.github.com"), Token: os.Getenv("GITHUB_TOKEN"), HTTP: httpc},
+		Runs:         runs,
+		Named:        runs.Named,
+		Log:          log,
+		Deadline:     deadline,
+		Credentials:  agents.Credentials,
 	}
 
 	// One replica polls at a time (a Lease): two would double the API calls, though the label claim keeps runs single.
 	id := env("POD_NAME", "angband-controller")
 	lock := &resourcelock.LeaseLock{LeaseMeta: metav1.ObjectMeta{Name: "angband-controller", Namespace: ns},
 		Client: kc.CoordinationV1(), LockConfig: resourcelock.ResourceLockConfig{Identity: id}}
-	log.Info("angband-controller", "repositories", cfg.Repositories, "triggers", len(cfg.Triggers), "pollInterval", cfg.Interval().String(),
-		"maxRuns", cfg.MaxRuns, "apiCallsPerHour", apiCalls(cfg), "users", len(cfg.Users), "labeller", cfg.Labeller(),
+	log.Info("angband-controller", "pollInterval", cfg.Interval().String(), "maxRuns", cfg.MaxRuns, "users", len(users.All()),
 		"allowPersonal", cfg.AllowPersonal)
 	leaderelection.RunOrDie(ctx, leaderelection.LeaderElectionConfig{
 		Lock: lock, ReleaseOnCancel: true,
@@ -118,14 +126,4 @@ func main() {
 			OnStoppedLeading: func() { log.Info("not leading", "identity", id) },
 		},
 	})
-}
-
-// apiCalls is the polling's GitHub calls an hour (one list per repository and trigger), against the installation's
-// 5,000: the controller warns past half.
-func apiCalls(cfg *controller.Config) int {
-	n := int(time.Hour/cfg.Interval()) * len(cfg.Repositories) * len(cfg.Triggers)
-	if n > 2500 {
-		slog.Warn("polling uses more than half of the installation's API limit (5,000 an hour)", "callsPerHour", n)
-	}
-	return n
 }

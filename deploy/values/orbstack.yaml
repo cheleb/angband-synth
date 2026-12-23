@@ -27,31 +27,50 @@ secretStore:
   # angband/orbstack/users/<id>/CLAUDE_OAUTH (scope user in deploy/catalog/grants.yaml).
   personalKeys: [CLAUDE_OAUTH]
 
-# The users (plans/phase-7g-users.md; docs/guide/14-users.md): each gets angband-u-<id>, which must also be in
-# trust-manager's app.targetNamespaces. kube: a ServiceAccount in angband-users, made by scripts/user-context.sh.
+# The users (plans/phase-7g-users.md; docs/guide/14-users.md): each gets angband-u-<id>, made by
+# angband-users. kube (kubectl only; angband-api needs none): a ServiceAccount in angband-users, made by scripts/user-context.sh.
 users:
-- {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, kube: {user: "system:serviceaccount:angband-users:cheleb"}}
+- {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, githubId: 378539, kube: {user: "system:serviceaccount:angband-users:cheleb"}}
+
+# angband-api (phase 8; docs/guide/15-api.md). Off until its GitHub OAuth app exists, by hand: GitHub, Settings,
+# Developer settings, OAuth Apps, New OAuth App; callback URL webLogin's below; tick Enable Device Flow; a client
+# secret, in the store (docs/guide/16-web.md). Then set clientId below and enabled: true (plans/phase-8-api-and-web.md, "By hand"). Clients trust
+# the angband-ca CA (the ingress certificate's issuer).
+api:
+  enabled: true
+  host: angband-api.k8s.orb.local     # OrbStack sends every name under k8s.orb.local to its LoadBalancers
+  github: {clientId: "Ov23liHylqM5cep4xwEN"}
+  webLogin: {callbackUrl: "https://angband-web.k8s.orb.local/login/callback"}   # the OAuth app's callback URL too
+  admins: [04514825-751c-41dc-a831-3b199576fa1e]
+  signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
+  repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
+  organizations: {enabled: true}      # admins onboard organizations (docs/onboard-organization.md, through angband-api)
+  image: {digest: sha256:1d865a1e990c880badcc31689fd575150dbc5fc0823143cbc050f59f1bb295e0}   # pinned like the others
+
+# angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
+# store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
+web:
+  enabled: true
+  host: angband-web.k8s.orb.local
+  image: {digest: sha256:4d2e0c0f7c0796c6131775bedee59c0ebd58db9925f51cbf6ba04d5b572c669c}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:0836e694f9496c42393ceea1b95aedece9ce2b488aeb1be8e26fdcec58ba5f16}
+  image: {pullPolicy: Always, digest: sha256:24c7c749914e612aa3f78c4c3d6bd39b48d47a0bbea0c2d0578d4ed170af64de}
+reconciler:                              # angband-users
+  image: {digest: sha256:e372d14a06a60ba9c03ac09902a1eddf384dc8bf254986dffb13b120774fda21}
 cache:
-  image: {digest: sha256:0ccb0541aacfb433043102bb07d446ef4a20c0351047b4ff30ba834e6be2459e}
-logs:
-  image: {digest: sha256:93de03ecc0aa7d604e51f57a462ea4595ce3fc44a69dba5f1a034c9d85a468fd}
+  image: {digest: sha256:aff3860853d1260c4d61db672e17065f9ed571943c86a803494f81450ac3a08f}
 
-# angband-controller (phase 7d): an issue of angband-scala labelled angband:implement by someone with write permission
-# runs Orca's implement_tested flow on it (its PR opens only if the tests pass), on the organization's access.
+# angband-controller (phase 7d): a label on an issue starts a run. Which repositories, and their triggers, aren't here:
+# people onboard them on the web UI (docs/guide/16-web.md, "Your repositories"), or with angband repositories.
 controller:
+  allowPersonal: true
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:dd6cd4766a40a247cdb1fb63cea3b93fbe9f0384cbb2f2b659603ccb0ddc325e}
-  repositories: [AngbandSpike/angband-scala]
-  triggers:
-  - label: "angband:implement"
-    profile: orca
-    command: [orca, run, implement_tested, "{{.Task}}"]
+  image: {pullPolicy: Always, digest: sha256:688683fb0ea3bd666412fd7de8b7ac05e6e24db5f837189f23f55a989be72c6e}
+  # What their triggers may use: a profile's "Triggers may use it", on the web UI (Admin → Profiles).
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
 telemetry:
@@ -65,17 +84,6 @@ agents:
   image: angband/agent:dev
   imagePullPolicy: Never
   git: {name: angband-spike, email: angband-spike@users.noreply.github.com}
-  profiles:
-    # Orca (github.com/cheleb/angband-orca, plan 1): repo-rw's grant on the Orca image (its Anthropic credential is
-    # chosen apart: angband up --anthropic personal for your subscription), built on this machine with
-    # `make image` there. Its flows run claude, gh and git, and its builds (sbt, scala-cli, cs) download through the
-    # artifact cache: 10Gi for their caches in HOME (7f stage 2).
-    orca:
-      image: angband/orca:dev
-      workspace: {size: 10Gi}
-      secrets: [GITHUB_APP_RW]
-      hosts: [github.com, api.github.com, repo1.maven.org, repo.maven.apache.org, repo.scala-sbt.org]
-      repoScoped: [GITHUB_APP_RW]
-      env:
-        GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW
-        GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW
+  # The profiles are declared on the web UI (Admin → Profiles, docs/guide/16-web.md): orca, for Orca
+  # (github.com/cheleb/angband-orca), moved there on 2026-12-19 (docs/installation.md, part M). Only the chart's
+  # defaults stay here.

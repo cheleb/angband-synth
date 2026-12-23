@@ -50,6 +50,7 @@ only CI.
 | e2e stage 1: build the kind cluster `angband-e2e` (~3 min) | `make e2e-cluster` |
 | e2e stage 1: the suite (~10 min) | `make e2e` |
 | e2e stage 1: some tests only | `make e2e E2E_ARGS='-run TestPhase7'` |
+| e2e stage 1: one half of the suite, as CI runs it (1, 2, or web) | `make e2e E2E_ARGS="$(test/e2e/shard.sh 1)"` |
 | e2e stage 1: delete the cluster | `test/e2e/setup.sh delete` |
 | e2e stage 1: dump state and logs after a failure | `test/e2e/dump-logs.sh <dir>` |
 | e2e stage 2, real GitHub and Anthropic on OrbStack (pause auto-sync first, resume after; it refuses to start otherwise) | `make e2e-real` |
@@ -67,9 +68,11 @@ Stage 2 creates and closes an issue and a pull request in the test repo, and pus
 | The same, pasted at a prompt that doesn't echo (or piped): no file at all | `scripts/store.sh put --env orbstack <KEY> -` |
 | Your Claude subscription's token, or its renewal (about yearly; [page 12](guide/12-claude-subscription.md)) | `claude setup-token`, then `scripts/store.sh put --env orbstack CLAUDE_OAUTH -` |
 | Remove a value no longer used | `scripts/store.sh delete --env orbstack <KEY>` |
-| A user's own store token: writes their values only (a file to hand to them) | `scripts/store.sh setup-user --env <env> --user <id>` |
-| A user's personal value (`scope: user`, e.g. their subscription) | `scripts/store.sh put --env <env> --user <id> CLAUDE_OAUTH -` |
+| Store your own personal value (`scope: user`, e.g. your Claude subscription), see when you did, delete it | `angband secrets set CLAUDE_OAUTH` (paste it; or pipe it in), `angband secrets`, `angband secrets delete CLAUDE_OAUTH` |
+| Without angband-api, a user's own store token: writes their values only (a file to hand to them) | `scripts/store.sh setup-user --env <env> --user <id>` |
+| The same for a user, as an admin | `scripts/store.sh put --env <env> --user <id> CLAUDE_OAUTH -` |
 | Which personal values a user has | `scripts/store.sh status --env <env> --user <id>` |
+| angband-api's own value, the web UI's | `scripts/store.sh put --env <env> --api GITHUB_OAUTH_CLIENT_SECRET -`, `… --web DATABASE_PASSWORD -` |
 | GitHub App key into Transit (new key, or a new version: a rotation) | `scripts/store.sh import-app-key --env orbstack <file.pem>` |
 | Once per cluster / per environment | `scripts/store.sh init`, then `scripts/store.sh setup --env <env> --egress-namespace <ns>` |
 
@@ -82,10 +85,17 @@ minted` with the new `key` fingerprint in angband-authz's log → delete the old
 
 | What | Command |
 |---|---|
-| Apply the catalog (stays manual while it holds private IDs, in `~/.config/angband-catalog/<kube context>/`: `wif.env`, `github-app.env`) | `scripts/render-grants.sh orbstack \| kubectl apply -f -` |
-| A new repository for agents (the App's installation, then the catalog's ceiling) | [onboard-new-repo.md](onboard-new-repo.md) |
-| The cluster's signing key rotated: re-upload the JWKS to Anthropic | `spike/secret-injection/scripts/wif-rotate-jwks.sh` |
+| Apply the catalog (no private ID since step 17) | `scripts/render-grants.sh orbstack \| kubectl apply -f -` |
+| … the rollback: the catalog with its IDs (`wif.env`, `github-app.env` in `~/.config/angband-catalog/<kube context>/`) | `scripts/render-grants.sh --with-ids orbstack \| kubectl apply -f -` |
+| The first organization's `GitHubInstallation` (from `github-app.env`, the catalog's Transit key), linked | `scripts/render-installation.sh --first --anthropic <name> orbstack <Owner> \| kubectl apply -f -` |
+| An Anthropic organization (from `wif_<name>.env`) | `scripts/render-anthropic-organization.sh <name> \| kubectl apply -f -` |
+| An Anthropic organization, as an admin (its rule trusting this cluster) | `angband organizations anthropic add <name> --organization-id … --federation-rule fdrl_…`; `remove <name>` once unlinked |
+| A new repository for agents (the App's installation; nothing in Angband) | [onboard-new-repo.md](onboard-new-repo.md) |
+| The cluster's signing key rotated: which Anthropic organizations to re-upload the keys to | `scripts/wif-rotate-jwks.sh` ([runbook](guide/09-operations.md#the-clusters-signing-key-rotated)) |
+| … then each one (its admin's token) | `ANTHROPIC_AUTH_TOKEN=… scripts/wif-rotate-jwks.sh --apply <name>` (`--apply --catalog` for a catalog with IDs) |
 | Stop federation entirely | delete the federation rule in Anthropic's Console |
+
+**A new organization: its GitHub App**, created, installed, its key in the store, the catalog: [onboard-organization.md](onboard-organization.md).
 
 **Give the GitHub App a new permission** (for example, Pull requests: write, so agents can open PRs). A token can
 never have more than the App itself has, so the order matters: GitHub first, the catalog after.
@@ -130,21 +140,32 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | The cluster is ready for agents: the defaults and the two Roles (from the chart) | `kubectl -n angband-agents get configmap angband-agents && kubectl -n angband-agents get role angband-agent-operator && kubectl -n angband-egress get role angband-agent-logs` |
 | Build the agent image on OrbStack (images/agent, with claude; before the first `up`, and after each change to it) | `make agent-image` |
 | Which agent image `up` will use | `kubectl -n angband-agents get configmap angband-agents -o jsonpath='{.data.config\.yaml}' \| grep -E '^(image\|imagePullPolicy):'` |
-| Add a user, with a namespace of their own (cluster admin; [page 14](guide/14-users.md#adding-a-user)) | In the values' `users`: `{id: <uuidgen \| tr A-F a-f>, github: <handle>, kube: {user: <name>}}`; add `angband-u-<id>` to trust-manager's `app.targetNamespaces` (`angband-check-prereqs` tells if not); give them a kubeconfig whose context names `angband-u-<id>` |
+| Add a user, with a namespace of their own (cluster admin; [page 14](guide/14-users.md#adding-a-user)) | In the values' `users`: `{id: <uuidgen \| tr A-F a-f>, github: <handle>, githubId: <number>, kube: {user: <name>}}`; after the sync, angband-users makes their namespace (`kubectl get user <id>`: `Ready`); for kubectl, a kubeconfig whose context names `angband-u-<id>` |
+| Who asked to join, and everyone else (an admin, [page 14](guide/14-users.md#signing-up)) | `angband users` |
+| Let someone in, or not (an admin) | `angband users approve <handle>`, `angband users reject <handle>` |
+| Make someone a user who hasn't asked (an admin) | `angband users add <handle>` |
+| Suspend a user: refused at once, their namespace and agents stay (an admin) | `angband users suspend <handle>`; back in: `approve`. With kubectl: `kubectl patch user <id> --type merge -p '{"spec":{"state":"suspended"}}'` |
+| Each user's personal Secrets, and whether they're synced | `kubectl -n angband-user-secrets get externalsecrets` |
+| The users, and whether each one's namespace and bindings are in place | `kubectl get users` (`kubectl get user <id> -o yaml`: the reason in `status.conditions`) |
 | A user's ServiceAccount and kubeconfig (cluster admin; run again to renew its token) | `scripts/user-context.sh <name> <id>`, then `export KUBECONFIG=~/.kube/angband-<name>` |
 | Your default Anthropic credential (a user, in your namespace) | `kubectl create configmap angband-user --from-literal=anthropic=personal` (`--anthropic` on `up` still wins) |
 | Let someone run agents in the shared namespace (cluster admin) | `kubectl -n <agents ns> create rolebinding <user>-agents --role angband-agent-operator --user <user>`, and in the egress namespace `--role angband-agent-logs` |
 | Start a per-repo agent (StatefulSet + workspace + grant) | `angband up <owner/repo> [--ttl 8h]` |
+| The same from the web UI, and extend or stop it | the *Agents* page ([page 16](guide/16-web.md#starting-one)) |
 | The same, with `claude` on your Claude subscription instead of federation ([page 12](guide/12-claude-subscription.md)) | `angband up <owner/repo> --anthropic personal` (Orca: `--profile orca --anthropic personal`) |
 | Run a command in it (interactive when in a terminal) | `angband exec <agent> -- <cmd…>` |
 | Extend its session | `angband extend <agent> [--ttl 8h]` |
 | Every agent, or one | `angband status [<agent>]` |
 | Does the agent's image follow the agent image contract? ([page 10](guide/10-agent-images.md)) | `angband check <agent>` |
-| What angband-authz decided for it (through angband-logs: only for agents in a namespace where you may read pods' logs) | `angband logs <agent> [--since 10m] [-f]` |
+| What angband-authz decided for it (through angband-api: your own namespace's agents only) | `angband logs <agent> [--since 10m] [-f]` |
 | Stop it (asks first) | `angband down <agent> [--keep-workspace]` |
 | **An Orca agent** (angband-orca's image, built with its `make image`; the App needs `pull_requests: write`, below) | `angband up <owner/repo> --profile orca`, then `angband exec <agent> -- orca run quick_tested "<task>"` |
 | Orca with the project's tests as a gate (`test` in `.orca/settings.properties`; Orca's built-in flows never run it): the PR opens only if they pass | `orca run quick_tested "<task>"` or `orca run implement_tested "<task>"` |
 | A bigger workspace for a profile's agents (builds' caches; new agents only: `down`, then `up`) | `workspace: {size: 10Gi}` under `agents.profiles.<name>` in the values |
+| The profiles (`Profile` objects: the chart's, from `agents.profiles`, have no `declaredBy`) | `kubectl get profiles` |
+| What a profile may hold, beyond its schema (the admission policy's parameters) | `kubectl -n angband-agents get configmap angband-profiles -o yaml` |
+| What the controller's runs may hold (angband-users': the chart's floor and the trigger profiles') | `kubectl -n angband-agents get configmap angband-controller-limits -o yaml` |
+| Declare a profile, as an Angband admin ([page 15](guide/15-api.md#profiles-declared-by-an-admin-step-12b)) | `curl -X PUT $API/profiles/<name> -d '{"hosts":[…],"secrets":[…]}'`, or the web UI from step 12c |
 | Orca's worktrees (`orca run --worktree`; Orca never removes them) | `angband exec <agent> -- git worktree list`, then `git worktree remove .orca/worktrees/<key>` and `git branch -D <branch>` |
 
 `angband` picks the cluster as kubectl does (`--context`, `--kubeconfig`), and the namespace from `-n`, else the
@@ -196,15 +217,55 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 |---|---|
 | Start a run from an issue (as someone with `write`) | put the trigger label on it (OrbStack: `angband:implement` on `angband-scala`) |
 | Run it again (after `angband:done`, `angband:failed`, or a refusal) | remove the outcome label, put the trigger label on again |
+| Have a repository's labelled issues start runs (you're its admin on GitHub), see the declared ones, remove one | `angband repositories declare <owner/repo>`, then `angband repositories trigger <owner/repo> <label> --profile <p> -- <command> '{{.Task}}'`; `angband repositories`; `angband repositories remove <owner/repo>` |
+| The same from the web UI: prepare one, put it up or down | the *Repositories* page ([page 16](guide/16-web.md#your-repositories)) |
+| What's watched, with which labels, or why not | `kubectl get repositories.angband.io` (the message: `kubectl describe repository.angband.io <name>`) |
+| Watch another repository, with its own triggers (an admin) | a `Repository` object ([page 13](guide/13-triggers.md#what-it-watches-repository-objects)), or `controller.repositories` in the values |
 | A trigger whose runs act as the label's author, in their namespace | `runAs: labeller` (or `labeller-or-federated`) on the trigger; their subscription only with `controller.allowPersonal: true` |
 | A labeller's run, from the user's own context (their namespace) | `angband runs`, `angband output <run> -f` |
 | The runs, their state and exit codes | `angband runs [<run>]` |
 | A run's output (stays an hour after it ends) | `angband output <run> [-f]` |
+| The organization's runs (triggers with `runAs: federated`), an Angband admin | `angband runs --organization`, `angband output <run> -f --organization`, or the web UI's `/organization-runs` |
 | Stop a run (its pod and grant go with it) | `angband down <run>` |
 | What the controller decided | `kubectl -n angband-agents logs deploy/angband-controller` (`run started`, `refused`, `run reported`) |
 | Its GitHub calls, as angband-authz saw them | `angband logs angband-controller` |
 | A new controller image: pinned (OrbStack), merge the bot's PR; on the tag, restart **after** CI published it | `gh pr list --head bot/image-digests`, or `kubectl -n angband-agents rollout restart deploy/angband-controller` |
 | Its grant, and whether angband-authz accepted it | `kubectl -n angband-agents get agentgrant angband-controller -o jsonpath='{.status.conditions}'` |
+
+## The API (angband-api; [page 15](guide/15-api.md))
+
+| To | Run |
+|---|---|
+| A user's GitHub account number (`users[].githubId`) | `gh api users/<handle> --jq .id` |
+| Is it up, which version | `curl --cacert <angband-ca> https://<api.host>/v1/info` |
+| Log in (device flow): start, approve the code on github.com/login/device, then ask for the token | `curl -X POST …/v1/login/device`, then `curl -X POST …/v1/login/device/token -H 'Content-Type: application/json' -d '{"loginId":"…"}'` |
+| Whom it may impersonate | `kubectl get clusterrole angband-api-users -o yaml` (angband-users writes it) |
+| Its log (logins refused, calls) | `kubectl -n angband-api logs deploy/angband-api` |
+| Its configuration as it reads it (the OAuth app, defaults; the users are `kubectl get users`) | `kubectl -n angband-api get configmap angband-api -o jsonpath='{.data.config\.yaml}'` |
+| The ingress gateway's address and certificate | `kubectl -n angband-ingress get svc angband-ingress`, `kubectl -n angband-ingress get certificate angband-api-tls` |
+| Start an agent, each step as it happens | `curl -N -X PUT …/v1/agents/<name> -H 'Accept: text/event-stream' -H 'Content-Type: application/json' -d '{"repository":"owner/repo"}'` |
+| Extend, check, delete an agent | `curl -X POST …/v1/agents/<name>/extend -d '{"ttlSeconds":7200}'`, `curl …/v1/agents/<name>/check`, `curl -X DELETE …/v1/agents/<name>` |
+| A run's output, followed; stop it | `curl -N '…/v1/runs/<run>/output?follow=true'`, `curl -X DELETE …/v1/runs/<run>` |
+| Change my credential choices | `curl -X PUT …/v1/me/preferences -H 'Content-Type: application/json' -d '{"credentials":{"anthropic":"personal"}}'` |
+| Ask to join (not a user yet) | `angband signup --api https://<api.host> [--ca <angband-ca>]`, then wait for an admin |
+| Use the CLI through the API (no kubeconfig needed) | `angband login --api https://<api.host> [--ca <angband-ca>]`, then any user command (without a login, a user command is refused); `angband logout` to forget it |
+| The kubeconfig's way (an admin's, break-glass) | add `--kubeconfig <file>`, `--context <ctx>` or `-n <ns>`; `angband cache` always is |
+| e2e: the API tests only | `make e2e E2E_ARGS="-run TestAPI"` (T119 reads, T120 actions); `-run TestCLILogin` (T121) |
+
+## The web UI (angband-web; [page 16](guide/16-web.md))
+
+| To | Run |
+|---|---|
+| Is it up | `curl --cacert <angband-ca> https://<web.host>/api/health` |
+| Its log (logins, who approved or refused whom) | `kubectl -n angband-web logs deploy/angband-web` |
+| Who asked to join | the *Requests* page, as an admin; or `kubectl -n angband-web exec deploy/angband-web-db -- psql -U angband_web -d angband_web -c 'select github, state, requested_at from registrations'` |
+| Its database's password, synced from the store or not | `kubectl -n angband-web get externalsecret angband-web-db` |
+| Back up its database (restore: [page 16](guide/16-web.md#the-databases-backup)) | `kubectl -n angband-web exec deploy/angband-web-db -- pg_dump -U angband_web --clean --if-exists angband_web > web.sql` |
+| Sign everyone out | `kubectl -n angband-web rollout restart deploy/angband-web` |
+| Its image, built here and scanned (needs a JDK, sbt, bun, osv-scanner) | `make web-content web-image web-image-vuln` |
+| e2e: the profiles as objects, and declared through the API (T139, T140) | `make e2e E2E_ARGS="-run 'TestProfileObjects|TestAPIProfiles'"` |
+| e2e: the profiles, for the admins, in the web UI (T141) | `make e2e E2E_ARGS="-run TestWebProfiles"` |
+| e2e: the web UI's tests only | `make e2e E2E_ARGS="-run TestWeb"` (T129, T131, T132, T133, T134, T135, T136, T137, T138, T141) |
 
 ## When something is denied
 

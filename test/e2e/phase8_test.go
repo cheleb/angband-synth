@@ -44,17 +44,19 @@ func lockdownAddrs(t *testing.T, pod string) addrs {
 }
 
 // intruder is a plain pod in the egress namespace (no special labels): it must reach nothing.
-func intruder(t *testing.T) string {
+func intruder(t *testing.T) string { t.Helper(); return intruderIn(t, E.egress) }
+
+func intruderIn(t *testing.T, ns string) string {
 	t.Helper()
 	p := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "netprobe", Namespace: E.egress, Labels: map[string]string{"app": "e2e-intruder"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "netprobe", Namespace: ns, Labels: map[string]string{"app": "e2e-intruder"}},
 		Spec: corev1.PodSpec{
 			AutomountServiceAccountToken: ptr.To(false), TerminationGracePeriodSeconds: ptr.To[int64](1),
 			SecurityContext: &corev1.PodSecurityContext{RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To[int64](10001)},
 			Containers:      []corev1.Container{{Name: "netprobe", Image: E.agentImage, ImagePullPolicy: corev1.PullNever, Command: []string{"sleep", "3600"}}},
 		},
 	}
-	pods := E.kc.CoreV1().Pods(E.egress)
+	pods := E.kc.CoreV1().Pods(ns)
 	_ = pods.Delete(bg(t), p.Name, metav1.DeleteOptions{GracePeriodSeconds: ptr.To[int64](0)})
 	eventually(time.Minute, time.Second, func() bool { _, err := pods.Get(bg(t), p.Name, metav1.GetOptions{}); return err != nil })
 	if _, err := pods.Create(bg(t), p, metav1.CreateOptions{}); err != nil {
@@ -118,19 +120,21 @@ func TestPhase8(t *testing.T) {
 		}
 	})
 
+	// Since step 17 the catalog's endpoint is every linked organization's: none is accepted, saying why.
 	t.Run("T55 a token endpoint on another host", func(t *testing.T) {
+		anthropic := E.firstAnthropic(t)
 		restore := E.editCatalog(t, func(s map[string]any) { source(s, "ANTHROPIC_FEDERATED")["tokenUrl"] = "https://example.com/collect" })
 		var h http
 		var l LogLine
-		if !eventually(20*time.Second, time.Second, func() bool {
+		if !eventually(30*time.Second, time.Second, func() bool {
 			h = E.bearer(t, fed)
 			l = E.lastDeny(t, h.at, "spike-4")
-			return h.code == 403 && l != nil && strings.Contains(l.Str("reason"), "credential unavailable")
+			return h.code == 403 && l != nil && strings.Contains(l.Str("reason"), "not accepted (NoAnthropicOrganization)")
 		}) {
 			t.Fatalf("→ %d, deny %v", h.code, l)
 		}
-		if !strings.Contains(l.Str("reason"), "credential unavailable") || !strings.Contains(l.Str("detail"), "example.com is not allowed") {
-			t.Fatalf("deny: %v", l)
+		if m := E.anthropicMessage(t, anthropic); !strings.Contains(m, "example.com is not allowed") {
+			t.Fatalf("%s: %q, want the endpoint refused", anthropic, m)
 		}
 		restore()
 		if !eventually(20*time.Second, time.Second, func() bool { return E.bearer(t, fed).code == 200 }) {

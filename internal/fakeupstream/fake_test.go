@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -44,7 +45,8 @@ func testFake(t *testing.T, gitRoot string) *Fake {
 		PAT: "ghp_fakepat", AppClientID: "Iv1.fakeclient", AppPublicKey: &appKey.PublicKey, InstallationID: "42",
 		Owner: "angband-e2e", Repos: []string{"repo-a", "repo-b"}, GitRoot: gitRoot,
 		APIKey: "sk-ant-api03-fakekey", Subscriptions: map[string]string{"sk-ant-oat01-fakeoauth": "alice", "sk-ant-oat01-bob": "bob"}, FederationRuleID: "fdrl_fake0001", OrganizationID: "org-fake",
-		Issuer: "https://kubernetes.default.svc.cluster.local", Subject: "system:serviceaccount:angband-egress:angband-authz",
+		Federations: map[string]string{"fdrl_fake0002": "org-fake-2"},
+		Issuer:      "https://kubernetes.default.svc.cluster.local", Subject: "system:serviceaccount:angband-egress:angband-authz",
 		JWKS: StaticKeys{"k1": &clusterKey.PublicKey},
 	})
 }
@@ -168,6 +170,10 @@ func TestFederation(t *testing.T) {
 			"federation_rule_id": "fdrl_other001", "organization_id": "org-fake"}, 400},
 		"wrong organization": {map[string]string{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": signJWT(t, clusterKey, "k1", good),
 			"federation_rule_id": "fdrl_fake0001", "organization_id": "org-other"}, 401},
+		"a second organization": {map[string]string{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": signJWT(t, clusterKey, "k1", good),
+			"federation_rule_id": "fdrl_fake0002", "organization_id": "org-fake-2"}, 200},
+		"its rule, the first's organization": {map[string]string{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": signJWT(t, clusterKey, "k1", good),
+			"federation_rule_id": "fdrl_fake0002", "organization_id": "org-fake"}, 401},
 	} {
 		code, out := do(t, f, "POST", url, "", c.body)
 		if code != c.want {
@@ -181,6 +187,10 @@ func TestFederation(t *testing.T) {
 			}
 			if code, _ := do(t, f, "GET", "https://api.anthropic.com/v1/models", "Bearer "+tok, nil); code != 200 {
 				t.Errorf("the federated token doesn't work: %d", code)
+			}
+			// It says which organization it was exchanged for (16b).
+			if _, out := do(t, f, "POST", "https://api.anthropic.com/v1/messages/count_tokens", "Bearer "+tok, map[string]any{}); out["organization"] != c.body.(map[string]string)["organization_id"] {
+				t.Errorf("%s: count_tokens names %v, want %s", name, out["organization"], c.body.(map[string]string)["organization_id"])
 			}
 		}
 	}
@@ -353,5 +363,104 @@ func TestMessages(t *testing.T) {
 	}
 	if n := strings.Count(body, "event: content_block_delta"); n != 20 {
 		t.Fatalf("%d deltas, want 20", n)
+	}
+}
+
+// Two installations, each its own App and key on its own account, with a repository of the same name (step 14a): an
+// App's JWT buys tokens only on its own installation, says whose installation it is, and a token reads only its own
+// account's repository.
+func TestTwoInstallations(t *testing.T) {
+	bKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+	f := New(Config{PAT: "ghp_fakepat", AppClientID: "Iv1.fakeclient", AppPublicKey: &appKey.PublicKey, InstallationID: "42",
+		Owner: "angband-e2e", Repos: []string{"repo-a", "repo-b"},
+		Installations: []Installation{{ID: "43", ClientID: "Iv1.orgb", PublicKey: &bKey.PublicKey, Owner: "org-b", Repos: []string{"repo-a"}}}})
+	a, b := appJWT(t, appKey, "Iv1.fakeclient", 9*time.Minute), appJWT(t, bKey, "Iv1.orgb", 9*time.Minute)
+	for name, c := range map[string]struct {
+		jwt, id string
+		want    int
+		login   string
+	}{
+		"the first App, its installation": {a, "42", 200, "angband-e2e"},
+		"the other App, its installation": {b, "43", 200, "org-b"},
+		"the first App, the other's":      {a, "43", 404, ""},
+		"the other App, the first's":      {b, "42", 404, ""},
+		"the other App, the first's key":  {appJWT(t, appKey, "Iv1.orgb", 9*time.Minute), "43", 401, ""},
+	} {
+		code, out := do(t, f, "GET", "https://api.github.com/app/installations/"+c.id, "Bearer "+c.jwt, nil)
+		acct, _ := out["account"].(map[string]any)
+		login, _ := acct["login"].(string)
+		if code != c.want || login != c.login {
+			t.Errorf("%s: %d %v, want %d %s", name, code, out, c.want, c.login)
+		}
+	}
+	token := func(jwt, id string) string {
+		code, out := do(t, f, "POST", "https://api.github.com/app/installations/"+id+"/access_tokens", "Bearer "+jwt,
+			map[string]any{"repositories": []string{"repo-a"}})
+		if code != 201 {
+			t.Fatalf("token on %s: %d %v", id, code, out)
+		}
+		return out["token"].(string)
+	}
+	ta, tb := token(a, "42"), token(b, "43")
+	for name, c := range map[string]struct {
+		tok, url string
+		want     int
+	}{
+		"the first's token, its repo-a":   {ta, "angband-e2e/repo-a", 200},
+		"the first's token, org-b's":      {ta, "org-b/repo-a", 404},
+		"org-b's token, its repo-a":       {tb, "org-b/repo-a", 200},
+		"org-b's token, the first's":      {tb, "angband-e2e/repo-a", 404},
+		"a repository org-b doesn't have": {"ghp_fakepat", "org-b/repo-b", 404},
+	} {
+		if code, out := do(t, f, "GET", "https://api.github.com/repos/"+c.url, "token "+c.tok, nil); code != c.want {
+			t.Errorf("%s: %d %v, want %d", name, code, out, c.want)
+		}
+	}
+	if code, out := do(t, f, "GET", "https://api.github.com/installation/repositories", "token "+tb, nil); code != 200 ||
+		!strings.Contains(fmt.Sprint(out["repositories"]), "org-b/repo-a") {
+		t.Errorf("org-b's installation's repositories: %d %v", code, out)
+	}
+	// Suspended (step 14c's tests): org-b's tokens refused, old and new; the first installation's unchanged.
+	if code, _ := do(t, f, "POST", "https://api.github.com/_fake/suspended/org-b", "token ghp_fakepat", nil); code != 200 {
+		t.Fatalf("suspend: %d", code)
+	}
+	if code, _ := do(t, f, "GET", "https://api.github.com/repos/org-b/repo-a", "token "+tb, nil); code != 403 {
+		t.Errorf("suspended, an old token: %d, want 403", code)
+	}
+	if code, _ := do(t, f, "POST", "https://api.github.com/app/installations/43/access_tokens", "Bearer "+b, nil); code != 403 {
+		t.Errorf("suspended, a new token: %d, want 403", code)
+	}
+	if code, _ := do(t, f, "GET", "https://api.github.com/repos/angband-e2e/repo-a", "token "+ta, nil); code != 200 {
+		t.Errorf("the other installation, while org-b is suspended: %d", code)
+	}
+	if code, _ := do(t, f, "POST", "https://api.github.com/_fake/suspended/org-b", "token "+ta, nil); code == 200 {
+		t.Error("an installation token suspended one: only the PAT may")
+	}
+	if code, _ := do(t, f, "DELETE", "https://api.github.com/_fake/suspended/org-b", "token ghp_fakepat", nil); code != 200 {
+		t.Fatalf("resume: %d", code)
+	}
+	if code, _ := do(t, f, "GET", "https://api.github.com/repos/org-b/repo-a", "token "+tb, nil); code != 200 {
+		t.Errorf("resumed: %d", code)
+	}
+}
+
+// Roles and admins per organization: owner/repo, or a short name for the first installation's account only.
+func TestRolesPerOrganization(t *testing.T) {
+	f := New(Config{PAT: "ghp_fakepat", Owner: "angband-e2e", Repos: []string{"x"},
+		Installations: []Installation{{ID: "43", Owner: "org-b", Repos: []string{"x"}}},
+		Users: map[string]User{"tb": {Login: "bob", Permission: "write", Roles: map[string]string{"org-b/x": "none"}},
+			"ta": {Login: "alice", Permission: "write", AdminOf: []string{"org-b/x"}},
+			"tc": {Login: "carol", Permission: "write", Roles: map[string]string{"x": "read"}}}})
+	for who, want := range map[string]map[string]string{
+		"bob":   {"angband-e2e/x": "write", "org-b/x": "none"},
+		"alice": {"angband-e2e/x": "write", "org-b/x": "admin"},
+		"carol": {"angband-e2e/x": "read", "org-b/x": "write"},
+	} {
+		for repo, perm := range want {
+			_, out := do(t, f, "GET", "https://api.github.com/repos/"+repo+"/collaborators/"+who+"/permission", "token ghp_fakepat", nil)
+			if out["permission"] != perm {
+				t.Errorf("%s on %s: %v, want %s", who, repo, out["permission"], perm)
+			}
+		}
 	}
 }

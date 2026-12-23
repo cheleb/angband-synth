@@ -22,13 +22,38 @@ testUpstreams:
   address: angband-fake-upstream.angband-e2e-upstream.svc.cluster.local
 
 # Three users (plans/phase-7g-users.md): their kube subjects are ServiceAccounts the tests make (test/e2e/users_test.go),
-# named as Kubernetes authenticates them. setup.sh adds their namespaces to trust-manager's targetNamespaces.
+# named as Kubernetes authenticates them. setup.sh adds their namespaces to trust-manager's targetNamespaces. Their
+# githubIds are the fake GitHub's accounts (FAKE_GITHUB_IDS in test/e2e/manifests/fake-upstream.yaml).
 users:
-- {id: a11ce000-0000-4000-8000-000000000001, github: e2e-alice, kube: {user: "system:serviceaccount:angband-agents:e2e-alice"}}
-- {id: b0b00000-0000-4000-8000-000000000002, github: e2e-bob, kube: {user: "system:serviceaccount:angband-agents:e2e-bob"}}
-- {id: ca401000-0000-4000-8000-000000000003, github: e2e-carol, kube: {user: "system:serviceaccount:angband-agents:e2e-carol"}}   # no personal value
+- {id: a11ce000-0000-4000-8000-000000000001, github: e2e-alice, githubId: 90001, kube: {user: "system:serviceaccount:angband-agents:e2e-alice"}}
+- {id: b0b00000-0000-4000-8000-000000000002, github: e2e-bob, githubId: 90002, kube: {user: "system:serviceaccount:angband-agents:e2e-bob"}}
+- {id: ca401000-0000-4000-8000-000000000003, github: e2e-carol, githubId: 90003, kube: {user: "system:serviceaccount:angband-agents:e2e-carol"}}   # no personal value
 
-# The catalog, as on OrbStack, with the fake's made-up IDs (the fake checks them).
+# angband-api (phase 8): its GitHub is the fake's (the OAuth app's made-up client id, which the fake checks), its
+# ingress gateway reached by the tests through a port-forward (no LoadBalancer on kind).
+api:
+  enabled: true
+  image: {repository: angband-api, tag: e2e, pullPolicy: Never}    # built and loaded into kind by setup.sh
+  host: api.angband-e2e.test
+  internal: true                     # on 8444, never on the public port (T130); OrbStack and kind publish it
+  github: {clientId: Ov23e2etestoauth}
+  webLogin: {callbackUrl: "https://web.angband-e2e.test/login/callback"}
+  admins: [a11ce000-0000-4000-8000-000000000001]                   # Alice
+  signup: {enabled: true}
+  repositories: {enabled: true}
+  organizations: {enabled: true}        # Alice onboards org-c (T148)
+  minClientVersions: {angband-e2e: 1.0.0}
+  ingress: {serviceType: ClusterIP}
+
+# The web UI (phase 8, step 8), through the same gateway.
+web:
+  enabled: true
+  image: {repository: angband-web, tag: e2e, pullPolicy: Never}    # built and loaded into kind by setup.sh
+  host: web.angband-e2e.test
+
+# The catalog, as on OrbStack since step 17 (plans/catalog-free-organizations.md): no installation and no Anthropic
+# organization of its own. The first organization, angband-e2e, is a GitHubInstallation linked to the
+# AnthropicOrganization e2e, with the fake's made-up IDs (the fake checks them): setup.sh renders both with the scripts.
 catalog:
   create: true
   secrets:
@@ -40,17 +65,14 @@ catalog:
       placeholder: ANGBAND_PH_ANTHROPIC_FEDERATED
       hosts: [api.anthropic.com]
       surfaces: [authorization]
-      source: {type: anthropic-wif, federationRuleId: fdrl_e2etest0001, organizationId: e2e-org-0001, workspaceId: wrkspc_e2etest01}
+      source: {type: anthropic-wif}   # the endpoint and audience only: each organization's own IDs, linked
     GITHUB_APP_RO:
       placeholder: ANGBAND_PH_GITHUB_APP_RO
       hosts: [github.com, api.github.com]
       surfaces: [authorization]
       source:
         type: github-app
-        clientId: Iv1.e2etest
-        installationId: "4242"
-        signer: {transit: {key: github-app-e2e}}
-        repositories: [angband-spike, angband-spike-other]
+        repositories: [angband-e2e/angband-spike, angband-e2e/angband-spike-other]   # an optional ceiling, kept on this one secret (T65); the others have none (decision 33)
         permissions: {contents: read}
     GITHUB_APP_RW:
       placeholder: ANGBAND_PH_GITHUB_APP_RW
@@ -58,10 +80,6 @@ catalog:
       surfaces: [authorization]
       source:
         type: github-app
-        clientId: Iv1.e2etest
-        installationId: "4242"
-        signer: {transit: {key: github-app-e2e}}
-        repositories: [angband-spike, angband-spike-other]
         permissions: {contents: write, pull_requests: write}   # as on OrbStack: triggered runs open PRs (T108)
     # angband-controller's own (phase 7d): it reads and labels issues, comments, and lists PRs.
     GITHUB_APP_TRIGGERS:
@@ -70,11 +88,16 @@ catalog:
       surfaces: [authorization]
       source:
         type: github-app
-        clientId: Iv1.e2etest
-        installationId: "4242"
-        signer: {transit: {key: github-app-e2e}}
-        repositories: [angband-spike, angband-spike-other]
         permissions: {issues: write, pull_requests: read}
+    # angband-api's (phase 8, step 7b): whether the App reaches a repository, and who its admins are.
+    GITHUB_APP_CHECK:
+      placeholder: ANGBAND_PH_GITHUB_APP_CHECK
+      hosts: [api.github.com]
+      surfaces: [authorization]
+      source:
+        type: github-app
+        permissions: {metadata: read}
+        installation: true   # the only App secret a grant may hold unscoped (decision 33)
     # Injected: no placeholder; angband-authz sets it for agents granted it, on the mirror's requests only.
     E2E_MIRROR_READ: {hosts: [mirror.angband-e2e.test], inject: {header: Authorization, scheme: basic}}
 
@@ -84,6 +107,9 @@ secretStore:
   transit: {enabled: true}
   keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, E2E_MIRROR_READ]
   personalKeys: [CLAUDE_OAUTH]
+
+reconciler:
+  image: {repository: angband-users, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
 
 authz:
   image: {repository: angband-authz, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
@@ -111,13 +137,13 @@ agents:
     mirror: {secrets: [GITHUB_APP_RW, E2E_MIRROR_READ], hosts: [github.com, api.github.com, mirror.angband-e2e.test],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
 
-logs:
-  image: {repository: angband-logs, tag: e2e, pullPolicy: Never}    # built and loaded into kind by setup.sh
 
 # angband-controller (phase 7d, T108-T115): the fake GitHub's issues start runs. maxRuns 1 and the shortest interval,
-# so the tests see a wait and don't wait long. The commands are the tests', not Orca.
+# so the tests see a wait and don't wait long. The commands are the tests', not Orca. Every run is its labeller's (step
+# 15d), on their subscription by default: allowed here, where the subscriptions are made up (no terms to read).
 controller:
   enabled: true
+  allowPersonal: true
   image: {repository: angband-controller, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
   pollInterval: 15s
   maxRuns: 1
@@ -136,8 +162,8 @@ controller:
   - label: "angband:e2e-sleep"
     profile: repo-rw
     command: [sleep, "45"]
-  # Runs as the label's author (plans/phase-7g-users.md, step 4): in their namespace, with their own credentials;
-  # refused for someone who isn't a user (T118).
+  # Runs as the label's author (plans/phase-7g-users.md, step 4), as every trigger since step 15d: in their namespace,
+  # with their own credentials; refused for someone who isn't a user (T118).
   - label: "angband:e2e-me"
     profile: repo-rw
     runAs: labeller

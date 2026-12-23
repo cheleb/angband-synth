@@ -4,7 +4,10 @@
 // It serves HTTPS on :8443 with leaf certificates it issues at start-up from the test CA (FAKE_CA_DIR/tls.crt,
 // tls.key): one for the served names, and an already expired one for FAKE_EXPIRED_HOST (the upstream-verification
 // test). Credentials are test values from FAKE_SECRETS_DIR (pat, api-key, claude-oauth-<who>, triage-token,
-// writer-token-<login>, app-public-key.pem).
+// writer-token-<login>, app-public-key.pem). FAKE_OAUTH_CLIENT_ID is angband-api's OAuth app,
+// FAKE_OAUTH_CALLBACK its callback URL (its client secret is the file oauth-client-secret), and
+// FAKE_GITHUB_IDS gives people's account numbers, login=id,… (what angband-api matches a login on); FAKE_GITHUB_ADMINS,
+// login=repository,…, who is admin of which (who may declare it: phase 8, step 7b).
 package main
 
 import (
@@ -26,6 +29,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -60,20 +64,51 @@ func run(log *slog.Logger) error {
 		}
 		return strings.TrimSpace(string(b))
 	}
-	var appKey *rsa.PublicKey
-	if p := read("app-public-key.pem"); p != "" {
+	publicKey := func(name string) (*rsa.PublicKey, error) {
+		p := read(name)
+		if p == "" {
+			return nil, nil
+		}
 		blk, _ := pem.Decode([]byte(p))
 		if blk == nil {
-			return errors.New("app-public-key.pem: no PEM block")
+			return nil, fmt.Errorf("%s: no PEM block", name)
 		}
 		k, err := x509.ParsePKIXPublicKey(blk.Bytes)
 		if err != nil {
-			return fmt.Errorf("app-public-key.pem: %w", err)
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		var ok bool
-		if appKey, ok = k.(*rsa.PublicKey); !ok {
-			return errors.New("app-public-key.pem: not RSA")
+		rk, ok := k.(*rsa.PublicKey)
+		if !ok {
+			return nil, fmt.Errorf("%s: not RSA", name)
 		}
+		return rk, nil
+	}
+	appKey, err := publicKey("app-public-key.pem")
+	if err != nil {
+		return err
+	}
+	// More installations (step 14a): owner:installationId:clientId:repo+repo, each App's public key in
+	// app-public-key-<owner>.pem.
+	var more []fakeupstream.Installation
+	for _, spec := range strings.Fields(strings.ReplaceAll(os.Getenv("FAKE_INSTALLATIONS"), ",", " ")) {
+		f := strings.Split(spec, ":")
+		if len(f) != 4 {
+			return fmt.Errorf("FAKE_INSTALLATIONS: %q is not owner:installationId:clientId:repo+repo", spec)
+		}
+		k, err := publicKey("app-public-key-" + f[0] + ".pem")
+		if err != nil || k == nil {
+			return fmt.Errorf("FAKE_INSTALLATIONS: %s's App key: %v", f[0], err)
+		}
+		more = append(more, fakeupstream.Installation{Owner: f[0], ID: f[1], ClientID: f[2], PublicKey: k, Repos: strings.Split(f[3], "+")})
+	}
+	// Accounts Angband isn't installed on yet (step 14e): owner:repo+repo, an App made there from a manifest gets them.
+	accounts := map[string][]string{}
+	for _, spec := range strings.Fields(strings.ReplaceAll(os.Getenv("FAKE_ACCOUNTS"), ",", " ")) {
+		o, rs, ok := strings.Cut(spec, ":")
+		if !ok || o == "" || rs == "" {
+			return fmt.Errorf("FAKE_ACCOUNTS: %q is not owner:repo+repo", spec)
+		}
+		accounts[o] = strings.Split(rs, "+")
 	}
 	owner, repos := env("FAKE_OWNER", "angband-e2e"), strings.Split(env("FAKE_REPOS", "repo-a,repo-b"), ",")
 	gitRoot := env("FAKE_GIT_ROOT", "/tmp/git")
@@ -81,23 +116,68 @@ func run(log *slog.Logger) error {
 		log.Warn("git repositories not seeded: no git service", "err", err)
 		gitRoot = ""
 	}
+	for _, in := range more {
+		if gitRoot != "" {
+			if err := seedRepos(gitRoot, in.Owner, in.Repos); err != nil {
+				return fmt.Errorf("seeding %s's repositories: %w", in.Owner, err)
+			}
+		}
+	}
+	for o, rs := range accounts {
+		if gitRoot != "" {
+			if err := seedRepos(gitRoot, o, rs); err != nil {
+				return fmt.Errorf("seeding %s's repositories: %w", o, err)
+			}
+		}
+	}
 	cfg := fakeupstream.Config{
 		PAT: read("pat"), AppClientID: os.Getenv("FAKE_APP_CLIENT_ID"), AppPublicKey: appKey,
-		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot,
+		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot, Installations: more, Accounts: accounts,
 		APIKey: read("api-key"), Subscriptions: subscriptions(secrets), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
-		Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
-		MirrorCredential: read("mirror-read"),
+		Federations: pairs(os.Getenv("FAKE_FEDERATIONS")), Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
+		MirrorCredential: read("mirror-read"), OAuthClientID: os.Getenv("FAKE_OAUTH_CLIENT_ID"),
+		OAuthSecret: read("oauth-client-secret"), OAuthCallback: os.Getenv("FAKE_OAUTH_CALLBACK"),
+	}
+	ids := map[string]int64{}
+	for _, kv := range strings.Split(os.Getenv("FAKE_GITHUB_IDS"), ",") {
+		if login, n, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
+			id, err := strconv.ParseInt(n, 10, 64)
+			if err != nil {
+				return fmt.Errorf("FAKE_GITHUB_IDS: %s: %w", kv, err)
+			}
+			ids[login] = id
+		}
+	}
+	admins := map[string][]string{}
+	for _, kv := range strings.Split(os.Getenv("FAKE_GITHUB_ADMINS"), ",") {
+		if login, repo, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
+			admins[login] = append(admins[login], repo)
+		}
+	}
+	// Roles on some repositories, instead of write (decision 33): login=repo:role, as many as needed.
+	roles := map[string]map[string]string{}
+	for _, kv := range strings.Split(os.Getenv("FAKE_GITHUB_ROLES"), ",") {
+		login, rr, ok := strings.Cut(strings.TrimSpace(kv), "=")
+		repo, role, ok2 := strings.Cut(rr, ":")
+		if !ok || !ok2 {
+			continue
+		}
+		if roles[login] == nil {
+			roles[login] = map[string]string{}
+		}
+		roles[login][repo] = role
 	}
 	// angband-controller's tests: a person who may label issues (triage) but not start runs (phase 7d), and writers
 	// who may, from writer-token-<login> (7g, step 4: a user's label, and someone who isn't a user).
 	cfg.Users = map[string]fakeupstream.User{}
 	if tok := read("triage-token"); tok != "" {
-		cfg.Users[tok] = fakeupstream.User{Login: "angband-triager", Permission: "triage"}
+		cfg.Users[tok] = fakeupstream.User{Login: "angband-triager", Permission: "triage", ID: ids["angband-triager"]}
 	}
 	writers, _ := filepath.Glob(filepath.Join(secrets, "writer-token-*"))
 	for _, f := range writers {
 		if tok := read(filepath.Base(f)); tok != "" {
-			cfg.Users[tok] = fakeupstream.User{Login: strings.TrimPrefix(filepath.Base(f), "writer-token-"), Permission: "write"}
+			login := strings.TrimPrefix(filepath.Base(f), "writer-token-")
+			cfg.Users[tok] = fakeupstream.User{Login: login, Permission: "write", ID: ids[login], AdminOf: admins[login], Roles: roles[login]}
 		}
 	}
 	if jwks := clusterJWKS(); jwks != nil {
@@ -264,6 +344,17 @@ func subscriptions(dir string) map[string]string {
 		}
 		if b, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil && strings.TrimSpace(string(b)) != "" {
 			out[strings.TrimSpace(string(b))] = who
+		}
+	}
+	return out
+}
+
+// pairs reads "a:b c:d" (more organizations' federation rules: FAKE_FEDERATIONS="fdrl_…:org …").
+func pairs(s string) map[string]string {
+	out := map[string]string{}
+	for _, kv := range strings.Fields(s) {
+		if k, v, ok := strings.Cut(kv, ":"); ok {
+			out[k] = v
 		}
 	}
 	return out

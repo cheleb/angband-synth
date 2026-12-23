@@ -22,6 +22,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
+
+	"github.com/cheleb/angband-synth/internal/agent"
 )
 
 const (
@@ -55,6 +57,31 @@ func eventually(d, every time.Duration, f func() bool) bool {
 }
 
 // --- angband-authz: the catalog, its settings, restarts ---
+
+// full is a repository of the test repository's owner, by its full name (step 17: no short names).
+func (e *env) full(name string) string {
+	owner, _, _ := strings.Cut(e.repo, "/")
+	return owner + "/" + name
+}
+
+// scoped is how a grant names the repository full (owner/repo) on this cluster (step 14b): in full when the catalog
+// names its installation's owner or has none of its own (step 17), the short name otherwise (a catalog from before 14).
+func (e *env) scoped(t *testing.T, full string) string {
+	t.Helper()
+	cm, err := e.kc.CoreV1().ConfigMaps(e.egress).Get(bg(t), catalogCM, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := agent.ReadCatalog(cm.Data["grants.yaml"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Catalog) > 0 || in.Template {
+		return full
+	}
+	_, short, _ := strings.Cut(full, "/")
+	return short
+}
 
 // editCatalog changes the secret catalog (ConfigMap angband-grants) and returns a function putting it back.
 // angband-authz watches it: callers wait for the effect, not for a fixed time.
@@ -225,9 +252,15 @@ func (e *env) withoutNetpols(t *testing.T) (restore func()) {
 // livePod returns a running, not terminating pod of the egress namespace with this label.
 func (e *env) livePod(t *testing.T, selector string) *corev1.Pod {
 	t.Helper()
+	return e.livePodIn(t, e.egress, selector)
+}
+
+// livePodIn is livePod, in another namespace.
+func (e *env) livePodIn(t *testing.T, ns, selector string) *corev1.Pod {
+	t.Helper()
 	var found *corev1.Pod
 	eventually(time.Minute, time.Second, func() bool {
-		pods, err := e.kc.CoreV1().Pods(e.egress).List(bg(t), metav1.ListOptions{LabelSelector: selector})
+		pods, err := e.kc.CoreV1().Pods(ns).List(bg(t), metav1.ListOptions{LabelSelector: selector})
 		if err != nil {
 			return false
 		}
@@ -249,7 +282,13 @@ func (e *env) livePod(t *testing.T, selector string) *corev1.Pod {
 // namespace: it shares the pod's network, so the pod's NetworkPolicies apply to it. It returns the pod's name.
 func (e *env) netprobe(t *testing.T, selector string) string {
 	t.Helper()
-	p := e.livePod(t, selector)
+	return e.netprobeIn(t, e.egress, selector)
+}
+
+// netprobeIn is netprobe, in another namespace.
+func (e *env) netprobeIn(t *testing.T, ns, selector string) string {
+	t.Helper()
+	p := e.livePodIn(t, ns, selector)
 	running := func(p *corev1.Pod) bool {
 		for _, s := range p.Status.EphemeralContainerStatuses {
 			if s.Name == "netprobe" && s.State.Running != nil {
@@ -267,12 +306,12 @@ func (e *env) netprobe(t *testing.T, selector string) string {
 			SecurityContext: &corev1.SecurityContext{RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To[int64](10001),
 				AllowPrivilegeEscalation: ptr.To(false), Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}},
 		}})
-		if _, err := e.kc.CoreV1().Pods(e.egress).UpdateEphemeralContainers(bg(t), p.Name, p, metav1.UpdateOptions{}); err != nil {
+		if _, err := e.kc.CoreV1().Pods(ns).UpdateEphemeralContainers(bg(t), p.Name, p, metav1.UpdateOptions{}); err != nil {
 			t.Fatalf("netprobe in %s: %v", p.Name, err)
 		}
 	}
 	if !eventually(time.Minute, time.Second, func() bool {
-		cur, err := e.kc.CoreV1().Pods(e.egress).Get(bg(t), p.Name, metav1.GetOptions{})
+		cur, err := e.kc.CoreV1().Pods(ns).Get(bg(t), p.Name, metav1.GetOptions{})
 		return err == nil && running(cur)
 	}) {
 		t.Fatalf("netprobe in %s not running", p.Name)
@@ -357,7 +396,7 @@ func (e *env) patchGrant(t *testing.T, name string, spec map[string]any) {
 // replaced, not applied: the CRD's lists are sets, and server-side apply would merge in another manager's items.
 func (e *env) restoreGrants(t *testing.T) {
 	t.Helper()
-	objs, err := readObjects("manifests/agentgrants.yaml")
+	objs, err := readObjects("manifests/agentgrants.yaml", e.repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,8 +417,21 @@ func (e *env) restoreGrants(t *testing.T) {
 }
 
 // accepted returns a grant's Accepted condition as "Status/Reason".
-func (e *env) accepted(t *testing.T, name string) string {
-	u, err := e.dyn.Resource(agentGrantGVR).Namespace(e.ns).Get(bg(t), name, metav1.GetOptions{})
+func (e *env) accepted(t *testing.T, name string) string { return e.acceptedIn(t, e.ns, name) }
+
+// grantSecrets are a grant's secrets, joined by commas ("" if it's missing).
+func (e *env) grantSecrets(t *testing.T, ns, name string) string {
+	u, err := e.dyn.Resource(agentGrantGVR).Namespace(ns).Get(bg(t), name, metav1.GetOptions{})
+	if err != nil {
+		return ""
+	}
+	s, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "secrets")
+	return strings.Join(s, ",")
+}
+
+// acceptedIn is a grant's Accepted condition in a namespace: "missing", "none", or status/reason.
+func (e *env) acceptedIn(t *testing.T, ns, name string) string {
+	u, err := e.dyn.Resource(agentGrantGVR).Namespace(ns).Get(bg(t), name, metav1.GetOptions{})
 	if err != nil {
 		return "missing"
 	}
@@ -567,17 +619,17 @@ func (e *env) waitAllAuthz(t *testing.T, since time.Time, d time.Duration, match
 }
 
 // replacePod deletes a controller's pod and waits for its replacement (same name, new UID) to be ready.
-func (e *env) replacePod(t *testing.T, name string) {
+func (e *env) replacePod(t *testing.T, ns, name string) {
 	t.Helper()
-	old, err := e.kc.CoreV1().Pods(e.ns).Get(bg(t), name, metav1.GetOptions{})
+	old, err := e.kc.CoreV1().Pods(ns).Get(bg(t), name, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.kc.CoreV1().Pods(e.ns).Delete(bg(t), name, metav1.DeleteOptions{}); err != nil {
+	if err := e.kc.CoreV1().Pods(ns).Delete(bg(t), name, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if !eventually(3*time.Minute, time.Second, func() bool {
-		p, err := e.kc.CoreV1().Pods(e.ns).Get(bg(t), name, metav1.GetOptions{})
+		p, err := e.kc.CoreV1().Pods(ns).Get(bg(t), name, metav1.GetOptions{})
 		return err == nil && p.UID != old.UID && slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool {
 			return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
 		})

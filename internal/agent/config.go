@@ -18,7 +18,11 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/cheleb/angband-synth/api/v1alpha1"
 	"sigs.k8s.io/yaml"
 )
 
@@ -28,8 +32,8 @@ const (
 	ConfigKey     = "config.yaml"
 	// ConfigVersion is the format the chart writes; the ConfigMap says which one it holds. This package reads it and
 	// every older one (MinConfigVersion): version 2 added a profile's workspace size, version 3 the runs' defaults,
-	// version 4 the credentials (credentials.go).
-	ConfigVersion    = 4
+	// version 4 the credentials (credentials.go), version 5 none of the profiles: they're Profile objects (LoadConfig).
+	ConfigVersion    = 5
 	MinConfigVersion = 1
 	// PlaceholderPrefix starts every value an agent may hold for a secret.
 	PlaceholderPrefix = "ANGBAND_PH_"
@@ -48,10 +52,11 @@ type Config struct {
 	// Authz is where angband-authz runs and how its pods are labelled (angband logs).
 	Authz Selector `json:"authz"`
 	// Forge is the base URL repositories are cloned from: <forge>/<owner>/<repo>.
-	Forge     string             `json:"forge"`
-	Git       GitIdentity        `json:"git"`
-	Workspace Workspace          `json:"workspace"`
-	Profiles  map[string]Profile `json:"profiles"`
+	Forge     string      `json:"forge"`
+	Git       GitIdentity `json:"git"`
+	Workspace Workspace   `json:"workspace"`
+	// Profiles are the ConfigMap's up to format version 4; from 5, LoadConfig fills them from the Profile objects.
+	Profiles map[string]Profile `json:"profiles,omitempty"`
 	// Runs are the defaults of runs (format version 3); without them, DefaultRunDeadline and DefaultRunTTL.
 	Runs *RunDefaults `json:"runs,omitempty"`
 	// Credentials are chosen apart from the profile (format version 4): credentials.go.
@@ -125,6 +130,10 @@ type Profile struct {
 	Env map[string]string `json:"env"`
 	// Workspace, if set, replaces the default workspace size (format version 2): a build's caches need more room.
 	Workspace *ProfileWorkspace `json:"workspace,omitempty"`
+	// Triggers: a Repository's trigger may use it (a Profile object's; format version 5).
+	Triggers bool `json:"-"`
+	// DeclaredBy is the admin who declared it through angband-api; empty for the configuration's.
+	DeclaredBy string `json:"-"`
 }
 
 // ProfileWorkspace is what a profile may change of the workspace: its size.
@@ -160,7 +169,10 @@ func ParseConfig(data string) (*Config, error) {
 		slices.Sort(missing)
 		return nil, fmt.Errorf("%s: missing %s (the chart's agents values)", ConfigMapName, strings.Join(missing, ", "))
 	}
-	if len(c.Profiles) == 0 {
+	if c.Version >= 5 && c.Profiles != nil {
+		return nil, fmt.Errorf("%s: format version %d has no profiles: they're Profile objects", ConfigMapName, c.Version)
+	}
+	if c.Version < 5 && len(c.Profiles) == 0 {
 		return nil, fmt.Errorf("%s: no profile", ConfigMapName)
 	}
 	if c.Runs != nil {
@@ -181,19 +193,88 @@ func ParseConfig(data string) (*Config, error) {
 			return nil, fmt.Errorf("%s: %w", ConfigMapName, err)
 		}
 	}
+	if err := c.checkProfiles(ConfigMapName); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// checkProfiles checks each profile, against the credentials too; where says where they come from.
+func (c *Config) checkProfiles(where string) error {
 	for _, name := range slices.Sorted(maps.Keys(c.Profiles)) {
 		p := c.Profiles[name]
 		if err := c.Credentials.checkProfile(p); err != nil {
-			return nil, fmt.Errorf("%s: profile %s: %w", ConfigMapName, name, err)
+			return fmt.Errorf("%s: profile %s: %w", where, name, err)
 		}
 		if p.Workspace != nil && c.Version < 2 {
-			return nil, fmt.Errorf("%s: profile %s: workspace needs format version 2, this ConfigMap is version %d", ConfigMapName, name, c.Version)
+			return fmt.Errorf("%s: profile %s: workspace needs format version 2, this ConfigMap is version %d", where, name, c.Version)
 		}
 		if err := p.check(); err != nil {
-			return nil, fmt.Errorf("%s: profile %s: %w", ConfigMapName, name, err)
+			return fmt.Errorf("%s: profile %s: %w", where, name, err)
 		}
 	}
-	return &c, nil
+	return nil
+}
+
+// CheckProfile checks a profile as the configuration's are, against its credentials too.
+func (c *Config) CheckProfile(p Profile) error {
+	if err := c.Credentials.checkProfile(p); err != nil {
+		return err
+	}
+	return p.check()
+}
+
+// TriggerProfiles are the profiles a Repository's trigger may use: from format version 5 the Profiles that say so,
+// before it the chart's list (older), which angband-api and angband-users were given apart.
+func (c *Config) TriggerProfiles(older []string) []string {
+	if c.Version < 5 {
+		return older
+	}
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(c.Profiles)) {
+		if c.Profiles[name].Triggers {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// ProfileOf is a Profile object as internal/agent uses it.
+func ProfileOf(o *v1alpha1.Profile) Profile {
+	p := Profile{Image: o.Spec.Image, Secrets: o.Spec.Secrets, Hosts: o.Spec.Hosts, RepoScoped: o.Spec.RepoScoped,
+		Triggers: o.Spec.Triggers, DeclaredBy: o.Spec.DeclaredBy}
+	if p.Secrets == nil {
+		p.Secrets = []string{}
+	}
+	if len(o.Spec.Env) > 0 {
+		p.Env = make(map[string]string, len(o.Spec.Env))
+		for _, e := range o.Spec.Env {
+			p.Env[e.Name] = e.Placeholder
+		}
+	}
+	if o.Spec.Workspace != nil {
+		p.Workspace = &ProfileWorkspace{Size: o.Spec.Workspace.Size}
+	}
+	return p
+}
+
+// WithProfiles fills a format 5 configuration's profiles from the Profile objects, and checks them. None is an
+// error, as a ConfigMap without profiles was.
+func (c *Config) WithProfiles(objects []v1alpha1.Profile) (*Config, error) {
+	if c.Version < 5 {
+		return c, nil
+	}
+	c.Profiles = make(map[string]Profile, len(objects))
+	for i := range objects {
+		c.Profiles[objects[i].Name] = ProfileOf(&objects[i])
+	}
+	if len(c.Profiles) == 0 {
+		return nil, fmt.Errorf("no Profile: the chart's agents.profiles, or one an admin declares")
+	}
+	if err := c.checkProfiles("Profile objects"); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 func (p Profile) check() error {
@@ -223,11 +304,25 @@ func (p Profile) check() error {
 	return nil
 }
 
-// LoadConfig reads the ConfigMap from an agents' namespace.
-func LoadConfig(ctx context.Context, kc kubernetes.Interface, namespace string) (*Config, error) {
+// LoadConfig reads the ConfigMap from an agents' namespace, and from format version 5 the Profile objects.
+func LoadConfig(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interface, namespace string) (*Config, error) {
 	cm, err := kc.CoreV1().ConfigMaps(namespace).Get(ctx, ConfigMapName, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("the agents' defaults (ConfigMap %s/%s, from the chart): %w", namespace, ConfigMapName, err)
 	}
-	return ParseConfig(cm.Data[ConfigKey])
+	c, err := ParseConfig(cm.Data[ConfigKey])
+	if err != nil || c.Version < 5 {
+		return c, err
+	}
+	list, err := dyn.Resource(v1alpha1.ProfileResource).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("the profiles (Profile objects): %w", err)
+	}
+	objects := make([]v1alpha1.Profile, len(list.Items))
+	for i := range list.Items {
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(list.Items[i].Object, &objects[i]); err != nil {
+			return nil, fmt.Errorf("Profile %s: %w", list.Items[i].GetName(), err)
+		}
+	}
+	return c.WithProfiles(objects)
 }

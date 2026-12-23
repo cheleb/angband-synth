@@ -21,12 +21,13 @@ import (
 // TokenSource returns a fresh Kubernetes ServiceAccount token for the audience (angband-authz: the TokenRequest API).
 type TokenSource func(ctx context.Context, audience string) (string, error)
 
-// Client signs with Transit keys, logged in through the store's Kubernetes auth method. Its store token is cached
+// Client signs with Transit keys (angband-authz), or writes KV values it can't read back (angband-api, kv.go), logged
+// in through the store's Kubernetes auth method. Its store token is cached
 // until shortly before it expires, and renewed by logging in again (also once after a 403: a revoked token).
 type Client struct {
 	Addr     string       // https://openbao.openbao.svc:8200
-	Mount    string       // the Transit engine's mount, "transit"
-	Role     string       // the Kubernetes auth role, angband-<env>-authz
+	Mount    string       // the engine's mount: Transit's, "transit", or KV's, "angband"
+	Role     string       // the Kubernetes auth role, angband-<env>-authz or -api
 	Audience string       // the ServiceAccount token's audience the role expects, "openbao"
 	JWT      TokenSource  // our ServiceAccount token
 	HTTP     *http.Client // trusting the store CA
@@ -40,6 +41,9 @@ type Client struct {
 
 // ErrForbidden is a 403 from the store: the role or policy doesn't allow it (or the key doesn't exist).
 var ErrForbidden = errors.New("store: permission denied")
+
+// ErrNotFound is a 404 from the store: nothing at that path.
+var ErrNotFound = errors.New("store: not found")
 
 func (c *Client) now() time.Time {
 	if c.Now != nil {
@@ -77,6 +81,8 @@ func (c *Client) call(ctx context.Context, method, path, token string, body, out
 	switch {
 	case resp.StatusCode == http.StatusForbidden:
 		return fmt.Errorf("%w: %s", ErrForbidden, path)
+	case resp.StatusCode == http.StatusNotFound:
+		return fmt.Errorf("%w: %s", ErrNotFound, path)
 	case resp.StatusCode >= 300:
 		var e struct {
 			Errors []string `json:"errors"`
@@ -116,7 +122,8 @@ func (c *Client) login(ctx context.Context, force bool) (string, error) {
 		return "", errors.New("store login: no token in the response")
 	}
 	ttl := time.Duration(out.Auth.LeaseDuration) * time.Second
-	c.token, c.expires = out.Auth.ClientToken, c.now().Add(ttl*4/5) // renew before it expires
+	// Renew before it expires. Round(0): by the wall clock, since the monotonic one stops while the machine sleeps.
+	c.token, c.expires = out.Auth.ClientToken, c.now().Add(ttl*4/5).Round(0)
 	return c.token, nil
 }
 

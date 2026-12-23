@@ -13,7 +13,7 @@ ARG NODE=node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079
 
 FROM ${DEBIAN} AS base
 # renovate: datasource=github-releases depName=cli/cli extractVersion=^v(?<version>.+)$
-ARG GH_VERSION=2.106.1
+ARG GH_VERSION=2.108.0
 # gh from GitHub's apt repository (Debian's is two years old). Its signing key is kept in the repo
 # (fingerprint 7F38BBB59D064DBCB3D84D725612B36462313325), so the build downloads no key.
 COPY github-cli.asc /etc/apt/keyrings/github-cli.asc
@@ -49,7 +49,7 @@ USER 10001
 # only that binary: no Node, no npm.
 FROM ${NODE} AS claude-build
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.337
+ARG CLAUDE_CODE_VERSION=2.1.341
 RUN npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
 
 FROM e2e AS claude
@@ -58,8 +58,11 @@ RUN set -eu; \
     apt-get update; \
     apt-get install -y --no-install-recommends ripgrep; \
     rm -rf /var/lib/apt/lists/*
-COPY --from=claude-build /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude
-RUN claude --version && test ! -e /etc/ssl/certs/ca-certificates.crt
+COPY --from=claude-build /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/lib/angband/claude
+# claude on the PATH is a wrapper: it marks claude's first-run setup done, whose login step would call a host agents
+# can't reach (claude-wrapper.sh).
+COPY --chmod=755 claude-wrapper.sh /usr/local/bin/claude
+RUN /usr/local/lib/angband/claude --version && sh -n /usr/local/bin/claude && test ! -e /etc/ssl/certs/ca-certificates.crt
 # claude's settings that don't depend on the cluster: no update checks or telemetry, the system ripgrep.
 ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1 USE_BUILTIN_RIPGREP=0
 USER 10001

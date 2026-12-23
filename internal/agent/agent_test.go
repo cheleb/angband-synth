@@ -175,6 +175,14 @@ func TestGrant(t *testing.T) {
 	if g.Spec.ExpiresAt == nil || !g.Spec.ExpiresAt.Time.Equal(spec().ExpiresAt) {
 		t.Errorf("expiresAt %v", g.Spec.ExpiresAt)
 	}
+	// Step 13c: a profile whose GitHub App secret isn't repoScoped makes no grant, with the profile named.
+	c := mustConfig(t, testConfig)
+	p := c.Profiles["repo-rw"]
+	p.RepoScoped = nil
+	c.Profiles["repo-rw"] = p
+	if _, err := Grant(c, spec()); err == nil || !strings.Contains(err.Error(), "profile repo-rw holds GITHUB_APP_RW without scoping it") {
+		t.Errorf("an unscoped App secret: %v", err)
+	}
 	s := spec()
 	s.Profile = "admin"
 	if _, err := Grant(mustConfig(t, testConfig), s); err == nil || !strings.Contains(err.Error(), "repo-rw") {

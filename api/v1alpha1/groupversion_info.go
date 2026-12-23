@@ -14,9 +14,26 @@ var GroupVersion = schema.GroupVersion{Group: "angband.io", Version: "v1alpha1"}
 // AgentGrantResource is the AgentGrant resource, for dynamic clients and informers.
 var AgentGrantResource = GroupVersion.WithResource("agentgrants")
 
+// UserResource is the (cluster-scoped) User resource.
+var UserResource = GroupVersion.WithResource("users")
+
+// RepositoryResource is the (cluster-scoped) Repository resource.
+var RepositoryResource = GroupVersion.WithResource("repositories")
+
+// ProfileResource is the (cluster-scoped) Profile resource.
+var ProfileResource = GroupVersion.WithResource("profiles")
+
+// GitHubInstallationResource is the (cluster-scoped) GitHubInstallation resource.
+var GitHubInstallationResource = GroupVersion.WithResource("githubinstallations")
+
+// AnthropicOrganizationResource is the (cluster-scoped) AnthropicOrganization resource.
+var AnthropicOrganizationResource = GroupVersion.WithResource("anthropicorganizations")
+
 // AddToScheme registers the types with a scheme.
 func AddToScheme(s *runtime.Scheme) error {
-	s.AddKnownTypes(GroupVersion, &AgentGrant{}, &AgentGrantList{})
+	s.AddKnownTypes(GroupVersion, &AgentGrant{}, &AgentGrantList{}, &User{}, &UserList{},
+		&Repository{}, &RepositoryList{}, &Profile{}, &ProfileList{}, &GitHubInstallation{}, &GitHubInstallationList{},
+		&AnthropicOrganization{}, &AnthropicOrganizationList{})
 	metav1AddToGroupVersion(s)
 	return nil
 }

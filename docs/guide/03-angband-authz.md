@@ -19,9 +19,12 @@ angband-authz is an Envoy **ext_authz gRPC service** (Go, `spike/secret-injectio
 4. **Placeholders.** Scan every header for `ANGBAND_PH_*`, decoding `Authorization: Basic` first. Each placeholder must be:
    - for a secret the agent was granted;
    - on a host the secret allows;
-   - in a header (**surface**) the secret allows (`authorization`, `x-api-key` …).
+   - in a header (**surface**) the secret allows (`authorization`, `x-api-key` …);
+   - for a `github-app` secret's owner placeholder (`…__<OWNER>`, step 14a), an owner the grant's scope names.
 
-   Anything else → **leak**, 403, logged with `leak: true`.
+   Anything else → **leak**, 403, logged with `leak: true`. A `github-app` secret's plain placeholder when its scope
+   spans several organizations → denied (`ambiguous_installation`): which installation is unsaid
+   ([page 4](04-credential-sources.md#github-app-installation-tokens)).
 5. **Swap.** Replace each placeholder with the real value, obtained from its source ([page 4](04-credential-sources.md)) and narrowed to the agent's scope, if any. Re-encode `Basic` for git.
 6. **Inject.** For each granted injected secret whose hosts include this one, set its header (overwriting the agent's, and any swap in that header). Two for one header → denied (`credential_unavailable`), rather than picking one. Return the headers to overwrite.
 7. **Log** the decision as (agent, pod, host, method, path, secrets used). **Never a value.**
@@ -61,7 +64,7 @@ secrets:
     hosts: [github.com, api.github.com]
     surfaces: [authorization]
     source: {type: github-app, clientId: Iv23…, installationId: "…", privateKey: GITHUB_APP_PRIVATE_KEY,
-             repositories: [repo-a, repo-b], permissions: {contents: write}}   # repositories = the ceiling
+             permissions: {contents: write}}   # no repositories: the installation's (an optional list is a ceiling)
   MIRROR_READ:                                     # injected: no placeholder (page 11)
     hosts: [repo1.maven.org, repo.maven.apache.org]
     inject: {header: Authorization, scheme: basic} # the value is user:password
@@ -99,7 +102,10 @@ The fields to grep for:
 |-------|--------|
 | `allow` | `agent`, `pod`, `source`, `host`, `method`, `path`, `secrets` |
 | `deny` | the same, plus `reason`, `leak`, `detail` |
-| `federated token minted` / `github app token minted` | `secret`, `expires_in_s`, `renew_in_s`, `took_ms`, and for GitHub `repositories`, `permissions` |
+| `federated token minted` / `github app token minted` | `secret`, `expires_in_s`, `renew_in_s`, `took_ms`, and for GitHub `owner`, `installation`, `repositories`, `permissions` |
+| `githubinstallation status` / `organization installations changed` / `organization installation removed` | `installation`, `accepted`, `reason`, `message` / `accepted` (the owners) |
+| `anthropic organizations changed` / `anthropic organization removed` | `accepted` (the accepted `AnthropicOrganization`s' names) / `organization` |
+| `anthropicorganization status` / `anthropicorganization check: Anthropic unreachable, keeping it accepted` (warn) | `organization`, `accepted`, `reason`, `message` / `organization`, `err` ([page 4](04-credential-sources.md#more-anthropic-organizations)) |
 | `agentgrant loaded` / `agentgrant status` / `agentgrant removed` | `grant`, `generation`, `accepted`, `reason`, `message` |
 | `pod mapped` / `pod removed` | `ip`, `pod`, `agent` |
 | `status writer: leading` / `not leading` / `another replica leads` | `lease`, `identity`, `leader` |
