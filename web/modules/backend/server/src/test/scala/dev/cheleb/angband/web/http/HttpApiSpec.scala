@@ -16,6 +16,7 @@ import dev.cheleb.angband.web.admin.{
 import dev.cheleb.angband.web.angbandapi.*
 import dev.cheleb.angband.web.agent as pages
 import dev.cheleb.angband.web.config.ServerConfig
+import dev.cheleb.angband.web.domain.onboarding.OnboardingPort
 import dev.cheleb.angband.web.domain.registration.RegistrationPort
 import dev.cheleb.angband.web.domain.session.*
 import dev.cheleb.angband.web.fake.FakeAngbandApi
@@ -885,6 +886,12 @@ object HttpApiSpec extends ZIOSpecDefault:
       .someOrFail(RuntimeException(s"no $name"))
       .map(r => (r, r.saved.fold("")(s => s"/api/repositories/${s.id}")))
 
+  /**
+   * By its name: once up, nothing may be saved for it.
+   */
+  private def putDown(browser: Browser, name: String): Task[Browser.Answer] =
+    browser.post("/api/repositories/down", LiveRepository(name).toJson)
+
   private def signedIn(who: FakeAngbandApi.Account) =
     for
       api <- fake
@@ -893,7 +900,7 @@ object HttpApiSpec extends ZIOSpecDefault:
     yield b
 
   private val onboarding = suite("repositories")(
-    test("saved, up, changed, applied, down, forgotten") {
+    test("saved, up, changed, applied, down, forgotten: a row is what waits") {
       for
         api        <- fake
         bobs       <- signedIn(bob)
@@ -902,17 +909,17 @@ object HttpApiSpec extends ZIOSpecDefault:
         before     <- api.repositories
         up         <- bobs.post(s"$path/up")
         (there, _) <- one(bobs, "angband/journey")
-        early      <- bobs.delete(path)
+        applyGone  <- bobs.post(s"$path/up")
         other       = settings.copy(triggers = List(implement.copy(label = "angband:other")))
-        changed    <- bobs.put(path, other.toJson)
-        (still, _) <- one(bobs, "angband/journey")
-        applied    <- bobs.post(s"$path/up")
+        changed    <- bobs.post("/api/repositories", NewRepository("angband/journey", other, Some(settings)).toJson)
+        (still, p) <- one(bobs, "angband/journey")
+        applied    <- bobs.post(s"$p/up")
         (after, _) <- one(bobs, "angband/journey")
-        down       <- bobs.post(s"$path/down")
-        again      <- bobs.post(s"$path/down")
-        (kept, _)  <- one(bobs, "angband/journey")
+        down       <- putDown(bobs, "angband/journey")
+        again      <- putDown(bobs, "angband/journey")
+        (kept, k)  <- one(bobs, "angband/journey")
         left       <- api.repositories
-        forgotten  <- bobs.delete(path)
+        forgotten  <- bobs.delete(k)
         none       <- repositories(bobs)
       yield assertTrue(
         List(added, up, changed, applied, down, again, forgotten).forall(_.status == 200),
@@ -920,16 +927,73 @@ object HttpApiSpec extends ZIOSpecDefault:
         r.mine,
         !before.exists(_.repository == "angband/journey"),
         there.status == Status.Up,
+        there.mine,
+        there.saved.isEmpty,
         there.up.flatMap(_.declaredBy).contains("bob"),
-        early.status == 409,
+        applyGone.status == 404,
         still.status == Status.Changed,
+        !still.stale,
         still.up.map(_.settings).contains(settings),
         after.status == Status.Up,
+        after.saved.isEmpty,
         after.up.map(_.settings).contains(other),
         kept.status == Status.Down,
         kept.saved.map(_.settings).contains(other),
         !left.exists(_.repository == "angband/journey"),
         !none.exists(_.repository == "angband/journey")
+      )
+    },
+    test("changes that wait: discarded, what is up stays; put down, they are what is kept") {
+      for
+        api       <- fake
+        bobs      <- signedIn(bob)
+        _         <- api.declare(Some(bob), "angband/waits", RepositoryTrigger("a", List("b"), Some("orca"), Some("labeller")))
+        (u, _)    <- one(bobs, "angband/waits")
+        live       = u.up.map(_.settings)
+        _         <- bobs.post("/api/repositories", NewRepository("angband/waits", settings, live).toJson)
+        (_, path) <- one(bobs, "angband/waits")
+        discarded <- bobs.delete(path)
+        (back, _) <- one(bobs, "angband/waits")
+        _         <- bobs.post("/api/repositories", NewRepository("angband/waits", settings, live).toJson)
+        down      <- putDown(bobs, "angband/waits")
+        (kept, _) <- one(bobs, "angband/waits")
+      yield assertTrue(
+        discarded.status == 200,
+        back.status == Status.Up,
+        back.up.map(_.settings) == live,
+        down.status == 200,
+        kept.status == Status.Down,
+        kept.saved.map(_.settings).contains(settings)
+      )
+    },
+    test("what runs changed since the changes began: said so, and applied only by someone who saw it") {
+      for
+        api     <- fake
+        bobs    <- signedIn(bob)
+        name     = "angband/stale"
+        declared = (label: String) =>
+                     api.declare(Some(bob), name, RepositoryTrigger(label, List("b"), Some("orca"), Some("labeller")))
+        _          <- declared("first")
+        (first, _) <- one(bobs, name)
+        _          <- bobs.post("/api/repositories", NewRepository(name, settings, first.up.map(_.settings)).toJson)
+        (fresh, _) <- one(bobs, name)
+        _          <- declared("second")
+        (stale, p) <- one(bobs, name)
+        blind      <- bobs.post(s"$p/up")
+        outdated   <- bobs.post(s"$p/up", first.up.map(_.settings).toJson)
+        untouched  <- api.repositories
+        seen       <- bobs.post(s"$p/up", stale.up.map(_.settings).toJson)
+        (after, _) <- one(bobs, name)
+      yield assertTrue(
+        !fresh.stale,
+        stale.stale,
+        blind.status == 409,
+        blind.body.contains("changed since you began"),
+        outdated.status == 409,
+        untouched.exists(r => r.repository == name && r.triggers.map(_.label) == List("second")),
+        seen.status == 200,
+        after.status == Status.Up,
+        after.up.map(_.settings).contains(settings)
       )
     },
     test("not while a run is going, and the page knows which") {
@@ -941,13 +1005,15 @@ object HttpApiSpec extends ZIOSpecDefault:
         _         <- bobs.post(s"$path/up")
         _         <- api.running("angband/busy", 16)
         (r, _)    <- one(bobs, "angband/busy")
-        refused   <- bobs.post(s"$path/down")
+        refused   <- putDown(bobs, "angband/busy")
+        (same, _) <- one(bobs, "angband/busy")
         _         <- api.running("angband/busy")
-        down      <- bobs.post(s"$path/down")
+        down      <- putDown(bobs, "angband/busy")
       yield assertTrue(
         r.up.map(_.running).contains(List(16)),
         refused.status == 409,
         refused.body.contains("#16"),
+        same.status == Status.Up,
         down.status == 200
       )
     },
@@ -977,24 +1043,38 @@ object HttpApiSpec extends ZIOSpecDefault:
         (_, hers) <- one(alices, "angband/alices-own")
         his       <- repositories(bobs)
         (seen, _) <- one(alices, "angband/bobs")
-        peek      <- ZIO.foreach(List("/up", "/down"))(p => bobs.post(hers + p))
+        peek      <- bobs.post(s"$hers/up")
+        aliceUp   <- alices.post(s"$hers/up")
+        notHis    <- putDown(bobs, "angband/alices-own")
+        noRow     <- one(alices, "angband/alices-own")
         taken     <- bobs.put(hers, settings.toJson)
         dropped   <- bobs.delete(hers)
-        notHers   <- alices.post(s"$path/up") <*> alices.put(path, settings.toJson)
-        down      <- alices.post(s"$path/down")
-        forgotten <- alices.delete(path)
+        other      = settings.copy(triggers = List(implement.copy(label = "angband:other")))
+        _         <- bobs.post("/api/repositories", NewRepository("angband/bobs", other, Some(settings)).toJson)
+        (_, his2) <- one(alices, "angband/bobs")
+        notHers   <- alices.post(s"$his2/up") <*> alices.put(his2, settings.toJson)
+        _         <- bobs.delete(his2)
+        down      <- putDown(alices, "angband/bobs")
+        (kept, k) <- one(bobs, "angband/bobs")
+        forgotten <- alices.delete(k)
         strangers <- browser
         nobody    <- strangers.get("/api/repositories")
         unsaved   <- save(strangers, "angband/nobodys")
       yield assertTrue(
         his.forall(_.saved.forall(_.addedBy == "bob")),
         !seen.mine,
-        seen.saved.map(_.addedBy).contains("bob"),
+        seen.up.flatMap(_.declaredBy).contains("bob"),
         seen.status == Status.Up,
-        (taken :: dropped :: peek).forall(_.status == 404),
+        List(taken, dropped, peek, notHis).forall(_.status == 404),
+        aliceUp.status == 200,
+        noRow._1.up.isDefined,
         notHers._1.status == 404,
         notHers._2.status == 404,
         down.status == 200,
+        // His to put up again, though she put it down.
+        kept.mine,
+        kept.status == Status.Down,
+        kept.saved.map(_.settings).contains(settings),
         forgotten.status == 200,
         nobody.status == 401,
         unsaved.status == 401
@@ -1011,9 +1091,9 @@ object HttpApiSpec extends ZIOSpecDefault:
         _          <- save(bobs, "Angband/Hers") *> save(alices, "angband/configured")
         (r, path)  <- one(bobs, "angband/hers")
         up         <- bobs.post(s"$path/up")
-        down       <- bobs.post(s"$path/down")
+        down       <- putDown(bobs, "angband/hers")
         (c, chart) <- one(alices, "angband/configured")
-        configured <- alices.post(s"$chart/up") <*> alices.post(s"$chart/down")
+        configured <- alices.post(s"$chart/up") <*> putDown(alices, "angband/configured")
         forgotten  <- bobs.delete(path)
         still      <- api.repositories
       yield assertTrue(
@@ -1021,7 +1101,7 @@ object HttpApiSpec extends ZIOSpecDefault:
         r.status == Status.SomeoneElses,
         up.status == 409,
         up.body.contains("alice"),
-        down.status == 409,
+        down.status == 404,
         c.status == Status.SomeoneElses,
         configured._1.status == 409,
         configured._1.body.contains("configuration"),
@@ -1030,16 +1110,26 @@ object HttpApiSpec extends ZIOSpecDefault:
         List("angband/hers", "angband/configured").forall(name => still.exists(_.repository == name))
       )
     },
-    test("declared without the web UI: shown to its owner, and saved as it is") {
+    test("declared without the web UI: up as any other, and the same saved for it is nothing that waits") {
       for
         api        <- fake
         trigger     = RepositoryTrigger("a", List("b", "c d\ne"), Some("orca"), Some("labeller"))
         _          <- api.declare(Some(bob), "angband/cli", trigger)
         bobs       <- signedIn(bob)
         (there, _) <- one(bobs, "angband/cli")
-        _          <- ZIO.foreachDiscard(there.up)(u => save(bobs, "angband/cli", u.settings))
-        (saved, _) <- one(bobs, "angband/cli")
-      yield assertTrue(there.status == Status.Unsaved, there.mine, saved.status == Status.Up)
+        // As a row from before rows went, or a change stopped half way.
+        _        <- ZIO.foreachDiscard(there.up)(u => save(bobs, "angband/cli", u.settings))
+        kept     <- ZIO.serviceWithZIO[OnboardingPort](_.list(None))
+        (now, _) <- one(bobs, "angband/cli")
+        left     <- ZIO.serviceWithZIO[OnboardingPort](_.list(None))
+      yield assertTrue(
+        there.status == Status.Up,
+        there.mine,
+        kept.exists(_.repository == "angband/cli"),
+        now.status == Status.Up,
+        now.saved.isEmpty,
+        !left.exists(_.repository == "angband/cli")
+      )
     },
     test("what can't be right isn't saved, and one can't be saved twice") {
       for
@@ -1421,7 +1511,8 @@ object HttpApiSpec extends ZIOSpecDefault:
         first   <- profilesOf(alices)
         applied <- alices.post("/api/agent-profiles/sbt/apply")
         second  <- profilesOf(alices)
-        changed <- alices.put("/api/agent-profiles/sbt", sbt.copy(hosts = List("github.com")).toJson)
+        fewer    = sbt.copy(hosts = List("github.com"))
+        changed <- alices.post("/api/agent-profiles", profiles.NewAgentProfile("sbt", fewer, Some(sbt)).toJson)
         third   <- profilesOf(alices)
         again   <- alices.post("/api/agent-profiles/sbt/apply")
         fourth  <- profilesOf(alices)
@@ -1434,11 +1525,16 @@ object HttpApiSpec extends ZIOSpecDefault:
           first.filter(_.status == profiles.Status.Configuration).map(_.name) == List("orca", "repo-rw"),
           applied.status == 200,
           status(second).contains(profiles.Status.Applied),
+          second.find(_.name == "sbt").exists(_.saved.isEmpty),
+          // The image it leaves to the cluster is said, and isn't among its settings.
+          second.find(_.name == "sbt").flatMap(_.applied).exists(a => a.settings == sbt && a.image.nonEmpty && a.exact),
           second.find(_.name == "sbt").flatMap(_.applied).flatMap(_.declaredBy).contains("alice"),
           changed.status == 200,
           status(third).contains(profiles.Status.Changed),
+          !third.exists(_.stale),
           again.status == 200,
           status(fourth).contains(profiles.Status.Applied),
+          fourth.find(_.name == "sbt").flatMap(_.applied).map(_.settings).contains(fewer),
           bobs.body.contains("sbt") // the start form offers it
         )
     },
@@ -1454,7 +1550,7 @@ object HttpApiSpec extends ZIOSpecDefault:
       )
     },
     test(
-      "refused, in words: its shape when saved, the boundary when applied, forgetting one applied"
+      "refused, in words: its shape when saved, the boundary when applied; removed, its settings are saved"
     ) {
       for
         alices  <- signedIn(alice)
@@ -1476,9 +1572,10 @@ object HttpApiSpec extends ZIOSpecDefault:
         badName.status == 400,
         wide.status == 400,
         wide.body.contains("exfiltrate.example.com"),
-        applied.status == 409,
+        applied.status == 404, // nothing waits: nothing to forget
         removed.status == 200,
         listed.find(_.name == "gone").map(_.status).contains(profiles.Status.Saved),
+        listed.find(_.name == "gone").flatMap(_.saved).map(_.settings).contains(sbt),
         forgot.status == 200,
         twice.status == 200,
         !after.exists(_.name == "gone")

@@ -23,4 +23,21 @@ trait SavedProfilePort:
    */
   def change(name: String, settings: Settings, by: UUID, at: OffsetDateTime): Task[Boolean]
 
+  /**
+   * What they began from is now this.
+   */
+  def startFrom(name: String, live: Settings): Task[Unit]
+
+  /**
+   * Whatever happens at the same time, this name has a row after it: the one
+   * there as it is, or this one. Its `changedAt` is this one's, so that a
+   * `forgetUnchanged` decided before does nothing.
+   */
+  def keep(profile: SavedProfile): Task[Unit]
+
   def forget(name: String): Task[Unit]
+
+  /**
+   * False, and nothing changed, if it's gone, or not as it was then.
+   */
+  def forgetUnchanged(name: String, since: OffsetDateTime): Task[Boolean]

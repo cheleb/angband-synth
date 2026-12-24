@@ -39,7 +39,8 @@ final case class SavedProfileEntity(
   settings: ProfileSettingsJson,
   savedBy: UUID,
   savedAt: OffsetDateTime,
-  changedAt: OffsetDateTime
+  changedAt: OffsetDateTime,
+  startedFrom: Option[ProfileSettingsJson]
 ) derives DbCodec:
   def toDomain: SavedProfile = this.transformInto[SavedProfile]
 
@@ -49,14 +50,20 @@ class SavedProfileMagnumAdapter private (using DataSource, SqlLogger) extends Sa
 
   override def add(profile: SavedProfile): Task[Boolean] =
     import profile.*
-    sql"""INSERT INTO agent_profiles (name, settings, saved_by, saved_at, changed_at)
-          VALUES ($name, ${json(settings)}::jsonb, $savedBy, $savedAt, $changedAt)
+    sql"""INSERT INTO agent_profiles (name, settings, saved_by, saved_at, changed_at, started_from)
+          VALUES ($name, ${json(settings)}::jsonb, $savedBy, $savedAt, $changedAt, ${startedFrom.map(json)}::jsonb)
           ON CONFLICT (name) DO NOTHING""".zUpdate.map(_ == 1)
+
+  override def keep(profile: SavedProfile): Task[Unit] =
+    import profile.*
+    sql"""INSERT INTO agent_profiles (name, settings, saved_by, saved_at, changed_at, started_from)
+          VALUES ($name, ${json(settings)}::jsonb, $savedBy, $savedAt, $changedAt, ${startedFrom.map(json)}::jsonb)
+          ON CONFLICT (name) DO UPDATE SET changed_at = EXCLUDED.changed_at""".zUpdate.unit
 
   override def find(name: String): Task[Option[SavedProfile]] = repo.zFindById(name).map(_.map(_.toDomain))
 
   override def list: Task[List[SavedProfile]] =
-    sql"""SELECT name, settings, saved_by, saved_at, changed_at FROM agent_profiles ORDER BY name"""
+    sql"""SELECT name, settings, saved_by, saved_at, changed_at, started_from FROM agent_profiles ORDER BY name"""
       .zQuery[SavedProfileEntity]
       .map(_.toList.map(_.toDomain))
 
@@ -64,7 +71,13 @@ class SavedProfileMagnumAdapter private (using DataSource, SqlLogger) extends Sa
     sql"""UPDATE agent_profiles SET settings = ${json(settings)}::jsonb, saved_by = $by, changed_at = $at
           WHERE name = $name""".zUpdate.map(_ == 1)
 
+  override def startFrom(name: String, live: Settings): Task[Unit] =
+    sql"UPDATE agent_profiles SET started_from = ${json(live)}::jsonb WHERE name = $name".zUpdate.unit
+
   override def forget(name: String): Task[Unit] = sql"DELETE FROM agent_profiles WHERE name = $name".zUpdate.unit
+
+  override def forgetUnchanged(name: String, since: OffsetDateTime): Task[Boolean] =
+    sql"DELETE FROM agent_profiles WHERE name = $name AND changed_at = $since".zUpdate.map(_ == 1)
 
   private def json(settings: Settings): ProfileSettingsJson = settings.transformInto[ProfileSettingsJson]
 

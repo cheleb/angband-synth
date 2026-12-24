@@ -16,36 +16,45 @@ object RepositoryEndpoint extends BaseEndpoint:
     .name("repositories")
     .get
     .out(jsonBody[List[Repository]])
-    .description("What the user onboarded, and what is up; everyone's for an admin")
+    .description("What waits, and what is up: the user's, or everyone's for an admin")
 
   val add: PublicEndpoint[NewRepository, Throwable, Unit, Any] = repositories
     .name("add")
     .post
     .in(jsonBody[NewRepository])
-    .description("Save a repository. Nothing runs yet")
+    .description("Save a repository, or changes to one that is up. Nothing runs yet")
 
   val change: PublicEndpoint[(UUID, Settings), Throwable, Unit, Any] = one
     .name("change")
     .put
     .in(jsonBody[Settings])
-    .description("Save other settings. What is up keeps its own until they are applied")
+    .description("Save other settings for what waits. What is up keeps its own until they are applied")
 
-  val up: PublicEndpoint[UUID, Throwable, Unit, Any] = one
+  val up: PublicEndpoint[(UUID, Option[Settings]), Throwable, Unit, Any] = one
     .name("up")
     .post
     .in("up")
-    .description("Put it up, or apply what is saved to what is up")
+    .in(jsonBody[Option[Settings]])
+    .description(
+      "Put it up, or apply what waits to what is up; then nothing waits any more. When what is up changed since they " +
+        "began, only with what it is now in the body: they saw it"
+    )
 
-  val down: PublicEndpoint[UUID, Throwable, Unit, Any] = one
+  /**
+   * By its name: `{owner}/{name}` in the path would hide a repository named as
+   * another route's word (docs/learnings.md, 100).
+   */
+  val down: PublicEndpoint[LiveRepository, Throwable, Unit, Any] = repositories
     .name("down")
     .post
     .in("down")
-    .description("Its labels start nothing any more. What is saved stays")
+    .in(jsonBody[LiveRepository])
+    .description("Its labels start nothing any more. Its settings are saved here, unless changes to it wait already")
 
   val forget: PublicEndpoint[UUID, Throwable, Unit, Any] = one
     .name("forget")
     .delete
-    .description("Forget what is saved. Only once it's down")
+    .description("Forget what waits. What is up stays as it is")
 
   val profiles: PublicEndpoint[Unit, Throwable, List[String], Any] = baseEndpoint
     .tag("repositories")

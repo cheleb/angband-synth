@@ -492,6 +492,22 @@ the previous image, rebuilt from its commit.
 | 1 | `make agent-image` | `docker images angband/agent:dev`: built after the change | done 2026-12-23: the image of 2026-12-05 (before #261) rebuilt; a new agent on the old one had said `Failed to connect to platform.claude.com: ECONNREFUSED`, with nothing in angband-authz's log (the egress refuses a host no grant names) |
 | 2 | `angband down <agent>`, then `angband up <owner/repo> --anthropic personal`, and `angband exec <agent> -- claude` | `/usr/local/bin/claude` a shell script, the binary at `/usr/local/lib/angband/claude`; `jq .hasCompletedOnboarding ~/.claude.json` is `true`; `claude` starts with no login; angband-authz allows `api.anthropic.com` with `CLAUDE_OAUTH` | done 2026-12-23 on `AngbandSpikeOrg/angband-scala`: the wrapper in place, `true`, two calls to `api.anthropic.com` allowed with `CLAUDE_OAUTH`, three to `github.com`, no deny |
 
+## AC. The web UI's rows go once applied, on OrbStack
+
+[drafts-only.md](../plans/drafts-only.md), step C. The database stops keeping a copy of what is live: from the first page opened, a row
+that says what is live already is deleted. **So the two backups come first,** before the digest PR that brings the new web image is merged:
+ArgoCD deploys it by itself. Both files are private, kept out of this repository. The migration (V004) only adds two columns.
+**Rolling back:** the previous image runs on the new schema, and shows what is live as *not saved here*. Step 2's
+file, restored then, brings back the rows as they were, and the schema before V004. Not tried on OrbStack.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | `scripts/objects.sh export <private folder>/angband-objects-<date>.json`, on OrbStack's context | `scripts/objects.sh restore <file>` (writes nothing) says `same` for each | to do |
+| 2 | `pg_dump`, as in [page 16](guide/16-web.md#the-databases-backup), to the same folder | the file ends with `PostgreSQL database dump complete` | to do |
+| 3 | Merge the digest PR; ArgoCD deploys angband-api and angband-web | the web UI's log: `now at version v004` | to do |
+| 4 | Open *Repositories*, then *Profiles* | what was *up* or *applied* still is, with nothing waiting; what differs says *changes waiting*, and *Apply* asks first | to do |
+| 5 | Change a repository, *Discard the changes*; then *Down* and *Up* on one without a run | the same settings each time | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

@@ -1,6 +1,6 @@
 # The web UI's database keeps only what isn't live
 
-**Status: accepted (2026-12-24); steps A and B done, C to do.** Amends decisions 23 and 32 of [phase-8-api-and-web.md](phase-8-api-and-web.md)
+**Status: accepted (2026-12-24); all steps done; C to go live on OrbStack.** Amends decisions 23 and 32 of [phase-8-api-and-web.md](phase-8-api-and-web.md)
 (repositories and profiles: saved in the web UI's database first, then put up or applied).
 
 ## Goal
@@ -42,13 +42,15 @@ Each is its own pull request, in this order.
   - **Apply, Up:** write the object, then delete the row, only if nobody edited it meanwhile (`changed_at`). A crash
     between the two leaves a row that matches the object: harmless.
   - **Remove, Down:** save the live settings as a row, then delete the object. A draft that exists wins. The row is its
-    declarer's, also when an admin does it.
+    declarer's, also when an admin does it. **Found on the way:** a page reading the list between the two writes sees a
+    row identical to the live object, and drops it, as for the rows of today: the settings were lost. So the row is written
+    again at the end, a row is deleted only as it was read, and a list reads the rows before what is live.
   - **Edit** something live makes a row from the object; **Discard changes** deletes it.
   - **A stale draft:** a new column keeps the settings it started from. If the live ones differ since, the page shows both and
-    asks before applying.
+    asks before applying. *Apply* then says what was seen, and is refused if that changed again.
   - **By name:** actions on what is live can't use a row's id, as there may be none.
   - *Not saved here* goes away. Someone else's live repository leaves your own draft of it alone.
-  - **The rows of today:** one identical to its live object is dropped when its owner next opens the page. No SQL cleanup:
+  - **The rows of today:** one identical to its live object is dropped when its owner, or an admin, next opens the page. No SQL cleanup:
     only angband-api, asked as them, knows what is live.
   - **Tests:** each transition, a crash between the two writes, two tabs editing, an admin putting down someone else's.
   - **Before it goes live on OrbStack:** step A's export and a `pg_dump`, recorded in

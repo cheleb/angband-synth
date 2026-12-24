@@ -81,5 +81,39 @@ object SavedProfilePortContract:
         _    <- port(_.forget(a))
         left <- port(_.find(a))
       yield assertTrue(all == List(a, b), left.isEmpty)
+    },
+    test("keeps what it began from, which can change alone") {
+      for
+        name  <- named("from")
+        row    = SavedProfile(name, sbt, alice, monday, monday, Some(minimal))
+        _     <- port(_.add(row))
+        found <- port(_.find(name))
+        _     <- port(_.startFrom(name, sbt))
+        after <- port(_.find(name))
+      yield assertTrue(found.map(utc).contains(row), after.map(utc).contains(row.copy(startedFrom = Some(sbt))))
+    },
+    test("forgotten only as it was read: not once changed, nor twice") {
+      for
+        name    <- named("unchanged")
+        _       <- port(_.add(SavedProfile(name, sbt, alice, monday, monday)))
+        read    <- port(_.find(name)).someOrFailException
+        _       <- port(_.change(name, minimal, dave, monday.plusSeconds(1)))
+        early   <- port(_.forgetUnchanged(name, read.changedAt))
+        changed <- port(_.find(name)).someOrFailException
+        done    <- port(_.forgetUnchanged(name, changed.changedAt))
+        twice   <- port(_.forgetUnchanged(name, changed.changedAt))
+      yield assertTrue(!early, done, !twice)
+    },
+    test("kept, whatever was there: it's added, or stays as it was, and an older decision to forget it does nothing") {
+      for
+        name   <- named("kept")
+        row     = SavedProfile(name, sbt, alice, monday, monday)
+        _      <- port(_.keep(row))
+        added  <- port(_.find(name))
+        later   = monday.plusSeconds(1)
+        _      <- port(_.keep(SavedProfile(name, minimal, dave, later, later)))
+        stayed <- port(_.find(name))
+        forgot <- port(_.forgetUnchanged(name, monday))
+      yield assertTrue(added.map(utc).contains(row), stayed.map(utc).contains(row.copy(changedAt = later)), !forgot)
     }
   )

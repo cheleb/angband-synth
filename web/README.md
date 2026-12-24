@@ -45,9 +45,16 @@ policy: xterm.js writes styles.
 
 ### Repositories: saved, then up
 
-`/api/repositories` answers with two things side by side: what is saved here (`repositories`, in the database) and what is up, from
-angband-api. `Repository.status`, in `shared`, compares them. `up` declares the repository in angband-api as the person, or applies what is saved; `down`
-removes it there. The database is never asked whether something is up, and nothing copies one side to the other by itself.
+`/api/repositories` answers with two things side by side: what waits here (`repositories`, in the database) and what is up, from
+angband-api. A row is what waits, never a copy of what is live ([the plan](../plans/drafts-only.md)). `up` declares the repository in angband-api as
+the person, or applies the changes, then its row goes; `down` saves its settings as a row, then removes it there. Profiles do the same.
+
+There is no transaction over the two, so the order matters, in `OnboardingService` and `AgentProfileService`:
+
+- **What must not be lost is written first.** Stopped between the two writes, a row says what is live already: the next list drops it.
+- **A row is deleted only as it was read** (`changed_at`): what another tab saved meanwhile stays.
+- **A list reads the rows, then what is live,** and `down` writes its row again at the end: otherwise a list read meanwhile
+  takes that row for one already applied, and its settings are lost. `WaitingRowsSpec` plays these.
 
 ### An agent's requests, live
 

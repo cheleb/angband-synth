@@ -34,7 +34,7 @@ object RepositoriesPage:
       p(
         cls := "agent-facts",
         "Once a repository is up, putting one of its labels on an issue, on GitHub, starts a run. ",
-        "Saving one here starts nothing."
+        "Saving one here, or changes to one that is up, starts nothing."
       ),
       ActionButton.errorText(error.signal),
       child <-- adding.signal.map(if _ then form(profiles.signal, reload, () => adding.set(false))
@@ -49,9 +49,15 @@ object RepositoriesPage:
       ul(
         children <-- found.signal
           .map(_.getOrElse(Nil))
-          .split(r => r.saved.fold(r.repository)(_.id.toString))((_, _, one) => item(one, profiles.signal, reload))
+          .split(key)((_, _, one) => item(one, profiles.signal, reload))
       )
     )
+
+  /**
+   * One for each person's: the same while what they saved comes and goes.
+   */
+  private def key(r: Repository): String =
+    s"${r.repository.toLowerCase} ${r.saved.map(_.addedBy).orElse(r.up.flatMap(_.declaredBy)).getOrElse("")}"
 
   private def addButton(adding: Var[Boolean]): HtmlElement =
     div(
@@ -122,11 +128,17 @@ object RepositoriesPage:
         .map(_.running)
         .filter(issues => issues.nonEmpty && canGoDown(r))
         .map(RepositoryParts.waiting(r.repository, _)),
-      (r.status, r.saved, r.up) match
-        case (Status.Changed | Status.SomeoneElses, Some(saved), Some(up)) if !up.settings.sameAs(saved.settings) =>
+      Option.when(r.stale)(
+        p(
+          cls := "bad-text",
+          "What runs changed since these changes began, or wasn't known then: look at both before you apply yours."
+        )
+      ),
+      (r.saved, r.up) match
+        case (Some(saved), Some(up)) if !up.settings.sameAs(saved.settings) =>
           List(
             RepositoryParts.settings(Some("What runs"), up.settings),
-            RepositoryParts.settings(Some("What is saved"), saved.settings)
+            RepositoryParts.settings(Some("What waits"), saved.settings)
           )
         case _ => r.up.map(_.settings).orElse(r.saved.map(_.settings)).map(RepositoryParts.settings(None, _)).toList
       ,
@@ -135,13 +147,18 @@ object RepositoriesPage:
 
   private def facts(r: Repository): Option[HtmlElement] =
     val saved    = r.saved.filterNot(_ => r.mine).map(s => s"saved by ${s.addedBy}")
-    val declared =
-      r.up.filterNot(_ => r.status == Status.Up || r.status == Status.Changed).map(RepositoryParts.declaredBy)
+    val declared = r.up
+      .filterNot(_ => r.status == Status.Changed || (r.mine && r.status == Status.Up))
+      .map(RepositoryParts.declaredBy)
     Option.when(saved.isDefined || declared.isDefined)(
       p(cls := "agent-facts", (saved ++ declared).mkString(" · ").capitalize)
     )
 
-  private def canGoDown(r: Repository): Boolean = r.status == Status.Up || r.status == Status.Changed
+  /**
+   * The configuration's is changed there.
+   */
+  private def canGoDown(r: Repository): Boolean =
+    r.status == Status.Changed || (r.status == Status.Up && r.up.exists(_.declaredBy.isDefined))
 
   private def actions(
     r: Repository,
@@ -159,34 +176,49 @@ object RepositoriesPage:
       if off then fixed(name) else button
     val first = "scene-button"
     val other = "scene-button secondary"
-    (r.saved, r.up) match
-      case (Some(saved), up) =>
-        val ups = r.status match
-          case Status.Down if r.mine    => List(does("Up", first, RepositoryEndpoint.up(saved.id)))
-          case Status.Changed if r.mine =>
-            does("Apply", first, RepositoryEndpoint.up(saved.id)) ::
-              up.map(u => does("Keep what runs", other, RepositoryEndpoint.change((saved.id, u.settings)))).toList
-          case _ => Nil
-        val down = Option.when(canGoDown(r))(
-          does("Down", other, RepositoryEndpoint.down(saved.id), off = up.exists(_.running.nonEmpty))
-        )
-        val change = Option.when(r.mine)(
-          button(
-            typ        := "button",
-            cls        := other,
-            aria.label := s"Change: ${r.repository}",
-            "Change",
-            onClick --> { _ =>
-              error.set(None)
-              editing.set(Some(r))
-            }
+    val live  = r.up.map(_.settings)
+    val ups   = r.saved.filter(_ => r.mine).toList.flatMap { saved =>
+      r.status match
+        case Status.Down               => List(does("Up", first, RepositoryEndpoint.up((saved.id, None))))
+        case Status.Changed if r.stale =>
+          List(
+            Forms.asking("Apply", error.writer)(
+              p("What runs now is replaced with what waits, and isn't kept.")
+            )(does("Replace what runs", first, RepositoryEndpoint.up((saved.id, live))))
           )
-        )
-        val forget = Option.when(!canGoDown(r))(does("Forget", other, RepositoryEndpoint.forget(saved.id)))
-        ups ++ down ++ change ++ forget
-      case (None, Some(up)) if r.mine || up.declaredBy.isEmpty =>
-        List(does("Save it here", first, RepositoryEndpoint.add(NewRepository(r.repository, up.settings))))
-      case _ => Nil
+        case Status.Changed => List(does("Apply", first, RepositoryEndpoint.up((saved.id, None))))
+        case _              => Nil
+    }
+    val down = Option.when(canGoDown(r)) {
+      val off    = r.up.exists(_.running.nonEmpty)
+      def goDown = RepositoryEndpoint.down(LiveRepository(r.repository))
+      if r.status == Status.Changed && !off then
+        Forms.asking("Down", error.writer)(
+          p("The changes that wait stay here, to put up later. What runs now isn't kept.")
+        )(does("Put it down", first, goDown))
+      else does("Down", other, goDown, off)
+    }
+    val change = Option.when(r.mine)(
+      button(
+        typ        := "button",
+        cls        := other,
+        aria.label := s"Change: ${r.repository}",
+        "Change",
+        onClick --> { _ =>
+          error.set(None)
+          editing.set(Some(r))
+        }
+      )
+    )
+    val forget = r.saved.filter(_ => r.mine || !canGoDown(r)).map { saved =>
+      val name = if r.status == Status.Changed then "Discard the changes" else "Forget"
+      does(name, other, RepositoryEndpoint.forget(saved.id))
+    }
+    // To move it here: it waits, until the configuration lets it go.
+    val copy = r.up
+      .filter(u => r.saved.isEmpty && u.declaredBy.isEmpty)
+      .map(u => does("Save it here", first, RepositoryEndpoint.add(NewRepository(r.repository, u.settings))))
+    ups ++ down ++ change ++ forget ++ copy
 
   private def fixed(name: String): HtmlElement =
     button(typ := "button", cls := "scene-button secondary", disabled := true, name)
@@ -199,13 +231,19 @@ object RepositoriesPage:
   ): HtmlElement =
     div(
       head(r),
-      r.saved.map(saved =>
-        SettingsForm(
-          saved.settings,
-          profiles,
-          "Save",
-          settings => RepositoryEndpoint.change((saved.id, settings)) *> reload *> ZIO.succeed(close()),
-          close
-        )()
-      )
+      SettingsForm(
+        r.saved.map(_.settings).orElse(r.up.map(_.settings)).getOrElse(Settings(None, Nil)),
+        profiles,
+        "Save",
+        settings => save(r, settings) *> reload *> ZIO.succeed(close()),
+        close
+      )()
+    )
+
+  /**
+   * Changes to what is up are begun with the first save.
+   */
+  private def save(r: Repository, settings: Settings): RIO[BackendClient, Unit] =
+    r.saved.fold(RepositoryEndpoint.add(NewRepository(r.repository, settings, r.up.map(_.settings))))(saved =>
+      RepositoryEndpoint.change((saved.id, settings))
     )

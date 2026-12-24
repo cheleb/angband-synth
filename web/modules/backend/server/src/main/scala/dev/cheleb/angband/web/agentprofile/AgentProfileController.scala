@@ -31,7 +31,9 @@ class AgentProfileController private (sessions: SessionService, profiles: AgentP
 
   private val applyIt: ServerEndpoint[Any, Task] = AgentProfileEndpoint.applyIt
     .withSession(sessions)
-    .serverLogicRecoverErrors(session => name => profiles.applyIt(session, name).logged(s"applying profile $name"))
+    .serverLogicRecoverErrors(session =>
+      (name, seen) => profiles.applyIt(session, name, seen).logged(s"applying profile $name")
+    )
 
   private val remove: ServerEndpoint[Any, Task] = AgentProfileEndpoint.remove
     .withSession(sessions)

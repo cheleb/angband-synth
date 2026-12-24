@@ -90,5 +90,45 @@ object OnboardingPortContract:
         gone.isEmpty,
         !late
       )
+    },
+    test("keeps what it began from, which can change alone") {
+      for
+        by    <- Random.nextUUID
+        row   <- onboarding(by, "angband/orca").map(_.copy(startedFrom = Some(settings)))
+        _     <- port(_.add(row))
+        found <- port(_.find(row.id))
+        other  = SavedSettings(None, Nil)
+        _     <- port(_.startFrom(row.id, other))
+        after <- port(_.find(row.id))
+      yield assertTrue(
+        found.map(utc).contains(row),
+        after.map(utc).contains(row.copy(startedFrom = Some(other)))
+      )
+    },
+    test("forgotten only as it was read: not once changed, nor twice") {
+      for
+        by      <- Random.nextUUID
+        row     <- onboarding(by, "angband/orca")
+        _       <- port(_.add(row))
+        read    <- port(_.find(row.id)).someOrFailException
+        _       <- port(_.change(row.id, SavedSettings(None, Nil), monday.plusSeconds(1)))
+        early   <- port(_.forgetUnchanged(row.id, read.changedAt))
+        changed <- port(_.find(row.id)).someOrFailException
+        done    <- port(_.forgetUnchanged(row.id, changed.changedAt))
+        twice   <- port(_.forgetUnchanged(row.id, changed.changedAt))
+      yield assertTrue(!early, done, !twice)
+    },
+    test("kept, whatever was there: it's added, or stays as it was, and an older decision to forget it does nothing") {
+      for
+        by     <- Random.nextUUID
+        row    <- onboarding(by, "angband/orca")
+        _      <- port(_.keep(row))
+        added  <- port(_.find(row.id))
+        other  <- onboarding(by, "Angband/ORCA")
+        later   = monday.plusSeconds(1)
+        _      <- port(_.keep(other.copy(settings = SavedSettings(None, Nil), changedAt = later)))
+        stayed <- port(_.list(Some(by)))
+        forgot <- port(_.forgetUnchanged(row.id, monday))
+      yield assertTrue(added.map(utc).contains(row), stayed.map(utc) == List(row.copy(changedAt = later)), !forgot)
     }
   )

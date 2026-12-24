@@ -53,8 +53,8 @@ This changes nothing for agents: they keep trusting Angband's own CA, and only t
 
 ## The database
 
-The chart's PostgreSQL is one pod with no backup. It holds who asked to join, the answers, and the repositories people prepared, never who may do
-what: losing it stops nothing that is up, but people would have to write those repositories again.
+The chart's PostgreSQL is one pod with no backup. It holds who asked to join, the answers, and the repositories and profiles that wait to be
+applied, never who may do what: losing it stops nothing that is up. What is up isn't in it either: that takes the objects' backup, below.
 
 **Back it up** before each upgrade, and on a schedule of your own:
 
