@@ -292,29 +292,15 @@ main:has(.scene-page) {
   background: #05080b;
 }
 
-/* Between the two spires of the tower. */
-.home-eye {
-  position: absolute;
-  left: calc(1642 * var(--u));
-  top: calc(111 * var(--u));
-  width: calc(680 * var(--u));
-  pointer-events: none;
-  animation: home-eye 5s ease-in-out infinite alternate;
-}
-
-@keyframes home-eye {
-  from {
-    opacity: 0.6;
-  }
-}
-
-/* Below the painted title. */
+/* At the bottom of the page, not of the image: the image may be cropped. */
 .home-actions {
   position: absolute;
-  left: calc(355 * var(--u));
-  top: calc(500 * var(--u));
+  left: 50%;
+  bottom: 3em;
+  transform: translateX(-50%);
   width: calc(753 * var(--u));
   display: flex;
+  align-items: center;
   justify-content: center;
   gap: calc(28 * var(--u));
 }
@@ -323,12 +309,35 @@ main:has(.scene-page) {
   flex: 0 1 calc(362 * var(--u));
 }
 
-/* Where the corner of the image is cropped, the status goes below the buttons. */
+/* A button that is an image, with its label painted in it. */
+.home-actions .home-image-button {
+  flex: 0 0 calc(182 * var(--u));
+  overflow: hidden;
+  border-radius: calc(17 * var(--u));
+  box-shadow: 0 0 calc(24 * var(--u)) #000a;
+}
+
+.home-image-button img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.home-image-button:hover {
+  filter: brightness(1.25);
+}
+
+.home-image-button:focus-visible {
+  outline: 2px solid #8fdcff;
+  outline-offset: 2px;
+}
+
+/* Where the corner of the image is cropped, the status goes below the painted title. */
 @media not ((min-width: 781px) and (min-height: 790px) and (min-aspect-ratio: 1/1) and (max-aspect-ratio: 16/9)) {
   .home-page .scene-status {
     display: block;
     left: calc(731.5 * var(--u));
-    top: calc(500 * var(--u) + max(44px, 88 * var(--u)) + 16px);
+    top: calc(500 * var(--u));
     padding: 0.4em 1em;
     transform: translateX(-50%);
     border-radius: 2em;
