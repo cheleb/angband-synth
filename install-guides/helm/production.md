@@ -73,7 +73,15 @@ kubectl -n angband-web exec -i deploy/angband-web-db -- \
   psql -U angband_web -d angband_web -v ON_ERROR_STOP=1 --single-transaction -q < angband-web-<date>.sql
 ```
 
-On a rebuilt cluster, each person then puts their repositories up again ([page 16](../../docs/guide/16-web.md#the-databases-backup)).
+**Back up Angband's objects too,** at the same times: the users who joined, what they and the admins declared, the organizations. The database
+doesn't have them all, and git only has what is in your values. From this repository, on your cluster's kube context:
+
+```sh
+scripts/objects.sh export "angband-objects-$(date +%F).json"
+```
+
+On a rebuilt cluster, install Angband, restore the database, then `scripts/objects.sh restore <file>` shows what it would do, and
+`restore --apply <file>` does it ([page 16](../../docs/guide/16-web.md#the-objects-backup)). As private as the other file.
 
 For more, use a managed PostgreSQL, with its provider's backups: [`web.database.external`](../../docs/guide/16-web.md#setting-it-up). Not tested against
 a real one.
@@ -90,7 +98,7 @@ can be raised) and Prometheus, which keeps two days of data and loses them on re
 
 ## Upgrades
 
-1. Read the changes between your commit and the new one, the values file and `deploy/` first. [Back up the database](#the-database).
+1. Read the changes between your commit and the new one, the values file and `deploy/` first. [Back up the database and the objects](#the-database).
 2. Upgrade the platform if a version changed there, with the same files as on pages 1 and 2. OpenBao's upgrade restarts it: unseal it.
 3. Make `images.yaml` again (page 3, step 2) from the new commit.
 4. **CRDs, then the chart:** change the commit in **both** Applications, or run page 3's `helm` commands again.

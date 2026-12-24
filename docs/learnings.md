@@ -1584,3 +1584,14 @@ back to `{owner}`.
 - **A 404 or 405 carrying the wrong route's headers names the router, not the handler.** The API's answers say
   `no-store`; this one didn't, so it came from another group. A probe of the existing `GET` showed the new route had
   broken an old one.
+
+## 101. "Git has it" is said of an object, and true of a field (2026-12-24)
+
+The backup of Angband's objects was to skip whatever the chart renders, since git has it. The first look at real objects
+showed a `User` from the values with a `federated` grant an admin gave later. ArgoCD leaves such a field alone on purpose,
+so nothing showed that git didn't have it, and a rebuilt cluster would have lost it silently.
+
+- **Ask who writes each field, not who made the object.** One object can have two owners, and the backup follows the fields.
+- **Look at the real objects before writing what copies them.** The plan was reviewed, and wrong on this point.
+- **A restore that checks everything first can be tried without fear:** the server's dry run applies the schemas and the
+  policies, so a refusal comes before the first write.
