@@ -835,7 +835,8 @@ object FakeAngbandApi:
       "10Gi",
       None,
       Some(true),
-      None
+      None,
+      Some(Nil)
     ),
     Profile(
       "repo-rw",
@@ -846,7 +847,8 @@ object FakeAngbandApi:
       "1Gi",
       Some(List(ProfileEnv("GH_TOKEN", "ANGBAND_PH_GITHUB_APP_RW"))),
       Some(false),
-      None
+      None,
+      Some(List("image", "workspaceSize"))
     )
   )
 
@@ -1099,7 +1101,10 @@ object FakeAngbandApi:
           d.workspaceSize.getOrElse("1Gi"),
           d.env,
           Some(d.triggers.contains(true)),
-          Some(admin.github)
+          Some(admin.github),
+          Some(
+            Option.when(d.image.isEmpty)("image").toList ++ Option.when(d.workspaceSize.isEmpty)("workspaceSize")
+          )
         )
         (Right(p), copy(profiles = profiles.filterNot(_.name == name) :+ p))
 

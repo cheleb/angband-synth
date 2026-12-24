@@ -573,7 +573,9 @@ final case class ProfileList(default: String, profiles: List[Profile]) derives J
 
 /**
  * `declaredBy` is a handle, absent for a profile from Angband's configuration.
- * `image` is the one agents get: the cluster's default when it names none.
+ * `image` and `workspaceSize` are what agents get: the cluster's defaults when
+ * it names none, and `clusterDefaults` then names them (absent: an angband-api
+ * too old to say).
  */
 final case class Profile(
   name: String,
@@ -584,7 +586,8 @@ final case class Profile(
   workspaceSize: String,
   env: Option[List[ProfileEnv]],
   triggers: Option[Boolean],
-  declaredBy: Option[String]
+  declaredBy: Option[String],
+  clusterDefaults: Option[List[String]] = None
 ) derives JsonCodec,
       Schema
 

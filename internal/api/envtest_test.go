@@ -289,9 +289,35 @@ func TestAsTheUser(t *testing.T) {
 			p.Image != "example.org/agent:1" || p.Env == nil || (*p.Env)[0].Name != "GH_TOKEN" {
 			t.Fatalf("Alice declares one: %d %s", st, b)
 		}
+		// What she left to the cluster is filled in, and said to be: the answer, declared again, freezes nothing.
+		defaults := func(what string, p gen.Profile, want ...gen.ProfileClusterDefaults) {
+			t.Helper()
+			if p.ClusterDefaults == nil || !slices.Equal(*p.ClusterDefaults, want) {
+				t.Errorf("%s: the cluster's defaults are %v, want %v", what, p.ClusterDefaults, want)
+			}
+		}
+		defaults("neither set", p, gen.Image, gen.WorkspaceSize)
+		// Set to what the default is today is still set.
+		for body, want := range map[string][]gen.ProfileClusterDefaults{
+			`{"hosts": ["github.com"], "image": "example.org/agent:1"}`:                         {gen.WorkspaceSize},
+			`{"hosts": ["github.com"], "workspaceSize": "1Gi"}`:                                 {gen.Image},
+			`{"hosts": ["github.com"], "image": "example.org/agent:1", "workspaceSize": "1Gi"}`: {},
+		} {
+			var set gen.Profile
+			if st, _, b := put("sized", body, alice); st != 200 || json.Unmarshal(b, &set) != nil {
+				t.Fatalf("%s: %d %s", body, st, b)
+			}
+			defaults(body, set, want...)
+		}
+		if st, _, b := do(t, hs, call{method: "DELETE", path: "/v1/profiles/sized", token: alice}); st != 204 {
+			t.Fatalf("removing it: %d %s", st, b)
+		}
 		var pl gen.ProfileList
 		if get("/v1/profiles", bob, &pl); len(pl.Profiles) != 2 || pl.Profiles[0].Name != "mine" || pl.Profiles[1].DeclaredBy != nil {
 			t.Errorf("Bob sees it, and the configuration's as such: %+v", pl)
+		} else {
+			defaults("in the list", pl.Profiles[0], gen.Image, gen.WorkspaceSize)
+			defaults("the configuration's", pl.Profiles[1], gen.Image, gen.WorkspaceSize)
 		}
 		var pv gen.Providers
 		if st := get("/v1/providers", bob, &pv); st != 200 || !slices.Equal(pv.Hosts, []string{"api.anthropic.com", "api.github.com", "github.com"}) || pv.Secrets != nil {
