@@ -6,18 +6,25 @@ import zio.json.JsonCodec
 import java.time.OffsetDateTime
 
 /**
- * A profile, as the admins' page shows it (plans/phase-8-api-and-web.md, step
- * 12c): what an admin saved here, what is applied in the cluster, or both.
+ * A profile, as the admins' page shows it: what waits here, what is applied in
+ * the cluster, or both. What waits goes once it's applied
+ * (plans/drafts-only.md).
  */
 final case class AgentProfile(name: String, saved: Option[Saved], applied: Option[Applied]) derives JsonCodec, Schema:
 
   def status: Status =
     (saved, applied) match
-      case (_, Some(a)) if a.declaredBy.isEmpty                => Status.Configuration
-      case (_, None)                                           => Status.Saved
-      case (None, Some(_))                                     => Status.Unsaved
-      case (Some(s), Some(a)) if s.settings.sameAs(a.settings) => Status.Applied
-      case _                                                   => Status.Changed
+      case (_, Some(a)) if a.declaredBy.isEmpty => Status.Configuration
+      case (_, None)                            => Status.Saved
+      case (None, Some(_))                      => Status.Applied
+      case _                                    => Status.Changed
+
+  /**
+   * What is applied isn't what the changes began from: applying them would undo
+   * something their author may not have seen.
+   */
+  def stale: Boolean =
+    status == Status.Changed && saved.zip(applied).exists((s, a) => !s.startedFrom.exists(_.sameAs(a.settings)))
 
 enum Status:
   /**
@@ -25,10 +32,13 @@ enum Status:
    */
   case Saved
 
+  /**
+   * In the cluster, and nothing waits.
+   */
   case Applied
 
   /**
-   * Applied, with other settings than those saved.
+   * In the cluster, with changes that wait to be applied.
    */
   case Changed
 
@@ -37,22 +47,34 @@ enum Status:
    */
   case Configuration
 
-  /**
-   * Applied, and not saved here: declared with angband-api directly.
-   */
-  case Unsaved
-
 /**
- * `savedBy` is their GitHub handle, or their id once they aren't a user.
+ * What waits. `savedBy` is their GitHub handle, or their id once they aren't a
+ * user. `startedFrom` are the live settings when they began, if any were.
  */
-final case class Saved(settings: ProfileSettings, savedBy: String, changedAt: OffsetDateTime) derives JsonCodec, Schema
+final case class Saved(
+  settings: ProfileSettings,
+  savedBy: String,
+  changedAt: OffsetDateTime,
+  startedFrom: Option[ProfileSettings] = None
+) derives JsonCodec,
+      Schema
 
 /**
  * In the cluster. `declaredBy` is absent for one from Angband's configuration.
- * `image` and `workspaceSize` are what agents get: the cluster's defaults when
- * it names none.
+ * `image` and `workspaceSize` are what agents get; `settings` has them only
+ * when the profile sets them, not when they're the cluster's defaults.
+ *
+ * `exact` is false when angband-api is too old to tell the two apart: such
+ * settings aren't to be copied, or the defaults of today would stay.
  */
-final case class Applied(settings: ProfileSettings, declaredBy: Option[String]) derives JsonCodec, Schema
+final case class Applied(
+  settings: ProfileSettings,
+  declaredBy: Option[String],
+  image: String,
+  workspaceSize: String,
+  exact: Boolean
+) derives JsonCodec,
+      Schema
 
 /**
  * What an agent started with the profile may use and reach. `image` and
@@ -70,20 +92,24 @@ final case class ProfileSettings(
       Schema:
 
   /**
-   * As applied: what this leaves to the cluster's defaults is the cluster's
-   * choice. Lists are sets.
+   * Lists are sets.
    */
-  def sameAs(applied: ProfileSettings): Boolean =
-    image.forall(applied.image.contains) && workspaceSize.forall(applied.workspaceSize.contains) &&
-      secrets.toSet == applied.secrets.toSet && repositoryScoped.toSet == applied.repositoryScoped.toSet &&
-      hosts.toSet == applied.hosts.toSet && env.toSet == applied.env.toSet && triggers == applied.triggers
+  def sameAs(other: ProfileSettings): Boolean =
+    image == other.image && workspaceSize == other.workspaceSize && triggers == other.triggers &&
+      secrets.toSet == other.secrets.toSet && repositoryScoped.toSet == other.repositoryScoped.toSet &&
+      hosts.toSet == other.hosts.toSet && env.toSet == other.env.toSet
 
 object ProfileSettings:
   val empty: ProfileSettings = ProfileSettings(None, Nil, Nil, Nil, Nil, None, false)
 
 final case class EnvVar(name: String, placeholder: String) derives JsonCodec, Schema
 
-final case class NewAgentProfile(name: String, settings: ProfileSettings) derives JsonCodec, Schema
+/**
+ * `startedFrom`: what is applied, when these are changes to it.
+ */
+final case class NewAgentProfile(name: String, settings: ProfileSettings, startedFrom: Option[ProfileSettings] = None)
+    derives JsonCodec,
+      Schema
 
 /**
  * What a profile may choose from: the cluster's providers' hosts, and the

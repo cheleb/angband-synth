@@ -7,14 +7,19 @@ import java.util.UUID
  * A profile as an admin saved it: what they want, not what the cluster has
  * (plans/phase-8-api-and-web.md, step 12c). It gives no right: angband-api
  * checks it when it's applied, as the admin applying it. Admins share them: one
- * per name.
+ * per name. Once applied, it goes: what is live is the cluster's alone
+ * (plans/drafts-only.md).
+ *
+ * `startedFrom` are the live settings when they began, to tell when those
+ * changed since. None: nothing was live, or it isn't known.
  */
 final case class SavedProfile(
   name: String,
   settings: Settings,
   savedBy: UUID,
   savedAt: OffsetDateTime,
-  changedAt: OffsetDateTime
+  changedAt: OffsetDateTime,
+  startedFrom: Option[Settings] = None
 )
 
 final case class Settings(

@@ -9,18 +9,26 @@ import io.scalaland.chimney.dsl.*
 import zio.*
 
 import java.util.UUID
+import scala.util.Try
 
 /**
  * Profiles: saved here first, then applied in the cluster or removed from it
  * (plans/phase-8-api-and-web.md, step 12c). Admins only, every call: what is in
  * the cluster is angband-api's, and it checks them again.
+ *
+ * A row is what waits, and goes once it's applied (plans/drafts-only.md), with
+ * the same precautions as `OnboardingService`.
  */
 trait AgentProfileService:
   def list(session: Session): Task[List[AgentProfile]]
   def boundary(session: Session): Task[Boundary]
   def save(session: Session, profile: NewAgentProfile): Task[Unit]
   def change(session: Session, name: String, settings: ProfileSettings): Task[Unit]
-  def applyIt(session: Session, name: String): Task[Unit]
+
+  /**
+   * `seen`: what they were shown to be applied, and mean to replace.
+   */
+  def applyIt(session: Session, name: String, seen: Option[ProfileSettings]): Task[Unit]
   def remove(session: Session, name: String): Task[Unit]
   def forget(session: Session, name: String): Task[Unit]
 
@@ -31,17 +39,28 @@ final class AgentProfileServiceLive private (angband: AngbandClient, saved: Save
 
   override def list(session: Session): Task[List[AgentProfile]] =
     for
-      admin   <- admin(session)
+      admin <- admin(session)
+      // In this order. Remove's row outlives the object: read after it, that row would look like what is applied still.
+      all     <- saved.list
       applied <- inCluster(admin.user)
-      rows    <- saved.list
+      done     = all.filter(row => applied.exists(p => p.name == row.name && p.declaredBy.isDefined && same(row, p)))
+      _       <- ZIO.foreachDiscard(done)(drop)
     yield
+      val rows  = all.filterNot(done.contains)
       val names = (rows.map(_.name) ++ applied.map(_.name)).distinct.sorted
       names.map(name =>
         AgentProfile(
           name,
           rows
             .find(_.name == name)
-            .map(row => Saved(row.settings.transformInto[ProfileSettings], admin.handle(row.savedBy), row.changedAt)),
+            .map(row =>
+              Saved(
+                row.settings.transformInto[ProfileSettings],
+                admin.handle(row.savedBy),
+                row.changedAt,
+                row.startedFrom.map(_.transformInto[ProfileSettings])
+              )
+            ),
           applied.find(_.name == name).map(appliedOf)
         )
       )
@@ -57,9 +76,11 @@ final class AgentProfileServiceLive private (angband: AngbandClient, saved: Save
       name     <- nameOf(profile.name)
       settings <- tidy(profile.settings)
       // A configuration profile's name may be saved: what an admin applies once the configuration lets it go.
+      // What an old profile began from may be one we wouldn't save: it isn't kept, and applying then asks first.
+      from  <- ZIO.foreach(profile.startedFrom)(tidy).orElseSucceed(None)
       now   <- Clock.currentDateTime
-      added <- saved.add(SavedProfile(name, settings, admin.user.id, now, now))
-      _     <- ZIO.unless(added)(ZIO.fail(ConflictException(s"A profile $name is saved already")))
+      added <- saved.add(SavedProfile(name, settings, admin.user.id, now, now, from))
+      _     <- ZIO.unless(added)(ZIO.fail(ConflictException(s"A profile $name, or changes to it, waits already")))
       _     <- ZIO.logInfo(s"profile $name: saved by ${admin.user.id}")
     yield ()
 
@@ -73,12 +94,22 @@ final class AgentProfileServiceLive private (angband: AngbandClient, saved: Save
       _       <- ZIO.logInfo(s"profile $name: changed by ${admin.user.id}")
     yield ()
 
-  override def applyIt(session: Session, name: String): Task[Unit] =
+  override def applyIt(session: Session, name: String, seen: Option[ProfileSettings]): Task[Unit] =
     for
       admin <- admin(session)
       row   <- saved.find(name).someOrFail(gone(name))
       s      = row.settings
-      _     <- angband
+      known  = row.startedFrom.map(_.transformInto[ProfileSettings]) ++ seen
+      now   <- inCluster(admin.user).map(_.find(_.name == name))
+      // The configuration's is angband-api's to refuse, in its words.
+      _ <- ZIO.foreachDiscard(now.filter(_.declaredBy.isDefined))(p =>
+             ZIO.unless(known.exists(_.sameAs(appliedOf(p).settings)) || same(row, p))(
+               ZIO.fail(
+                 ConflictException(s"What is applied for $name changed since you began: look at both, then apply")
+               )
+             )
+           )
+      _ <- angband
              .declareProfile(
                admin.user.token.value,
                name,
@@ -94,31 +125,70 @@ final class AgentProfileServiceLive private (angband: AngbandClient, saved: Save
              )
              .mapError(Failures.toBrowser)
       _ <- ZIO.logInfo(s"profile $name: applied by ${admin.user.id}")
+      _ <- applied(row)
     yield ()
 
   /**
-   * Out of the cluster already is as good: another tab.
+   * It's in the cluster: the row has nothing more to say, unless someone
+   * changed it meanwhile. Those changes then begin from what was just applied.
+   */
+  private def applied(row: SavedProfile): UIO[Unit] =
+    saved
+      .forgetUnchanged(row.name, row.changedAt)
+      .flatMap(gone => ZIO.unless(gone)(saved.startFrom(row.name, row.settings)))
+      .unit
+      .catchAll(why => ZIO.logWarning(s"profile ${row.name}: applied, and its row stays: ${why.getMessage}"))
+
+  /**
+   * A row that says what is applied already: from before rows went, or a change
+   * stopped half way. Not if it was changed since it was read.
+   */
+  private def drop(row: SavedProfile): UIO[Unit] =
+    saved
+      .forgetUnchanged(row.name, row.changedAt)
+      .unit
+      .catchAll(why => ZIO.logWarning(s"profile ${row.name}: its row stays: ${why.getMessage}"))
+
+  /**
+   * Its settings are saved as its declarer's, whoever removes it; changes that
+   * waited are kept instead. Out of the cluster already is as good: another
+   * tab.
    */
   override def remove(session: Session, name: String): Task[Unit] =
     for
       admin <- admin(session)
-      _     <- angband
+      row   <- saved.find(name)
+      found <- inCluster(admin.user).map(_.find(_.name == name))
+      // The configuration's has no declarer, and angband-api refuses to remove it.
+      live = found.flatMap(p => p.declaredBy.map(by => (appliedOf(p), admin.idOf(by))))
+      _   <- ZIO.when(row.isEmpty && live.exists((a, _) => !a.exact))(
+             ZIO.fail(
+               ConflictException(s"angband-api is too old to say what $name leaves to the cluster: upgrade it first")
+             )
+           )
+      keep = ZIO.foreachDiscard(live)((a, by) =>
+               Clock.currentDateTime.flatMap(now =>
+                 saved.keep(
+                   SavedProfile(name, a.settings.transformInto[SavedSettings], by.getOrElse(admin.user.id), now, now)
+                 )
+               )
+             )
+      _ <- keep
+      _ <- angband
              .removeProfile(admin.user.token.value, name)
              .catchSome { case ApiFailure.Refused(problem) if problem.status == 404 => ZIO.unit }
              .mapError(Failures.toBrowser)
+      // Again: a list read meanwhile took the row for one already applied, and may have dropped it, or be about to.
+      _ <- keep
       _ <- ZIO.logInfo(s"profile $name: removed by ${admin.user.id}")
     yield ()
 
   override def forget(session: Session, name: String): Task[Unit] =
     for
-      admin   <- admin(session)
-      _       <- saved.find(name).someOrFail(gone(name))
-      applied <- inCluster(admin.user)
-      _       <- ZIO.when(applied.exists(p => p.name == name && p.declaredBy.isDefined))(
-             ZIO.fail(ConflictException(s"$name is in the cluster: remove it first"))
-           )
-      _ <- saved.forget(name)
-      _ <- ZIO.logInfo(s"profile $name: forgotten by ${admin.user.id}")
+      admin <- admin(session)
+      _     <- saved.find(name).someOrFail(gone(name))
+      _     <- saved.forget(name)
+      _     <- ZIO.logInfo(s"profile $name: forgotten by ${admin.user.id}")
     yield ()
 
   private def inCluster(user: Session.OfUser): Task[List[Profile]] =
@@ -158,21 +228,38 @@ object AgentProfileServiceLive:
     def handle(person: UUID): String =
       if person == user.id then user.github else everyone.getOrElse(person, person.toString)
 
-  private def appliedOf(p: Profile): Applied =
+    /**
+     * The other way round.
+     */
+    def idOf(handle: String): Option[UUID] =
+      if handle == user.github then Some(user.id)
+      else everyone.collectFirst { case (id, `handle`) => id }.orElse(Try(UUID.fromString(handle)).toOption)
+
+  private def same(row: SavedProfile, p: Profile): Boolean =
+    val a = appliedOf(p)
+    a.exact && row.settings.transformInto[ProfileSettings].sameAs(a.settings)
+
+  private[agentprofile] def appliedOf(p: Profile): Applied =
+    val defaults = p.clusterDefaults.getOrElse(Nil)
     Applied(
       ProfileSettings(
-        Some(p.image),
+        Option.unless(defaults.contains("image"))(p.image),
         p.secrets,
         p.repositoryScoped.getOrElse(Nil),
         p.hosts,
         p.env.getOrElse(Nil).map(e => EnvVar(e.name, e.placeholder)),
-        Some(p.workspaceSize),
+        Option.unless(defaults.contains("workspaceSize"))(p.workspaceSize),
         p.triggers.getOrElse(false)
       ),
-      p.declaredBy
+      p.declaredBy,
+      p.image,
+      p.workspaceSize,
+      exact = p.clusterDefaults.isDefined
     )
 
-  private def gone(name: String) = NotFoundException(s"No profile $name is saved")
+  private def gone(name: String) = NotFoundException(
+    s"Nothing waits for profile $name: it was applied or forgotten meanwhile"
+  )
 
   def nameOf(written: String): IO[InvalidException, String] =
     val name = written.trim

@@ -27,7 +27,20 @@ final class OnboardingsInMemory private (rows: Ref[Map[UUID, Onboarding]]) exten
   override def change(id: UUID, settings: SavedSettings, at: OffsetDateTime): UIO[Boolean] =
     rows.modify(all => (all.contains(id), all.updatedWith(id)(_.map(_.copy(settings = settings, changedAt = at)))))
 
+  override def startFrom(id: UUID, live: SavedSettings): UIO[Unit] =
+    rows.update(_.updatedWith(id)(_.map(_.copy(startedFrom = Some(live)))))
+
+  override def keep(onboarding: Onboarding): UIO[Unit] =
+    rows.update(all =>
+      all.values
+        .find(o => o.addedBy == onboarding.addedBy && o.repository.equalsIgnoreCase(onboarding.repository))
+        .fold(all.updated(onboarding.id, onboarding))(o => all.updated(o.id, o.copy(changedAt = onboarding.changedAt)))
+    )
+
   override def forget(id: UUID): UIO[Unit] = rows.update(_ - id)
+
+  override def forgetUnchanged(id: UUID, since: OffsetDateTime): UIO[Boolean] =
+    rows.modify(all => if all.get(id).exists(_.changedAt == since) then (true, all - id) else (false, all))
 
 object OnboardingsInMemory:
   val layer: ULayer[OnboardingPort] = ZLayer(Ref.make(Map.empty[UUID, Onboarding]).map(OnboardingsInMemory(_)))

@@ -107,14 +107,33 @@ func TestWebRepositories(t *testing.T) {
 			t.Errorf("%s %s: %s; want %d, %q", method, path, r, code, want)
 		}
 	}
-	save := func(t *testing.T, b *browser) (path string) {
+	// saved is the path of what waits, on someone's page.
+	saved := func(t *testing.T, b *browser) string {
 		t.Helper()
-		must(t, b, nethttp.MethodPost, "/api/repositories", toJSON(map[string]any{"repository": other.repo, "settings": settings(first)}))
 		r := seen(t, b)
 		if r == nil || !r.Mine || r.Saved == nil {
 			t.Fatalf("saved, and shown as %+v", r)
 		}
 		return "/api/repositories/" + r.Saved.ID
+	}
+	save := func(t *testing.T, b *browser) (path string) {
+		t.Helper()
+		must(t, b, nethttp.MethodPost, "/api/repositories", toJSON(map[string]any{"repository": other.repo, "settings": settings(first)}))
+		return saved(t, b)
+	}
+	// change begins changes to what is up.
+	change := func(t *testing.T, b *browser, from, to string) (path string) {
+		t.Helper()
+		must(t, b, nethttp.MethodPost, "/api/repositories", toJSON(map[string]any{"repository": other.repo, "settings": settings(to), "startedFrom": settings(from)}))
+		return saved(t, b)
+	}
+	const down = "/api/repositories/down"
+	theOther := toJSON(map[string]any{"repository": other.repo})
+	refusedDown := func(t *testing.T, b *browser, code int, want string) {
+		t.Helper()
+		if r := b.call(t, nethttp.MethodPost, down, theOther); r.code != code || !strings.Contains(r.body, want) {
+			t.Errorf("down: %s; want %d, %q", r, code, want)
+		}
 	}
 	// labels are those of the cluster's Repository; nil without one.
 	labels := func(t *testing.T) []string {
@@ -155,10 +174,11 @@ func TestWebRepositories(t *testing.T) {
 		if r := seen(t, alice); r == nil || r.Mine || r.Saved == nil || r.Saved.AddedBy != "e2e-bob" {
 			t.Errorf("Alice sees %+v", r)
 		}
-		for _, x := range []struct{ method, path string }{{nethttp.MethodPost, mine + "/up"}, {nethttp.MethodPost, mine + "/down"}, {nethttp.MethodDelete, mine}} {
+		for _, x := range []struct{ method, path string }{{nethttp.MethodPost, mine + "/up"}, {nethttp.MethodDelete, mine}} {
 			refused(t, carol, x.method, x.path, nethttp.StatusNotFound, "isn't among yours")
 			refused(t, newBrowser(t, c), x.method, x.path, nethttp.StatusUnauthorized, "")
 		}
+		refusedDown(t, newBrowser(t, c), nethttp.StatusUnauthorized, "")
 		refused(t, alice, nethttp.MethodPost, mine+"/up", nethttp.StatusNotFound, "") // in whose name?
 	})
 
@@ -174,16 +194,19 @@ func TestWebRepositories(t *testing.T) {
 		must(t, bob, nethttp.MethodPut, mine, toJSON(settings(first)))
 		must(t, bob, nethttp.MethodPost, mine+"/up", "")
 		refused(t, carol, nethttp.MethodPost, hers+"/up", nethttp.StatusConflict, "e2e-bob declared it")
-		refused(t, carol, nethttp.MethodPost, hers+"/down", nethttp.StatusConflict, "e2e-bob declared it")
+		refusedDown(t, carol, nethttp.StatusNotFound, "isn't among yours")
 		must(t, carol, nethttp.MethodDelete, hers, "")
 		if l := labels(t); !slices.Equal(l, []string{first}) {
 			t.Errorf("up with %v", l)
+		}
+		if r := seen(t, bob); r == nil || r.Up == nil || r.Saved != nil {
+			t.Errorf("up, something still waits: %+v", r)
 		}
 	})
 
 	t.Run("T136c changed, the old trigger still runs, and nothing puts it down meanwhile", func(t *testing.T) {
 		watched(t)
-		must(t, bob, nethttp.MethodPut, mine, toJSON(settings(second)))
+		mine = change(t, bob, first, second)
 		if l := labels(t); !slices.Equal(l, []string{first}) {
 			t.Fatalf("changed without Apply: %v", l)
 		}
@@ -194,8 +217,8 @@ func TestWebRepositories(t *testing.T) {
 			t.Errorf("the page's runs: %+v", r.Up)
 		}
 		going := fmt.Sprintf("has a run going (issue #%d)", n)
-		refused(t, bob, nethttp.MethodPost, mine+"/down", nethttp.StatusConflict, going)
-		refused(t, alice, nethttp.MethodPost, mine+"/down", nethttp.StatusConflict, going)
+		refusedDown(t, bob, nethttp.StatusConflict, going)
+		refusedDown(t, alice, nethttp.StatusConflict, going)
 		if r := bobCLI.run(t, "", "repositories", "remove", other.repo, "--yes"); r.code == 0 || !strings.Contains(r.stderr, going) {
 			t.Errorf("the CLI: %s", r)
 		}
@@ -206,15 +229,18 @@ func TestWebRepositories(t *testing.T) {
 		}
 	})
 
-	t.Run("T136d down, its label starts nothing; up again, it does", func(t *testing.T) {
-		refused(t, bob, nethttp.MethodDelete, mine, nethttp.StatusConflict, "put it down first")
-		must(t, bob, nethttp.MethodPost, mine+"/down", "")
+	t.Run("T136d down, its settings are saved and its label starts nothing; up again, it does", func(t *testing.T) {
+		if r := seen(t, bob); r == nil || r.Up == nil || r.Saved != nil {
+			t.Fatalf("applied, something still waits: %+v", r)
+		}
+		must(t, bob, nethttp.MethodPost, down, theOther)
 		if l := labels(t); l != nil {
 			t.Fatalf("still there, with %v", l)
 		}
 		if r := seen(t, bob); r == nil || r.Up != nil || r.Saved == nil || r.Saved.Settings.Triggers[0].Label != second {
 			t.Fatalf("what was saved: %+v", r)
 		}
+		mine = saved(t, bob)
 		n := other.newIssue(t, "T136 labelled while it's down")
 		other.labelIssue(t, aliceWriter, n, second)
 		if eventually(40*time.Second, 2*time.Second, func() bool { return !has(second)(other.issueState(t, n)) }) {
@@ -224,18 +250,19 @@ func TestWebRepositories(t *testing.T) {
 		other.waitIssue(t, n, 3*time.Minute, "done", has("angband:done"))
 	})
 
-	t.Run("T136e lost, and restored from the backup: the same, and it can go down", func(t *testing.T) {
+	t.Run("T136e the changes that wait lost, and restored from the backup; what is up never was; an admin puts it down", func(t *testing.T) {
 		db := func(script string) {
 			t.Helper()
 			if r := E.exec(t, webNS, webPod(t, "angband-web-db"), "sh", "-ec", script); r.exit != 0 {
 				t.Fatalf("%s: %s%s", script, r.stdout, r.stderr)
 			}
 		}
+		mine = change(t, bob, second, first)
 		// docs/guide/16-web.md, "The database's backup".
 		db("pg_dump -U angband_web --clean --if-exists angband_web > /tmp/web.sql")
 		t.Cleanup(func() { db("rm -f /tmp/web.sql") })
 		sql(t, "DELETE FROM repositories")
-		// Without it, what is up stays up, and its owner can save it again.
+		// Without it, what is up stays up, and nothing waits.
 		if r := seen(t, bob); r == nil || r.Saved != nil || r.Up == nil || !r.Mine {
 			t.Errorf("without the database's row: %+v", r)
 		}
@@ -243,8 +270,12 @@ func TestWebRepositories(t *testing.T) {
 		if r := seen(t, bob); r == nil || r.Saved == nil || "/api/repositories/"+r.Saved.ID != mine {
 			t.Fatalf("restored: %+v", r)
 		}
-		must(t, alice, nethttp.MethodPost, mine+"/down", "") // an admin may
-		must(t, bob, nethttp.MethodDelete, mine, "")
+		must(t, bob, nethttp.MethodDelete, mine, "")       // the changes, discarded
+		must(t, alice, nethttp.MethodPost, down, theOther) // an admin may
+		if r := seen(t, bob); r == nil || r.Up != nil || r.Saved == nil || r.Saved.Settings.Triggers[0].Label != second {
+			t.Errorf("put down by Alice, its settings are Bob's: %+v", r)
+		}
+		must(t, bob, nethttp.MethodDelete, saved(t, bob), "")
 		if l := labels(t); l != nil || seen(t, bob) != nil {
 			t.Errorf("still there: %v, %+v", l, seen(t, bob))
 		}

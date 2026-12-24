@@ -28,11 +28,13 @@ class OnboardingController private (sessions: SessionService, repositories: Onbo
 
   private val up: ServerEndpoint[Any, Task] = RepositoryEndpoint.up
     .withSession(sessions)
-    .serverLogicRecoverErrors(session => id => repositories.up(session, id).logged(s"repository $id up"))
+    .serverLogicRecoverErrors(session => (id, seen) => repositories.up(session, id, seen).logged(s"repository $id up"))
 
   private val down: ServerEndpoint[Any, Task] = RepositoryEndpoint.down
     .withSession(sessions)
-    .serverLogicRecoverErrors(session => id => repositories.down(session, id).logged(s"repository $id down"))
+    .serverLogicRecoverErrors(session =>
+      live => repositories.down(session, live.repository).logged(s"repository ${live.repository} down")
+    )
 
   private val forget: ServerEndpoint[Any, Task] = RepositoryEndpoint.forget
     .withSession(sessions)

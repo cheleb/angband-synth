@@ -48,7 +48,7 @@ object ProfilesPage:
         cls := "agent-facts",
         "A profile is what an agent started with it may use and reach. Saving one here changes nothing in the cluster: ",
         em("Apply"),
-        " does, and agents already running keep the grant they were given."
+        " does, and nothing waits here any more. Agents already running keep the grant they were given."
       ),
       ActionButton.errorText(error.signal),
       child <-- adding.signal.map(
@@ -111,7 +111,7 @@ object ProfilesPage:
             profile.saved.map(_.settings).orElse(profile.applied.map(_.settings)).getOrElse(ProfileSettings.empty),
             boundary,
             "Save",
-            s => AgentProfileEndpoint.change((profile.name, s)) *> ZIO.succeed(editing.set(false)) *> reload,
+            s => save(profile, s) *> ZIO.succeed(editing.set(false)) *> reload,
             () => editing.set(false)
           )()
         case false =>
@@ -123,40 +123,79 @@ object ProfilesPage:
       }
     )
 
+  /**
+   * Changes to what is applied are begun with the first save. The
+   * configuration's isn't what they change: they wait for it to go.
+   */
+  private def save(profile: AgentProfile, settings: ProfileSettings): RIO[BackendClient, Unit] =
+    if profile.saved.isDefined then AgentProfileEndpoint.change((profile.name, settings))
+    else AgentProfileEndpoint.save(NewAgentProfile(profile.name, settings, profile.applied.map(_.settings)))
+
   private def chip(status: ProfileStatus): HtmlElement =
     status match
       case ProfileStatus.Saved         => UserPages.chip("", "saved, not applied")
       case ProfileStatus.Applied       => UserPages.chip("good", "applied")
-      case ProfileStatus.Changed       => UserPages.chip("busy", "changed since applied")
+      case ProfileStatus.Changed       => UserPages.chip("busy", "changes waiting")
       case ProfileStatus.Configuration => UserPages.chip("", "Angband's configuration")
-      case ProfileStatus.Unsaved       => UserPages.chip("busy", "applied, not saved here")
 
   private def facts(profile: AgentProfile): HtmlElement =
     // The configuration's is what runs: a declaration saved under its name waits.
-    val shown =
-      if profile.status == ProfileStatus.Configuration then profile.applied.map(_.settings)
-      else profile.saved.map(_.settings).orElse(profile.applied.map(_.settings))
-    dl(
-      cls := "agent-facts profile-facts",
-      shown.toList.flatMap(s =>
-        List(
-          UserPages.field("Hosts", span(s.hosts.mkString(", "))),
-          UserPages.field("Secrets", span(if s.secrets.isEmpty then "none" else s.secrets.mkString(", "))),
-          UserPages.field(
-            "Narrowed to the repository",
-            span(if s.repositoryScoped.isEmpty then "none" else s.repositoryScoped.mkString(", "))
-          ),
-          UserPages.field("Image", span(s.image.getOrElse("the cluster's default"))),
-          UserPages.field("Workspace", span(s.workspaceSize.getOrElse("the cluster's default"))),
-          UserPages.field(
-            "Variables",
-            span(if s.env.isEmpty then "none" else s.env.map(e => s"${e.name}=${e.placeholder}").mkString(", "))
-          ),
-          UserPages.field("Triggers", span(if s.triggers then "may use it" else "may not use it"))
+    val waiting = profile.saved.filterNot(_ => profile.status == ProfileStatus.Configuration)
+    val both    = waiting.isDefined && profile.applied.isDefined
+    div(
+      Option.when(profile.stale)(
+        p(
+          cls := "bad-text",
+          "What is applied changed since these changes began, or wasn't known then: look at both before you apply yours."
         )
       ),
-      profile.saved.toList.map(s => UserPages.field("Saved by", span(s.savedBy))),
-      profile.applied.flatMap(_.declaredBy).toList.map(by => UserPages.field("Applied by", span(by)))
+      profile.applied.map(a =>
+        settings(
+          Option.when(both)("What is applied"),
+          a.settings,
+          s"${a.image} (the cluster's default)",
+          s"${a.workspaceSize} (the cluster's default)",
+          a.declaredBy.map(by => UserPages.field("Applied by", span(by)))
+        )
+      ),
+      waiting.map(s =>
+        settings(
+          Option.when(both)("What waits"),
+          s.settings,
+          "the cluster's default",
+          "the cluster's default",
+          Some(UserPages.field("Saved by", span(s.savedBy)))
+        )
+      )
+    )
+
+  private def settings(
+    title: Option[String],
+    s: ProfileSettings,
+    defaultImage: String,
+    defaultSize: String,
+    by: Option[Modifier[HtmlElement]]
+  ): HtmlElement =
+    div(
+      cls := "repository-settings",
+      title.map(h3(_)),
+      dl(
+        cls := "agent-facts profile-facts",
+        UserPages.field("Hosts", span(s.hosts.mkString(", "))),
+        UserPages.field("Secrets", span(if s.secrets.isEmpty then "none" else s.secrets.mkString(", "))),
+        UserPages.field(
+          "Narrowed to the repository",
+          span(if s.repositoryScoped.isEmpty then "none" else s.repositoryScoped.mkString(", "))
+        ),
+        UserPages.field("Image", span(s.image.getOrElse(defaultImage))),
+        UserPages.field("Workspace", span(s.workspaceSize.getOrElse(defaultSize))),
+        UserPages.field(
+          "Variables",
+          span(if s.env.isEmpty then "none" else s.env.map(e => s"${e.name}=${e.placeholder}").mkString(", "))
+        ),
+        UserPages.field("Triggers", span(if s.triggers then "may use it" else "may not use it")),
+        by
+      )
     )
 
   private def actions(
@@ -165,8 +204,11 @@ object ProfilesPage:
     error: Var[Option[String]],
     reload: RIO[BackendClient, Unit]
   ): HtmlElement =
-    val name    = profile.name
-    def applyIt = AgentProfileEndpoint.applyIt(name) *> reload
+    val name = profile.name
+    // A refusal may come from a page out of date: read again after it too.
+    def applying(seen: Option[ProfileSettings]) =
+      AgentProfileEndpoint.applyIt((name, seen)).tapError(_ => reload.ignore) *> reload
+    def applyIt = applying(None)
     def remove  = AgentProfileEndpoint.remove(name) *> reload
     def forget  = AgentProfileEndpoint.forget(name) *> reload
     val change  =
@@ -175,7 +217,10 @@ object ProfilesPage:
       p(
         "The start form and triggers no longer offer ",
         strong(name),
-        ". Agents running with it keep their grant until it ends. What is saved here stays."
+        ". Agents running with it keep their grant until it ends. ",
+        if profile.saved.isDefined then
+          "The changes that wait stay here, to apply later. What is applied now isn't kept."
+        else "Its settings are saved here, to apply again later."
       )
     )(ActionButton(remove, error.writer)(cls := "scene-button", s"Remove $name"))
     profile.status match
@@ -215,16 +260,29 @@ object ProfilesPage:
           )
         )
       case ProfileStatus.Applied =>
-        div(cls := "request-actions", change, removing)
+        div(
+          cls := "request-actions",
+          // An angband-api too old to say what it leaves to the cluster: a copy would keep today's defaults.
+          Option.when(profile.applied.exists(_.exact))(change),
+          removing
+        )
       case ProfileStatus.Changed =>
         div(
           cls := "request-actions",
-          ActionButton(applyIt, error.writer)(cls := "scene-button", "Apply again"),
+          if profile.stale then
+            Forms.asking("Apply", error.writer)(
+              p("What is applied now is replaced with what waits, and isn't kept.")
+            )(
+              ActionButton(applying(profile.applied.map(_.settings)), error.writer)(
+                cls := "scene-button",
+                "Replace what is applied"
+              )
+            )
+          else ActionButton(applyIt, error.writer)(cls := "scene-button", "Apply"),
           change,
-          removing
+          removing,
+          ActionButton(forget, error.writer)(cls := "scene-button secondary", "Discard the changes")
         )
-      case ProfileStatus.Unsaved =>
-        div(cls := "request-actions", removing)
 
   /**
    * The settings, to write or change. Hosts and secrets are picked from the

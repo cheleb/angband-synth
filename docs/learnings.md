@@ -1595,3 +1595,16 @@ so nothing showed that git didn't have it, and a rebuilt cluster would have lost
 - **Look at the real objects before writing what copies them.** The plan was reviewed, and wrong on this point.
 - **A restore that checks everything first can be tried without fear:** the server's dry run applies the schemas and the
   policies, so a refusal comes before the first write.
+
+## 102. "Identical, so redundant" is also what a half-done move looks like (2026-12-24)
+
+The web UI's rows were to go once they said what is live already, and *Down* was to save the live settings as a row, then
+delete the object. Each is right alone. Together, a page that reads its list by itself between *Down*'s two writes sees a
+row identical to the live object, drops it as redundant, and then the object goes: the settings are lost, with no error.
+
+- **A cleanup that runs on a read runs at any moment,** in the middle of every other operation. List those before writing it.
+- **Conditional deletes need the writer's help:** deleting a row only as it was read isn't enough, since the row hadn't changed.
+  *Down* writes it again after the object went, with a new time, so a decision taken before no longer applies.
+- **The order of two reads is part of the protocol:** the row first, then the live object. The other way round, *Down* fits
+  whole between them.
+- **Check that such a test can fail:** with the second write taken out, exactly the tests about it failed.

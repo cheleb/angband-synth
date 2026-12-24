@@ -20,7 +20,7 @@ browser ──HTTPS──▶ ingress gateway ──HTTP──▶ angband-web ─
 |-------|-------------|-----------------|
 | **The browser** | a session cookie that scripts can't read | an Angband token: it never leaves the server |
 | **angband-web** | people's tokens, in memory, as long as their sessions; its database | a Kubernetes token or role, the internet, the store |
-| **angband-web-db** (PostgreSQL) | the registrations, and the repositories as people prepared them | anything that decides who may do what |
+| **angband-web-db** (PostgreSQL) | the registrations, and the repositories and profiles that wait to be applied | anything that decides who may do what |
 
 All of it runs in the namespace `angband-web`, with Pod Security `restricted`. The NetworkPolicies let the ingress gateway into
 the server, the server to angband-api and to its database, and nothing else.
@@ -64,18 +64,22 @@ phases as a repository:
 | | In the web UI's database | In the cluster |
 |---|---|---|
 | **Saved** | the profile, who saved it, when | nothing |
-| **Applied** | the same | the `Profile`: the start form, `angband up` and triggers offer it |
-| **Removed** | the same, for next time | nothing |
+| **Applied** | nothing | the `Profile`: the start form, `angband up` and triggers offer it |
+| **Changed** | the changes that wait | the `Profile`, as it was applied |
+| **Removed** | its settings, for next time | nothing |
 
 - **The form chooses within the boundary, never widens it:** hosts among the providers' (the chart's `providers`, a
   reviewed change), secrets among the catalog's, by name. Variables are `NAME=ANGBAND_PH_…`: a placeholder, never a
   value. *Triggers may use it* lets runs hold its secrets and image (never a person's secret, `CLAUDE_OAUTH`).
-- **Each says where it stands:** *saved, not applied*, *applied*, *changed since applied* (*Apply again* replaces the
-  object), *applied, not saved here* (declared another way: it can be removed), and **Angband's configuration**,
-  read-only: changed in the values, not here.
-- ***Remove*** (asked first) takes the object away; agents running with it keep their grant until it ends. A profile a
-  repository's trigger names can't be removed: angband-api says which. ***Forget*** drops what is saved, once it is
-  no longer applied.
+- **Each says where it stands:** *saved, not applied*, *applied* (however it was declared), *changes waiting* (what is applied
+  beside what waits: *Apply* puts the changes in place, *Discard the changes* drops them), and **Angband's
+  configuration**, read-only: changed in the values, not here.
+- **What a profile leaves to the cluster stays so:** its image and workspace size are shown as *the cluster's default*,
+  and changing something else doesn't fix them to today's.
+- ***Remove*** (asked first) takes the object away and saves its settings, for whoever declared it (changes that waited are
+  kept instead); agents running with it keep their grant until it ends. A profile a
+  repository's trigger names can't be removed: angband-api says which. ***Forget*** then drops
+  what is saved.
 - **Moving a configuration profile here:** add a profile of the same name. It's saved and waits, the configuration's
   still listed; *Apply* is refused until the configuration lets it go (a reviewed change of the values), then makes it
   again, declared. In between, minutes, it can't be started; agents running with it keep theirs.
@@ -206,20 +210,26 @@ page adds **what it writes, live**, then *complete*.
 | | In the web UI's database | In the cluster |
 |---|---|---|
 | **Saved** | the repository, its profile and its triggers | nothing: its labels start none |
-| **Up** | the same | a `Repository` object: its labels start runs |
-| **Down** | the same, for next time | nothing |
+| **Up** | nothing | a `Repository` object: its labels start runs |
+| **Changed** | the changes that wait | the object, as it was |
+| **Down** | its settings, for next time | nothing |
+
+**The database holds what waits, the cluster what is live:** never two copies of the same thing.
 
 1. *Add a repository*: `owner/name`, a profile, and its triggers. A trigger is a label and a command, with **one argument on each line**: no
    shell reads it, so there's nothing to quote.
 2. *Up*. angband-api checks it all now, as you: you're its admin on GitHub, the GitHub App reaches it, its profile is one triggers may use here. A
    refusal says which, and what you saved stays.
 
-- **What runs changes when you say so.** Save a change to one that is up, and the page says *not applied yet*, with what runs beside what
-  is saved. *Apply* puts yours in place; *Keep what runs* does the reverse.
+- **What runs changes when you say so.** Save a change to one that is up, and the page says *changes waiting*, with what runs beside what
+  waits. *Apply* puts yours in place; *Discard the changes* leaves what runs as it is.
+- **What runs changed meanwhile,** with the CLI or by an admin? The page says so, and *Apply* asks first: it would undo that. The same for a
+  profile. Changes saved before the web UI kept what they began from are asked about too, once.
+- **Down keeps its settings,** for whoever declared it, even when an admin does it. Changes that waited are kept instead: the page asks first.
 - **No *Down* while a run is going:** the button is off, and the issues it waits for are named
   ([why](13-triggers.md#declaring-a-repository)). *Forget* comes once it's down.
-- **Declared another way?** One you declared with `angband repositories` is there as *not saved here*: *Save it here* keeps a copy. The CLI and
-  the web UI change the same object.
+- **Declared another way?** One you declared with `angband repositories` is there like any other: the CLI and the web UI change the same
+  object. But **`angband repositories remove` saves nothing:** put it down from the page to keep its settings.
 - **You see yours.** An admin sees everyone's, and may put them down. Only who saved one puts it up: it runs in their name.
 - **One repository, one object.** Two people may both save it; the second *Up* is refused, and says who was first.
 - **From the values to the page.** A repository in `controller.repositories` is the configuration's: the page can't change it. An admin presses *Save it here*,
@@ -341,8 +351,9 @@ bookmark.
 
 ### The database's backup
 
-Losing the database loses who is waiting, who was refused, and the repositories people prepared. **What is up stays up,** with every user, agent
-and run: none of that is in it. The page then shows what is up as *not saved here*.
+Losing the database loses who is waiting, who was refused, and the repositories and profiles that waited to be applied. **What is up stays up,**
+with every user, agent and run: none of that is in it. So this backup alone brings back nothing that was live: that is
+[the objects'](#the-objects-backup). Take both.
 
 ```sh
 kubectl -n angband-web exec deploy/angband-web-db -- \
@@ -353,8 +364,8 @@ kubectl -n angband-web exec -i deploy/angband-web-db -- \
 
 - **Keep it private.** It has people's GitHub names, what they wrote when they asked to join, and their commands. No password, no token.
 - **Run it on a schedule of your own:** nothing here does. With `web.database.external`, use your provider's backups.
-- **On a rebuilt cluster:** install, let the web UI start once, restore, then restore [the objects](#the-objects-backup). Without theirs, each
-  person puts their repositories up again. They need the same Angband id as before: those in the values keep theirs, and who joined through
+- **On a rebuilt cluster:** install, let the web UI start once, restore, then restore [the objects](#the-objects-backup). Without theirs, the
+  repositories and profiles that were live are lost. People need the same Angband id as before: those in the values keep theirs, and who joined through
   the web UI gets the same one again.
 
 ### The objects' backup
@@ -473,8 +484,8 @@ scripts/objects.sh restore --apply angband-objects.json    # does it
 | Test | What it shows |
 |------|---------------|
 | T141a | Saved, nothing is in the cluster; the configuration's are listed and can't be applied from the page |
-| T141b | Applied, the `Profile` is Alice's, and Bob's start form offers it |
-| T141c | Removed, it's gone from the cluster and the declaration stays; applied again, it's back |
+| T141b | Applied, the `Profile` is Alice's, and Bob's start form offers it; nothing waits any more, and the default image isn't taken for its own |
+| T141c | Removed, it's gone from the cluster and its settings are saved; applied again, it's back |
 | T141d | Bob gets `403` on every one of these, and the profile stays |
 | T141e | Saved under a configuration profile's name, it waits: applying it is refused, the configuration's is left as it was |
 
@@ -485,8 +496,8 @@ scripts/objects.sh restore --apply angband-objects.json    # does it
 | T136a | Bob saves a repository: no object exists. An admin sees it, Carol doesn't, and neither can put it up |
 | T136b | Not its admin on GitHub, or the organization's access written straight into the database: refused at *Up*. A second person is told whose it is |
 | T136c | Changed, the old trigger still runs until *Apply*. *Down* is refused during the run, for an admin and the CLI too |
-| T136d | Down, its label starts nothing; up again, it does |
-| T136e | The database's rows lost, then restored with the commands above: the same repository, and it can go down |
+| T136d | Up, nothing waits. Down, its settings are saved and its label starts nothing; up again, it does |
+| T136e | The changes that wait lost, then restored with the commands above; what is up never was. Put down by an admin, its settings are Bob's |
 
 **T153**, onboarding an organization, Alice an admin, against the fake GitHub's manifest flow:
 

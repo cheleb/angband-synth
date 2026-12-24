@@ -18,7 +18,7 @@ object AgentProfileEndpoint extends BaseEndpoint:
     .name("agent-profiles")
     .get
     .out(jsonBody[List[AgentProfile]])
-    .description("Those saved here, and those in the cluster")
+    .description("What waits here, and what is in the cluster")
 
   val boundary: PublicEndpoint[Unit, Throwable, Boundary, Any] = baseEndpoint
     .tag("profiles")
@@ -32,27 +32,31 @@ object AgentProfileEndpoint extends BaseEndpoint:
     .name("save")
     .post
     .in(jsonBody[NewAgentProfile])
-    .description("Save a profile. Nothing is in the cluster yet")
+    .description("Save a profile, or changes to an applied one. The cluster has nothing of it yet")
 
   val change: PublicEndpoint[(String, ProfileSettings), Throwable, Unit, Any] = one
     .name("change")
     .put
     .in(jsonBody[ProfileSettings])
-    .description("Save other settings. What is applied keeps its own until applied again")
+    .description("Save other settings for what waits. What is applied keeps its own until then")
 
-  val applyIt: PublicEndpoint[String, Throwable, Unit, Any] = one
+  val applyIt: PublicEndpoint[(String, Option[ProfileSettings]), Throwable, Unit, Any] = one
     .name("apply")
     .post
     .in("apply")
-    .description("Make it in the cluster, or replace it there with what is saved")
+    .in(jsonBody[Option[ProfileSettings]])
+    .description(
+      "Make it in the cluster, or replace it there, with what waits; then nothing waits any more. When what is applied " +
+        "changed since they began, only with what it is now in the body: they saw it"
+    )
 
   val remove: PublicEndpoint[String, Throwable, Unit, Any] = one
     .name("remove")
     .post
     .in("remove")
-    .description("Take it out of the cluster. What is saved stays")
+    .description("Take it out of the cluster. Its settings are saved here, unless changes to it wait already")
 
   val forget: PublicEndpoint[String, Throwable, Unit, Any] = one
     .name("forget")
     .delete
-    .description("Forget what is saved. Only once it's out of the cluster")
+    .description("Forget what waits. What is applied stays as it is")

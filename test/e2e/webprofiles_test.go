@@ -38,6 +38,10 @@ func TestWebProfiles(t *testing.T) {
 		} `json:"saved"`
 		Applied *struct {
 			DeclaredBy *string `json:"declaredBy"`
+			Settings   struct {
+				Image *string `json:"image"`
+			} `json:"settings"`
+			Image string `json:"image"`
 		} `json:"applied"`
 	}
 	find := func(t *testing.T) (found *profile, configuration []string) {
@@ -120,15 +124,17 @@ func TestWebProfiles(t *testing.T) {
 			t.Fatalf("apply: %s", r)
 		}
 		p, _ := find(t)
-		if p == nil || p.Applied == nil || p.Applied.DeclaredBy == nil || *p.Applied.DeclaredBy != "e2e-alice" || !inCluster(t) {
+		if p == nil || p.Saved != nil || p.Applied == nil || p.Applied.DeclaredBy == nil || *p.Applied.DeclaredBy != "e2e-alice" || !inCluster(t) {
 			t.Errorf("applied: %+v", p)
+		} else if p.Applied.Settings.Image != nil || p.Applied.Image == "" {
+			t.Errorf("the image it leaves to the cluster: %+v", p.Applied)
 		}
 		if !offered(t, bob) {
 			t.Error("Bob's start form doesn't offer it")
 		}
 	})
 
-	t.Run("T141c removed, it's gone from the cluster, its declaration stays; applied again, it's back", func(t *testing.T) {
+	t.Run("T141c removed, it's gone from the cluster, its settings are saved; applied again, it's back", func(t *testing.T) {
 		if r := alice.call(t, nethttp.MethodPost, "/api/agent-profiles/"+name+"/remove", ""); r.code != nethttp.StatusOK {
 			t.Fatalf("remove: %s", r)
 		}

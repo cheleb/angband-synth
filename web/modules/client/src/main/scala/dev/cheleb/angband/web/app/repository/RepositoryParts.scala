@@ -20,8 +20,7 @@ object RepositoryParts:
       case "refused" => chip("bad", "refused")
       case other     => chip("busy", other))
     val saved = repository.status match
-      case Status.Changed      => Some(chip("busy", "not applied yet"))
-      case Status.Unsaved      => Some(chip("busy", "not saved here"))
+      case Status.Changed      => Some(chip("busy", "changes waiting"))
       case Status.SomeoneElses => Some(chip("busy", "someone else's"))
       case _                   => None
     cluster :: saved.toList
