@@ -1,6 +1,6 @@
 # The web UI's database keeps only what isn't live
 
-**Status: proposed (2026-12-24).** Amends decisions 23 and 32 of [phase-8-api-and-web.md](phase-8-api-and-web.md)
+**Status: accepted (2026-12-24); step A done, B and C to do.** Amends decisions 23 and 32 of [phase-8-api-and-web.md](phase-8-api-and-web.md)
 (repositories and profiles: saved in the web UI's database first, then put up or applied).
 
 ## Goal
@@ -25,10 +25,13 @@ Each is its own pull request, in this order.
 - **A, a backup of Angband's objects** (useful alone). `scripts/objects.sh export|restore`, for `User`, `Repository`,
   `Profile`, `GitHubInstallation` and `AnthropicOrganization`.
   - **Export** drops the status and the fields the cluster generates, and skips what the chart renders. The file is private:
-    it has GitHub names, though no secret value.
-  - **Restore** goes in dependency order, first shows what it would change, and overwrites an existing object only when told to.
-  - **To check:** the admission policies tie `declaredBy` to the caller, so a cluster admin's restore may be refused.
-  - **Test,** on kind: export, delete, restore, compare.
+    it has GitHub names, though no secret value. **Found on the way:** a `User` the chart renders also holds what an admin
+    decided (`state`, `federated`), which git doesn't have: exported alone, and restored on the chart's object.
+  - **Restore** goes in dependency order, only shows what it would do without `--apply`, and overwrites an existing object only with
+    `--overwrite`. Everything is checked by the API server before anything is written.
+  - **Checked:** the policies tying `declaredBy` to the caller are about calls made through angband-api, so a cluster admin
+    restores. Those for everyone hold (a profile's hosts and secrets).
+  - **Tests:** `test/backup` (a real API server, case by case), and T159 on kind (the policies and the controllers).
   - **Docs:** beside `pg_dump`, in [guide page 16](../docs/guide/16-web.md) and
     [production.md](../install-guides/helm/production.md).
 - **B, angband-api says which of a profile's settings are defaults.** Its answer fills in the cluster's image and

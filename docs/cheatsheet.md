@@ -261,6 +261,8 @@ Needs the Role `angband-cache-admin` ([guide page 11](guide/11-artifact-cache.md
 | Who asked to join | the *Requests* page, as an admin; or `kubectl -n angband-web exec deploy/angband-web-db -- psql -U angband_web -d angband_web -c 'select github, state, requested_at from registrations'` |
 | Its database's password, synced from the store or not | `kubectl -n angband-web get externalsecret angband-web-db` |
 | Back up its database (restore: [page 16](guide/16-web.md#the-databases-backup)) | `kubectl -n angband-web exec deploy/angband-web-db -- pg_dump -U angband_web --clean --if-exists angband_web > web.sql` |
+| Back up Angband's objects: users, repositories, profiles, organizations ([page 16](guide/16-web.md#the-objects-backup)) | `scripts/objects.sh export angband-objects.json`; then `restore angband-objects.json` shows what it would do, `restore --apply` does it |
+| e2e: that backup (T159) | `make e2e E2E_ARGS="-run TestObjectsBackup"` |
 | Sign everyone out | `kubectl -n angband-web rollout restart deploy/angband-web` |
 | Its image, built here and scanned (needs a JDK, sbt, bun, osv-scanner) | `make web-content web-image web-image-vuln` |
 | e2e: the profiles as objects, and declared through the API (T139, T140) | `make e2e E2E_ARGS="-run 'TestProfileObjects|TestAPIProfiles'"` |

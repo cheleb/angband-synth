@@ -353,8 +353,31 @@ kubectl -n angband-web exec -i deploy/angband-web-db -- \
 
 - **Keep it private.** It has people's GitHub names, what they wrote when they asked to join, and their commands. No password, no token.
 - **Run it on a schedule of your own:** nothing here does. With `web.database.external`, use your provider's backups.
-- **On a rebuilt cluster:** install, let the web UI start once, restore, then each person puts their repositories up again. They need the
-  same Angband id as before: those in the values keep theirs, and who joined through the web UI gets the same one again.
+- **On a rebuilt cluster:** install, let the web UI start once, restore, then restore [the objects](#the-objects-backup). Without theirs, each
+  person puts their repositories up again. They need the same Angband id as before: those in the values keep theirs, and who joined through
+  the web UI gets the same one again.
+
+### The objects' backup
+
+What is up is in the cluster only: **neither git nor the database has all of it.** The users who joined, the repositories and profiles people
+declared, the GitHub and Anthropic organizations. `scripts/objects.sh` keeps them in a file, as a cluster admin, on the current kube context:
+
+```sh
+scripts/objects.sh export angband-objects.json             # a new file each time
+scripts/objects.sh restore angband-objects.json            # what a restore would do: writes nothing
+scripts/objects.sh restore --apply angband-objects.json    # does it
+```
+
+- **What the chart renders isn't in it:** git has it. Except, on a user from the values, what an admin decided since: suspended or not, and the
+  organization's Claude access. So on a rebuilt cluster, **install the chart first**; the script refuses otherwise.
+- **It creates what is missing.** What is there and differs is kept, and named; `--overwrite` puts the file's back. Never over what the chart
+  makes now, nor over a repository with a run going.
+- **All checked first.** The cluster says whether it takes each object, its policies included (a profile's hosts are the providers'). One refused,
+  and nothing is written.
+- **Keep it private,** out of git: GitHub names, and what triggers run. No secret value is in it. **The GitHub Apps' keys aren't either:** the
+  secret store has them, and an organization works again only once its key is back there.
+- **Not in it:** agents, runs and their grants. They are started again.
+- **On a schedule of your own,** and before an upgrade: nothing here does it.
 
 ## When it doesn't work
 
