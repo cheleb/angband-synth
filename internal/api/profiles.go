@@ -26,14 +26,20 @@ type Catalog struct {
 	Namespace, Name string
 }
 
-// profileOf is a profile as the API says it.
+// profileOf is a profile as the API says it: what it leaves to the cluster is filled in, and named in clusterDefaults.
 func (s *Server) profileOf(cfg *agent.Config, name string, p agent.Profile) gen.Profile {
+	defaults := []gen.ProfileClusterDefaults{} // never nil: empty says it sets both
+	if p.Image == "" {
+		defaults = append(defaults, gen.Image)
+	}
 	size := cfg.Workspace.Size
 	if p.Workspace != nil && p.Workspace.Size != "" {
 		size = p.Workspace.Size
+	} else {
+		defaults = append(defaults, gen.WorkspaceSize)
 	}
 	out := gen.Profile{Name: name, Image: cmp.Or(p.Image, cfg.Image), Secrets: orEmpty(p.Secrets), Hosts: orEmpty(p.Hosts),
-		WorkspaceSize: size, Triggers: ptr(p.Triggers)}
+		WorkspaceSize: size, ClusterDefaults: &defaults, Triggers: ptr(p.Triggers)}
 	if len(p.RepoScoped) > 0 {
 		out.RepositoryScoped = ptr(slices.Clone(p.RepoScoped))
 	}

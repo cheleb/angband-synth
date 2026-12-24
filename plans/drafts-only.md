@@ -1,6 +1,6 @@
 # The web UI's database keeps only what isn't live
 
-**Status: accepted (2026-12-24); step A done, B and C to do.** Amends decisions 23 and 32 of [phase-8-api-and-web.md](phase-8-api-and-web.md)
+**Status: accepted (2026-12-24); steps A and B done, C to do.** Amends decisions 23 and 32 of [phase-8-api-and-web.md](phase-8-api-and-web.md)
 (repositories and profiles: saved in the web UI's database first, then put up or applied).
 
 ## Goal
@@ -35,8 +35,9 @@ Each is its own pull request, in this order.
   - **Docs:** beside `pg_dump`, in [guide page 16](../docs/guide/16-web.md) and
     [production.md](../install-guides/helm/production.md).
 - **B, angband-api says which of a profile's settings are defaults.** Its answer fills in the cluster's image and
-  workspace size, so copying a live profile into a draft would freeze them. An optional field names what the profile leaves
-  to the cluster: `api/openapi.yaml`, the Tapir client, the fake angband-api.
+  workspace size, so copying a live profile into a draft would freeze them. An optional field, `clusterDefaults`, names what the
+  profile leaves to the cluster: `api/openapi.yaml`, the Tapir client, the fake angband-api. Empty: it sets both. Absent: an
+  angband-api too old to say, so a copy can't be trusted to leave the defaults out.
 - **C, a row goes once it's applied.**
   - **Apply, Up:** write the object, then delete the row, only if nobody edited it meanwhile (`changed_at`). A crash
     between the two leaves a row that matches the object: harmless.

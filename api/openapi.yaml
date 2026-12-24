@@ -1488,6 +1488,13 @@ components:
           description: The hosts the agent may reach.
           items: {type: string}
         workspaceSize: {type: string, description: "The workspace's size.", example: 10Gi}
+        clusterDefaults:
+          type: array
+          description: |
+            Those of `image` and `workspaceSize` the profile doesn't set: the cluster's defaults, given above as they are
+            now. To declare the same profile again, leave them out. Absent when angband-api is too old to say.
+          items: {type: string, enum: [image, workspaceSize]}
+          example: [workspaceSize]
         env:
           type: array
           description: Environment variables, each set to a secret's placeholder.
