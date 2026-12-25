@@ -43,13 +43,16 @@ object HomePage:
     )
 
   private def loggedOut =
+    val error = Var(auth.LogIn.failure)
     div(
       cls := "home-actions",
-      a(
-        cls  := "home-frame-button",
-        href := s"/${Pages.login}",
-        img(src := "/img/login.webp", alt := "Log in")
+      ActionButton.errorText(error.signal),
+      ActionButton(Session.logIn(), error.writer)(
+        cls := "home-frame-button",
+        img(src := "/img/login.webp", alt := "Log in with GitHub"),
+        auth.GithubButton.mark
       ),
+      "Or",
       a(
         cls  := "home-frame-button",
         href := s"/${Pages.register}",

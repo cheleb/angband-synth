@@ -30,6 +30,13 @@ header.app-header nav {
   white-space: nowrap;
 }
 
+header.app-header .link-button {
+  flex: none;
+  margin-left: 1rem;
+  color: inherit;
+  text-decoration: none;
+}
+
 header.app-header .brand {
   font-weight: 700;
   font-size: 1.2rem;
@@ -59,7 +66,7 @@ main {
 }
 
 /*
- * Scene pages (home, register, login, profile): a 2688x1512 image fills the area below the
+ * Scene pages (home, register, profile): a 2688x1512 image fills the area below the
  * header. --scene-w is the rendered width of the image and --u the size of one
  * image pixel, so that the content stays inside the painted frames at any size.
  *
@@ -183,7 +190,7 @@ main:has(.scene-page) {
 
 /* On tall screens the image may be shorter than the page. */
 @media (max-aspect-ratio: 3/5) {
-  :is(.home-page, .register-page, .login-page) .scene {
+  :is(.home-page, .register-page) .scene {
     mask: linear-gradient(transparent, #000 6%, #000 94%, transparent);
   }
 }
@@ -268,6 +275,13 @@ main:has(.scene-page) {
   cursor: pointer;
 }
 
+/* In a line of text, or a menu: no taller than its text. */
+.login-link {
+  height: auto;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+
 .link-button:disabled {
   opacity: 0.6;
   cursor: wait;
@@ -283,6 +297,15 @@ main:has(.scene-page) {
 }
 
 /* Home page */
+/* Without the menu bar: the scene has the whole window. */
+body:has(.home-page) {
+  --header-h: 0px;
+}
+
+body:has(.home-page) header.app-header {
+  display: none;
+}
+
 .home-page {
   --image: url("/img/angband.webp");
   --focus-x: 0.272;
@@ -338,18 +361,56 @@ main:has(.scene-page) {
  * is the size of the frame, and the rest of the image spills out, out of reach.
  */
 .home-actions .home-frame-button {
+  flex: 0 1 calc(362 * var(--u));
+  position: relative;
   aspect-ratio: 320 / 136;
-  min-height: 0;
+  height: auto; /* Web Awesome gives buttons one */
+  padding: 0;
+  border: 0;
   border-radius: calc(8 * var(--u));
+  background: none;
+  cursor: pointer;
 }
 
 .home-frame-button img {
-  display: block;
+  position: absolute;
+  left: calc(-100% * 68 / 320);
+  top: calc(-100% * 60 / 136);
   width: calc(100% * 455 / 320);
   max-width: none;
   height: auto;
-  margin: calc(-100% * 60 / 320) 0 0 calc(-100% * 68 / 320);
   pointer-events: none;
+}
+
+/* GitHub's logo, before the painted "LOGIN": in its colour, with its glow. */
+.home-frame-button svg {
+  position: absolute;
+  left: 15%;
+  top: 50%;
+  width: 11%;
+  transform: translateY(-50%);
+  fill: #c4ecf8;
+  filter: drop-shadow(0 0 3px #2fa8dc);
+  pointer-events: none;
+}
+
+.home-frame-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* Why a login didn't work: above the buttons, over any part of the scene. */
+.home-actions .scene-error {
+  position: absolute;
+  bottom: calc(100% + 1.5em);
+  width: max-content;
+  max-width: 90vw;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.5em 1.2em;
+  border-radius: 1.5em;
+  background: #0b0908e6;
+  text-align: center;
 }
 
 .home-frame-button:hover {
@@ -471,154 +532,11 @@ main:has(.scene-page) {
   color: #ffb06a;
 }
 
-/* Login page */
-.login-page {
-  --image: url("/img/angband-login-closed.webp");
-  --focus-x: 0.274;
-  --frame-h: 1300;
-  /* On phones, the image shrinks until the form (760 image pixels) fits the width. */
-  --scene-w: min(max(100vw, calc(var(--page-h) * 16 / 9), 1400px), calc(100vw * 2688 / 760));
-  background: #05080b;
-  color: #e9e6e1;
-}
-
-/* Covers the painted form, below the divider: fields, buttons and link. */
-.login-panel {
-  position: absolute;
-  z-index: 1;
-  left: calc(345 * var(--u));
-  top: calc(567 * var(--u));
-  width: calc(785 * var(--u));
-  height: calc(780 * var(--u));
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: calc(44 * var(--u));
-  padding: 0 calc(38 * var(--u));
-  background: linear-gradient(#0d0d0c 70%, #150c0a);
-  box-shadow: 0 0 calc(10 * var(--u)) #0d0d0c;
-  font-size: max(13px, calc(29 * var(--u)));
-  text-align: center;
-}
-
-.login-panel p {
-  margin: 0;
-}
-
-.login-panel .scene-button {
-  width: 100%;
-}
-
-.login-panel a {
-  color: #ffb06a;
-}
-
 .github-button svg {
   flex: none;
   width: 1.3em;
   margin-right: 0.6em;
   fill: currentColor;
-}
-
-/*
- * Castle gate, at (1690, 770) in the image, 260x330. The grille and the doors
- * are pieces of the closed image, over the same place in the open image. They
- * are invisible until they move: the grille rises, then the doors swing.
- * LoginPage waits 1.8s for them.
- */
-.gate {
-  --open: url("/img/angband-login.webp");
-  position: absolute;
-  left: calc(1690 * var(--u));
-  top: calc(770 * var(--u));
-  width: calc(260 * var(--u));
-  height: calc(330 * var(--u));
-  pointer-events: none;
-}
-
-.gate div {
-  position: absolute;
-  inset: 0;
-}
-
-.gate :is(.gate-inside, .gate-grille, .gate-door) {
-  background: var(--image) calc(-1690 * var(--u)) calc(-770 * var(--u)) / var(--scene-w) auto;
-}
-
-/* The fire, hidden by the grille and the doors. */
-.gate .gate-inside {
-  background-image: var(--open);
-  clip-path: polygon(31.2% 83.9%, 31.2% 37.9%, 33.2% 34.5%, 37.5% 29.9%, 42.3% 26.5%, 46.8% 24.4%, 52.4% 26.1%, 58.7% 29.5%, 63.9% 34.5%, 67.3% 40.2%, 68.5% 45.5%, 68.5% 84.5%);
-  opacity: 0;
-}
-
-/* The light on the walls and the bridge, and the painted open door. */
-.gate .gate-light {
-  inset: calc(-30 * var(--u)) calc(-60 * var(--u)) calc(-90 * var(--u));
-  background: var(--open) calc(-1630 * var(--u)) calc(-740 * var(--u)) / var(--scene-w) auto;
-  mask: radial-gradient(closest-side, #000 65%, transparent);
-  opacity: 0;
-}
-
-.gate-arch {
-  clip-path: polygon(31.2% 48.2%, 31.2% 37.9%, 33.2% 34.5%, 37.5% 29.9%, 42.3% 26.5%, 46.8% 24.4%, 52.4% 26.1%, 58.7% 29.5%, 63.9% 34.5%, 67.3% 40.2%, 68.5% 45.5%, 68.5% 48.2%);
-}
-
-/* Without the doors below it, as it moves inside the arch. */
-.gate-grille {
-  clip-path: inset(0 0 51.8%);
-}
-
-.gate-door-left {
-  clip-path: polygon(31.2% 48.0%, 49.3% 48.0%, 49.3% 84.2%, 31.2% 83.8%);
-  transform-origin: 31.2% 83.8%;
-}
-
-.gate-door-right {
-  clip-path: polygon(49.2% 48.0%, 68.5% 48.0%, 68.5% 84.7%, 49.2% 84.2%);
-  transform-origin: 68.5% 84.7%;
-}
-
-.opening {
-  pointer-events: none;
-}
-
-.opening .gate-inside {
-  opacity: 1;
-}
-
-.opening .gate-light {
-  opacity: 1;
-  transition: opacity 0.9s 0.6s;
-}
-
-.opening .gate-grille {
-  transform: translateY(-28%);
-  transition: transform 0.8s ease-in;
-}
-
-/* Swings out, onto the painted open door. */
-.opening .gate-door-left {
-  animation: gate-door-left 1.3s 0.4s ease-in-out forwards;
-}
-
-/* Swings in, behind the wall. */
-.opening .gate-door-right {
-  transform: scaleX(0);
-  transition: transform 1s 0.4s ease-in-out;
-}
-
-@keyframes gate-door-left {
-  80% {
-    transform: scaleX(-0.75);
-    opacity: 1;
-  }
-  100% {
-    transform: scaleX(-0.75);
-    opacity: 0;
-  }
 }
 
 /* Profile page */
@@ -646,7 +564,7 @@ main:has(.scene-page) {
   font-size: calc(27 * var(--u));
 }
 
-.profile-nav a {
+.profile-nav > :is(a, span) {
   flex: 1;
   display: flex;
   align-items: center;
@@ -656,11 +574,17 @@ main:has(.scene-page) {
   text-transform: uppercase;
 }
 
-.profile-nav a + a {
+.profile-nav > * + * {
   border-left: 1px solid #454b4c;
 }
 
-.profile-nav a:hover {
+.profile-nav .login-link {
+  color: inherit;
+  text-decoration: none;
+  text-transform: inherit;
+}
+
+.profile-nav :is(a, .login-link):hover {
   color: var(--amber);
 }
 

@@ -9,7 +9,10 @@ object GithubButton:
   def apply(label: String, error: Observer[Option[String]], joining: => Option[JoinRequest] = None): HtmlElement =
     ActionButton(Session.logIn(joining), error)(cls := "scene-button github-button", mark, label)
 
-  private def mark =
+  /**
+   * GitHub's logo.
+   */
+  def mark: SvgElement =
     svg.svg(
       svg.viewBox := "0 0 16 16",
       svg.path(

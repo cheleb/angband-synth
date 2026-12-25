@@ -195,7 +195,7 @@ func TestWebUI(t *testing.T) {
 
 	t.Run("T129a a stranger sees the pages, and nothing else", func(t *testing.T) {
 		b := newBrowser(t, c)
-		for _, page := range []string{"/", "/login", "/register", "/requests"} {
+		for _, page := range []string{"/", "/register", "/requests"} {
 			r := b.call(t, nethttp.MethodGet, page, "")
 			if r.code != nethttp.StatusOK || !strings.Contains(r.body, "<html") || !strings.Contains(r.hdr.Get("Content-Security-Policy"), "default-src 'self'") {
 				t.Errorf("%s: %s %v", page, r, r.hdr)
@@ -219,7 +219,7 @@ func TestWebUI(t *testing.T) {
 		}{"e2e-alice": {alice, true}, "e2e-bob": {bob, false}} {
 			page, code := x.b.login(t, who, "")
 			codes = append(codes, code)
-			if a := x.b.account(t); page != "/login" || a == nil || a.Github != who || a.Standing != "user" || a.Admin != x.admin {
+			if a := x.b.account(t); page != "/" || a == nil || a.Github != who || a.Standing != "user" || a.Admin != x.admin {
 				t.Fatalf("%s: to %s, signed in as %+v", who, page, a)
 			}
 		}
@@ -276,7 +276,7 @@ func TestWebUI(t *testing.T) {
 	t.Run("T129f a login that isn't the browser's own is refused", func(t *testing.T) {
 		expired := func(what string, b *browser, uri string) {
 			t.Helper()
-			if r := b.call(t, nethttp.MethodGet, uri, ""); r.code != nethttp.StatusFound || r.hdr.Get("Location") != "/login?failed=expired" || b.account(t) != nil {
+			if r := b.call(t, nethttp.MethodGet, uri, ""); r.code != nethttp.StatusFound || r.hdr.Get("Location") != "/?failed=expired" || b.account(t) != nil {
 				t.Errorf("%s: %s, to %s", what, r, r.hdr.Get("Location"))
 			}
 		}
@@ -287,7 +287,7 @@ func TestWebUI(t *testing.T) {
 		victim.toGitHub(t, "e2e-dan", "")
 		expired("another login's state", victim, back.RequestURI())
 		// The control: the browser it was for.
-		if r := other.call(t, nethttp.MethodGet, back.RequestURI(), ""); r.hdr.Get("Location") != "/login" || other.standing(t) != "user" {
+		if r := other.call(t, nethttp.MethodGet, back.RequestURI(), ""); r.hdr.Get("Location") != "/" || other.standing(t) != "user" {
 			t.Errorf("the control: %s, to %s", r, r.hdr.Get("Location"))
 		}
 		expired("the same answer again", newBrowser(t, c), back.RequestURI())
@@ -351,7 +351,7 @@ func TestWebUI(t *testing.T) {
 			var code string
 			page, code = dan.login(t, "e2e-dan", "")
 			codes = append(codes, code)
-			return page == "/login" && dan.standing(t) == "user"
+			return page == "/" && dan.standing(t) == "user"
 		}) {
 			t.Fatalf("Dan signs in: to %s, %s", page, dan.standing(t))
 		}
@@ -379,7 +379,7 @@ func TestWebUI(t *testing.T) {
 			t.Errorf("the open session: %s", dan.standing(t))
 		}
 		again := newBrowser(t, c)
-		if page, _ := again.login(t, "e2e-dan", `{"message":"t129: me again"}`); page != "/login?failed=suspended" || again.account(t) != nil {
+		if page, _ := again.login(t, "e2e-dan", `{"message":"t129: me again"}`); page != "/?failed=suspended" || again.account(t) != nil {
 			t.Errorf("logging in: to %s, %s", page, again.standing(t))
 		}
 	})

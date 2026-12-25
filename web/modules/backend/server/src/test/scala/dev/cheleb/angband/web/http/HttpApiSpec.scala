@@ -82,7 +82,7 @@ object HttpApiSpec extends ZIOSpecDefault:
         kept    <- bobs.cookies
       yield assertTrue(
         back.status == 302,
-        back.location.contains("/login"),
+        back.location.contains("/"),
         back.body.isEmpty,
         account.contains(Account("bob", Standing.User)),
         !session.body.contains("token"),
@@ -120,7 +120,7 @@ object HttpApiSpec extends ZIOSpecDefault:
         carols <- browser
         back   <- carols.logIn(api, carol)
         kept   <- carols.cookies
-      yield assertTrue(back.location.contains("/login?failed=suspended"), kept.isEmpty)
+      yield assertTrue(back.location.contains("/?failed=suspended"), kept.isEmpty)
     },
     test("another browser's login, another state, or the same answer twice: no session") {
       for
@@ -135,7 +135,7 @@ object HttpApiSpec extends ZIOSpecDefault:
         again              <- attackers.back(address)
         kept               <- bobs.cookies
       yield assertTrue(
-        List(without, others, again).forall(_.location.contains("/login?failed=expired")),
+        List(without, others, again).forall(_.location.contains("/?failed=expired")),
         kept.isEmpty
       )
     },
@@ -144,7 +144,7 @@ object HttpApiSpec extends ZIOSpecDefault:
         bobs       <- browser
         (state, _) <- bobs.start()
         back       <- bobs.get(s"/login/callback?error=access_denied&state=$state")
-      yield assertTrue(back.location.contains("/login?failed=refused"))
+      yield assertTrue(back.location.contains("/?failed=refused"))
     },
     test("signing out ends the session, not only the cookie") {
       for
@@ -175,7 +175,7 @@ object HttpApiSpec extends ZIOSpecDefault:
         _      <- api.setState(FakeAngbandApi.idOf(bob.githubId), UserState.suspended)
         after  <- whoAmI(bobs)
         back   <- bobs.logIn(api, bob)
-      yield assertTrue(before.nonEmpty, after.isEmpty, back.location.contains("/login?failed=suspended"))
+      yield assertTrue(before.nonEmpty, after.isEmpty, back.location.contains("/?failed=suspended"))
     },
     test("removed while signed in: the session ends") {
       for
@@ -330,7 +330,7 @@ object HttpApiSpec extends ZIOSpecDefault:
     test("the answers' headers") {
       for
         bobs    <- browser
-        answers <- ZIO.foreach(List("/", "/login", "/api/session", "/login/callback", "/nope"))(bobs.get)
+        answers <- ZIO.foreach(List("/", "/register", "/api/session", "/login/callback", "/nope"))(bobs.get)
         api      = answers.slice(2, 4)
       yield assertTrue(
         answers.forall(_.headers.get("x-content-type-options").contains("nosniff")),

@@ -42,7 +42,7 @@ object RegisterPage:
       p("An admin lets you in. Until then, you can't start agents."),
       messageField(message),
       GithubButton("Continue with GitHub", error.writer, Some(JoinRequest(Some(message.now())))),
-      p("A user already? ", a(href := s"/${Pages.login}", "Log in"))
+      p("A user already? ", LogIn.link("Log in"))
     )
 
   private def known(account: Account, message: Var[String], error: Var[Option[String]]): List[HtmlElement] =

@@ -19,9 +19,6 @@ object Router:
             (pathEnd | path("index.html")) {
               HomePage()
             },
-            path(Pages.login) {
-              auth.LoginPage()
-            },
             path(Pages.register) {
               auth.RegisterPage()
             },
