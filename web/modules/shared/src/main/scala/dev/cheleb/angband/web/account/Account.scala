@@ -58,8 +58,8 @@ final case class JoinRequest(message: Option[String]) derives JsonCodec, Schema
 final case class LoginStarted(url: String) derives JsonCodec, Schema
 
 /**
- * Why a login didn't work: in the login page's address, as GitHub's answer
- * comes through a redirect.
+ * Why a login didn't work: in the home page's address, as GitHub's answer comes
+ * through a redirect.
  */
 enum LoginFailure(val name: String):
   case Expired     extends LoginFailure("expired")

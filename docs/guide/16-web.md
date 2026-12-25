@@ -396,8 +396,8 @@ scripts/objects.sh restore --apply angband-objects.json    # does it
 |--------------|-----|
 | `angband-web-db` waits in `ContainerCreating`, `angband-web` in `CreateContainerConfigError` | no password yet: `kubectl -n angband-web get externalsecret` says why |
 | `angband-web` restarts, its log says `password authentication failed` | the store's password isn't the one PostgreSQL was made with (above) |
-| Back from GitHub on `/login?failed=expired` | more than ten minutes on GitHub's page, the server restarted meanwhile, or the login started in another browser |
-| `/login?failed=unavailable` | angband-api or GitHub didn't answer: `kubectl -n angband-web logs deploy/angband-web`, then angband-api's log. Often the client secret isn't in the store |
+| Back from GitHub on `/?failed=expired` | more than ten minutes on GitHub's page, the server restarted meanwhile, or the login started in another browser |
+| `/?failed=unavailable` | angband-api or GitHub didn't answer: `kubectl -n angband-web logs deploy/angband-web`, then angband-api's log. Often the client secret isn't in the store |
 | The link in OrbStack's window times out | it's the Service's internal address: use `https://<web.host>` ([above](#on-orbstack-two-addresses)) |
 | GitHub says the redirect URI doesn't match | the OAuth app's redirect URI isn't `https://<web.host>/login/callback` |
 

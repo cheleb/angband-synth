@@ -5,7 +5,6 @@ package dev.cheleb.angband.web
  * with the same index.html, so that a link to one, or a reload, works.
  */
 object Pages:
-  val login    = "login"
   val register = "register"
   val profile  = "profile"
   val requests = "requests"
@@ -64,7 +63,6 @@ object Pages:
 
   val all: List[String] =
     List(
-      login,
       register,
       profile,
       requests,

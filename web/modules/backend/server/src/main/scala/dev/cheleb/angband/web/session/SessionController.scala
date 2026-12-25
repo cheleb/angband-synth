@@ -67,12 +67,9 @@ object SessionController:
   private def after(login: LoginEnd): (String, Option[CookieValueWithMeta]) =
     login match
       case LoginEnd.LoggedIn(key, session, lasts) => (s"/${home(session)}", Some(Cookies.ofSession(key, lasts)))
-      case LoginEnd.Failed(why)                   => (s"/${Pages.login}?${LoginFailure.parameter}=${why.name}", None)
+      case LoginEnd.Failed(why)                   => (s"/?${LoginFailure.parameter}=${why.name}", None)
 
-  /**
-   * A user's way in is the login page's gate, which opens.
-   */
   private def home(session: Session): String =
     session match
-      case _: Session.OfUser     => Pages.login
+      case _: Session.OfUser     => ""
       case _: Session.OfStranger => Pages.register

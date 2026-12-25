@@ -1,7 +1,6 @@
 package dev.cheleb.angband.web.app
 
 import com.raquo.laminar.api.L.*
-import dev.cheleb.angband.web.Pages
 import dev.cheleb.angband.web.account.Standing
 import dev.cheleb.angband.web.domain.errors.HttpError
 import dev.cheleb.ziotapir.*
@@ -29,7 +28,7 @@ object UserPages:
         case "checking"    => p("Asking the server who you are")
         case "unreachable" => p("Angband doesn't answer: try again later.")
         case "user"        => content
-        case _             => p("This page is for Angband's users. ", a(href := s"/${Pages.login}", "Log in"))
+        case _             => p("This page is for Angband's users. ", auth.LogIn.link("Log in"))
       }
 
   /**

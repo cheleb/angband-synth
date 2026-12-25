@@ -88,6 +88,19 @@ func (c *changes) all() [][]string {
 // settle waits a few poll intervals.
 func settle() { time.Sleep(60 * time.Millisecond) }
 
+// wait waits until the reports are exactly want. A loaded CI runner can take far longer than a few poll intervals to
+// see a change, so it polls up to a generous deadline, then settles to catch a report too many.
+func (c *changes) wait(t *testing.T, want [][]string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); len(c.all()) < len(want) && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	settle()
+	if got := c.all(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
 func startWatch(t *testing.T, dir string) *changes {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -112,20 +125,14 @@ func TestWatchValuesKubeletSwap(t *testing.T) {
 
 	// One value changes: only its key is reported, and reading through the links gives the new value.
 	k.write(map[string]string{"GITHUB_TOKEN": "two", "ANTHROPIC_API_KEY": "a"})
-	settle()
-	if got := c.all(); !reflect.DeepEqual(got, [][]string{{"GITHUB_TOKEN"}}) {
-		t.Fatalf("got %v, want [[GITHUB_TOKEN]]", got)
-	}
+	c.wait(t, [][]string{{"GITHUB_TOKEN"}})
 	if b, _ := os.ReadFile(filepath.Join(k.dir, "GITHUB_TOKEN")); string(b) != "two" {
 		t.Fatalf("GITHUB_TOKEN reads %q", b)
 	}
 
 	// A key removed, another added.
 	k.write(map[string]string{"GITHUB_TOKEN": "two", "GITHUB_APP_PRIVATE_KEY": "pem"})
-	settle()
-	if got := c.all(); !reflect.DeepEqual(got[len(got)-1], []string{"ANTHROPIC_API_KEY", "GITHUB_APP_PRIVATE_KEY"}) {
-		t.Fatalf("got %v", got)
-	}
+	c.wait(t, [][]string{{"GITHUB_TOKEN"}, {"ANTHROPIC_API_KEY", "GITHUB_APP_PRIVATE_KEY"}})
 }
 
 func TestWatchValuesIgnoresAHalfWrittenDirectory(t *testing.T) {
@@ -150,10 +157,7 @@ func TestWatchValuesIgnoresAHalfWrittenDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	k.swap(filepath.Base(next), map[string]string{"GITHUB_TOKEN": "", "ANTHROPIC_API_KEY": ""})
-	settle()
-	if got := c.all(); !reflect.DeepEqual(got, [][]string{{"GITHUB_TOKEN"}}) {
-		t.Fatalf("got %v, want [[GITHUB_TOKEN]]", got)
-	}
+	c.wait(t, [][]string{{"GITHUB_TOKEN"}})
 }
 
 func TestWatchValuesPlainDirectory(t *testing.T) {
@@ -171,10 +175,7 @@ func TestWatchValuesPlainDirectory(t *testing.T) {
 	if err := os.Rename(tmp, filepath.Join(dir, "GITHUB_TOKEN")); err != nil {
 		t.Fatal(err)
 	}
-	settle()
-	if got := c.all(); !reflect.DeepEqual(got, [][]string{{"GITHUB_TOKEN"}}) {
-		t.Fatalf("got %v", got)
-	}
+	c.wait(t, [][]string{{"GITHUB_TOKEN"}})
 }
 
 // A reload with a new value: the parsed policy carries it, through the same readValue the server uses.

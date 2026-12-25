@@ -28,13 +28,13 @@ object ProfilePage:
       navTag(
         cls := "profile-nav",
         a(href := "/", "Home"),
-        a(href := "/login", "Log in"),
+        LogIn.link("Log in"),
         a(href := "/register", "Register")
       ),
       div(
         cls := "profile-sheet",
         h1("Who goes there?"),
-        p("Please ", a(href := "/login", "log in"), ".")
+        p("Please ", LogIn.link("log in"), ".")
       ),
       sessionPanel(p("Not logged in"))
     )

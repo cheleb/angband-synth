@@ -19,7 +19,7 @@ requests live, their runs, with their output, and their repositories, to onboard
 1. `POST /api/login` gives GitHub's address, and the browser a short-lived cookie for this login.
 2. GitHub sends the browser back to `/login/callback`. The server checks the login's `state`, and angband-api turns the
    code into a token.
-3. **A user** gets a session that lasts as long as the token, and the gate opens. **An account that isn't a user** gets a
+3. **A user** gets a session that lasts as long as the token, and lands on the home page. **An account that isn't a user** gets a
    session without a token: they can ask to join, and see where that stands.
 4. **An admin approves** at `/requests`. angband-api creates the user, as that admin; then the database notes it. The
    person logs in once more.

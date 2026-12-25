@@ -32,7 +32,9 @@ object ServerSpec extends ZIOSpecDefault:
     },
     test("anything else isn't") {
       ZIO
-        .foreach(List("/nope", "/nope.js", "/api/nope", "/login/nope", "/agents/orca/nope", "/runs/orca-x7k2p/nope"))(
+        .foreach(
+          List("/nope", "/nope.js", "/api/nope", "/login", "/login/nope", "/agents/orca/nope", "/runs/orca-x7k2p/nope")
+        )(
           get
         )
         .map(a => assertTrue(a.forall(_._1 == 404)))
