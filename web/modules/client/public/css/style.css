@@ -332,6 +332,35 @@ main:has(.scene-page) {
   outline-offset: 2px;
 }
 
+/*
+ * "Log in" and "Ask to join" are images too, but a frame with a glow and
+ * transparent margins: 320x136 pixels at (68, 60) in a 455x256 image. The link
+ * is the size of the frame, and the rest of the image spills out, out of reach.
+ */
+.home-actions .home-frame-button {
+  aspect-ratio: 320 / 136;
+  min-height: 0;
+  border-radius: calc(8 * var(--u));
+}
+
+.home-frame-button img {
+  display: block;
+  width: calc(100% * 455 / 320);
+  max-width: none;
+  height: auto;
+  margin: calc(-100% * 60 / 320) 0 0 calc(-100% * 68 / 320);
+  pointer-events: none;
+}
+
+.home-frame-button:hover {
+  filter: brightness(1.25);
+}
+
+.home-frame-button:focus-visible {
+  outline: 2px solid #8fdcff;
+  outline-offset: 2px;
+}
+
 /* Where the corner of the image is cropped, the status goes below the painted title. */
 @media not ((min-width: 781px) and (min-height: 790px) and (min-aspect-ratio: 1/1) and (max-aspect-ratio: 16/9)) {
   .home-page .scene-status {
