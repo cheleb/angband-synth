@@ -52,7 +52,6 @@ object HomePage:
         img(src := "/img/login.webp", alt := "Log in with GitHub"),
         auth.GithubButton.mark
       ),
-      "Or",
       a(
         cls  := "home-frame-button",
         href := s"/${Pages.register}",
