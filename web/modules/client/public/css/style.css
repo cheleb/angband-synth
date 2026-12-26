@@ -1125,10 +1125,25 @@ body:has(.agents-page) header.app-header a {
   overflow-wrap: anywhere;
 }
 
-.agents-page h2 {
+.agents-page h2,
+.agent-group h3 {
   margin: 0;
   font-size: 1.15rem;
   overflow-wrap: anywhere;
+}
+
+/* The agents of one organization. */
+.agent-group {
+  margin-top: 2rem;
+}
+
+.agents-page .agent-group h2 {
+  margin-bottom: 0.75rem;
+  font-size: 1rem;
+}
+
+.agent-group h2 a {
+  color: #a9a7a2;
 }
 
 .agents-page a {

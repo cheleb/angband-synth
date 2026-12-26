@@ -17,7 +17,21 @@ final case class Agent(
   grant: Grant,
   workspace: Workspace
 ) derives JsonCodec,
-      Schema
+      Schema:
+
+  /**
+   * Its repository's owner, on GitHub.
+   */
+  def organization: String = repository.takeWhile(_ != '/')
+
+object Agent:
+
+  /**
+   * The agents by their repository's organization, in alphabetical order; each
+   * one's stay in theirs. GitHub's logins ignore case.
+   */
+  def byOrganization(agents: List[Agent]): List[(String, List[Agent])] =
+    agents.groupBy(_.organization.toLowerCase).toList.sortBy(_._1).map((_, its) => (its.head.organization, its))
 
 /**
  * What it may use, until when. An expired one is still `accepted`.

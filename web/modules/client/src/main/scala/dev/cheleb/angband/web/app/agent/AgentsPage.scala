@@ -29,7 +29,16 @@ object AgentsPage:
           case (Some(Nil), None) => Some(p("You have no agent."))
           case _                 => None
         },
-      ul(children <-- found.signal.map(_.getOrElse(Nil)).split(_.name)((name, _, agent) => item(name, agent)))
+      children <-- found.signal
+        .map(all => Agent.byOrganization(all.getOrElse(Nil)))
+        .split(_._1.toLowerCase) { case (_, (organization, _), its) => group(organization, its.map(_._2)) }
+    )
+
+  private def group(organization: String, agents: Signal[List[Agent]]): HtmlElement =
+    sectionTag(
+      cls := "agent-group",
+      h2(UserPages.outside(s"https://github.com/$organization", organization)),
+      ul(children <-- agents.split(_.name)((name, _, agent) => item(name, agent)))
     )
 
   private def startButton(adding: Var[Boolean]): HtmlElement =
@@ -42,7 +51,7 @@ object AgentsPage:
     li(
       div(
         cls := "agent-head",
-        h2(a(href := AgentParts.address(name), name)),
+        h3(a(href := AgentParts.address(name), name)),
         child <-- agent.map(AgentParts.state)
       ),
       p(
