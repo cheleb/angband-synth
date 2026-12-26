@@ -332,9 +332,23 @@ body:has(.home-page) header.app-header {
   flex: 0 1 calc(362 * var(--u));
 }
 
-/* A button that is an image, with its label painted in it. */
+/* The selected group's buttons, above the groups. */
+.home-row {
+  position: absolute;
+  bottom: calc(100% + 28 * var(--u));
+  display: flex;
+  gap: calc(28 * var(--u));
+}
+
+/* A button that is an image, with its label painted in it, or a tile drawn like one. */
 .home-actions .home-image-button {
   flex: 0 0 calc(182 * var(--u));
+  text-decoration: none;
+  height: auto; /* Web Awesome gives buttons one */
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
   overflow: hidden;
   border-radius: calc(17 * var(--u));
   box-shadow: 0 0 calc(24 * var(--u)) #000a;
@@ -344,6 +358,87 @@ body:has(.home-page) header.app-header {
   display: block;
   width: 100%;
   height: auto;
+}
+
+.home-image-button[aria-expanded="true"] {
+  box-shadow: 0 0 calc(30 * var(--u)) #37b8ec;
+}
+
+/* While a group is open, the groups step back: its buttons are what to look at. */
+.home-actions > .home-image-button {
+  transition: transform 0.5s ease-out, opacity 0.5s ease-out;
+}
+
+.home-actions:has([aria-expanded="true"]) > .home-image-button {
+  transform: scale(0.62);
+  opacity: 0.55;
+}
+
+.home-actions:has([aria-expanded="true"]) > .home-image-button:is([aria-expanded="true"], :hover, :focus-visible) {
+  opacity: 0.85;
+}
+
+/* They rise out of the groups, one after the other. */
+.home-row .home-image-button {
+  animation: home-rise 0.7s cubic-bezier(0.2, 0.9, 0.3, 1.25) backwards;
+}
+
+.home-row .home-image-button:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.home-row .home-image-button:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes home-rise {
+  from {
+    transform: translateY(70%) scale(0.5);
+    opacity: 0;
+  }
+}
+
+/* For whoever asked their system for less motion: the fades, and nothing moves. */
+@keyframes home-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-row .home-image-button {
+    animation-name: home-fade;
+    animation-timing-function: ease-out;
+  }
+
+  .home-actions > .home-image-button {
+    transition-property: opacity;
+  }
+}
+
+.home-image-button .home-tile {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  aspect-ratio: 260 / 256;
+  padding: 9% 6% 6%;
+  border: calc(5 * var(--u)) solid #4a7f95;
+  border-radius: inherit;
+  outline: 1px solid #1d3d4c;
+  outline-offset: calc(-10 * var(--u));
+  background: radial-gradient(circle at 50% 42%, #14465c, #081a26);
+  color: #a9e6f7;
+  font: 600 max(8px, calc(19 * var(--u))) / 1.2 system-ui, sans-serif;
+  text-transform: uppercase;
+}
+
+.home-tile img {
+  flex: 1;
+  min-height: 0;
+  object-fit: contain;
 }
 
 .home-image-button:hover {
