@@ -1516,6 +1516,30 @@ body:has(.agents-page) header.app-header a {
   margin: 0;
 }
 
+/* What a user is granted: their organizations, and the organization's Claude access there. */
+.user-federated {
+  margin-top: 1.5rem;
+}
+
+.user-federated h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.user-federated ul {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+}
+
+.user-federated li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+}
+
 /* The admins' profiles (step 12c). */
 .profile-checks {
   display: flex;

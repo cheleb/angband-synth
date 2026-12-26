@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 
 	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/api/gen"
@@ -144,7 +145,12 @@ func userObject(o *unstructured.Unstructured) (*v1alpha1.User, error) {
 func userOf(u *v1alpha1.User) (gen.User, error) {
 	id, err := uuid.Parse(u.Name)
 	return gen.User{Id: id, Github: u.Spec.GitHub, GithubId: u.Spec.GitHubID, State: stateOf(u.Spec.State), CreatedAt: u.CreationTimestamp.UTC(),
-		Federated: federatedOf(u.Spec.Federated)}, err
+		Federated: federatedOf(u.Spec.Federated), Organizations: organizationsOf(u.Spec.Organizations)}, err
+}
+
+// organizationsOf are the organizations a user is granted, in order.
+func organizationsOf(l []string) []string {
+	return append([]string{}, slices.Sorted(slices.Values(l))...)
 }
 
 // federatedOf is a user's grants of the organization's Claude access, by organization.
@@ -320,12 +326,18 @@ func (s *Server) SetUserFederated(ctx context.Context, req gen.SetUserFederatedR
 				"%s: the organization's access there has no Anthropic organization to come from. Link it first (angband organizations anthropic %s <name>)", why, req.Owner)}
 		}
 	}
+	change := map[string]any{}
 	var entry any
 	if agents || runs {
+		if !slices.Contains(x.Spec.Organizations, owner) {
+			return nil, conflict("%s isn't granted %s: grant it first (angband users organizations %s %s grant)", x.Spec.GitHub, req.Owner, x.Spec.GitHub, req.Owner)
+		}
+		// Over what was read: the organization taken back meanwhile is a conflict, not a grant without it.
+		change["metadata"] = map[string]any{"resourceVersion": x.ResourceVersion}
 		entry = map[string]any{"agents": on(agents), "runs": on(runs)}
 	}
-	patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"federated": map[string]any{owner: entry}}})
-	if o, err = users.Patch(ctx, req.User.String(), types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+	change["spec"] = map[string]any{"federated": map[string]any{owner: entry}}
+	if o, err = patchUser(ctx, users, x, change); err != nil {
 		return nil, err
 	}
 	s.Log.Info("user changed", "user", o.GetName(), "federated", owner, "agents", agents, "runs", runs, "by", ss.user.ID)
@@ -338,6 +350,89 @@ func (s *Server) SetUserFederated(ctx context.Context, req gen.SetUserFederatedR
 		return nil, err
 	}
 	return gen.SetUserFederated200JSONResponse(u), nil
+}
+
+// patchUser changes a User that was read. If the change names its resourceVersion, one made meanwhile is a conflict.
+func patchUser(ctx context.Context, users dynamic.ResourceInterface, u *v1alpha1.User, change map[string]any) (*unstructured.Unstructured, error) {
+	patch, err := json.Marshal(change)
+	if err != nil {
+		return nil, err
+	}
+	o, err := users.Patch(ctx, u.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+	if apierrors.IsConflict(err) {
+		return nil, conflict("%s changed meanwhile: look again", u.Spec.GitHub)
+	}
+	return o, err
+}
+
+// GrantUserOrganization grants a user a GitHub organization to work in, as the admin asking
+// (plans/granted-organizations.md, step B): one Angband knows, ready or not. An admin may grant themselves.
+func (s *Server) GrantUserOrganization(ctx context.Context, req gen.GrantUserOrganizationRequestObject) (gen.GrantUserOrganizationResponseObject, error) {
+	u, err := s.setOrganization(ctx, req.User, req.Owner, true)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GrantUserOrganization200JSONResponse(u), nil
+}
+
+// RevokeUserOrganization takes one back, with the organization's Claude access there.
+func (s *Server) RevokeUserOrganization(ctx context.Context, req gen.RevokeUserOrganizationRequestObject) (gen.RevokeUserOrganizationResponseObject, error) {
+	u, err := s.setOrganization(ctx, req.User, req.Owner, false)
+	if err != nil {
+		return nil, err
+	}
+	return gen.RevokeUserOrganization200JSONResponse(u), nil
+}
+
+func (s *Server) setOrganization(ctx context.Context, id uuid.UUID, org string, grant bool) (gen.User, error) {
+	ss := sessionOf(ctx)
+	if !handleRE.MatchString(org) {
+		return gen.User{}, invalid("owner: a GitHub organization's login")
+	}
+	owner := strings.ToLower(org)
+	users := ss.agents.Dyn.Resource(v1alpha1.UserResource)
+	o, err := users.Get(ctx, id.String(), metav1.GetOptions{})
+	if err != nil {
+		return gen.User{}, err
+	}
+	x, err := userObject(o)
+	if err != nil {
+		return gen.User{}, err
+	}
+	if grant {
+		if x.Spec.State == v1alpha1.UserPending {
+			return gen.User{}, conflict("%s is pending: approve them first", x.Spec.GitHub)
+		}
+		in, err := s.installations(ctx)
+		if err != nil {
+			return gen.User{}, err
+		}
+		if !in.AnyOwner() && !in.Known(owner) {
+			return gen.User{}, conflict("Angband isn't installed on %s", org)
+		}
+	}
+	// The list is written whole, over what was read: another admin's change meanwhile is a conflict, not lost.
+	l := slices.DeleteFunc(slices.Clone(x.Spec.Organizations), func(o string) bool { return o == owner })
+	spec := map[string]any{}
+	if grant {
+		l = append(l, owner)
+	} else {
+		spec["federated"] = map[string]any{owner: nil}
+	}
+	slices.Sort(l)
+	spec["organizations"] = l
+	if len(l) == 0 {
+		spec["organizations"] = nil
+	}
+	if o, err = patchUser(ctx, users, x, map[string]any{"metadata": map[string]any{"resourceVersion": x.ResourceVersion}, "spec": spec}); err != nil {
+		return gen.User{}, err
+	}
+	s.Log.Info("user changed", "user", o.GetName(), "organization", owner, "granted", grant, "by", ss.user.ID)
+	if x, err = userObject(o); err != nil {
+		return gen.User{}, err
+	}
+	s.Users.Set(userdir.Of(x)) // their next call may come before the watch
+	return userOf(x)
 }
 
 // RejectUser forgets a pending user, as the admin asking.

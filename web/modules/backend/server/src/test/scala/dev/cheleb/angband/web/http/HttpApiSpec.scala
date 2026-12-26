@@ -1276,6 +1276,9 @@ object HttpApiSpec extends ZIOSpecDefault:
 
   private def members(b: Browser): Task[List[Member]] = b.get("/api/users").flatMap(a => read[List[Member]](a))
 
+  private def organization(who: FakeAngbandApi.Account, owner: String): String =
+    s"/api/users/${FakeAngbandApi.idOf(who.githubId)}/organizations/$owner"
+
   private def makeOf(b: Browser, who: FakeAngbandApi.Account, state: String): Task[Browser.Answer] =
     b.put(s"/api/users/${FakeAngbandApi.idOf(who.githubId)}", MemberChange(state).toJson)
 
@@ -1484,21 +1487,50 @@ object HttpApiSpec extends ZIOSpecDefault:
       for
         alices   <- signedIn(alice)
         bobs     <- signedIn(bob)
-        granted  <- grant(alices, bob, "AngbandSpikeOrg", agents = true, runs = false)
+        early    <- grant(alices, bob, "Org-B", agents = true, runs = false)
+        _        <- alices.put(organization(bob, "Org-B"), "")
+        granted  <- grant(alices, bob, "Org-B", agents = true, runs = false)
         shown    <- members(alices)
-        byBob    <- grant(bobs, bob, "AngbandSpikeOrg", agents = true, runs = true)
+        byBob    <- grant(bobs, bob, "Org-B", agents = true, runs = true)
         badOwner <- grant(alices, bob, "not_a_login", agents = true, runs = false)
-        taken    <- grant(alices, bob, "angbandspikeorg", agents = false, runs = false)
+        taken    <- grant(alices, bob, "org-b", agents = false, runs = false)
       yield assertTrue(
+        early.status == 409,
         granted.status == 200,
         granted.body
           .fromJson[Member]
-          .exists(_.federated == List(Federated("angbandspikeorg", agents = true, runs = false))),
-        shown.find(_.github == "bob").exists(_.federated.map(_.owner) == List("angbandspikeorg")),
+          .exists(_.federated == List(Federated("org-b", agents = true, runs = false))),
+        shown.find(_.github == "bob").exists(_.federated.map(_.owner) == List("org-b")),
         byBob.status == 403,
         badOwner.status == 400,
         taken.status == 200,
         taken.body.fromJson[Member].exists(_.federated.isEmpty)
+      )
+    },
+    test("the organizations they work in: granted, shown, taken back with the Claude access; only by an admin") {
+      for
+        alices  <- signedIn(alice)
+        bobs    <- signedIn(bob)
+        granted <- alices.put(organization(bob, "Org-B"), "")
+        _       <- alices.put(
+               s"/api/users/${FakeAngbandApi.idOf(bob.githubId)}/federated/org-b",
+               FederatedChange(true, false).toJson
+             )
+        shown    <- members(alices)
+        byBob    <- bobs.put(organization(bob, "angband-e2e"), "")
+        backBob  <- bobs.delete(organization(bob, "org-b"))
+        unknown  <- alices.put(organization(bob, "org-z"), "")
+        badLogin <- alices.put(organization(bob, "not_a_login"), "")
+        taken    <- alices.delete(organization(bob, "org-b"))
+      yield assertTrue(
+        granted.body.fromJson[Member].exists(_.organizations == List("org-b")),
+        shown.find(_.github == "bob").exists(m => m.organizations == List("org-b") && m.federated.nonEmpty),
+        byBob.status == 403,
+        backBob.status == 403,
+        unknown.status == 409,
+        badLogin.status == 400,
+        taken.status == 200,
+        taken.body.fromJson[Member].exists(m => m.organizations.isEmpty && m.federated.isEmpty)
       )
     }
   ) @@ TestAspect.sequential

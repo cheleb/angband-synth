@@ -146,6 +146,8 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	}))
 	mux.HandleFunc("PATCH /v1/users/{id}", change)
 	mux.HandleFunc("DELETE /v1/users/{id}", change)
+	mux.HandleFunc("PUT /v1/users/{id}/organizations/{owner}", change)
+	mux.HandleFunc("DELETE /v1/users/{id}/organizations/{owner}", change)
 	mux.HandleFunc("GET /v1/agents", auth(func(w http.ResponseWriter, r *http.Request) {
 		a := gen.Agent{Name: "orca", Repository: "cheleb/angband-orca", State: gen.AgentStateReady, Grant: gen.Grant{State: gen.GrantStateAccepted}}
 		a.Workspace.State = gen.AgentWorkspaceStateReady
@@ -341,6 +343,9 @@ func TestSignupAndUsers(t *testing.T) {
 		{[]string{"users", "approve", "nobody"}, "", "", "", 1},
 		{[]string{"users", "approve"}, "", "", "", 2},
 		{[]string{"users", "promote", "dan"}, "", "", "", 2},
+		{[]string{"users", "organizations", "dan", "Org-B", "grant"}, "", "granted Org-B", "PUT /v1/users/" + fakeDan + "/organizations/Org-B ", 0},
+		{[]string{"users", "organizations", "dan", "Org-B", "revoke"}, "", "no longer granted Org-B", "DELETE /v1/users/" + fakeDan + "/organizations/Org-B ", 0},
+		{[]string{"users", "organizations", "dan", "Org-B", "both"}, "", "", "", 2},
 		{[]string{"--context", "x", "users"}, "", "", "", 1},
 	} {
 		f.mu.Lock()

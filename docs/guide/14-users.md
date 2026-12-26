@@ -171,7 +171,7 @@ ClusterRole `angband-api-admins`, and an admission policy (`angband-api-signup`)
 | Who | May |
 |-----|-----|
 | angband-api itself | create a `pending` `User` with no `kube` subject; never make one active |
-| An admin, through the API | create an `active` `User` with no `kube` subject and no `federated`; make one `active` or `suspended`, or delete a `pending` one; grant the organization's Claude access (below), themselves included; change nothing else, nor their own state |
+| An admin, through the API | create an `active` `User` with no `kube` subject, no `federated` and no organization; make one `active` or `suspended`, or delete a `pending` one; grant the organizations they work in and the organization's Claude access there (below), themselves included; change nothing else, nor their own state |
 | A cluster admin, ArgoCD | anything: the policy doesn't concern them |
 
 **Good to know:**
@@ -180,6 +180,25 @@ ClusterRole `angband-api-admins`, and an admission policy (`angband-api-signup`)
 - **A user in the values' list** can be suspended this way too: the chart leaves the state out, so ArgoCD doesn't put it
   back. Adding someone who signed up to the list must keep their id; two active `User`s for one account are refused.
 - **At most `api.signup.maxPending`** (50) wait at once.
+
+## The organizations a user works in, by grant
+
+**An admin grants a user each GitHub organization they work in** (step B of
+[plans/granted-organizations.md](../../plans/granted-organizations.md)):
+
+```sh
+angband users organizations <handle> <organization> grant|revoke
+angband users                                                    # ORGANIZATIONS: org-a,org-b
+```
+
+- **Only the organization's Claude access (below) requires it so far.** Agents and repositories will, in a later step: until
+  then, access on GitHub is enough for them. **Grant everyone theirs before that step goes live,** admins included.
+- **On the `User`**, as `spec.organizations`: logins, lower-cased. The chart never renders it, so ArgoCD leaves it as it is.
+  The web UI's *Admin*, *Users* does the same ([page 16](16-web.md#the-users-for-the-admins)); a user sees theirs in `GET /v1/me`.
+- **An organization Angband knows** (`409` otherwise), ready or not. Not for a pending user: approve them first. An admin
+  may grant themselves.
+- **Taking it back takes the organization's Claude access there too,** which stops a running agent's use of it within seconds.
+- **Two admins at once:** the second is told that the user changed meanwhile (`409`), and looks again.
 
 ## The organization's Claude access, by grant
 
@@ -198,6 +217,7 @@ angband users                                                            # FEDER
   organizations anthropic <org> <name>`, [page 4](04-credential-sources.md#more-anthropic-organizations)), or an
   old catalog's own installation while the catalog has an Anthropic organization of its own (step 17); elsewhere
   `409`, saying so. Taking it back always works.
+- **Only in an organization they are granted** (above; `409` otherwise). A grant from before that rule stays.
 - **Not for a pending user:** approve them first. **An admin may grant themselves:** they may already give any trigger
   the organization's access; their own state stays out of their reach.
 - **It is required (15b).** The credential choice the values mark `byGrant: true` (`federated`, the organization's) is

@@ -9,6 +9,8 @@ import java.util.UUID
  * A user, as an admin sees them. `state` is angband-api's word (`pending`,
  * `active`, `suspended`), kept as text: it may add some. `you`: the admin
  * looking, whose own state angband-api doesn't let them change.
+ * `organizations`: the GitHub organizations they are granted to work in,
+ * lower-cased.
  */
 final case class Member(
   id: UUID,
@@ -16,7 +18,8 @@ final case class Member(
   githubId: Long,
   state: String,
   you: Boolean,
-  federated: List[Federated]
+  federated: List[Federated],
+  organizations: List[String]
 ) derives JsonCodec,
       Schema
 

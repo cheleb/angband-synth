@@ -152,7 +152,7 @@ func TestObjects(t *testing.T) {
 		map[string]string{"angband.io/app-url": "https://github.com/apps/x", "other.example/note": "y"},
 		map[string]any{"owner": "Org-A", "clientId": "Iv23x", "installationId": "12", "anthropic": "anth",
 			"signer": map[string]any{"transit": map[string]any{"key": "github-app-e_org-a"}}})
-	c.create(t, "User", chartUser, helm, nil, map[string]any{"githubId": int64(1), "github": "alice", "federated": federated})
+	c.create(t, "User", chartUser, helm, nil, map[string]any{"githubId": int64(1), "github": "alice", "federated": federated, "organizations": []any{"org-a", "org-b"}})
 	c.create(t, "User", "c0c00000-0000-4000-8000-000000000003", helm, nil, map[string]any{"githubId": int64(3), "github": "carol"})
 	c.create(t, "User", webUser, nil, nil, map[string]any{"githubId": int64(2), "github": "bob", "state": "suspended"})
 	c.create(t, "Profile", "from-chart", helm, nil, map[string]any{"hosts": []any{"github.com"}})
@@ -210,6 +210,7 @@ func TestObjects(t *testing.T) {
 			c.delete(t, d[0], d[1])
 		}
 		c.setSpec(t, "User", chartUser, "federated", nil) // as the chart makes it, on a new cluster
+		c.setSpec(t, "User", chartUser, "organizations", nil)
 		contains(t, c.ok(t, "restore", file), "create   Repository/org-a.app", "replace  User/"+chartUser, "Nothing written")
 		if l, err := c.resource("Repository").List(t.Context(), metav1.ListOptions{}); err != nil || len(l.Items) != 0 {
 			t.Fatalf("a preview wrote: %v, %v", l, err)
@@ -227,6 +228,9 @@ func TestObjects(t *testing.T) {
 		u := c.get(t, "User", chartUser)
 		if got, _, _ := unstructured.NestedMap(u.Object, "spec", "federated"); !reflect.DeepEqual(got, federated) {
 			t.Errorf("the chart's user: federated %v, want %v", got, federated)
+		}
+		if got, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "organizations"); !reflect.DeepEqual(got, []string{"org-a", "org-b"}) {
+			t.Errorf("the chart's user: organizations %v", got)
 		}
 		if u.GetLabels()["app.kubernetes.io/managed-by"] != "Helm" || len(u.GetAnnotations()) != 0 {
 			t.Errorf("it is the chart's still: %v, %v", u.GetLabels(), u.GetAnnotations())

@@ -4,15 +4,16 @@ import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.Pages
 import dev.cheleb.angband.web.admin.*
 import dev.cheleb.angband.web.app.{ActionButton, Forms, Session, UserPages}
-import dev.cheleb.angband.web.http.endpoints.UserEndpoint
+import dev.cheleb.angband.web.http.endpoints.{OrganizationEndpoint, UserEndpoint}
 import dev.cheleb.ziotapir.*
 import dev.cheleb.ziotapir.laminar.*
 import zio.*
 
 /**
  * Angband's users, for the admins: suspend one, let one back in, grant one the
- * organization's Claude access in a GitHub organization. angband-api decides
- * who may, at each call: hiding the page from others is a courtesy.
+ * GitHub organizations they work in, and the organization's Claude access
+ * there. angband-api decides who may, at each call: hiding the page from others
+ * is a courtesy.
  */
 object UsersPage:
 
@@ -32,22 +33,32 @@ object UsersPage:
   private def users(): HtmlElement =
     val found = Var(Option.empty[List[Member]])
     val error = Var(Option.empty[String])
+    val known = Var(List.empty[String]) // the organizations Angband works in
     val load  = UserEndpoint.list(()).map(all => found.set(Some(all)))
     div(
       onMountCallback(_ => load.catchAll(failure => ZIO.succeed(error.set(Some(ActionButton.messageOf(failure))))).run),
+      onMountCallback(_ =>
+        OrganizationEndpoint
+          .list(())
+          .map(all => known.set(all.map(_.owner)))
+          .catchAll(failure => ZIO.succeed(error.set(Some(ActionButton.messageOf(failure)))))
+          .run
+      ),
       ActionButton.errorText(error.signal),
       child.maybe <-- found.signal.map {
         case None      => Some(p("Asking for the users"))
         case Some(Nil) => Some(p("There is nobody yet."))
         case _         => None
       },
-      ul(children <-- found.signal.map(_.getOrElse(Nil)).split(_.id)((_, _, member) => item(member, load)))
+      ul(
+        children <-- found.signal.map(_.getOrElse(Nil)).split(_.id)((_, _, member) => item(member, known.signal, load))
+      )
     )
 
-  private def item(member: Signal[Member], load: RIO[BackendClient, Unit]): HtmlElement =
-    li(child <-- member.map(one(_, load)))
+  private def item(member: Signal[Member], known: Signal[List[String]], load: RIO[BackendClient, Unit]): HtmlElement =
+    li(child <-- member.map(one(_, known, load)))
 
-  private def one(member: Member, load: RIO[BackendClient, Unit]): HtmlElement =
+  private def one(member: Member, known: Signal[List[String]], load: RIO[BackendClient, Unit]): HtmlElement =
     val error               = Var(Option.empty[String])
     def make(state: String) = UserEndpoint.change((member.id, MemberChange(state))) *> load
     div(
@@ -83,25 +94,76 @@ object UsersPage:
             )
           case _ => emptyNode
       ,
+      Option.when(member.state != "pending")(organizations(member, known, load)),
       Option.when(member.state != "pending")(federated(member, load))
     )
 
   /**
-   * The organization's Claude access, by GitHub organization: what each grant
-   * covers, taking one back, and granting one (step 15). Without a grant, the
-   * user's agents and runs there use their own subscription.
+   * The GitHub organizations they work in: taking one back, and granting one of
+   * those Angband works in (plans/granted-organizations.md).
+   */
+  private def organizations(
+    member: Member,
+    known: Signal[List[String]],
+    load: RIO[BackendClient, Unit]
+  ): HtmlElement =
+    val error  = Var(Option.empty[String])
+    val chosen = Var("")
+    val left   = known.map(_.filterNot(o => member.organizations.contains(o.toLowerCase)))
+    def grant  = chosen.now() match
+      case ""    => ZIO.succeed(error.set(Some("Which organization?")))
+      case owner => UserEndpoint.grant((member.id, owner)) *> load
+    div(
+      cls := "user-federated",
+      h3("Organizations"),
+      if member.organizations.isEmpty then p(cls := "request-when", "None yet: grant those they work in.")
+      else
+        ul(
+          member.organizations.map(o =>
+            li(
+              strong(o),
+              " ",
+              Forms.asking("Take back", error.writer)(
+                p(
+                  strong(member.github),
+                  s" no longer works in $o, and loses the organization's Claude access there at once."
+                )
+              )(
+                ActionButton(UserEndpoint.revoke((member.id, o)) *> load, error.writer)(
+                  cls := "scene-button",
+                  s"Take back $o"
+                )
+              )
+            )
+          )
+        )
+      ,
+      child.maybe <-- left.map(all =>
+        Option.when(all.nonEmpty)(
+          Forms.asking("Grant an organization", error.writer)(
+            Forms.field("GitHub organization", Forms.choice(("" -> "Choose one") :: all.map(o => o -> o), chosen))
+          )(ActionButton(grant, error.writer)(cls := "scene-button", s"Grant ${member.github}"))
+        )
+      ),
+      ActionButton.errorText(error.signal)
+    )
+
+  /**
+   * The organization's Claude access, in the organizations they are granted:
+   * what each grant covers, taking one back, and granting one (step 15).
+   * Without a grant, the user's agents and runs there use their own
+   * subscription.
    */
   private def federated(member: Member, load: RIO[BackendClient, Unit]): HtmlElement =
     val error                                    = Var(Option.empty[String])
-    val owner                                    = Var("")
+    val owner                                    = Var(member.organizations.headOption.getOrElse(""))
     val agents                                   = Var(true)
     val runs                                     = Var(false)
     def set(org: String, a: Boolean, r: Boolean) =
       UserEndpoint.federated((member.id, org, FederatedChange(a, r))) *> load
     def grant =
-      val org = owner.now().trim
-      if Federated.login.matches(org) then set(org, agents.now(), runs.now())
-      else ZIO.fail(new IllegalArgumentException(s"“$org” isn't a GitHub organization's login"))
+      if agents.now() || runs.now() then set(owner.now(), agents.now(), runs.now())
+      else ZIO.succeed(error.set(Some("Their agents, the runs their labels start, or both?")))
     div(
       cls := "user-federated",
       h3("The organization's Claude access"),
@@ -111,10 +173,11 @@ object UsersPage:
         ul(
           member.federated.map(f =>
             li(
-              strong(f.owner),
-              ": ",
-              List(Option.when(f.agents)("agents"), Option.when(f.runs)("runs")).flatten.mkString(" and "),
-              " ",
+              span(
+                strong(f.owner),
+                ": ",
+                List(Option.when(f.agents)("agents"), Option.when(f.runs)("runs")).flatten.mkString(" and ")
+              ),
               ActionButton(set(f.owner, false, false), error.writer)(
                 cls        := "scene-button secondary",
                 aria.label := s"Take back ${member.github}'s access in ${f.owner}",
@@ -124,22 +187,23 @@ object UsersPage:
           )
         )
       ,
-      Forms.asking("Grant it in an organization", error.writer)(
-        Forms.field(
-          "GitHub organization",
-          input(cls := "scene-field", controlled(value <-- owner.signal, onInput.mapToValue --> owner.writer))
-        ),
-        label(
-          cls := "repository-field profile-check",
-          input(typ := "checkbox", checked <-- agents.signal, onInput.mapToChecked --> agents.writer),
-          span("Their agents")
-        ),
-        label(
-          cls := "repository-field profile-check",
-          input(typ := "checkbox", checked <-- runs.signal, onInput.mapToChecked --> runs.writer),
-          span("The runs their labels start")
-        )
-      )(ActionButton(grant, error.writer)(cls := "scene-button", s"Grant ${member.github}")),
+      if member.organizations.isEmpty then
+        p(cls := "request-when", "It's granted in an organization they work in: grant that first.")
+      else
+        Forms.asking("Grant it in an organization", error.writer)(
+          Forms.field("GitHub organization", Forms.choice(member.organizations.map(o => o -> o), owner)),
+          label(
+            cls := "repository-field profile-check",
+            input(typ := "checkbox", checked <-- agents.signal, onInput.mapToChecked --> agents.writer),
+            span("Their agents")
+          ),
+          label(
+            cls := "repository-field profile-check",
+            input(typ := "checkbox", checked <-- runs.signal, onInput.mapToChecked --> runs.writer),
+            span("The runs their labels start")
+          )
+        )(ActionButton(grant, error.writer)(cls := "scene-button", s"Grant ${member.github}"))
+      ,
       ActionButton.errorText(error.signal)
     )
 
