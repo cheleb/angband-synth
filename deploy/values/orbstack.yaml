@@ -45,22 +45,22 @@ api:
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
   organizations: {enabled: true}      # admins onboard organizations (docs/onboard-organization.md, through angband-api)
-  image: {digest: sha256:6164eb8b11ddd9556c6c2e7c683ea52ace9c8c77bafb6531b36e077df27cf5de}   # pinned like the others
+  image: {digest: sha256:7a737e8b599a0339fea50a3873bbe1def252d3a1765995265890e29c653e08fc}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
 web:
   enabled: true
   host: angband-web.k8s.orb.local
-  image: {digest: sha256:b62c91935401484b4fd1eb588dd0eb1ca0ad6c7af797d1718398b0e3acbed7ed}   # pinned like the others
+  image: {digest: sha256:d06365ae4508a583629774ff0e3b6326e313a286aa4c1ef5667c24926e26832a}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:0ec0a73010cf26d7624b48e747f3f2d9527e89233bf53ab9e15c0c4c5ec03f7a}
+  image: {pullPolicy: Always, digest: sha256:8a26ac7fe8512f9d5b55b74ce45afbbe858a32e39bb232f90ed61a40997b8c41}
 reconciler:                              # angband-users
-  image: {digest: sha256:b71522c90bc6e122c034e9f0b568a2ae82b7309aba4a33f2d362aef0f5a5a619}
+  image: {digest: sha256:fd10dc1cf4d9043ac0423f21ec021b45e4273904b16674837e17c4c50281a2af}
 cache:
   image: {digest: sha256:7b1a65a35361adb77e8031ab54439901fed7876cfeb2ade0099403cde1f92505}
 
@@ -69,7 +69,7 @@ cache:
 controller:
   allowPersonal: true
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:6118e87373eff3575fed3765dfef6fcb20114094d7992f5b04e6c9cfae147774}
+  image: {pullPolicy: Always, digest: sha256:ff512791929fe50a4d300e4d226746cb87c383353cb72da7110e17baf47663e1}
   # What their triggers may use: a profile's "Triggers may use it", on the web UI (Admin → Profiles).
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
