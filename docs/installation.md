@@ -502,9 +502,9 @@ file, restored then, brings back the rows as they were, and the schema before V0
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | `scripts/objects.sh export <private folder>/angband-objects-<date>.json`, on OrbStack's context | `scripts/objects.sh restore <file>` (writes nothing) says `same` for each | to do |
-| 2 | `pg_dump`, as in [page 16](guide/16-web.md#the-databases-backup), to the same folder | the file ends with `PostgreSQL database dump complete` | to do |
-| 3 | Merge the digest PR; ArgoCD deploys angband-api and angband-web | the web UI's log: `now at version v004` | to do |
+| 1 | `scripts/objects.sh export <private folder>/angband-objects-<date>.json`, on OrbStack's context | `scripts/objects.sh restore <file>` (writes nothing) says `same` for each | done 2026-12-25, 25 minutes before step 3. Another 2026-12-26, with part AD's grants: `same` for all nine |
+| 2 | `pg_dump`, as in [page 16](guide/16-web.md#the-databases-backup), to the same folder | the file ends with `PostgreSQL database dump complete` | done 2026-12-25, 25 minutes before step 3: complete, the schema at V003. Another 2026-12-26, at V004: complete |
+| 3 | Merge the digest PR; ArgoCD deploys angband-api and angband-web | the web UI's log: `now at version v004` | done 2026-12-25 (#340): V004 installed at 08:13 UTC |
 | 4 | Open *Repositories*, then *Profiles* | what was *up* or *applied* still is, with nothing waiting; what differs says *changes waiting*, and *Apply* asks first | to do |
 | 5 | Change a repository, *Discard the changes*; then *Down* and *Up* on one without a run | the same settings each time | to do |
 
@@ -515,8 +515,8 @@ organization's Claude access. **To do before step C goes live:** from then on, a
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Merge the digest PR that follows step B's; ArgoCD deploys the CRD, angband-api and angband-web | `kubectl explain users.angband.io.spec.organizations` answers | to do |
-| 2 | The web UI, *Admin*, *Users*: grant each user, yourself included, the organizations they work in. Or `angband users organizations <handle> <organization> grant` | `angband users`: no `-` under `ORGANIZATIONS`, but for whoever should have none | to do |
+| 1 | Merge the digest PR that follows step B's; ArgoCD deploys the CRD, angband-api and angband-web | `kubectl explain users.angband.io.spec.organizations` answers | done 2026-12-26 (#357): it answers; both on that PR's digests, ArgoCD `Synced` and `Healthy` |
+| 2 | The web UI, *Admin*, *Users*: grant each user, yourself included, the organizations they work in. Or `angband users organizations <handle> <organization> grant` | `angband users`: no `-` under `ORGANIZATIONS`, but for whoever should have none | done 2026-12-26: `cheleb` has `angbandspikeorg`, `metabookmarks` and `worldofscala`; `nullclaw-cheleb` and `AngbandSpike` have `angbandspikeorg`. Read from the `User` objects, all three `Ready`: **step C can go live** |
 
 ## What the full guide settled
 
