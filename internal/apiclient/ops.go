@@ -109,6 +109,16 @@ func (c *Client) SetUserFederated(ctx context.Context, id, owner string, agents,
 		gen.FederatedChange{Agents: &agents, Runs: &runs}, nil)
 }
 
+// GrantUserOrganization grants a user a GitHub organization to work in (an admin's).
+func (c *Client) GrantUserOrganization(ctx context.Context, id, owner string) error {
+	return c.call(ctx, http.MethodPut, "/users/"+url.PathEscape(id)+"/organizations/"+url.PathEscape(owner), nil, nil, nil)
+}
+
+// RevokeUserOrganization takes one back, with the organization's Claude access there (an admin's).
+func (c *Client) RevokeUserOrganization(ctx context.Context, id, owner string) error {
+	return c.call(ctx, http.MethodDelete, "/users/"+url.PathEscape(id)+"/organizations/"+url.PathEscape(owner), nil, nil, nil)
+}
+
 // RejectUser forgets a pending user (an admin's).
 func (c *Client) RejectUser(ctx context.Context, id string) error {
 	return c.call(ctx, http.MethodDelete, "/users/"+url.PathEscape(id), nil, nil, nil)

@@ -51,6 +51,8 @@ trait AngbandClient:
   def addUser(token: String, addition: UserAddition): IO[ApiFailure, User]
   def updateUser(token: String, id: java.util.UUID, state: NewUserState): IO[ApiFailure, User]
   def setFederated(token: String, id: java.util.UUID, owner: String, change: FederatedChange): IO[ApiFailure, User]
+  def grantOrganization(token: String, id: java.util.UUID, owner: String): IO[ApiFailure, User]
+  def revokeOrganization(token: String, id: java.util.UUID, owner: String): IO[ApiFailure, User]
   def agents(token: String): IO[ApiFailure, List[Agent]]
   def agent(token: String, name: String): IO[ApiFailure, Agent]
 
@@ -166,6 +168,12 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
     change: FederatedChange
   ): IO[ApiFailure, User] =
     secured(AngbandApi.setUserFederated, token, (id, owner, change))
+
+  override def grantOrganization(token: String, id: java.util.UUID, owner: String): IO[ApiFailure, User] =
+    secured(AngbandApi.grantUserOrganization, token, (id, owner))
+
+  override def revokeOrganization(token: String, id: java.util.UUID, owner: String): IO[ApiFailure, User] =
+    secured(AngbandApi.revokeUserOrganization, token, (id, owner))
 
   override def agents(token: String): IO[ApiFailure, List[Agent]] =
     secured(AngbandApi.agents, token, ()).map(_.agents)

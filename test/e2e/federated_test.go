@@ -44,6 +44,13 @@ func TestFederatedGrant(t *testing.T) {
 	}
 
 	t.Run("T149a an admin grants it per organization, the user sees it, the admin takes it back", func(t *testing.T) {
+		// The organization to work in first (plans/granted-organizations.md).
+		if r := alice.run(t, "", "users", "federated", "e2e-bob", "E2E-Org", "agents"); r.code == 0 || !strings.Contains(r.stderr, "e2e-bob isn't granted E2E-Org") {
+			t.Errorf("before the organization: %s", r)
+		}
+		if r := alice.run(t, "", "users", "organizations", "e2e-bob", "E2E-Org", "grant"); r.code != 0 {
+			t.Fatalf("Alice grants Bob the organization: %s", r)
+		}
 		if r := alice.run(t, "", "users", "federated", "e2e-bob", "E2E-Org", "agents"); r.code != 0 || !strings.Contains(r.stdout, "e2e-bob") {
 			t.Fatalf("Alice grants Bob: %s", r)
 		}
@@ -62,11 +69,22 @@ func TestFederatedGrant(t *testing.T) {
 		if r := alice.run(t, "", "users", "federated", "e2e-bob", "e2e-org", "none"); r.code != 0 || stored(bobID)["e2e-org"] != nil {
 			t.Errorf("taken back: %s, stored %v", r, stored(bobID))
 		}
+		// The organization taken back takes the access with it.
+		alice.run(t, "", "users", "federated", "e2e-bob", "e2e-org", "agents")
+		if r := alice.run(t, "", "users", "organizations", "e2e-bob", "e2e-org", "revoke"); r.code != 0 || stored(bobID)["e2e-org"] != nil {
+			t.Errorf("the organization taken back: %s, stored %v", r, stored(bobID))
+		}
 	})
 
 	t.Run("T149b only an admin, themselves included, and never their own state (the admission policy)", func(t *testing.T) {
 		if r := bob.run(t, "", "users", "federated", "e2e-bob", "e2e-org", "both"); r.code == 0 || stored(bobID)["e2e-org"] != nil {
 			t.Errorf("Bob grants himself: %s, stored %v", r, stored(bobID))
+		}
+		if r := bob.run(t, "", "users", "organizations", "e2e-bob", "e2e-org", "grant"); r.code == 0 {
+			t.Errorf("Bob grants himself the organization: %s", r)
+		}
+		if r := alice.run(t, "", "users", "organizations", "e2e-alice", "e2e-org", "grant"); r.code != 0 {
+			t.Errorf("Alice grants herself the organization: %s", r)
 		}
 		if r := alice.run(t, "", "users", "federated", "e2e-alice", "e2e-org", "both"); r.code != 0 {
 			t.Errorf("Alice grants herself: %s", r)
@@ -101,8 +119,16 @@ func TestFederatedGrant(t *testing.T) {
 			"the API: a pending user with it":         {create(itself, "pending"), "no federated access"},
 			"an admin: a new user with it":            {create(admin, "active"), "only make a user active or suspended"},
 			"an admin: their own state, with a grant": {patch(admin, aliceID, `{"spec":{"state":"suspended","federated":{"e2e-org":{"runs":true}}}}`), "their own state"},
-			"Bob: his own":                            {patch(as("angband:user:"+bobID), bobID, `{"spec":{"federated":{"e2e-org":{"agents":true}}}}`), "cannot patch"},
-			"the CRD: an entry that covers nothing":   {patch(admin, bobID, `{"spec":{"federated":{"e2e-org":{}}}}`), "agents, runs or both"},
+			"an admin: a new user with an organization": {func() error {
+				_, err := admin.Create(bg(t), &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "User",
+					"metadata": map[string]any{"name": "e7e00000-0000-4000-8000-000000000150"},
+					"spec":     map[string]any{"githubId": int64(90150), "github": "e2e-eve", "state": "active", "organizations": []any{"e2e-org"}}}},
+					metav1.CreateOptions{DryRun: dry})
+				return err
+			}(), "only make a user active or suspended"},
+			"Bob: his own organizations":            {patch(as("angband:user:"+bobID), bobID, `{"spec":{"organizations":["e2e-org"]}}`), "cannot patch"},
+			"Bob: his own":                          {patch(as("angband:user:"+bobID), bobID, `{"spec":{"federated":{"e2e-org":{"agents":true}}}}`), "cannot patch"},
+			"the CRD: an entry that covers nothing": {patch(admin, bobID, `{"spec":{"federated":{"e2e-org":{}}}}`), "agents, runs or both"},
 		} {
 			if x.err == nil {
 				t.Errorf("%s: allowed", what)

@@ -57,6 +57,19 @@ object AngbandApi:
       .in(jsonBody[FederatedChange])
       .out(jsonBody[User])
 
+  private val userOrganization =
+    "users" / path[UUID]("user") / "organizations" / path[String]("owner")
+
+  /**
+   * A GitHub organization a user may work in (plans/granted-organizations.md).
+   * Taken back, their Claude access there goes with it.
+   */
+  val grantUserOrganization: Endpoint[String, (UUID, String), Problem, User, Any] =
+    secured.put.in(userOrganization).out(jsonBody[User])
+
+  val revokeUserOrganization: Endpoint[String, (UUID, String), Problem, User, Any] =
+    secured.delete.in(userOrganization).out(jsonBody[User])
+
   val agents: Endpoint[String, Unit, Problem, AgentList, Any] =
     secured.get.in("agents").out(jsonBody[AgentList])
 
@@ -269,6 +282,8 @@ object AngbandApi:
     addUser,
     updateUser,
     setUserFederated,
+    grantUserOrganization,
+    revokeUserOrganization,
     agents,
     agent,
     startAgent,
@@ -332,7 +347,8 @@ final case class Me(
   github: String,
   state: String,
   preferences: Preferences,
-  federated: List[FederatedGrant] = Nil
+  federated: List[FederatedGrant] = Nil,
+  organizations: List[String] = Nil
 ) derives JsonCodec,
       Schema
 
@@ -362,6 +378,7 @@ final case class User(
   githubId: Long,
   state: String,
   federated: List[FederatedGrant] = Nil,
+  organizations: List[String] = Nil,
   createdAt: Option[OffsetDateTime] = None // the API's, always: we don't read it
 ) derives JsonCodec,
       Schema

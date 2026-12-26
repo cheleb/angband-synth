@@ -169,6 +169,9 @@ func TestSignUp(t *testing.T) {
 		// The organization's access, the default credential, is the grant's (step 15b): an admin gives it with the
 		// approval.
 		owner, _, _ := strings.Cut(E.repo, "/")
+		if r := alice.run(t, "", "users", "organizations", "e2e-dan", owner, "grant"); r.code != 0 {
+			t.Fatalf("grant the organization: %s", r)
+		}
 		if r := alice.run(t, "", "users", "federated", "e2e-dan", owner, "agents"); r.code != 0 {
 			t.Fatalf("grant: %s", r)
 		}

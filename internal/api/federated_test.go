@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,6 +76,15 @@ func TestSetFederated(t *testing.T) {
 		return m
 	}
 
+	// Only on an organization they are granted (plans/granted-organizations.md).
+	if st, _, b := set(alice, doraID, "AngbandSpikeOrg", `{"agents":true}`); st != 409 || !strings.Contains(string(b), "dora isn't granted AngbandSpikeOrg") {
+		t.Errorf("before the organization: %d %s", st, b)
+	}
+	for _, g := range [][2]string{{doraID, "AngbandSpikeOrg"}, {doraID, "other-org"}, {aliceID, "angbandspikeorg"}} {
+		if st, _, b := do(t, hs, call{method: "PUT", path: "/v1/users/" + g[0] + "/organizations/" + g[1], token: alice}); st != 200 {
+			t.Fatalf("granting %v: %d %s", g, st, b)
+		}
+	}
 	// Not an admin: Kubernetes says no.
 	st, _, b := set(bob, doraID, "AngbandSpikeOrg", `{"agents":true,"runs":false}`)
 	if st != 403 {
@@ -126,10 +137,100 @@ func TestSetFederated(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d", name, st, b, c.want)
 		}
 	}
+	// The organizations: granted twice, once; anyone else is refused; what isn't a login, or a pending user, too.
+	org := func(token, method, user, owner string) (int, gen.User, string) {
+		t.Helper()
+		st, _, b := do(t, hs, call{method: method, path: "/v1/users/" + user + "/organizations/" + owner, token: token})
+		var u gen.User
+		if st == 200 {
+			if err := json.Unmarshal(b, &u); err != nil {
+				t.Fatalf("%s: %v", b, err)
+			}
+		}
+		return st, u, string(b)
+	}
+	if st, u, b := org(alice, "PUT", doraID, "ANGBANDSPIKEORG"); st != 200 || !slices.Equal(u.Organizations, []string{"angbandspikeorg", "other-org"}) {
+		t.Errorf("granted again: %d %s", st, b)
+	}
+	for _, m := range []string{"PUT", "DELETE"} {
+		if st, _, b := org(bob, m, doraID, "third-org"); st != 403 {
+			t.Errorf("Bob, %s: %d %s", m, st, b)
+		}
+		if st, _, b := org(alice, m, doraID, "not_a_login"); st != 400 {
+			t.Errorf("not a login, %s: %d %s", m, st, b)
+		}
+		if st, _, b := org(alice, m, "f0000000-0000-4000-8000-00000000000f", "third-org"); st != 404 {
+			t.Errorf("no such user, %s: %d %s", m, st, b)
+		}
+	}
+	if st, _, b := org(alice, "PUT", penID, "third-org"); st != 409 {
+		t.Errorf("a pending user: %d %s", st, b)
+	}
+	st, _, b = do(t, hs, call{method: "GET", path: "/v1/me", token: dora})
+	me = gen.Me{}
+	if err := json.Unmarshal(b, &me); st != 200 || err != nil || len(me.Organizations) != 2 {
+		t.Errorf("their /me: %d %s", st, b)
+	}
+	// Taken back, the organization's Claude access there goes with it, and only there.
+	set(alice, doraID, "other-org", `{"agents":true}`)
+	if st, u, b := org(alice, "DELETE", doraID, "AngbandSpikeOrg"); st != 200 || !slices.Equal(u.Organizations, []string{"other-org"}) ||
+		len(u.Federated) != 1 || u.Federated[0].Owner != "other-org" {
+		t.Errorf("taken back: %d %s", st, b)
+	}
+	if st, u, b := org(alice, "DELETE", doraID, "other-org"); st != 200 || len(u.Organizations) != 0 || len(u.Federated) != 0 {
+		t.Errorf("the last one: %d %s", st, b)
+	}
+	if st, _, b := org(alice, "DELETE", doraID, "other-org"); st != 200 {
+		t.Errorf("taken back twice: %d %s", st, b)
+	}
+	// A write between the read and the write: angband-users' status (after every change), or another admin's grant.
+	// Read and decided again: neither fails the change, and neither is lost.
+	meanwhile := map[string]func(int){
+		"a status": func(n int) {
+			o := must[*unstructured.Unstructured](t)(users.Get(ctx, doraID, metav1.GetOptions{}))
+			_ = unstructured.SetNestedField(o.Object, int64(1000+n), "status", "observedGeneration")
+			must[*unstructured.Unstructured](t)(users.UpdateStatus(ctx, o, metav1.UpdateOptions{}))
+		},
+		"another admin": func(int) {
+			if st, _, b := org(alice, "PUT", doraID, "other-org"); st != 200 {
+				t.Errorf("the other admin's: %d %s", st, b)
+			}
+		},
+	}
+	add := func(x *v1alpha1.User) map[string]any {
+		return map[string]any{"organizations": append(slices.Clone(x.Spec.Organizations), "third-org")}
+	}
+	for _, c := range []struct {
+		name string
+		want []string
+	}{{"a status", []string{"third-org"}}, {"another admin", []string{"other-org", "third-org"}}} {
+		n := 0
+		x, err := changeUser(ctx, users, doraID, func(x *v1alpha1.User) (map[string]any, error) {
+			if n++; n == 1 {
+				meanwhile[c.name](n)
+			}
+			return add(x), nil
+		})
+		if err != nil || n != 2 || !slices.Equal(x.Spec.Organizations, c.want) {
+			t.Errorf("%s meanwhile: %v after %d tries: %v", c.name, x, n, err)
+		}
+		org(alice, "DELETE", doraID, "third-org")
+	}
+	// It never stops changing: said so, in the end.
+	n := 0
+	if _, err := changeUser(ctx, users, doraID, func(x *v1alpha1.User) (map[string]any, error) {
+		n++
+		meanwhile["a status"](100 + n)
+		return add(x), nil
+	}); err == nil || !strings.Contains(err.Error(), "dora changed meanwhile") {
+		t.Errorf("changed at every try: %v", err)
+	}
 	// The CRD holds the shape against anyone: a key that isn't a lower-cased login, an entry that covers nothing.
 	for name, patch := range map[string]string{
 		"upper-case key": `{"spec":{"federated":{"OrgA":{"agents":true}}}}`,
 		"empty entry":    `{"spec":{"federated":{"orga":{}}}}`,
+		"organization":   `{"spec":{"organizations":["OrgA"]}}`,
+		"named twice":    `{"spec":{"organizations":["orga","orga"]}}`,
 	} {
 		if _, err := users.Patch(ctx, doraID, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); !apierrors.IsInvalid(err) {
 			t.Errorf("%s: %v, want invalid", name, err)

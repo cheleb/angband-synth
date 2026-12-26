@@ -403,6 +403,9 @@ func TestAnthropicLinksThroughTheAPI(t *testing.T) {
 		if r := alice.run(t, "", "organizations", "anthropic", "org-b", ready); r.code != 0 {
 			t.Fatalf("linked: %s", r)
 		}
+		if r := alice.run(t, "", "users", "organizations", "e2e-alice", "org-b", "grant"); r.code != 0 {
+			t.Errorf("the organization org-b: %s", r)
+		}
 		if r := alice.run(t, "", "users", "federated", "e2e-alice", "org-b", "agents"); r.code != 0 {
 			t.Errorf("a grant on org-b linked: %s", r)
 		}

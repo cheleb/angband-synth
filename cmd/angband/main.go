@@ -11,6 +11,7 @@
 //	angband logs <agent> [--since 10m] [-f] [--json]
 //	angband down <agent> [--keep-workspace] [--yes]
 //	angband users | users add <handle> | users approve|suspend|reject <handle|id> [--yes]
+//	angband users organizations <handle|id> <organization> grant|revoke
 //	angband users federated <handle|id> <organization> agents|runs|both|none
 //	angband secrets | secrets set|delete <name>
 //	angband repositories | repositories declare|remove <owner/repo> [--yes]
@@ -74,6 +75,7 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   users               the users, those waiting for approval first (an admin's)
   users add <handle>  make a GitHub account a user, who hasn't asked to join
   users approve <who> let a user in: their GitHub handle or id; also reject (a pending one), suspend --yes
+  users organizations <who> <org> grant|revoke
   users federated <who> <org> agents|runs|both|none
                       grant a user the organization's Claude access in a GitHub organization, or take it back
   organizations       the GitHub organizations Angband works in (an admin's)

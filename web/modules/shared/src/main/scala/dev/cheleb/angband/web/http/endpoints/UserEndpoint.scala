@@ -41,3 +41,21 @@ object UserEndpoint extends BaseEndpoint:
     .description(
       "What the organization's Claude access covers for a user in one GitHub organization: agents, runs, both or neither (an admin's)"
     )
+
+  private val organization = path[UUID]("id") / "organizations" / path[String]("owner")
+
+  val grant: PublicEndpoint[(UUID, String), Throwable, Member, Any] = users
+    .name("grant an organization")
+    .put
+    .in(organization)
+    .out(jsonBody[Member])
+    .description("A GitHub organization a user may work in (an admin's)")
+
+  val revoke: PublicEndpoint[(UUID, String), Throwable, Member, Any] = users
+    .name("take an organization back")
+    .delete
+    .in(organization)
+    .out(jsonBody[Member])
+    .description(
+      "Take a GitHub organization back from a user, with the organization's Claude access there (an admin's)"
+    )

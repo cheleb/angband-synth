@@ -38,6 +38,8 @@ type User struct {
 	Preparing bool
 	// Federated is the organization's Claude access an admin granted them, by GitHub organization (lower-cased).
 	Federated map[string]v1alpha1.FederatedAccess
+	// Organizations are the GitHub organizations an admin granted them to work in, lower-cased.
+	Organizations []string
 }
 
 func (u User) active() bool { return u.State == "" || u.State == v1alpha1.UserActive }
@@ -178,7 +180,8 @@ func Of(u *v1alpha1.User) User {
 		st = v1alpha1.UserActive
 	}
 	return User{ID: u.Name, GitHub: u.Spec.GitHub, GitHubID: u.Spec.GitHubID, State: st,
-		Preparing: st == v1alpha1.UserActive && u.Status.Namespace == "", Federated: maps.Clone(u.Spec.Federated)}
+		Preparing: st == v1alpha1.UserActive && u.Status.Namespace == "", Federated: maps.Clone(u.Spec.Federated),
+		Organizations: slices.Clone(u.Spec.Organizations)}
 }
 
 // Watch fills a directory from the cluster's Users and keeps it current until ctx ends. It returns once they have all

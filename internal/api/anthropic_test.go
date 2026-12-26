@@ -81,6 +81,13 @@ func TestAnthropicLinks(t *testing.T) {
 		a, _, _ := unstructured.NestedString(must[*unstructured.Unstructured](t)(installs.Get(ctx, "org-b", metav1.GetOptions{})).Object, "spec", "anthropic")
 		return a
 	}
+	// The organization first (plans/granted-organizations.md): one Angband knows only, linked or not.
+	if st, b := api(alice, "PUT", "/v1/users/"+bobID+"/organizations/org-z", ""); st != 409 || !strings.Contains(b, "isn't installed on org-z") {
+		t.Errorf("granting an organization Angband doesn't know: %d %s", st, b)
+	}
+	if st, b := api(alice, "PUT", "/v1/users/"+bobID+"/organizations/Org-B", ""); st != 200 {
+		t.Fatalf("granting org-b: %d %s", st, b)
+	}
 	grant := func() (int, string) {
 		return api(alice, "PUT", "/v1/users/"+bobID+"/federated/org-b", `{"agents":true}`)
 	}

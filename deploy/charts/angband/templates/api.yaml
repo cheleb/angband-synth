@@ -119,7 +119,8 @@ subjects:
 # one, with no Kubernetes subject; it can't make anyone active. An admin: make an active one, with no Kubernetes
 # subject, change a state to active or suspended and nothing else, not their own, and delete a pending one; and grant
 # an active or suspended user, themselves included, the organization's Claude access (federated, step 15 of
-# plans/several-organizations.md). Neither the API nor an admin creates a user with it. Cluster admins and ArgoCD
+# plans/several-organizations.md) and the organizations they work in (plans/granted-organizations.md). Neither the API
+# nor an admin creates a user with them. Cluster admins and ArgoCD
 # aren't concerned.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -136,11 +137,11 @@ spec:
   variables:
   - {name: itself, expression: "request.userInfo.username == '{{ $sa }}'"}
   validations:
-  - expression: "!variables.itself || request.operation == 'CREATE' && object.spec.state == 'pending' && !has(object.spec.kube) && !has(object.spec.federated)"
-    message: "{{ $a.name }} may only create a pending user, with no kube subject and no federated access"
+  - expression: "!variables.itself || request.operation == 'CREATE' && object.spec.state == 'pending' && !has(object.spec.kube) && !has(object.spec.federated) && !has(object.spec.organizations)"
+    message: "{{ $a.name }} may only create a pending user, with no kube subject, no organization and no federated access"
   - expression: >-
       variables.itself ||
-      request.operation == 'CREATE' && object.spec.state == 'active' && !has(object.spec.kube) && !has(object.spec.federated) ||
+      request.operation == 'CREATE' && object.spec.state == 'active' && !has(object.spec.kube) && !has(object.spec.federated) && !has(object.spec.organizations) ||
       request.operation == 'UPDATE' && object.spec.state in ['active', 'suspended'] &&
       object.spec.githubId == oldObject.spec.githubId && object.spec.github == oldObject.spec.github &&
       has(object.spec.kube) == has(oldObject.spec.kube) && (!has(object.spec.kube) || object.spec.kube == oldObject.spec.kube) ||

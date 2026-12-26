@@ -71,6 +71,16 @@ type UserSpec struct {
 	// +kubebuilder:validation:MaxProperties=32
 	// +kubebuilder:validation:XValidation:rule="self.all(k, k.matches('^[a-z0-9]([a-z0-9-]{0,37}[a-z0-9])?$'))",message="a key is a GitHub organization's login, lower-cased"
 	Federated map[string]FederatedAccess `json:"federated,omitempty"`
+
+	// Organizations are the GitHub organizations an admin grants this user to work in (plans/granted-organizations.md):
+	// their logins, lower-cased. Nothing requires them yet, but for federated, which angband-api grants on these only.
+	// Only an admin sets them, through angband-api; the chart never renders them, so ArgoCD leaves them as they are.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=39
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([a-z0-9-]{0,37}[a-z0-9])?$`
+	Organizations []string `json:"organizations,omitempty"`
 }
 
 // FederatedAccess is what the organization's Claude access covers for one user in one GitHub organization: their

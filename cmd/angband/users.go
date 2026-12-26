@@ -20,7 +20,7 @@ func usersArgs(pos []string) bool {
 		return pos[0] == "add" || pos[0] == "approve" || pos[0] == "suspend" || pos[0] == "reject"
 	case 4:
 		_, ok := federatedCovers[pos[3]]
-		return pos[0] == "federated" && ok
+		return pos[0] == "federated" && ok || pos[0] == "organizations" && (pos[3] == "grant" || pos[3] == "revoke")
 	}
 	return false
 }
@@ -47,7 +47,16 @@ func federatedText(l []gen.FederatedGrant) string {
 	return strings.Join(out, " ")
 }
 
-// users lists the users, adds one by their GitHub handle, or approves, suspends or rejects one, or grants one the
+// organizationsText is the organizations a user is granted, for the list, or -.
+func organizationsText(l []string) string {
+	if len(l) == 0 {
+		return "-"
+	}
+	return strings.Join(l, ",")
+}
+
+// users lists the users, adds one by their GitHub handle, or approves, suspends or rejects one, or grants one a
+// GitHub organization to work in, or the
 // organization's Claude access in a GitHub organization: an admin's, through angband-api, which refuses anyone else.
 // With a kubeconfig, they're `kubectl get users`.
 func (c *cli) users(ctx context.Context, b backend, pos []string, yes bool) int {
@@ -70,9 +79,9 @@ func (c *cli) users(ctx context.Context, b backend, pos []string, yes bool) int 
 	}
 	if len(pos) == 0 {
 		w := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "GITHUB\tACCOUNT\tSTATE\tSINCE\tFEDERATED\tID")
+		fmt.Fprintln(w, "GITHUB\tACCOUNT\tSTATE\tSINCE\tORGANIZATIONS\tFEDERATED\tID")
 		for _, u := range l {
-			fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%s\n", u.Github, u.GithubId, u.State, u.CreatedAt.Local().Format(time.DateTime), federatedText(u.Federated), u.Id)
+			fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%s\t%s\n", u.Github, u.GithubId, u.State, u.CreatedAt.Local().Format(time.DateTime), organizationsText(u.Organizations), federatedText(u.Federated), u.Id)
 		}
 		_ = w.Flush()
 		return 0
@@ -94,6 +103,12 @@ func (c *cli) users(ctx context.Context, b backend, pos []string, yes bool) int 
 		done, err = "suspended", a.SetUserState(ctx, u.Id.String(), gen.UserUpdateStateSuspended)
 	case "reject":
 		done, err = "rejected", a.RejectUser(ctx, u.Id.String())
+	case "organizations":
+		if pos[3] == "grant" {
+			done, err = "granted "+pos[2], a.GrantUserOrganization(ctx, u.Id.String(), pos[2])
+		} else {
+			done, err = "no longer granted "+pos[2]+", nor the organization's Claude access there", a.RevokeUserOrganization(ctx, u.Id.String(), pos[2])
+		}
 	case "federated":
 		cov := federatedCovers[pos[3]]
 		done, err = "the organization's Claude access in "+pos[2]+": "+pos[3], a.SetUserFederated(ctx, u.Id.String(), pos[2], cov[0], cov[1])
