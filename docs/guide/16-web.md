@@ -119,8 +119,8 @@ its own right to create a `User`.
 
 ## Your agents
 
-**Agents** lists yours: state, repository, and how long the grant still lasts, or why it was refused. The list is read
-again every 5 seconds.
+**Agents** lists yours: state, repository, and how long the grant still lasts, or why it was refused. They
+are grouped by their repository's organization. The list is read again every 5 seconds.
 
 An agent's page adds **what it asks the gateway, live**: each request, the verdict, and the secrets put in, or why it was
 denied. It starts with the last ten minutes. *Denied only* leaves the rest out. A **leak** is a placeholder sent to a host
