@@ -183,12 +183,47 @@ func TestSetFederated(t *testing.T) {
 	if st, _, b := org(alice, "DELETE", doraID, "other-org"); st != 200 {
 		t.Errorf("taken back twice: %d %s", st, b)
 	}
-	// Another admin's change between the read and the write is a conflict.
-	read := must[*v1alpha1.User](t)(userObject(must[*unstructured.Unstructured](t)(users.Get(ctx, doraID, metav1.GetOptions{}))))
-	org(alice, "PUT", doraID, "other-org")
-	if _, err := patchUser(ctx, users, read, map[string]any{"metadata": map[string]any{"resourceVersion": read.ResourceVersion},
-		"spec": map[string]any{"organizations": []string{"third-org"}}}); err == nil || !strings.Contains(err.Error(), "changed meanwhile") {
-		t.Errorf("over a change made meanwhile: %v", err)
+	// A write between the read and the write: angband-users' status (after every change), or another admin's grant.
+	// Read and decided again: neither fails the change, and neither is lost.
+	meanwhile := map[string]func(int){
+		"a status": func(n int) {
+			o := must[*unstructured.Unstructured](t)(users.Get(ctx, doraID, metav1.GetOptions{}))
+			_ = unstructured.SetNestedField(o.Object, int64(1000+n), "status", "observedGeneration")
+			must[*unstructured.Unstructured](t)(users.UpdateStatus(ctx, o, metav1.UpdateOptions{}))
+		},
+		"another admin": func(int) {
+			if st, _, b := org(alice, "PUT", doraID, "other-org"); st != 200 {
+				t.Errorf("the other admin's: %d %s", st, b)
+			}
+		},
+	}
+	add := func(x *v1alpha1.User) map[string]any {
+		return map[string]any{"organizations": append(slices.Clone(x.Spec.Organizations), "third-org")}
+	}
+	for _, c := range []struct {
+		name string
+		want []string
+	}{{"a status", []string{"third-org"}}, {"another admin", []string{"other-org", "third-org"}}} {
+		n := 0
+		x, err := changeUser(ctx, users, doraID, func(x *v1alpha1.User) (map[string]any, error) {
+			if n++; n == 1 {
+				meanwhile[c.name](n)
+			}
+			return add(x), nil
+		})
+		if err != nil || n != 2 || !slices.Equal(x.Spec.Organizations, c.want) {
+			t.Errorf("%s meanwhile: %v after %d tries: %v", c.name, x, n, err)
+		}
+		org(alice, "DELETE", doraID, "third-org")
+	}
+	// It never stops changing: said so, in the end.
+	n := 0
+	if _, err := changeUser(ctx, users, doraID, func(x *v1alpha1.User) (map[string]any, error) {
+		n++
+		meanwhile["a status"](100 + n)
+		return add(x), nil
+	}); err == nil || !strings.Contains(err.Error(), "dora changed meanwhile") {
+		t.Errorf("changed at every try: %v", err)
 	}
 	// The CRD holds the shape against anyone: a key that isn't a lower-cased login, an entry that covers nothing.
 	for name, patch := range map[string]string{

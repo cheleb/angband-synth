@@ -198,7 +198,8 @@ angband users                                                    # ORGANIZATIONS
 - **An organization Angband knows** (`409` otherwise), ready or not. Not for a pending user: approve them first. An admin
   may grant themselves.
 - **Taking it back takes the organization's Claude access there too,** which stops a running agent's use of it within seconds.
-- **Two admins at once:** the second is told that the user changed meanwhile (`409`), and looks again.
+- **Two admins at once:** both changes are kept. The API reads the user again and decides again; only if the user never
+  stops changing does it answer `409` ("changed meanwhile").
 
 ## The organization's Claude access, by grant
 

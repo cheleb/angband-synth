@@ -1624,3 +1624,14 @@ list for five repositories of six, though GitHub, asked about one account alone 
   was met by lists that were empty.
 - **Ask who should decide before working out how to compute it.** An admin saying which organizations a user works in, and one
   check on the repository chosen, replaced a cache, a limit and a time to wait (plans/granted-organizations.md).
+
+## 104. "Someone changed it" is most often our own controller (2026-12-26)
+
+Granting an organization, then its Claude access, failed on every try in CI: "e2e-bob changed meanwhile: look again". No one
+else had changed Bob. The second grant was written over the version it had read (`resourceVersion`), and `angband-users`,
+woken by the first grant, wrote the User's status in between. A status write gives an object a new version, as any other.
+
+- **On a conflict, read again and decide again** (`retry.RetryOnConflict`, the decision inside it). Only a change that
+  matters to the decision then refuses it, and the other writer's is still kept.
+- **A test against an API server alone has no other writer.** Ours passed on a real one, without the controller. The test
+  now makes the status write itself, between the read and the write.
