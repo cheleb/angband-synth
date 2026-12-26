@@ -3,7 +3,7 @@ module github.com/cheleb/angband-synth
 go 1.27.5
 
 require (
-	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261223222334-3b7f6ad2bc9f
+	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261226125351-ef608cfab133
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/go-logr/logr v1.4.4
 	github.com/google/uuid v1.6.0
@@ -38,7 +38,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
-	github.com/envoyproxy/protoc-gen-validate v1.3.3 // indirect
+	github.com/envoyproxy/protoc-gen-validate v1.3.4 // indirect
 	github.com/evanphx/json-patch/v5 v5.9.11 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.4 // indirect
