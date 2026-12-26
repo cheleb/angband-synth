@@ -279,7 +279,8 @@ owner from (`others`: an owner it doesn't list may do too, with an old catalog w
 6): an admin can only point an organization at one that already trusts this cluster. The admission policy lets the
 admins change `spec.anthropic`, and nothing else with it, on any `GitHubInstallation`; never at creation. Where an
 organization has no link, angband-api refuses its organization's access in words, as angband-authz would
-(`NoAnthropicOrganization`): a user's grant (`PUT /v1/users/{id}/federated/{owner}`, `409`; taking one back always
+(`NoAnthropicOrganization`): a user's grant (`PUT /v1/users/{id}/federated/{owner}`, `409`, as in an organization
+they aren't granted with `PUT /v1/users/{id}/organizations/{owner}`; taking one back always
 works), and `up` or `extend` with `federated` (`409`).
 
 **The state is the API's word, not a session.** Nothing is kept between the calls: a replay of `/app` finds the object

@@ -277,7 +277,7 @@ func (s *Server) me(ctx context.Context, u userdir.User, ac *agent.Client) (gen.
 		return gen.Me{}, err
 	}
 	me := gen.Me{Id: id, Github: u.GitHub, State: stateOf(u.State), Preferences: gen.Preferences{Credentials: map[string]string{}},
-		Federated: federatedOf(u.Federated)}
+		Federated: federatedOf(u.Federated), Organizations: organizationsOf(u.Organizations)}
 	if me.State != gen.UserStateActive || u.Preparing {
 		return me, nil
 	}

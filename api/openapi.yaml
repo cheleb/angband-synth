@@ -277,13 +277,56 @@ paths:
       description: |
         What `federated` covers for this user on the repositories of `owner`: their agents, the runs their labels
         start, or both (plans/several-organizations.md, step 15). Neither takes the grant back. Without one, their
-        agents and runs there use their own subscription. Not for a pending user (`409`): approve them first. An
-        admin may grant themselves.
+        agents and runs there use their own subscription. Not for a pending user (`409`): approve them first; nor
+        before they are granted the organization (`PUT /users/{user}/organizations/{owner}`). An admin may grant
+        themselves.
       requestBody:
         required: true
         content:
           application/json:
             schema: {$ref: '#/components/schemas/FederatedChange'}
+      responses:
+        '200':
+          description: The user, as changed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /users/{user}/organizations/{owner}:
+    parameters:
+    - name: user
+      in: path
+      required: true
+      description: The user's id.
+      schema: {type: string, format: uuid}
+    - name: owner
+      in: path
+      required: true
+      description: A GitHub organization's login (any case; kept lower-cased).
+      schema: {type: string, pattern: '^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$'}
+    put:
+      tags: [users]
+      operationId: grantUserOrganization
+      summary: Grant a user a GitHub organization to work in (an admin's)
+      description: |
+        Nothing requires it yet, but for `federated` there; agents and repositories will
+        (plans/granted-organizations.md). Granted already, it stays. Not for a pending user, nor an organization
+        Angband doesn't know (`409`). An admin may grant themselves.
+      responses:
+        '200':
+          description: The user, as changed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [users]
+      operationId: revokeUserOrganization
+      summary: Take a GitHub organization back from a user (an admin's)
+      description: |
+        With it goes the organization's Claude access there (`federated`), which stops a running agent's use of it
+        within seconds. Not granted, nothing changes.
       responses:
         '200':
           description: The user, as changed.
@@ -1159,7 +1202,7 @@ components:
     User:
       description: A user, as an admin sees them.
       type: object
-      required: [id, github, githubId, state, createdAt, federated]
+      required: [id, github, githubId, state, createdAt, federated, organizations]
       properties:
         id: {type: string, format: uuid}
         github: {type: string, description: "The GitHub handle, as of their signing up.", example: alice}
@@ -1170,6 +1213,11 @@ components:
           type: array
           description: The organization's Claude access an admin granted them, by GitHub organization (step 15).
           items: {$ref: '#/components/schemas/FederatedGrant'}
+        organizations:
+          type: array
+          description: The GitHub organizations an admin granted them to work in, by login, lower-cased.
+          items: {type: string}
+          example: [org-b]
 
     UserList:
       type: object
@@ -1464,7 +1512,7 @@ components:
 
     Me:
       type: object
-      required: [id, github, state, preferences, federated]
+      required: [id, github, state, preferences, federated, organizations]
       properties:
         state: {$ref: '#/components/schemas/UserState'}
         id: {type: string, format: uuid, description: "The user's id. It never changes."}
@@ -1476,6 +1524,11 @@ components:
             The organization's Claude access an admin granted them, by GitHub organization (step 15). Where they have
             none, their agents and runs use their own subscription.
           items: {$ref: '#/components/schemas/FederatedGrant'}
+        organizations:
+          type: array
+          description: The GitHub organizations an admin granted them to work in, by login, lower-cased.
+          items: {type: string}
+          example: [org-b]
 
     Preferences:
       type: object

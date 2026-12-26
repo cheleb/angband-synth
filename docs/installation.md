@@ -508,6 +508,16 @@ file, restored then, brings back the rows as they were, and the schema before V0
 | 4 | Open *Repositories*, then *Profiles* | what was *up* or *applied* still is, with nothing waiting; what differs says *changes waiting*, and *Apply* asks first | to do |
 | 5 | Change a repository, *Discard the changes*; then *Down* and *Up* on one without a run | the same settings each time | to do |
 
+## AD. The organizations each user works in, on OrbStack
+
+[granted-organizations.md](../plans/granted-organizations.md), step B. Nothing is refused yet, but for a new grant of the
+organization's Claude access. **To do before step C goes live:** from then on, a user without a grant can't start an agent, nor an admin.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Merge the digest PR that follows step B's; ArgoCD deploys the CRD, angband-api and angband-web | `kubectl explain users.angband.io.spec.organizations` answers | to do |
+| 2 | The web UI, *Admin*, *Users*: grant each user, yourself included, the organizations they work in. Or `angband users organizations <handle> <organization> grant` | `angband users`: no `-` under `ORGANIZATIONS`, but for whoever should have none | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

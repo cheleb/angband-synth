@@ -30,7 +30,8 @@ RESOURCES=anthropicorganizations.angband.io,githubinstallations.angband.io,users
 LIB='
 def chart: .metadata.labels // {} | .["app.kubernetes.io/managed-by"] == "Helm" and .["app.kubernetes.io/part-of"] == "angband";
 def ours: with_entries(select(.key | startswith("angband.io/")));
-def decided: {state: (.spec.state // "active"), federated: (.spec.federated // {})};
+def decided: {state: (.spec.state // "active"), federated: (.spec.federated // {}), organizations: (.spec.organizations // [] | sort)};
+def undecided: {state: "active", federated: {}, organizations: []};
 def id: "\(.kind)/\(.metadata.name)";
 '
 
@@ -48,7 +49,7 @@ export_objects() {
     {apiVersion: "v1", kind: "List", items: [
       .items | sort_by(.kind as $k | ($kinds | index($k)), .metadata.name) | .[]
       | if chart then
-          select(.kind == "User" and decided != {state: "active", federated: {}})
+          select(.kind == "User" and decided != undecided)
           | {apiVersion, kind, metadata: {name: .metadata.name, annotations: {"angband.io/backup": "decided"}}, spec: decided}
         else
           {apiVersion, kind, spec,
@@ -78,11 +79,12 @@ plan() {
     | def differs(new): if $overwrite then {do: "replace", object: new} else {do: "keep", why: "it differs: --overwrite replaces it"} end;
       {id: id} +
       if $decided then
-        ($now | if . then .spec.state = $o.spec.state | if $o.spec.federated == {} then del(.spec.federated) else .spec.federated = $o.spec.federated end else . end) as $new
+        ($now | if . then .spec.state = $o.spec.state | if $o.spec.federated == {} then del(.spec.federated) else .spec.federated = $o.spec.federated end
+          | if ($o.spec.organizations // []) == [] then del(.spec.organizations) else .spec.organizations = $o.spec.organizations end else . end) as $new
         | if $now == null then {do: "missing", why: "the chart makes it: install the chart first"}
           elif ($now | decided) == ($o | decided) then {do: "same"}
           # As the chart makes it: no decision is lost.
-          elif ($now | decided) == {state: "active", federated: {}} then {do: "replace", object: $new}
+          elif ($now | decided) == undecided then {do: "replace", object: $new}
           else differs($new) end
       elif $now == null then {do: "create", object: $o}
       elif ($now | chart) then {do: "keep", why: "the chart makes it now"}

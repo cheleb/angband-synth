@@ -86,7 +86,9 @@ func TestObjectsBackup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// All an admin decided about her: with some of it left, the restore keeps what is there.
 		unstructured.RemoveNestedField(u.Object, "spec", "federated")
+		unstructured.RemoveNestedField(u.Object, "spec", "organizations")
 		if _, err := E.dyn.Resource(userGVR).Update(bg(t), u, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}

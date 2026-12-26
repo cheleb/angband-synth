@@ -296,6 +296,8 @@ final class FakeAngbandApi private (
             case None                                          => (Left(problem(404, "not_found", s"no user $id")), s)
             case Some(user) if user.state == UserState.pending =>
               (Left(problem(409, "conflict", s"${user.github} is pending: approve them first")), s)
+            case Some(user) if (wanted.agents || wanted.runs) && !user.organizations.contains(owner.toLowerCase) =>
+              (Left(problem(409, "conflict", s"${user.github} isn't granted $owner: grant it first")), s)
             case Some(user) =>
               val o      = owner.toLowerCase
               val others = user.federated.filterNot(_.owner == o)
@@ -305,6 +307,34 @@ final class FakeAngbandApi private (
               (Right(changed), s.copy(users = s.users.map(u => if u.id == id then changed else u)))
         )
     )
+
+  /**
+   * As angband-api: an admin's, on an organization Angband knows; taken back,
+   * the Claude access there goes with it.
+   */
+  private def organizationOf(id: java.util.UUID, owner: String, grant: Boolean) = state.modify { s =>
+    val o = owner.toLowerCase
+    s.users.find(_.id == id) match
+      case None                                                   => (Left(problem(404, "not_found", s"no user $id")), s)
+      case Some(user) if grant && user.state == UserState.pending =>
+        (Left(problem(409, "conflict", s"${user.github} is pending: approve them first")), s)
+      case Some(_) if grant && !s.organizations.exists(_.owner.equalsIgnoreCase(o)) =>
+        (Left(problem(409, "conflict", s"Angband isn't installed on $owner")), s)
+      case Some(user) =>
+        val others  = user.organizations.filterNot(_ == o)
+        val changed =
+          if grant then user.copy(organizations = (o :: others).sorted)
+          else user.copy(organizations = others, federated = user.federated.filterNot(_.owner == o))
+        (Right(changed), s.copy(users = s.users.map(u => if u.id == id then changed else u)))
+  }
+
+  private val grantUserOrganization = AngbandApi.grantUserOrganization
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => (id, owner) => organizationOf(id, owner, grant = true))
+
+  private val revokeUserOrganization = AngbandApi.revokeUserOrganization
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => (id, owner) => organizationOf(id, owner, grant = false))
 
   private val agents = AngbandApi.agents
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
@@ -766,6 +796,8 @@ final class FakeAngbandApi private (
       addUser,
       updateUser,
       setUserFederated,
+      grantUserOrganization,
+      revokeUserOrganization,
       agents,
       agent,
       followStart,
@@ -1243,7 +1275,14 @@ object FakeAngbandApi:
   private def meOf(user: User, s: State) =
     // Alice has a choice of her own.
     val first = if user.github == alice.github then Map("anthropic" -> "personal") else Map.empty
-    Me(user.id, user.github, user.state, Preferences(s.preferences.getOrElse(user.id, first)), user.federated)
+    Me(
+      user.id,
+      user.github,
+      user.state,
+      Preferences(s.preferences.getOrElse(user.id, first)),
+      user.federated,
+      user.organizations
+    )
 
   private val providers = CredentialProviderList(
     List(
