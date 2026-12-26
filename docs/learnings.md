@@ -1608,3 +1608,19 @@ row identical to the live object, drops it as redundant, and then the object goe
 - **The order of two reads is part of the protocol:** the row first, then the live object. The other way round, *Down* fits
   whole between them.
 - **Check that such a test can fail:** with the second write taken out, exactly the tests about it failed.
+
+## 103. GitHub lists what the token may see, and doesn't say what it left out (2026-12-26)
+
+The plan to offer a user their own repositories relied on `GET /repos/{owner}/{repo}/collaborators`: one call for everyone.
+Its documentation puts it under *Metadata: read*, which our Apps have. On a real organization, it answered `200` with an empty
+list for five repositories of six, though GitHub, asked about one account alone (`…/collaborators/{user}/permission`), said
+`admin` on all six. Built on it, the page would have hidden repositories from the people who own them, with no error.
+
+- **A `200` with a list isn't a whole list.** Ask first about someone known to be on it.
+- **A check that starts from the answer can't find what the answer lacks.** Our first script compared each listed account
+  with the single call, found no difference, and ended with "0 differ". What gave it away was that an organization
+  always has an owner. The second went the other way round, from known accounts to the lists.
+- **Say beforehand what would prove the plan wrong,** not only what would confirm it: "nothing refused, nothing different"
+  was met by lists that were empty.
+- **Ask who should decide before working out how to compute it.** An admin saying which organizations a user works in, and one
+  check on the repository chosen, replaced a cache, a limit and a time to wait (plans/granted-organizations.md).
