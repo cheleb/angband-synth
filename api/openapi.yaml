@@ -458,6 +458,23 @@ paths:
         '204': {description: Removed.}
         default: {$ref: '#/components/responses/Problem'}
 
+  /owners:
+    get:
+      tags: [catalog]
+      operationId: listOwners
+      summary: The GitHub organizations whose repositories Angband can work in
+      description: |
+        For any user: what to choose a repository's owner from. Those that are `ready` only, by name; what each is
+        exactly, and the others, are an admin's (`GET /organizations`). A user's own access to a repository is GitHub's
+        to say, when an agent starts or a repository is declared.
+      responses:
+        '200':
+          description: The owners.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerList'}
+        default: {$ref: '#/components/responses/Problem'}
+
   /organizations:
     get:
       tags: [organizations]
@@ -1360,6 +1377,19 @@ components:
           type: string
           description: "An Anthropic organization's name; absent for none."
           pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+
+    OwnerList:
+      type: object
+      required: [owners, others]
+      properties:
+        owners:
+          type: array
+          description: The organizations' logins, as GitHub spells them where Angband knows it.
+          items: {type: string}
+          example: [org-b]
+        others:
+          type: boolean
+          description: An owner that isn't listed may do too, since Angband's configuration doesn't name its own.
 
     OrganizationList:
       type: object

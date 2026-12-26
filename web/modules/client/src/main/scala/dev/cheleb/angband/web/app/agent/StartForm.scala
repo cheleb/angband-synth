@@ -2,7 +2,7 @@ package dev.cheleb.angband.web.app.agent
 
 import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.agent.*
-import dev.cheleb.angband.web.app.{ActionButton, Forms}
+import dev.cheleb.angband.web.app.{ActionButton, Forms, RepositoryField}
 import dev.cheleb.angband.web.http.endpoints.AgentEndpoint
 import dev.cheleb.ziotapir.*
 import dev.cheleb.ziotapir.laminar.*
@@ -49,7 +49,8 @@ object StartForm:
 
     def start =
       val agent = Option(name.now().trim).filter(_.nonEmpty).getOrElse(NewAgent.nameFor(repository.now()))
-      if repository.now().trim.isEmpty then ZIO.succeed(error.set(Some("Which repository?")))
+      if repository.now().trim.isEmpty then
+        ZIO.succeed(error.set(Some("Which repository? Choose its organization, and write its name")))
       else if !named.matches(agent) then
         ZIO.succeed(
           error.set(
@@ -73,14 +74,9 @@ object StartForm:
 
     div(
       cls := "repository-form",
-      Forms.field(
-        "Repository",
-        input(
-          cls         := "scene-field",
-          placeholder := "owner/name",
-          controlled(value <-- repository.signal, onInput.mapToValue --> repository.writer)
-        ),
-        small("Cloned into the agent's workspace. Angband's GitHub App must be installed there.")
+      RepositoryField(
+        repository,
+        "Cloned into the agent's workspace. Angband's GitHub App must have access to it."
       ),
       Forms.field(
         "Name",

@@ -44,6 +44,11 @@ object Pages:
   val organizations = "organizations"
 
   /**
+   * The admins': the Anthropic organizations, where Claude's access comes from.
+   */
+  val harness = "harness"
+
+  /**
    * `onboard/<owner>`: the page that posts Angband's App manifest to GitHub.
    * Not one of the pages above: a document of its own, whose policy lets a form
    * go to GitHub.
@@ -73,7 +78,8 @@ object Pages:
       settings,
       users,
       agentProfiles,
-      organizations
+      organizations,
+      harness
     )
 
   /**

@@ -294,7 +294,7 @@ object OnboardingServiceLive:
   def repositoryName(written: String): IO[InvalidException, String] =
     val name = written.trim
     if repositoryPattern.matches(name) && name.length <= maxRepository then ZIO.succeed(name)
-    else ZIO.fail(InvalidException("A repository is owner/name, as on GitHub"))
+    else ZIO.fail(InvalidException("A repository is an organization and a name, as on GitHub: owner/name"))
 
   private def tidy(settings: Settings): IO[InvalidException, SavedSettings] =
     val blankToNone = (text: Option[String]) => text.map(_.trim).filter(_.nonEmpty)

@@ -1169,6 +1169,22 @@ object HttpApiSpec extends ZIOSpecDefault:
         !now.exists(_.repository == "angband/never")
       )
     },
+    test("whose repositories: any user's to read, the ready organizations only") {
+      for
+        alices     <- signedIn(alice)
+        state      <- alices.get("/onboard/org-c").map(page => form(page)._1.split("state=").last)
+        _          <- alices.post("/api/organizations/org-c/app", GitHubCode("c-org-c", state).toJson)
+        installing <- signedIn(bob).flatMap(_.get("/api/owners"))
+        _          <- alices.put("/api/organizations/org-c/installation", GitHubInstallation("4711").toJson)
+        ready      <- signedIn(bob).flatMap(_.get("/api/owners"))
+        _          <- alices.delete("/api/organizations/org-c")
+        nobody     <- browser.flatMap(_.get("/api/owners"))
+      yield assertTrue(
+        installing.body == """{"owners":["angband-e2e","org-b"],"others":false}""",
+        ready.body == """{"owners":["angband-e2e","org-b","org-c"],"others":false}""",
+        nobody.status == 401
+      )
+    },
     test("the profiles' names") {
       signedIn(bob).flatMap(_.get("/api/profiles")).map(a => assertTrue(a.body == """["orca","repo-rw"]"""))
     }

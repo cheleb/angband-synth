@@ -98,6 +98,11 @@ trait AngbandClient:
   def removeRepository(token: String, owner: String, repo: String): IO[ApiFailure, Unit]
 
   /**
+   * Whose repositories Angband can work in, for any user.
+   */
+  def owners(token: String): IO[ApiFailure, OwnerList]
+
+  /**
    * The GitHub organizations Angband works in, and onboarding one through
    * GitHub's App manifest flow (an admin's, step 14e).
    */
@@ -212,6 +217,8 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   override def removeRepository(token: String, owner: String, repo: String): IO[ApiFailure, Unit] =
     secured(AngbandApi.removeRepository, token, (owner, repo))
+
+  override def owners(token: String): IO[ApiFailure, OwnerList] = secured(AngbandApi.owners, token, ())
 
   override def organizations(token: String): IO[ApiFailure, List[Organization]] =
     secured(AngbandApi.organizations, token, ()).map(_.organizations)

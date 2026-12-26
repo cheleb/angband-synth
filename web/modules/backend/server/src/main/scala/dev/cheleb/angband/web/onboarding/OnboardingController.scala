@@ -40,6 +40,17 @@ class OnboardingController private (sessions: SessionService, repositories: Onbo
     .withSession(sessions)
     .serverLogicRecoverErrors(session => id => repositories.forget(session, id).logged(s"forgetting repository $id"))
 
+  private val owners: ServerEndpoint[Any, Task] = RepositoryEndpoint.owners
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      _ =>
+        Accounts
+          .user(session)
+          .flatMap(user => angband.owners(user.token.value).mapError(Failures.toBrowser))
+          .map(all => Owners(all.owners, all.others))
+          .logged("the owners")
+    )
+
   private val profiles: ServerEndpoint[Any, Task] = RepositoryEndpoint.profiles
     .withSession(sessions)
     .serverLogicRecoverErrors(session =>
@@ -51,7 +62,7 @@ class OnboardingController private (sessions: SessionService, repositories: Onbo
           .logged("profiles")
     )
 
-  override val routes: List[ServerEndpoint[Any, Task]] = List(list, add, change, up, down, forget, profiles)
+  override val routes: List[ServerEndpoint[Any, Task]] = List(list, add, change, up, down, forget, owners, profiles)
 
 object OnboardingController:
   def makeZIO: URIO[SessionService & OnboardingService & AngbandClient, OnboardingController] =

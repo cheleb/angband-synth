@@ -1,7 +1,7 @@
 package dev.cheleb.angband.web.app.repository
 
 import com.raquo.laminar.api.L.*
-import dev.cheleb.angband.web.app.{ActionButton, Forms, Session, UserPages}
+import dev.cheleb.angband.web.app.{ActionButton, Forms, RepositoryField, Session, UserPages}
 import dev.cheleb.angband.web.http.endpoints.RepositoryEndpoint
 import dev.cheleb.angband.web.onboarding.*
 import dev.cheleb.ziotapir.*
@@ -80,16 +80,9 @@ object RepositoriesPage:
         settings => RepositoryEndpoint.add(NewRepository(name.now(), settings)) *> ZIO.succeed(close()) *> reload,
         close
       )(
-        Forms.field(
-          "Repository",
-          input(
-            cls         := "scene-field",
-            placeholder := "owner/name",
-            controlled(value <-- name.signal, onInput.mapToValue --> name.writer)
-          ),
-          small(
-            "You must be its admin on GitHub, and Angband's GitHub App must be installed there. That's checked when it goes up."
-          )
+        RepositoryField(
+          name,
+          "You must be its admin on GitHub, and Angband's GitHub App must have access to it. That's checked when it goes up."
         )
       )
     )

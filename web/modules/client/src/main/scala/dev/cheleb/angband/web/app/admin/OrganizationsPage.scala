@@ -15,26 +15,25 @@ import scala.scalajs.js.URIUtils.encodeURIComponent
 /**
  * The GitHub organizations Angband works in, for the admins (step 14e):
  * onboarding one through GitHub's App manifest flow, removing one onboarded
- * here, and linking any to an Anthropic organization (step 16c), which admins
- * add and remove here too (step 17e). angband-api decides who may, at each
- * call.
+ * here, and linking any to an Anthropic organization (step 16c), which are
+ * `HarnessPage`'s. angband-api decides who may, at each call.
  */
 object OrganizationsPage:
 
   def apply(): HtmlElement =
-    page(Pages.organizations)(list())
+    page("GitHub organizations", Pages.organizations)(list())
 
   /**
    * `organizations/<owner>`: where GitHub sends the browser back, with its code
    * once it made the App, then with the installation's ID once it's installed.
    */
   def one(owner: String): HtmlElement =
-    page(Pages.organizations)(returned(owner))
+    page("GitHub organizations", Pages.organizations)(returned(owner))
 
-  private def page(current: String)(content: => HtmlElement): HtmlElement =
+  private[admin] def page(title: String, current: String)(content: => HtmlElement): HtmlElement =
     div(
       cls := "requests-page organizations-page",
-      h1("Organizations"),
+      h1(title),
       AdminNav(current),
       child <-- Session.state.map {
         case Session.State.Checking                              => p("Asking the server who you are")
@@ -56,16 +55,16 @@ object OrganizationsPage:
       ),
       ActionButton.errorText(error.signal),
       child.maybe <-- found.signal.map {
-        case None => Some(p("Asking for the organizations"))
-        case _    => None
+        case None                     => Some(p("Asking for the organizations"))
+        case Some(all) if all.isEmpty => Some(p(cls := "request-when", "None yet."))
+        case _                        => None
       },
       ul(
         children <-- found.signal
           .map(_.getOrElse(Nil))
           .split(_.owner)((_, _, o) => li(child <-- o.map(item(_, anthropic.signal, load))))
       ),
-      add(),
-      anthropicOrganizations(anthropic, load)
+      add()
     )
 
   private def item(
@@ -161,118 +160,6 @@ object OrganizationsPage:
     )
 
   /**
-   * The Anthropic organizations (step 17e): each one's check, by angband-authz,
-   * and the organizations linked to it; one added here and linked by none may
-   * be removed. Adding one needs its IDs, from its Anthropic Console, where its
-   * admins have set up a federation rule that trusts this cluster: without it,
-   * it's only refused.
-   */
-  private def anthropicOrganizations(
-    anthropic: Var[List[AnthropicOrganization]],
-    load: RIO[BackendClient, Unit]
-  ): HtmlElement =
-    val reload: RIO[BackendClient, Unit] = OrganizationEndpoint.anthropicOrganizations(()).map(anthropic.set)
-    div(
-      cls := "user-federated organization-anthropics",
-      h2("Anthropic organizations"),
-      p(
-        cls := "request-when",
-        "Where an organization's Claude access (federated) comes from. Each one's admins set up, in its Anthropic ",
-        "Console, a federation rule that trusts this cluster; then an Angband admin adds it here, and links ",
-        "organizations to it, above."
-      ),
-      ul(
-        children <-- anthropic.signal.split(_.name)((_, _, a) => li(child <-- a.map(anthropicItem(_, reload *> load))))
-      ),
-      child.maybe <-- anthropic.signal.map(all => Option.when(all.isEmpty)(p(cls := "request-when", "None yet."))),
-      addAnthropic(reload)
-    )
-
-  private def anthropicItem(a: AnthropicOrganization, reload: RIO[BackendClient, Unit]): HtmlElement =
-    val error = Var(Option.empty[String])
-    div(
-      cls := "user-item anthropic-item",
-      div(
-        cls := "agent-head",
-        h2(a.name),
-        UserPages.chip(tone(a.state), a.state),
-        if a.managed then UserPages.chip("", "added here") else UserPages.chip("", "configured")
-      ),
-      a.detail.map(d => p(cls := "request-when", d)),
-      p(
-        cls := "request-when",
-        if a.linkedBy.isEmpty then "Linked by no organization." else s"Linked by ${a.linkedBy.mkString(", ")}."
-      ),
-      ActionButton.errorText(error.signal),
-      Option.when(a.managed && a.linkedBy.isEmpty)(
-        Forms.asking("Remove", error.writer)(
-          p(
-            strong(a.name),
-            ": Angband forgets it. Its federation rule stays in its Anthropic Console, for its admins to delete."
-          )
-        )(
-          ActionButton(OrganizationEndpoint.removeAnthropic(a.name) *> reload, error.writer)(
-            cls := "scene-button",
-            s"Remove ${a.name}"
-          )
-        )
-      )
-    )
-
-  private def addAnthropic(reload: RIO[BackendClient, Unit]): HtmlElement =
-    val name           = Var("")
-    val orgId          = Var("")
-    val rule           = Var("")
-    val wrkspc         = Var("")
-    val svac           = Var("")
-    val status         = Var(Option.empty[String])
-    val error          = Var(Option.empty[String])
-    def opt(v: String) = Option(v.trim).filter(_.nonEmpty)
-    val asked          = name.signal
-      .combineWith(orgId.signal, rule.signal, wrkspc.signal, svac.signal)
-      .map((n, o, r, w, s) => AnthropicNew(n.trim, o.trim, r.trim, opt(w), opt(s)))
-    def text(label: String, v: Var[String], hint: String = "") =
-      Forms.field(
-        label,
-        input(
-          cls         := "scene-field",
-          placeholder := hint,
-          controlled(value <-- v.signal, onInput.mapToValue --> v.writer)
-        )
-      )
-    // angband-authz asks Anthropic within seconds: its state until then.
-    def watch(n: String, left: Int): RIO[BackendClient, Unit] =
-      OrganizationEndpoint.anthropicOrganizations(()).flatMap { all =>
-        all.find(_.name == n) match
-          case Some(a) if a.state == "checking" && left > 0 => watch(n, left - 1).delay(2.seconds)
-          case Some(a)                                      =>
-            ZIO.succeed(status.set(Some(s"${a.name}: ${a.state}" + a.detail.fold("")(d => s" ($d)")))) *> reload
-          case None => reload
-      }
-    div(
-      cls := "anthropic-add",
-      h2("Add an Anthropic organization"),
-      text("Its name, in Angband", name, "acme"),
-      text("Organization ID", orgId),
-      text("Federation rule ID", rule, "fdrl_…"),
-      text("Workspace ID (optional)", wrkspc, "wrkspc_…"),
-      text("Service account ID (optional)", svac, "svac_…"),
-      child.maybe <-- status.signal.map(_.map(p(cls := "request-when", _))),
-      ActionButton.errorText(error.signal),
-      child <-- asked.map { a =>
-        AnthropicNew.problem(a) match
-          case Some(why) => span(cls := "request-when", s"Missing: $why.")
-          case None      =>
-            ActionButton(
-              ZIO.succeed(status.set(Some(s"${a.name}: angband-authz asks Anthropic…"))) *>
-                OrganizationEndpoint.addAnthropic(a) *> reload *>
-                ZIO.succeed(List(name, orgId, rule, wrkspc, svac).foreach(_.set(""))) *> watch(a.name, 30),
-              error.writer
-            )(cls := "scene-button", s"Add ${a.name}")
-      }
-    )
-
-  /**
    * Onboarding one: `onboard/<owner>` is a page of its own, which posts
    * Angband's App manifest to GitHub.
    */
@@ -288,8 +175,8 @@ object OrganizationsPage:
       )
     }
     div(
-      cls := "user-federated organization-add",
-      h2("Onboard an organization"),
+      cls := "organization-add",
+      h2("Onboard a GitHub organization"),
       p(
         cls := "request-when",
         "GitHub makes Angband's App there, and Angband keeps its key in the secret store: nobody downloads it. ",
@@ -371,7 +258,7 @@ object OrganizationsPage:
       }
     once(30)
 
-  private def tone(state: String): String =
+  private[admin] def tone(state: String): String =
     state match
       case "ready"   => "good"
       case "refused" => "bad"

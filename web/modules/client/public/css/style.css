@@ -317,6 +317,9 @@ body:has(.home-page) header.app-header {
 
 /* At the bottom of the page, not of the image: the image may be cropped. */
 .home-actions {
+  --gap: calc(28 * var(--u));
+  /* The groups' buttons and their pages' alike: four of them fit the width of a phone. */
+  --tile: min(calc(182 * var(--u)), calc((100vw - 1.5rem - 3 * var(--gap)) / 4));
   position: absolute;
   left: 50%;
   bottom: 3em;
@@ -325,16 +328,30 @@ body:has(.home-page) header.app-header {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: calc(28 * var(--u));
+  gap: var(--gap);
 }
 
 .home-actions a {
   flex: 0 1 calc(362 * var(--u));
 }
 
-/* A button that is an image, with its label painted in it. */
+/* The selected group's buttons, above the groups. */
+.home-row {
+  position: absolute;
+  bottom: calc(100% + var(--gap));
+  display: flex;
+  gap: var(--gap);
+}
+
+/* A button that is an image, with its label painted in it, or a tile drawn like one. */
 .home-actions .home-image-button {
-  flex: 0 0 calc(182 * var(--u));
+  flex: 0 0 var(--tile);
+  text-decoration: none;
+  height: auto; /* Web Awesome gives buttons one */
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
   overflow: hidden;
   border-radius: calc(17 * var(--u));
   box-shadow: 0 0 calc(24 * var(--u)) #000a;
@@ -344,6 +361,91 @@ body:has(.home-page) header.app-header {
   display: block;
   width: 100%;
   height: auto;
+}
+
+.home-image-button[aria-expanded="true"] {
+  box-shadow: 0 0 calc(30 * var(--u)) #37b8ec;
+}
+
+/* While a group is open, the groups step back: its buttons are what to look at. */
+.home-actions > .home-image-button {
+  transition: transform 0.5s ease-out, opacity 0.5s ease-out;
+}
+
+.home-actions:has([aria-expanded="true"]) > .home-image-button {
+  transform: scale(0.62);
+  opacity: 0.55;
+}
+
+.home-actions:has([aria-expanded="true"]) > .home-image-button:is([aria-expanded="true"], :hover, :focus-visible) {
+  opacity: 0.85;
+}
+
+/* They rise out of the groups, one after the other. */
+.home-row .home-image-button {
+  animation: home-rise 0.7s cubic-bezier(0.2, 0.9, 0.3, 1.25) backwards;
+}
+
+.home-row .home-image-button:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.home-row .home-image-button:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.home-row .home-image-button:nth-child(4) {
+  animation-delay: 0.45s;
+}
+
+@keyframes home-rise {
+  from {
+    transform: translateY(70%) scale(0.5);
+    opacity: 0;
+  }
+}
+
+/* For whoever asked their system for less motion: the fades, and nothing moves. */
+@keyframes home-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-row .home-image-button {
+    animation-name: home-fade;
+    animation-timing-function: ease-out;
+  }
+
+  .home-actions > .home-image-button {
+    transition-property: opacity;
+  }
+}
+
+.home-image-button .home-tile {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  aspect-ratio: 260 / 256;
+  padding: 9% 6% 6%;
+  border: calc(5 * var(--u)) solid #4a7f95;
+  border-radius: inherit;
+  outline: 1px solid #1d3d4c;
+  outline-offset: calc(-10 * var(--u));
+  background: radial-gradient(circle at 50% 42%, #14465c, #081a26);
+  color: #a9e6f7;
+  font: 600 calc(0.095 * var(--tile)) / 1.2 system-ui, sans-serif;
+  text-transform: uppercase;
+}
+
+.home-tile img {
+  flex: 1;
+  min-height: 0;
+  object-fit: contain;
 }
 
 .home-image-button:hover {
@@ -937,7 +1039,26 @@ body:has(.requests-page) header.app-header a {
   overflow-wrap: anywhere;
 }
 
-.requests-page li a {
+.organizations-page h2 {
+  margin: 1.5rem 0 0.75rem;
+  font: 600 1.15rem system-ui, sans-serif;
+}
+
+.organizations-page li h2 {
+  margin: 0;
+}
+
+.organizations-page ul {
+  margin-top: 0.75rem;
+}
+
+.organization-add {
+  margin-top: 1.5rem;
+  border-top: 1px solid #3b3634;
+}
+
+.requests-page li a,
+.organizations-page .request-when a {
   color: #ffb06a;
 }
 
@@ -1363,6 +1484,7 @@ body:has(.agents-page) header.app-header a {
   display: flex;
   gap: 1.25rem;
   margin: -0.5rem 0 1.25rem;
+  flex-wrap: wrap;
 }
 
 .admin-nav a {

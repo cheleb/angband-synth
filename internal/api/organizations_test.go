@@ -67,6 +67,22 @@ func TestOrganizationsOnGitHub(t *testing.T) {
 			t.Errorf("%s: %d %s, asked via %q, want %q", c.repo, st, detail, gh.vias, c.via)
 		}
 	}
+	// What bob, no admin, may choose from: those a start isn't refused for.
+	bob, _ := s.Tokens.Issue(bobID, time.Hour)
+	owners := func() (l gen.OwnerList) {
+		t.Helper()
+		st, _, b := do(t, hs, call{method: "GET", path: "/v1/owners", token: bob})
+		if err := json.Unmarshal(b, &l); st != 200 || err != nil {
+			t.Fatalf("owners: %d %s", st, b)
+		}
+		return l
+	}
+	if l := owners(); !slices.Equal(l.Owners, []string{"org", "org-b"}) || l.Others {
+		t.Errorf("owners, with the catalog's own: %+v", l)
+	}
+	if st, _, _ := do(t, hs, call{method: "GET", path: "/v1/owners"}); st != 401 {
+		t.Errorf("owners, without a token: %d", st)
+	}
 	for repo, want := range map[string]string{
 		"org-c/rw": "Angband's installation on org-c isn't accepted (WrongAccount: said so)",
 		"org-d/rw": "Angband isn't installed on org-d",
@@ -90,6 +106,9 @@ func TestOrganizationsOnGitHub(t *testing.T) {
 	}
 	if st, detail := up("org-b/rw"); strings.Contains(detail, "installed") || len(gh.vias) != 2 || gh.vias[0] != "org-b" {
 		t.Errorf("org-b, with a template catalog: %d %s, via %q", st, detail, gh.vias)
+	}
+	if l := owners(); !slices.Equal(l.Owners, []string{"org-b"}) || l.Others {
+		t.Errorf("owners, with a template catalog: %+v", l)
 	}
 	// The list (an admin's: TestAnthropicLinks lists an old catalog's) has no catalog's own.
 	if in, objs, err := s.known(ctx); err != nil || len(catalogOwners(in)) != 0 || !in.Template || len(objs) != 2 {

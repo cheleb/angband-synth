@@ -272,6 +272,9 @@ With `api.organizations.enabled`, an admin adds a GitHub organization through Gi
 | `PUT /v1/organizations/{owner}/anthropic` `{name?}` | its link to an Anthropic organization (step 16c), on any object, onboarded here or by hand: only to one that is `ready`, `{}` for none. An old catalog's own installation (`409`) is made an object first (step 17). `GET /v1/organizations` says each one's `anthropic`: `none`, or the linked one's state (`missing` when it's gone); an old catalog's own has none, and a `detail` |
 | `GET /v1/anthropic-organizations` | the `AnthropicOrganization`s, by name and state: never their IDs |
 
+**What anyone may read** is `GET /v1/owners`: the names of the organizations that are ready, to choose a repository's
+owner from (`others`: an owner it doesn't list may do too, with an old catalog whose own installation names none).
+
 **The link is the admins'; the Anthropic organizations are an operator's** (plans/anthropic-organizations.md, decision
 6): an admin can only point an organization at one that already trusts this cluster. The admission policy lets the
 admins change `spec.anthropic`, and nothing else with it, on any `GitHubInstallation`; never at creation. Where an

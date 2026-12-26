@@ -215,6 +215,9 @@ object AngbandApi:
   val removeRepository: Endpoint[String, (String, String), Problem, Unit, Any] =
     secured.delete.in(repository).out(statusCode(StatusCode.NoContent))
 
+  val owners: Endpoint[String, Unit, Problem, OwnerList, Any] =
+    secured.get.in("owners").out(jsonBody[OwnerList])
+
   val organizations: Endpoint[String, Unit, Problem, OrganizationList, Any] =
     secured.get.in("organizations").out(jsonBody[OrganizationList])
 
@@ -285,6 +288,7 @@ object AngbandApi:
     declareRepository,
     updateRepository,
     removeRepository,
+    owners,
     organizations,
     startOrganization,
     finishOrganizationApp,
@@ -433,6 +437,12 @@ final case class AnthropicOrganizationList(anthropicOrganizations: List[Anthropi
  * The Anthropic organization to link to; `None` (left out): none.
  */
 final case class OrganizationAnthropic(name: Option[String]) derives JsonCodec, Schema
+
+/**
+ * The organizations a repository's owner may be, for any user. `others`: one it
+ * doesn't list may do too.
+ */
+final case class OwnerList(owners: List[String], others: Boolean) derives JsonCodec, Schema
 
 final case class OrganizationList(organizations: List[Organization]) derives JsonCodec, Schema
 
