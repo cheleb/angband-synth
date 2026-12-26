@@ -317,6 +317,9 @@ body:has(.home-page) header.app-header {
 
 /* At the bottom of the page, not of the image: the image may be cropped. */
 .home-actions {
+  --gap: calc(28 * var(--u));
+  /* The groups' buttons and their pages' alike: four of them fit the width of a phone. */
+  --tile: min(calc(182 * var(--u)), calc((100vw - 1.5rem - 3 * var(--gap)) / 4));
   position: absolute;
   left: 50%;
   bottom: 3em;
@@ -325,7 +328,7 @@ body:has(.home-page) header.app-header {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: calc(28 * var(--u));
+  gap: var(--gap);
 }
 
 .home-actions a {
@@ -335,14 +338,14 @@ body:has(.home-page) header.app-header {
 /* The selected group's buttons, above the groups. */
 .home-row {
   position: absolute;
-  bottom: calc(100% + 28 * var(--u));
+  bottom: calc(100% + var(--gap));
   display: flex;
-  gap: calc(28 * var(--u));
+  gap: var(--gap);
 }
 
 /* A button that is an image, with its label painted in it, or a tile drawn like one. */
 .home-actions .home-image-button {
-  flex: 0 0 calc(182 * var(--u));
+  flex: 0 0 var(--tile);
   text-decoration: none;
   height: auto; /* Web Awesome gives buttons one */
   padding: 0;
@@ -391,6 +394,10 @@ body:has(.home-page) header.app-header {
   animation-delay: 0.3s;
 }
 
+.home-row .home-image-button:nth-child(4) {
+  animation-delay: 0.45s;
+}
+
 @keyframes home-rise {
   from {
     transform: translateY(70%) scale(0.5);
@@ -431,7 +438,7 @@ body:has(.home-page) header.app-header {
   outline-offset: calc(-10 * var(--u));
   background: radial-gradient(circle at 50% 42%, #14465c, #081a26);
   color: #a9e6f7;
-  font: 600 max(8px, calc(19 * var(--u))) / 1.2 system-ui, sans-serif;
+  font: 600 calc(0.095 * var(--tile)) / 1.2 system-ui, sans-serif;
   text-transform: uppercase;
 }
 
@@ -1032,7 +1039,26 @@ body:has(.requests-page) header.app-header a {
   overflow-wrap: anywhere;
 }
 
-.requests-page li a {
+.organizations-page h2 {
+  margin: 1.5rem 0 0.75rem;
+  font: 600 1.15rem system-ui, sans-serif;
+}
+
+.organizations-page li h2 {
+  margin: 0;
+}
+
+.organizations-page ul {
+  margin-top: 0.75rem;
+}
+
+.organization-add {
+  margin-top: 1.5rem;
+  border-top: 1px solid #3b3634;
+}
+
+.requests-page li a,
+.organizations-page .request-when a {
   color: #ffb06a;
 }
 
@@ -1458,6 +1484,7 @@ body:has(.agents-page) header.app-header a {
   display: flex;
   gap: 1.25rem;
   margin: -0.5rem 0 1.25rem;
+  flex-wrap: wrap;
 }
 
 .admin-nav a {

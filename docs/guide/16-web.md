@@ -88,12 +88,12 @@ phases as a repository:
 
 ### The organizations, for the admins
 
-*Admin*, **Organizations** (step 14e, with `api.organizations.enabled`): the GitHub organizations Angband works in,
+*Admin*, **Organizations** (step 14e, with `api.organizations.enabled`) shows the GitHub organizations Angband works in,
 each with its state (`ready`, `installing`, `checking`, `refused` and why), and onboarding another, with GitHub's App
 manifest flow ([onboard-organization.md](../onboard-organization.md#through-angband-api)). The App's key goes from
 GitHub to angband-api to the store: neither the browser nor the web UI holds it.
 
-- ***Onboard an organization***: its login (and the App's name, if not `angband-<org>`), then *Continue on GitHub*,
+- ***Onboard a GitHub organization***: its login (and the App's name, if not `angband-<org>`), then *Continue on GitHub*,
   as one of its owners on GitHub. **`onboard/<org>` is a page of its own,** served by the web UI: it asks angband-api
   for the manifest and answers a form that posts it to GitHub, with no script. Its policy lets that one form go to
   GitHub (`form-action https://github.com`), where every other page's says `form-action 'none'`.
@@ -108,8 +108,10 @@ GitHub to angband-api to the store: neither the browser nor the web UI holds it.
   organization it's linked to (with its state), or none. *Its Anthropic organization* offers the ready ones and
   *none*; **Link** (or **Unlink**) writes it through angband-api. An old catalog's own installation (one with an
   installation of its own, before step 17) has no link: *the catalog's, as said above*, until an operator makes it
-  an object ([catalog-free-organizations.md](../../plans/catalog-free-organizations.md)). The
-  Anthropic organizations themselves are an operator's ([page 4](04-credential-sources.md#more-anthropic-organizations)).
+  an object ([catalog-free-organizations.md](../../plans/catalog-free-organizations.md)).
+- **The *Harness* tab** (`/harness`, step 17e), beside *Organizations*: each Anthropic organization's state and the GitHub organizations linked to it,
+  and *Add an Anthropic organization*, with its IDs. *Remove* is for one added here and linked by none
+  ([page 4](04-credential-sources.md#more-anthropic-organizations)).
 - **angband-api decides,** as for users: only its admins, an organization it doesn't know yet, a code used once.
 
 With the web UI on, `angband signup` isn't needed. **Switch it off** (`api.signup.enabled: false`): angband-api then loses

@@ -63,6 +63,9 @@ object Router:
             },
             path(Pages.organizations / segment) { owner =>
               admin.OrganizationsPage.one(owner)
+            },
+            path(Pages.harness) {
+              admin.HarnessPage()
             }
           ),
           noneMatched {
