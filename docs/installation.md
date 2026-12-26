@@ -518,6 +518,19 @@ organization's Claude access. **To do before step C goes live:** from then on, a
 | 1 | Merge the digest PR that follows step B's; ArgoCD deploys the CRD, angband-api and angband-web | `kubectl explain users.angband.io.spec.organizations` answers | done 2026-12-26 (#357): it answers; both on that PR's digests, ArgoCD `Synced` and `Healthy` |
 | 2 | The web UI, *Admin*, *Users*: grant each user, yourself included, the organizations they work in. Or `angband users organizations <handle> <organization> grant` | `angband users`: no `-` under `ORGANIZATIONS`, but for whoever should have none | done 2026-12-26: `cheleb` has `angbandspikeorg`, `metabookmarks` and `worldofscala`; `nullclaw-cheleb` and `AngbandSpike` have `angbandspikeorg`. Read from the `User` objects, all three `Ready`: **step C can go live** |
 
+## AE. The organizations' grants, required, on OrbStack
+
+[granted-organizations.md](../plans/granted-organizations.md), step C. From here on, nobody starts or extends an agent, declares a
+repository, or starts a run with a label, in an organization an admin hasn't granted them. **Part AD's grants come first.** Agents that
+run keep their grants. **Rolling back:** the previous images; the grants stay, and nothing requires them.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Before merging the digest PR that follows step C's: `angband users` | everyone who works has their organizations under `ORGANIZATIONS` (part AD, step 2) | to do |
+| 2 | Merge it; ArgoCD deploys angband-api and angband-controller | both on its digests, `Synced`, `Healthy` | to do |
+| 3 | `angband up <a repository of a granted organization>`, or *Start* on the web UI; then a label on an issue | both start | to do |
+| 4 | An organization taken back from a user (`angband users organizations <handle> <organization> revoke`), who tries `up` there; then granted again, with its Claude access, which went with it (`angband users federated <handle> <organization> …`) | refused: "an admin hasn't granted you"; then as before | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

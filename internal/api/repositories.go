@@ -365,10 +365,14 @@ func (s *Server) UpdateRepository(ctx context.Context, req gen.UpdateRepositoryR
 	if err != nil {
 		return nil, err
 	}
-	if !admin {
-		if _, err := s.onGitHub(ctx, r.Spec.Repository, "admin"); err != nil {
-			return nil, err
-		}
+	if admin { // needs no access on GitHub, but the organization, as anyone
+		org, _, _ := strings.Cut(r.Spec.Repository, "/")
+		err = mayWorkIn(sessionOf(ctx).user, org)
+	} else {
+		_, err = s.onGitHub(ctx, r.Spec.Repository, "admin")
+	}
+	if err != nil {
+		return nil, err
 	}
 	if len(spec.Triggers) == 0 && len(r.Spec.Triggers) > 0 {
 		if err := going(r); err != nil {

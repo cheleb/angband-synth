@@ -184,6 +184,31 @@ func TestRepositories(t *testing.T) {
 	}
 	st, h, b = put(bob, "org/bobs_app", trig+`,"runAs":"federated"}`)
 	problem(t, "Bob, the organization's access", st, h, b, 403, gen.Forbidden)
+	// An organization taken back: nothing declared or changed there, by an admin either.
+	organizations := func(id string, orgs ...string) {
+		u, _ := s.Users.ByID(id)
+		u.Organizations = orgs
+		s.Users.Set(u)
+	}
+	organizations(bobID)
+	organizations(aliceID)
+	for what, f := range map[string]func() (int, http.Header, []byte){
+		"declaring, not granted":          func() (int, http.Header, []byte) { return post(bob, body("org/another", "")) },
+		"changing, not granted":           func() (int, http.Header, []byte) { return put(bob, "org/bobs_app", trig+"}") },
+		"an admin changing, not granted":  func() (int, http.Header, []byte) { return put(alice, "org/bobs_app", trig+"}") },
+		"an admin declaring, not granted": func() (int, http.Header, []byte) { return post(alice, body("org/another", "")) },
+	} {
+		st, h, b = f()
+		problem(t, what, st, h, b, 403, gen.Forbidden)
+		if !strings.Contains(strings.ToLower(string(b)), "an admin hasn't granted you org:") {
+			t.Errorf("%s: %s", what, b)
+		}
+	}
+	if x := list(); len(x[0].Triggers) != 2 {
+		t.Errorf("changed all the same: %+v", x[0])
+	}
+	organizations(bobID, "org")
+	organizations(aliceID, "org")
 	gh.admins["Org/Bobs_App"] = 0
 	st, h, b = put(bob, "org/bobs_app", "")
 	problem(t, "Bob, no longer its admin on GitHub", st, h, b, 403, gen.Forbidden)

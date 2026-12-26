@@ -142,7 +142,9 @@ angband repositories remove owner/repo
 
 **A run is always its labeller's** (step 15d of [the plan](../../plans/several-organizations.md)): the label's
 author must be an active `User` ([page 14](14-users.md)) (their GitHub handle, ignoring case), and the run goes **in
-their namespace** ([page 6](06-agents.md)). Anyone else's label, even with `write`, is refused, with a comment. A
+their namespace** ([page 6](06-agents.md)). Anyone else's label, even with `write`, is refused, with a comment; so is
+that of a user no admin granted the repository's organization
+([page 14](14-users.md#the-organizations-a-user-works-in-by-grant)). A
 trigger's **`runAs`** says only which access the run uses ([plan 7g](../../plans/phase-7g-users.md), decision 10):
 
 | `runAs` | The run's credentials |

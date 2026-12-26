@@ -136,7 +136,10 @@ func testServer(t *testing.T, gh *fakeGitHub, kube *rest.Config) (*Server, *http
 	if kube == nil {
 		kube = &rest.Config{Host: "https://127.0.0.1:1"}
 	}
-	users := userdir.Static(userdir.User{ID: aliceID, GitHub: "alice", GitHubID: 1001}, userdir.User{ID: bobID, GitHub: "bob", GitHubID: 1002})
+	// Granted the organizations the tests' repositories are in; what is refused without: TestGitHubAccess.
+	granted := []string{"cheleb", "org"}
+	users := userdir.Static(userdir.User{ID: aliceID, GitHub: "alice", GitHubID: 1001, Organizations: granted},
+		userdir.User{ID: bobID, GitHub: "bob", GitHubID: 1002, Organizations: granted})
 	s := &Server{Config: StaticConfig(c), Users: users, Tokens: NewTokens(newKey(t)), GitHub: &GitHubLogin{}, Version: "1.0.0-test",
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Kube: kube}
 	hs := httptest.NewServer(s.Handler())

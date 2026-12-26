@@ -39,7 +39,7 @@ allowPersonal: %v
 	})
 	// Alice has the organization's access on the repository's organization, for runs (its owner as GitHub spells it
 	// differs).
-	w.c.Users = userdir.Static(userdir.User{ID: aliceID, GitHub: "e2e-alice", GitHubID: 1001,
+	w.c.Users = userdir.Static(userdir.User{ID: aliceID, GitHub: "e2e-alice", GitHubID: 1001, Organizations: []string{strings.ToLower(owner)},
 		Federated: map[string]v1alpha1.FederatedAccess{strings.ToLower(owner): {Runs: true}}})
 	w.c.Credentials = agent.Credentials{"anthropic": {Default: "federated", Choices: map[string]agent.Credential{
 		"federated": {Secret: "ANTHROPIC_FEDERATED", ByGrant: true}, "personal": {Secret: SubscriptionSecret}}}}
@@ -48,7 +48,7 @@ allowPersonal: %v
 
 // withoutRuns takes Alice's grant for runs back, leaving her one for agents.
 func (w *world) withoutRuns() {
-	w.c.Users = userdir.Static(userdir.User{ID: aliceID, GitHub: "e2e-alice", GitHubID: 1001,
+	w.c.Users = userdir.Static(userdir.User{ID: aliceID, GitHub: "e2e-alice", GitHubID: 1001, Organizations: []string{strings.ToLower(owner)},
 		Federated: map[string]v1alpha1.FederatedAccess{strings.ToLower(owner): {Agents: true}}})
 }
 
@@ -81,6 +81,34 @@ func TestLabellerFederatedGrant(t *testing.T) {
 			t.Errorf("starts %+v, comments %q", w.runs.starts, cm)
 		}
 	})
+}
+
+// The repository's organization, granted by an admin (plans/granted-organizations.md, step C): without it, no run,
+// whatever the labeller's permission on GitHub and their Claude access there.
+func TestLabellerOrganization(t *testing.T) {
+	for name, orgs := range map[string][]string{"none": nil, "another": {"another-org"}} {
+		t.Run(name, func(t *testing.T) {
+			w := labellerWorld(t, true)
+			u, _ := w.c.Users.ByID(aliceID)
+			u.Organizations = orgs
+			w.c.Users.Set(u)
+			n := w.start("ghp_alice", "angband:me")
+			cm := w.comments(n)
+			if len(w.runs.starts) != 0 || len(cm) != 1 || len(w.labels(n)) != 0 || strings.Contains(cm[0], aliceID) ||
+				!strings.Contains(cm[0], "no Angband admin granted @E2E-Alice the organization "+owner) ||
+				!strings.Contains(cm[0], "angband users organizations e2e-alice "+owner+" grant") {
+				t.Errorf("starts %+v, labels %v, comments %q", w.runs.starts, w.labels(n), cm)
+			}
+			// Granted since: the label put on again starts it.
+			u.Organizations = []string{strings.ToLower(owner)}
+			w.c.Users.Set(u)
+			w.label("ghp_alice", n, "angband:me")
+			w.poll()
+			if len(w.runs.starts) != 1 {
+				t.Errorf("once granted: starts %+v, comments %q", w.runs.starts, w.comments(n))
+			}
+		})
+	}
 }
 
 // start labels a new issue as someone and polls once; it returns the issue.

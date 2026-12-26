@@ -48,6 +48,12 @@ func TestOrganizationsOnGitHub(t *testing.T) {
 	gh := &appGitHub{repos: []string{"Org/rw", "org-b/rw", "org-c/rw", "org-d/rw"}}
 	s.Repositories = &Repositories{GitHub: gh}
 	alice, _ := s.Tokens.Issue(aliceID, time.Hour)
+	organizations := func(id string, orgs ...string) {
+		u, _ := s.Users.ByID(id)
+		u.Organizations = orgs
+		s.Users.Set(u)
+	}
+	organizations(aliceID, "org", "org-b", "org-c", "org-d")
 	up := func(repo string) (int, string) {
 		gh.vias = nil
 		st, _, b := do(t, hs, call{method: "PUT", path: "/v1/agents/t147", token: alice, body: `{"repository":"` + repo + `"}`})
@@ -67,7 +73,7 @@ func TestOrganizationsOnGitHub(t *testing.T) {
 			t.Errorf("%s: %d %s, asked via %q, want %q", c.repo, st, detail, gh.vias, c.via)
 		}
 	}
-	// What bob, no admin, may choose from: those a start isn't refused for.
+	// What bob, no admin, may choose from: those a start isn't refused for, among those granted to him.
 	bob, _ := s.Tokens.Issue(bobID, time.Hour)
 	owners := func() (l gen.OwnerList) {
 		t.Helper()
@@ -77,6 +83,15 @@ func TestOrganizationsOnGitHub(t *testing.T) {
 		}
 		return l
 	}
+	organizations(bobID)
+	if l := owners(); len(l.Owners) != 0 || l.Others {
+		t.Errorf("owners, none granted: %+v", l)
+	}
+	organizations(bobID, "org-b", "org-c")
+	if l := owners(); !slices.Equal(l.Owners, []string{"org-b"}) {
+		t.Errorf("owners, granted org-b, and org-c, which isn't ready: %+v", l)
+	}
+	organizations(bobID, "org", "org-b", "org-c", "org-d")
 	if l := owners(); !slices.Equal(l.Owners, []string{"org", "org-b"}) || l.Others {
 		t.Errorf("owners, with the catalog's own: %+v", l)
 	}

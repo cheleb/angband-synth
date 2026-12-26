@@ -158,7 +158,7 @@ func newWorldWith(t *testing.T, config, triggers string, people map[string]fakeu
 	// the cluster's default.
 	w.c = &Controller{Cfg: cfg, Runs: w.runs, Repositories: func(context.Context) ([]Repository, error) { return w.repos, w.reposErr }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		GitHub: &GitHub{BaseURL: "https://api.github.com", Token: w.app, HTTP: &http.Client{Transport: handlerTransport{w.gh}}},
-		Users: userdir.Static(userdir.User{ID: ownerID, GitHub: owner, GitHubID: 1000,
+		Users: userdir.Static(userdir.User{ID: ownerID, GitHub: owner, GitHubID: 1000, Organizations: []string{strings.ToLower(owner)},
 			Federated: map[string]v1alpha1.FederatedAccess{owner: {Runs: true}}}),
 		Credentials: agent.Credentials{"anthropic": {Default: "federated", Choices: map[string]agent.Credential{
 			"federated": {Secret: "ANTHROPIC_FEDERATED", ByGrant: true}, "personal": {Secret: SubscriptionSecret}}}}}

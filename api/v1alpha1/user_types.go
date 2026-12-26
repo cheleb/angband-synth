@@ -73,7 +73,8 @@ type UserSpec struct {
 	Federated map[string]FederatedAccess `json:"federated,omitempty"`
 
 	// Organizations are the GitHub organizations an admin grants this user to work in (plans/granted-organizations.md):
-	// their logins, lower-cased. Nothing requires them yet, but for federated, which angband-api grants on these only.
+	// their logins, lower-cased. On any other's repositories, whatever the user's access on GitHub, angband-api refuses
+	// their agents and declarations, and angband-controller the runs their labels ask for.
 	// Only an admin sets them, through angband-api; the chart never renders them, so ArgoCD leaves them as they are.
 	// +optional
 	// +listType=set

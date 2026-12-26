@@ -28,11 +28,20 @@ func reaches(have, need string) bool {
 	return permissionRank[have] >= permissionRank[need]
 }
 
+// mayWorkIn refuses a repository of an organization no admin granted the caller (plans/granted-organizations.md, step
+// C): whatever their access on GitHub, which isn't asked. Admins need the grant too.
+func mayWorkIn(u userdir.User, owner string) error {
+	if slices.Contains(u.Organizations, strings.ToLower(owner)) {
+		return nil
+	}
+	return forbidden("an admin hasn't granted you %s: ask one (angband users organizations %s %s grant)", owner, u.GitHub, owner)
+}
+
 // onGitHub checks with GitHub that the App reaches the repository and that the caller has at least the permission
 // asked for, and returns owner/repo as GitHub spells it. Always the name GitHub gives: the caller's access to another
 // owner's repository of the same name must never count for this one. GitHub is asked through the repository's
 // owner's installation (step 14c): an accepted GitHubInstallation's, or the catalog's; an owner with none is refused
-// before GitHub is asked (decision 8).
+// before GitHub is asked (decision 8), and so is one no admin granted the caller (mayWorkIn).
 func (s *Server) onGitHub(ctx context.Context, repository, need string) (string, error) {
 	u := sessionOf(ctx).user
 	failed := func(err error) error {
@@ -48,6 +57,9 @@ func (s *Server) onGitHub(ctx context.Context, repository, need string) (string,
 		return "", err
 	}
 	if err := in.NotInstalled(owner); err != nil {
+		return "", err
+	}
+	if err := mayWorkIn(u, owner); err != nil {
 		return "", err
 	}
 	via := in.Via(owner)
@@ -85,12 +97,8 @@ func levelOf(p string) string {
 }
 
 // mayReach is what an agent's start or extension asks GitHub: whether the caller may have an agent on the
-// repository whose repository-scoped secrets are these. Without GitHub to ask (repositories off here), nothing is
-// asked: the catalog's ceilings are then the only limit, as before step 13.
+// repository whose repository-scoped secrets are these.
 func (s *Server) mayReach(ctx context.Context, repository string, scoped []string) (string, error) {
-	if s.Repositories == nil {
-		return repository, nil
-	}
 	return s.onGitHub(ctx, repository, s.needed(ctx, scoped))
 }
 
@@ -151,10 +159,11 @@ func (s *Server) catalogPermissions(ctx context.Context) (map[string]map[string]
 }
 
 // upAccess checks the caller's access for a start: the profile's repository-scoped secrets say what's needed. It
-// returns the repository as GitHub spells it. An unknown profile isn't its business: the start refuses it.
+// returns the repository as GitHub spells it. An unknown profile isn't its business: the start refuses it. Without
+// GitHub to ask (repositories off here), the admin's grant and the catalog's ceilings are the only limits.
 func (s *Server) upAccess(ctx context.Context, owner, repo, profile string) (string, string, error) {
 	if s.Repositories == nil {
-		return owner, repo, nil
+		return owner, repo, mayWorkIn(sessionOf(ctx).user, owner)
 	}
 	ac := sessionOf(ctx).agents
 	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
@@ -178,11 +187,12 @@ func (s *Server) upAccess(ctx context.Context, owner, repo, profile string) (str
 
 // extendAccess checks the caller's access for an extension: the agent's grant's scoped secrets say what's needed.
 func (s *Server) extendAccess(ctx context.Context, st agent.Status) error {
-	if s.Repositories == nil {
-		return nil
-	}
 	if st.Repo == "" {
 		return fmt.Errorf("agent %s: no repository", st.Name)
+	}
+	if s.Repositories == nil {
+		owner, _, _ := strings.Cut(st.Repo, "/")
+		return mayWorkIn(sessionOf(ctx).user, owner)
 	}
 	ac := sessionOf(ctx).agents
 	g, err := ac.Dyn.Resource(agent.GrantGVR).Namespace(ac.Namespace).Get(ctx, st.Name, metav1.GetOptions{})

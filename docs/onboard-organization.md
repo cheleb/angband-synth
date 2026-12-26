@@ -209,6 +209,7 @@ The commits' author is `agents.git`; the pull requests' is the App (`<app-name>[
 ## 8. Check
 
 ```sh
+angband users organizations <you> <org> grant             # each user's organizations are an admin's to grant, yours too
 angband up <org>/<repo>                                  # a repository of step 4, where you have write
 angband exec <agent> -- git ls-remote origin              # <agent>: the repository's name, lower-cased
 angband exec <agent> -- gh api repos/<org>/<repo> --jq .full_name
@@ -307,7 +308,9 @@ Since step 17 there is nothing to do: the first organization is a `GitHubInstall
    says why (`Unauthorized`: the key isn't that App's; `WrongAccount`: the installation is another account's;
    `NotFound`: the App has no such installation). Until it's `Valid`, `up` on its repositories is refused (`409`,
    "isn't accepted") and its declared repositories are `NotInstalled`.
-6. **Check**, as in step 8, on one of its repositories: `angband up <Other>/<repo>`. Two organizations may each have a
+6. **Grant it to who works there**, yourself included: `angband users organizations <handle> <Other> grant`
+   ([page 14](guide/14-users.md#the-organizations-a-user-works-in-by-grant)). Without it, nothing of theirs starts there.
+7. **Check**, as in step 8, on one of its repositories: `angband up <Other>/<repo>`. Two organizations may each have a
    repository of the same name: an agent's name is the repository's, so the second needs `--name`.
 
 **Users and the organization's Claude access:** an admin's grant of the organization's access (`federated`) is per

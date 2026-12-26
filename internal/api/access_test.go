@@ -134,6 +134,26 @@ func TestGitHubAccess(t *testing.T) {
 		}
 	}
 
+	// The organizations an admin granted them (plans/granted-organizations.md, step C): without it, refused whatever
+	// their access on GitHub, which isn't asked.
+	organizations := func(id string, orgs ...string) {
+		u, _ := s.Users.ByID(id)
+		u.Organizations = orgs
+		s.Users.Set(u)
+	}
+	organizations(aliceID)
+	const noOrg = "an admin hasn't granted you "
+	gh.vias = nil
+	refused("Alice writes on GitHub, no grant", up(alice, "Org/rw", ""), 403, gen.Forbidden, noOrg+"Org: ask one (angband users organizations alice Org grant)")
+	refused("Alice's agent, no grant", extend(alice), 403, gen.Forbidden, noOrg+"cheleb")
+	organizations(aliceID, "another")
+	refused("granted another", up(alice, "Org/rw", ""), 403, gen.Forbidden, noOrg)
+	if len(gh.vias) != 0 {
+		t.Errorf("GitHub asked %d times about an organization that isn't granted", len(gh.vias))
+	}
+	organizations(aliceID, "org", "cheleb", "alice")
+	organizations(bobID, "org")
+
 	refused("Bob reads, the default profile writes", up(bob, "org/rw", ""), 403, gen.Forbidden, "you have read access to Org/rw on GitHub; this agent needs write")
 	passed("Bob reads, a read-only profile", up(bob, "org/rw", "repo-ro"))
 	refused("Bob has no access", up(bob, "Org/ro-only", "repo-ro"), 403, gen.Forbidden, "you have no access to Org/ro-only")
@@ -180,7 +200,11 @@ func TestGitHubAccess(t *testing.T) {
 	refused("GitHub can't be asked", up(alice, "Org/rw", ""), 503, gen.Unavailable, "GitHub couldn't be asked about Org/rw")
 	gh.err = nil
 
-	// Without GitHub to ask (repositories off), the catalog's ceilings are the limit, as before.
+	// Without GitHub to ask (repositories off), the catalog's ceilings are the limit, as before; and the admin's grant.
 	s.Repositories = nil
 	passed("not asked", up(bob, "Org/ro-only", ""))
+	organizations(bobID)
+	organizations(aliceID)
+	refused("not asked, no grant", up(bob, "Org/ro-only", ""), 403, gen.Forbidden, noOrg+"Org")
+	refused("not asked, no grant, an extension", extend(alice), 403, gen.Forbidden, noOrg+"cheleb")
 }
