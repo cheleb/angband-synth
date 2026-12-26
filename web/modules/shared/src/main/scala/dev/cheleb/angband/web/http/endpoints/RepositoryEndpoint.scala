@@ -56,6 +56,14 @@ object RepositoryEndpoint extends BaseEndpoint:
     .delete
     .description("Forget what waits. What is up stays as it is")
 
+  val owners: PublicEndpoint[Unit, Throwable, Owners, Any] = baseEndpoint
+    .tag("repositories")
+    .name("owners")
+    .get
+    .in("owners")
+    .out(jsonBody[Owners])
+    .description("The GitHub organizations a repository may be in, for its settings or an agent")
+
   val profiles: PublicEndpoint[Unit, Throwable, List[String], Any] = baseEndpoint
     .tag("repositories")
     .name("profiles")

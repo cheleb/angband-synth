@@ -67,6 +67,12 @@ func (in *Installations) shortNames() bool {
 	return len(in.Catalog) == 0 && !in.Template
 }
 
+// AnyOwner is whether an owner no installation names may do: there's no catalog to read, or its own installation names
+// no owner.
+func (in *Installations) AnyOwner() bool {
+	return in == nil || in.shortNames()
+}
+
 func (in *Installations) linkOf(owner string) (string, bool) {
 	if in == nil {
 		return "", false

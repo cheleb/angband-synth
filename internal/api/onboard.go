@@ -222,6 +222,28 @@ func (s *Server) ListOrganizations(ctx context.Context, _ gen.ListOrganizationsR
 	return out, nil
 }
 
+// ListOwners is what any user may choose a repository's owner from: the organizations a start isn't refused for
+// (NotInstalled), by name.
+func (s *Server) ListOwners(ctx context.Context, _ gen.ListOwnersRequestObject) (gen.ListOwnersResponseObject, error) {
+	out := gen.ListOwners200JSONResponse{Owners: []string{}, Others: true}
+	if s.Catalog == nil {
+		return out, nil
+	}
+	catalog, objs, err := s.known(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out.Others = catalog.AnyOwner()
+	out.Owners = append(out.Owners, catalogOwners(catalog)...)
+	for i := range objs {
+		if o := &objs[i]; catalog.NotInstalled(o.Name) == nil && !slices.Contains(catalogOwners(catalog), o.Name) {
+			out.Owners = append(out.Owners, o.Spec.Owner)
+		}
+	}
+	slices.SortFunc(out.Owners, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	return out, nil
+}
+
 // catalogOwners are the owners a catalog's own installations name: none since step 17.
 func catalogOwners(in *agent.Installations) []string {
 	if in == nil {

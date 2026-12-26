@@ -512,6 +512,15 @@ final class FakeAngbandApi private (
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
     .serverLogic(user => (owner, repo) => state.modify(_.remove(user, s"$owner/$repo")))
 
+  private val owners = AngbandApi.owners
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(_ =>
+      _ =>
+        state.get.map(s =>
+          OwnerList(s.organizations.filter(_.state == "ready").map(_.owner).sortBy(_.toLowerCase), others = false)
+        )
+    )
+
   /**
    * Organizations (step 14e), as angband-api: an admin's; the catalog's and one
    * made by hand aren't the API's to change. GitHub's code for `owner` is
@@ -776,6 +785,7 @@ final class FakeAngbandApi private (
       declareRepository,
       updateRepository,
       removeRepository,
+      owners,
       listOrganizations,
       startOrganization,
       finishOrganizationApp,
