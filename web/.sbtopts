@@ -1,0 +1,3 @@
+# Each sbt command its own server, with its own environment (MOD, TEST_DATABASE_URL), as with sbt 1: by default sbt 2
+# sends commands to one in the background, which keeps the environment it was started with. Faster: sbt --client.
+--server
