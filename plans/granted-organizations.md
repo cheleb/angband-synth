@@ -1,6 +1,6 @@
 # The organizations a user works in: granted by an admin
 
-**Status: accepted (2026-12-26); steps A, B and C done; D is next.** Follows the dropdown of organizations (#347), and replaces the plan to filter by each
+**Status: accepted (2026-12-26); steps A, B and C done, D written.** Follows the dropdown of organizations (#347), and replaces the plan to filter by each
 user's access on GitHub (#353). Amends decision 33 of [phase-8-api-and-web.md](phase-8-api-and-web.md).
 
 ## Goal
@@ -77,7 +77,8 @@ Each is its own pull request, in this order.
   organizations** (step B's page).
   - **Tests:** the table of the goal, for a start, an extension, a declaration and a label; taken back while an agent runs.
     On kind: Bob, with access on GitHub, refused until granted. The other tests' users are granted in `setup.sh`.
-- **D, the repositories' list and the check of one,** in angband-api.
+- **D, the repositories' list and the check of one,** in angband-api. The list leaves out what no agent can work on (a name
+  that starts with a dot, such as `.github`); the check for a declaration also says when the repository is declared already.
   - **Tests:** several pages, archived ones, an organization not granted or not ready; each permission and use; the check
     and the start agree; GitHub not answering.
 - **E, the form,** in the web UI: `RepositoryField`, the Tapir client, the fake angband-api.

@@ -196,7 +196,8 @@ angband users                                                    # ORGANIZATIONS
 - **It is required (step C), and so is their access on GitHub.** Without it, on that organization's repositories, whatever
   GitHub says, which isn't asked:
   - **angband-api** starts and extends no agent, and declares or changes no repository: `403`, "an admin hasn't granted you
-    `<organization>`". Removing what they declared still works. `GET /v1/owners` lists theirs only.
+    `<organization>`". Removing what they declared still works. `GET /v1/owners` lists theirs only,
+    and an organization's repositories (`GET /v1/owners/{owner}/repositories`) are read with the grant only.
   - **The controller** starts no run on their label: the issue's comment says why.
 - **Admins need it too.** A new user has none: grant it once they're approved.
 - **Taken back, a running agent keeps its grant until it expires,** as when access is lost on GitHub: it can't be extended.

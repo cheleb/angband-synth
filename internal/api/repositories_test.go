@@ -53,11 +53,23 @@ func (g *appGitHub) PermissionOf(_ context.Context, via, owner, repo string, id 
 	return "write", g.err
 }
 
+func (g *appGitHub) Reached(_ context.Context, via, owner string) (l []string, err error) {
+	g.vias = append(g.vias, via)
+	for _, x := range g.repos {
+		if strings.HasPrefix(strings.ToLower(x), strings.ToLower(owner)+"/") {
+			l = append(l, x)
+		}
+	}
+	return l, g.err
+}
+
 func TestRepositoriesOff(t *testing.T) {
 	s, hs := testServer(t, newFakeGitHub(t), nil)
 	bob, _ := s.Tokens.Issue(bobID, time.Hour)
 	for _, c := range []call{{method: "GET", path: "/v1/repositories"}, {method: "POST", path: "/v1/repositories", body: `{"repository":"o/r","triggers":[]}`},
-		{method: "PUT", path: "/v1/repositories/o/r", body: `{"triggers":[]}`}, {method: "DELETE", path: "/v1/repositories/o/r"}} {
+		{method: "PUT", path: "/v1/repositories/o/r", body: `{"triggers":[]}`}, {method: "DELETE", path: "/v1/repositories/o/r"},
+		{method: "GET", path: "/v1/owners/org/repositories"}, {method: "GET", path: "/v1/owners/org/repositories/r/access?use=declaration"},
+		{method: "GET", path: "/v1/owners/o/repositories/r/access?use=agent"}} {
 		c.token = bob
 		st, h, b := do(t, hs, c)
 		problem(t, c.method, st, h, b, 403, gen.Forbidden)
@@ -106,6 +118,28 @@ func TestRepositories(t *testing.T) {
 		return l.Repositories
 	}
 
+	// The check of one (plans/granted-organizations.md, step D) says what a declaration does.
+	mayDeclare := func(tok, repo string) (int, http.Header, []byte) {
+		return do(t, hs, call{method: "GET", path: "/v1/owners/org/repositories/" + repo + "/access?use=declaration", token: tok})
+	}
+	same := func(what, repo string, code gen.ProblemCode) {
+		t.Helper()
+		st, h, b := mayDeclare(bob, repo)
+		st2, _, b2 := post(bob, body("org/"+repo, trig+"}"))
+		problem(t, what+", checked", st, h, b, st2, code)
+		var p, p2 gen.Problem
+		_, _ = json.Unmarshal(b, &p), json.Unmarshal(b2, &p2)
+		if p.Detail == nil || p2.Detail == nil || *p.Detail != *p2.Detail {
+			t.Errorf("%s: checked %s, declared %s", what, b, b2)
+		}
+	}
+	same("not its admin on GitHub", "alices", gen.Forbidden)
+	same("the App doesn't reach it", "elsewhere", gen.Conflict)
+	same("a name too long", strings.Repeat("x", 130), gen.Invalid)
+	if st, _, b := mayDeclare(bob, "bobs_app"); st != 200 || !strings.Contains(string(b), `"Org/Bobs_App"`) {
+		t.Errorf("bob may declare his: %d %s", st, b)
+	}
+
 	// Refused, and nothing made.
 	for what, c := range map[string]struct {
 		body   string
@@ -134,6 +168,7 @@ func TestRepositories(t *testing.T) {
 	gh.err = errors.New("down")
 	st, h, b := post(bob, body("org/bobs_app", trig+"}"))
 	problem(t, "GitHub down", st, h, b, 503, gen.Unavailable)
+	same("GitHub down", "bobs_app", gen.Unavailable)
 	gh.err = nil
 	if l := list(); len(l) != 0 {
 		t.Fatalf("declared all the same: %+v", l)
@@ -143,6 +178,7 @@ func TestRepositories(t *testing.T) {
 	if st, _, b := post(bob, body("org/bobs_app", trig+"}")); st != 201 {
 		t.Fatalf("declare: %d %s", st, b)
 	}
+	same("declared already", "bobs_app", gen.Conflict)
 	o := must[*unstructured.Unstructured](t)(repos.Get(ctx, "org.bobs--app", metav1.GetOptions{}))
 	r := must[*v1alpha1.Repository](t)(repositoryObject(o))
 	if r.Spec.Repository != "Org/Bobs_App" || r.Spec.DeclaredBy != bobID || len(r.Spec.Triggers) != 1 || r.Spec.Triggers[0].RunAs != v1alpha1.RunAsLabeller {

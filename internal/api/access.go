@@ -44,25 +44,15 @@ func mayWorkIn(u userdir.User, owner string) error {
 // before GitHub is asked (decision 8), and so is one no admin granted the caller (mayWorkIn).
 func (s *Server) onGitHub(ctx context.Context, repository, need string) (string, error) {
 	u := sessionOf(ctx).user
-	failed := func(err error) error {
-		s.Log.Error("GitHub: not asked", "repository", repository, "user", u.ID, "err", err)
-		return unavailable("GitHub couldn't be asked about %s: try again, or ask an admin", repository)
-	}
+	failed := func(err error) error { return s.notAsked(ctx, repository, err) }
 	owner, _, err := agent.ParseRepo(repository)
 	if err != nil {
 		return "", err
 	}
-	in, err := s.installations(ctx)
+	via, err := s.reachable(ctx, owner)
 	if err != nil {
 		return "", err
 	}
-	if err := in.NotInstalled(owner); err != nil {
-		return "", err
-	}
-	if err := mayWorkIn(u, owner); err != nil {
-		return "", err
-	}
-	via := in.Via(owner)
 	full, ok, err := s.Repositories.GitHub.Installed(ctx, via, repository)
 	if err != nil {
 		return "", failed(err)
@@ -86,6 +76,25 @@ func (s *Server) onGitHub(ctx context.Context, repository, need string) (string,
 		return "", forbidden("you have %s access to %s on GitHub; this agent needs %s", levelOf(p), full, need)
 	}
 	return full, nil
+}
+
+// reachable says through which installation GitHub is asked about an owner's repositories (RepositoryGitHub's via), or
+// refuses it before GitHub is asked: no accepted installation, or no admin's grant to the caller.
+func (s *Server) reachable(ctx context.Context, owner string) (via string, err error) {
+	in, err := s.installations(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := in.NotInstalled(owner); err != nil {
+		return "", err
+	}
+	return in.Via(owner), mayWorkIn(sessionOf(ctx).user, owner)
+}
+
+// notAsked is GitHub not answering about something: why is in the log only.
+func (s *Server) notAsked(ctx context.Context, what string, err error) error {
+	s.Log.Error("GitHub: not asked", "about", what, "user", sessionOf(ctx).user.ID, "err", err)
+	return unavailable("GitHub couldn't be asked about %s: try again, or ask an admin", what)
 }
 
 // levelOf is a permission as a sentence says it.
@@ -159,8 +168,9 @@ func (s *Server) catalogPermissions(ctx context.Context) (map[string]map[string]
 }
 
 // upAccess checks the caller's access for a start: the profile's repository-scoped secrets say what's needed. It
-// returns the repository as GitHub spells it. An unknown profile isn't its business: the start refuses it. Without
-// GitHub to ask (repositories off here), the admin's grant and the catalog's ceilings are the only limits.
+// returns the repository as GitHub spells it. A profile no agent starts with is refused first, as the start would
+// (agent.Config.Profile): RepositoryAccess answers with this too, and the two must agree. Without GitHub to ask
+// (repositories off here), the admin's grant and the catalog's ceilings are the only limits.
 func (s *Server) upAccess(ctx context.Context, owner, repo, profile string) (string, string, error) {
 	if s.Repositories == nil {
 		return owner, repo, mayWorkIn(sessionOf(ctx).user, owner)
@@ -173,9 +183,9 @@ func (s *Server) upAccess(ctx context.Context, owner, repo, profile string) (str
 	if profile == "" {
 		profile = agent.DefaultProfile
 	}
-	p, ok := cfg.Profiles[profile]
-	if !ok {
-		return owner, repo, nil
+	p, err := cfg.Profile(profile)
+	if err != nil {
+		return "", "", err
 	}
 	full, err := s.mayReach(ctx, owner+"/"+repo, p.RepoScoped)
 	if err != nil {
