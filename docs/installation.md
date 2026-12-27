@@ -531,6 +531,19 @@ run keep their grants. **Rolling back:** the previous images; the grants stay, a
 | 3 | `angband up <a repository of a granted organization>`, or *Start* on the web UI; then a label on an issue | both start | the label: done 2026-12-27, a run of `cheleb`'s on `angband-scala` started, succeeded and opened its pull request; a repository was declared too. An agent: done 2026-12-27, `nullclaw-cheleb`'s on `angband-spike`, from the web UI; then stopped |
 | 4 | An organization taken back from a user (`angband users organizations <handle> <organization> revoke`), who tries `up` there; then granted again, with its Claude access, which went with it (`angband users federated <handle> <organization> …`) | refused: "an admin hasn't granted you"; then as before | done 2026-12-27, on the web UI, with `nullclaw-cheleb` and `angbandspikeorg`: taken back; granted again, then its Claude access, and their agent started. No start was sent while it was taken back (the form offers only the organizations granted), so **the refusal's words were seen on kind only** (T160a). Two starts after the grant were refused for another reason, GitHub's: read access, where the profile needs write. Taken back once more at the end: **`nullclaw-cheleb` has no organization now** |
 
+## AF. PostgreSQL 19 for the web UI's database, on OrbStack
+
+The commands are [page 16's](guide/16-web.md#a-new-major-version-of-postgresql), on OrbStack's context, in one shell. Run on kind 2026-12-27, there
+and back, from the page itself. The dump is private: kept out of this repository. **The new version refuses to start until step 3:** expected.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Page 16, step 1: count the rows, `pg_dump` to a private folder. The web UI isn't used until step 4 is done | the file has `database dump complete` | to do |
+| 2 | Merge #317; ArgoCD deploys it | the database's log: `appears to be PostgreSQL data in: /var/lib/postgresql/18/docker` | to do |
+| 3 | Page 16, step 3: `move18 docker docker-old`, and the pod again | it prints `docker-old`; the rollout ends | to do |
+| 4 | Page 16, step 4: restart the web UI, restore | `rows` says 19 and step 1's numbers; the web UI shows what waited | to do |
+| 5 | Some days later: remove 18's folder | only `19` in `/var/lib/postgresql` | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

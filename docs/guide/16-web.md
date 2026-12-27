@@ -377,6 +377,83 @@ kubectl -n angband-web exec -i deploy/angband-web-db -- \
   repositories and profiles that were live are lost. People need the same Angband id as before: those in the values keep theirs, and who joined through
   the web UI gets the same one again.
 
+### A new major version of PostgreSQL
+
+From 18 to 19, the image doesn't convert the data: it finds the old version's folder on the volume and **refuses to start**. So: dump, set the old
+folder aside, restore. What is up stays up meanwhile; only the web UI is out, for a few minutes. Not for `web.database.external`.
+
+**1. Back up,** and don't use the web UI until the end: what is saved after this is lost.
+
+```sh
+rows() { kubectl -n angband-web exec deploy/angband-web-db -- psql -U angband_web -d angband_web -At -c "select current_setting('server_version'),
+  (select count(*) from registrations), (select count(*) from repositories), (select count(*) from agent_profiles)"; }
+rows                                                                     # 18.x, and how many rows: note them
+kubectl -n angband-web exec deploy/angband-web-db -- \
+  pg_dump -U angband_web --clean --if-exists angband_web > web-18.sql
+grep 'database dump complete' web-18.sql                                 # nothing printed: stop here
+```
+
+**2. Deploy the new version** (merge its pull request). Its pod restarts again and again, as it should. Go on only once its log says so:
+
+```sh
+kubectl -n angband-web logs deploy/angband-web-db | grep -A1 'appears to be PostgreSQL data'       # /var/lib/postgresql/18/docker
+```
+
+**3. Set the old folder aside,** from a pod of its own, as the database's can't start. It refuses if the old version still runs, or didn't
+stop cleanly. (The image leaves an empty `docker` folder when it refuses: that one, `move18` removes.)
+
+```sh
+move18() { kubectl apply -f - <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: move18, namespace: angband-web}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70, seccompProfile: {type: RuntimeDefault}}
+  containers:
+  - name: move
+    image: $(kubectl -n angband-web get deploy angband-web-db -o jsonpath='{.spec.template.spec.containers[0].image}')
+    command: [sh, -c, "cd /data/18 && if [ -e $1/postmaster.pid ]; then echo 'refused: 18 runs, or was cut off'; exit 1; fi;
+      rmdir $2 2>/dev/null; if [ -e $2 ]; then echo 'refused: $2 has data'; exit 1; fi; mv $1 $2 && ls"]
+    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+    volumeMounts: [{name: data, mountPath: /data}]
+  volumes: [{name: data, persistentVolumeClaim: {claimName: angband-web-db}}]
+EOF
+kubectl -n angband-web wait pod/move18 --for=jsonpath='{.status.containerStatuses[0].state.terminated}' --timeout=60s
+kubectl -n angband-web logs move18; kubectl -n angband-web delete pod move18; }
+move18 docker docker-old                                                 # prints docker-old, and nothing else
+kubectl -n angband-web delete pod -l app=angband-web-db                  # tries again at once
+kubectl -n angband-web rollout status deploy/angband-web-db --timeout=120s
+```
+
+**4. Restore.** The web UI restarts first, and makes its tables; the restore replaces them.
+
+```sh
+kubectl -n angband-web rollout restart deploy/angband-web
+kubectl -n angband-web rollout status deploy/angband-web --timeout=180s
+kubectl -n angband-web exec -i deploy/angband-web-db -- \
+  psql -U angband_web -d angband_web -v ON_ERROR_STOP=1 --single-transaction -q < web-18.sql
+rows                                                                     # 19.x, and the same numbers
+```
+
+**Going back:** the old data is as it was; what was saved since is lost. Deploy the old version again (revert the pull request): it finds 19's folder
+and refuses too. Then, in the same shell:
+
+```sh
+move18 docker-old docker                                                 # prints docker
+kubectl -n angband-web delete pod -l app=angband-web-db
+kubectl -n angband-web rollout status deploy/angband-web-db --timeout=120s
+kubectl -n angband-web rollout restart deploy/angband-web
+rows                                                                     # 18.x
+```
+
+19's folder stays then: remove it before another try, or 19 starts on it (`exec deploy/angband-web-db -- rm -rf /var/lib/postgresql/19`).
+**Once you're sure of 19,** the old data can go: `kubectl -n angband-web exec deploy/angband-web-db -- rm -rf /var/lib/postgresql/18`.
+
+**The development database** (`web/docker-compose.yml`) refuses in the same way. If its data doesn't matter: `docker compose up -d -V db`, in `web/`,
+gives it a new volume.
+
 ### The objects' backup
 
 What is up is in the cluster only: **neither git nor the database has all of it.** The users who joined, the repositories and profiles people
@@ -405,6 +482,7 @@ scripts/objects.sh restore --apply angband-objects.json    # does it
 |--------------|-----|
 | `angband-web-db` waits in `ContainerCreating`, `angband-web` in `CreateContainerConfigError` | no password yet: `kubectl -n angband-web get externalsecret` says why |
 | `angband-web` restarts, its log says `password authentication failed` | the store's password isn't the one PostgreSQL was made with (above) |
+| `angband-web-db` restarts, its log says `there appears to be PostgreSQL data in` | a new major version, on the old one's data: [the steps](#a-new-major-version-of-postgresql). Nothing is lost |
 | Back from GitHub on `/?failed=expired` | more than ten minutes on GitHub's page, the server restarted meanwhile, or the login started in another browser |
 | `/?failed=unavailable` | angband-api or GitHub didn't answer: `kubectl -n angband-web logs deploy/angband-web`, then angband-api's log. Often the client secret isn't in the store |
 | The link in OrbStack's window times out | it's the Service's internal address: use `https://<web.host>` ([above](#on-orbstack-two-addresses)) |
