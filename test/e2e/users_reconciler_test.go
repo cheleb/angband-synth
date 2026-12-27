@@ -239,9 +239,12 @@ func TestUserWithoutKubernetes(t *testing.T) {
 		if r := c.login(t, "e2e-dan"); r.code != nethttp.StatusForbidden {
 			t.Fatalf("the control, not a user yet: %s", r)
 		}
+		// With the organization to work in (plans/granted-organizations.md: without it, nothing starts there).
+		owner, _, _ := strings.Cut(E.repo, "/")
 		if _, err := users.Create(bg(t), &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "angband.io/v1alpha1", "kind": "User", "metadata": map[string]any{"name": danID},
-			"spec": map[string]any{"githubId": int64(90004), "github": "e2e-dan", "state": "active"},
+			"spec": map[string]any{"githubId": int64(90004), "github": "e2e-dan", "state": "active",
+				"organizations": []any{strings.ToLower(owner)}},
 		}}, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
