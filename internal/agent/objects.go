@@ -94,19 +94,28 @@ func (s Spec) check(c *Config) (Profile, error) {
 	if s.Namespace == "" || s.Owner == "" || s.Repo == "" || s.GatewayIP == "" || s.ExpiresAt.IsZero() {
 		return Profile{}, fmt.Errorf("agent %s: incomplete spec", s.Name)
 	}
-	p, ok := c.Profiles[s.Profile]
+	p, err := c.Profile(s.Profile)
+	if err != nil {
+		return Profile{}, err
+	}
+	// The profile plus one credential per provider: the grant and the environment are built from both.
+	return c.Credentials.with(p, s.Credentials)
+}
+
+// Profile is a profile an agent may start with, or why it can't.
+func (c *Config) Profile(name string) (Profile, error) {
+	p, ok := c.Profiles[name]
 	if !ok {
-		return Profile{}, refuse(Invalid, "no profile %q (the cluster has %s)", s.Profile, strings.Join(slices.Sorted(maps.Keys(c.Profiles)), ", "))
+		return Profile{}, refuse(Invalid, "no profile %q (the cluster has %s)", name, strings.Join(slices.Sorted(maps.Keys(c.Profiles)), ", "))
 	}
 	// A GitHub App secret reaches the agent's repository only (decision 33): angband-authz refuses it unscoped, and
 	// angband-api asks GitHub about the repository for the scoped ones. Said here, with the profile's name.
 	for _, x := range p.Secrets {
 		if strings.HasPrefix(x, "GITHUB_APP_") && !slices.Contains(p.RepoScoped, x) {
-			return Profile{}, refuse(Invalid, "profile %s holds %s without scoping it to the repository (repoScoped): a GitHub App secret reaches the agent's repository only", s.Profile, x)
+			return Profile{}, refuse(Invalid, "profile %s holds %s without scoping it to the repository (repoScoped): a GitHub App secret reaches the agent's repository only", name, x)
 		}
 	}
-	// The profile plus one credential per provider: the grant and the environment are built from both.
-	return c.Credentials.with(p, s.Credentials)
+	return p, nil
 }
 
 // Grant is the agent's AgentGrant: the profile's secrets and hosts, the repo-scoped secrets narrowed to its

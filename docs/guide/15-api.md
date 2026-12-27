@@ -280,6 +280,15 @@ With `api.organizations.enabled`, an admin adds a GitHub organization through Gi
 **What anyone may read** is `GET /v1/owners`: the names of the organizations that are ready and granted to them, to choose a repository's
 owner from (`others`: an owner it doesn't list may do too, with an old catalog whose own installation names none).
 
+**Then a repository of one of them** (plans/granted-organizations.md, step D), for whoever is granted the organization:
+
+| Call | What it answers |
+|---|---|
+| `GET /v1/owners/{owner}/repositories` | the names of those Angband's App reaches there, **private ones too**, without the archived ones. A name says nothing about the caller's own access: the admin who granted the organization vouches for them |
+| `GET /v1/owners/{owner}/repositories/{repo}/access?use=agent&profile=…` or `?use=declaration` | `200` with the repository as GitHub spells it, or the refusal that a start (`PUT /v1/agents/{agent}`) or a declaration (`POST /v1/repositories`) would give, in the same words: it's the same code. Both check again |
+
+Without the grant, both are `403` and GitHub isn't asked.
+
 **The link is the admins'; the Anthropic organizations are an operator's** (plans/anthropic-organizations.md, decision
 6): an admin can only point an organization at one that already trusts this cluster. The admission policy lets the
 admins change `spec.anthropic`, and nothing else with it, on any `GitHubInstallation`; never at creation. Where an

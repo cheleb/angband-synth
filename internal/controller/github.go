@@ -197,23 +197,55 @@ func (g *GitHub) Permission(ctx context.Context, owner, repo, user string) (stri
 // catalog's ceiling, if the secret has one, includes it). It returns owner/repo as GitHub spells it. Asking about the repository itself wouldn't
 // do: a public one answers whether the App is installed or not.
 func (g *GitHub) Installed(ctx context.Context, repository string) (string, bool, error) {
+	var found string
+	err := g.reached(ctx, func(r installedRepository) bool {
+		if strings.EqualFold(r.FullName, repository) {
+			found = r.FullName
+		}
+		return found == ""
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return found, found != "", nil
+}
+
+// Reached are the owner's repositories this token reaches, as owner/repo, without the archived ones: nothing is
+// written there any more.
+func (g *GitHub) Reached(ctx context.Context, owner string) ([]string, error) {
+	var out []string
+	err := g.reached(ctx, func(r installedRepository) bool {
+		if o, _, _ := strings.Cut(r.FullName, "/"); !r.Archived && strings.EqualFold(o, owner) {
+			out = append(out, r.FullName)
+		}
+		return true
+	})
+	if err != nil { // never a part of them, as if it were all
+		return nil, err
+	}
+	return out, nil
+}
+
+type installedRepository struct {
+	FullName string `json:"full_name"`
+	Archived bool
+}
+
+// reached gives f each repository this token reaches, page after page, until f says false.
+func (g *GitHub) reached(ctx context.Context, f func(installedRepository) bool) error {
 	const perPage = 100
 	for page := 1; ; page++ {
-		var out struct {
-			Repositories []struct {
-				FullName string `json:"full_name"`
-			}
-		}
+		var out struct{ Repositories []installedRepository }
 		if err := g.do(ctx, http.MethodGet, fmt.Sprintf("/installation/repositories?per_page=%d&page=%d", perPage, page), nil, &out); err != nil {
-			return "", false, err
+			return err
 		}
 		for _, r := range out.Repositories {
-			if strings.EqualFold(r.FullName, repository) {
-				return r.FullName, true, nil
+			if !f(r) {
+				return nil
 			}
 		}
 		if len(out.Repositories) < perPage {
-			return "", false, nil
+			return nil
 		}
 	}
 }

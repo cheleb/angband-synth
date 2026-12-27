@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -95,6 +97,40 @@ func TestOrganizationsOnGitHub(t *testing.T) {
 	if l := owners(); !slices.Equal(l.Owners, []string{"org", "org-b"}) || l.Others {
 		t.Errorf("owners, with the catalog's own: %+v", l)
 	}
+	// An organization's repositories (plans/granted-organizations.md, step D), for whoever may work there: private ones
+	// and all, asked through its own installation; refused before GitHub is asked.
+	reached := func(owner, tok string) (int, http.Header, []byte) {
+		gh.vias = nil
+		return do(t, hs, call{method: "GET", path: "/v1/owners/" + owner + "/repositories", token: tok})
+	}
+	was := gh.repos
+	gh.repos = append(slices.Clone(was), "org-b/Alpha", "org-b/.github")
+	if st, _, b := reached("ORG-B", bob); st != 200 || strings.TrimSpace(string(b)) != `{"repositories":["Alpha","rw"]}` ||
+		len(gh.vias) != 1 || !strings.EqualFold(gh.vias[0], "org-b") {
+		t.Errorf("org-b's repositories: %d %s, via %q", st, b, gh.vias)
+	}
+	gh.err = errors.New("down")
+	st, h, b := reached("org-b", bob)
+	problem(t, "the repositories, GitHub down", st, h, b, 503, gen.Unavailable)
+	gh.err, gh.repos = nil, []string{}
+	if st, _, b := reached("org-b", bob); st != 200 || strings.TrimSpace(string(b)) != `{"repositories":[]}` {
+		t.Errorf("no repository: %d %s", st, b)
+	}
+	gh.repos = was
+	organizations(bobID, "org-c", "org-d")
+	for _, c := range []struct {
+		what, owner, tok string
+		status           int
+		code             gen.ProblemCode
+	}{{"not granted", "org-b", bob, 403, gen.Forbidden}, {"not ready", "org-c", bob, 409, gen.Conflict}, {"not installed", "org-d", bob, 409, gen.Conflict},
+		{"not a login", "-x", bob, 400, gen.Invalid}, {"without a token", "org-b", "", 401, gen.Unauthenticated}} {
+		st, h, b := reached(c.owner, c.tok)
+		problem(t, "the repositories, "+c.what, st, h, b, c.status, c.code)
+		if len(gh.vias) != 0 {
+			t.Errorf("%s: GitHub asked", c.what)
+		}
+	}
+	organizations(bobID, "org", "org-b", "org-c", "org-d")
 	if st, _, _ := do(t, hs, call{method: "GET", path: "/v1/owners"}); st != 401 {
 		t.Errorf("owners, without a token: %d", st)
 	}

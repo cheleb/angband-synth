@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	nethttp "net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -34,6 +35,12 @@ func TestOrganizationGrant(t *testing.T) {
 		t.Fatalf("taken back: %s", r)
 	}
 
+	// The organization's repositories, and the check of one (step D; T160d): asked for real, through the gateway.
+	bobTok := c.token(t, "e2e-bob", bobID)
+	_, repo, _ := strings.Cut(E.repo, "/")
+	of := "/owners/" + owner + "/repositories"
+	access := func(r, use string) apiResp { return c.call(t, "GET", of+"/"+r+"/access?use="+use, bobTok, nil) }
+
 	t.Run("T160a taken back: no start, no declaration, no extension; the running agent keeps its grant", func(t *testing.T) {
 		if r := bob.run(t, "", "up", E.repo, "--name", refused, "--ttl", "5m", "--anthropic", "personal"); r.code == 0 || !strings.Contains(r.stderr, noOrg) {
 			t.Errorf("up: %s", r)
@@ -47,6 +54,11 @@ func TestOrganizationGrant(t *testing.T) {
 		if r := bob.run(t, "", "extend", running, "--ttl", "20m"); r.code == 0 || !strings.Contains(r.stderr, noOrg) {
 			t.Errorf("extend: %s", r)
 		}
+		for what, r := range map[string]apiResp{"the repositories": c.call(t, "GET", of, bobTok, nil), "the check, an agent": access(repo, "agent"), "a declaration": access(repo, "declaration")} {
+			if r.code != nethttp.StatusForbidden || !strings.Contains(string(r.body), noOrg) {
+				t.Errorf("%s: %s", what, r)
+			}
+		}
 		if got := E.acceptedIn(t, bob.ns, running); got != "True/Valid" {
 			t.Errorf("the running agent's grant: %s", got)
 		}
@@ -58,6 +70,21 @@ func TestOrganizationGrant(t *testing.T) {
 		s := E.waitIssue(t, n, time.Minute, "refused", func(s issueState) bool { return hasComment(s, "Not started") })
 		if len(s.labels) != 0 || !hasComment(s, "no Angband admin granted @e2e-bob the organization "+owner) || len(E.issueJobsIn(t, bob.ns, n)) != 0 {
 			t.Errorf("labels %v, comments %q, %d Jobs", s.labels, s.comments, len(E.issueJobsIn(t, bob.ns, n)))
+		}
+	})
+
+	t.Run("T160d granted again: the organization's repositories, and the check of one", func(t *testing.T) {
+		if r := alice.run(t, "", "users", "organizations", "e2e-bob", owner, "grant"); r.code != 0 {
+			t.Fatalf("granted again: %s", r)
+		}
+		if r := c.call(t, "GET", of, bobTok, nil); r.code != nethttp.StatusOK || !strings.Contains(string(r.body), `"`+repo+`"`) {
+			t.Errorf("the repositories: %s", r)
+		}
+		if r := access(strings.ToUpper(repo), "agent"); r.code != nethttp.StatusOK || !strings.Contains(string(r.body), `"`+E.repo+`"`) {
+			t.Errorf("the check: %s", r)
+		}
+		if r := access("nowhere", "agent"); r.code != nethttp.StatusConflict || !strings.Contains(string(r.body), "has no access to") {
+			t.Errorf("one the App doesn't reach: %s", r)
 		}
 	})
 

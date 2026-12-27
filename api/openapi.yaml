@@ -521,6 +521,71 @@ paths:
               schema: {$ref: '#/components/schemas/OwnerList'}
         default: {$ref: '#/components/responses/Problem'}
 
+  /owners/{owner}/repositories:
+    parameters:
+    - name: owner
+      in: path
+      required: true
+      description: The organization's login on GitHub.
+      schema: {type: string, pattern: '^[A-Za-z0-9-]+$'}
+    get:
+      tags: [catalog]
+      operationId: listOwnerRepositories
+      summary: The repositories Angband reaches in an organization
+      description: |
+        For whoever an admin granted the organization: what to choose a repository from. Those Angband's GitHub App
+        reaches there, private ones too, without the archived ones: a name here says nothing about the caller's own
+        access (`GET /owners/{owner}/repositories/{repo}/access`).
+
+        `403` (`forbidden`) without the grant, or where repositories aren't declared through the API; `409`
+        (`conflict`) for an organization that isn't ready; `503` (`unavailable`) when GitHub doesn't answer.
+      responses:
+        '200':
+          description: The repositories.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerRepositoryList'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /owners/{owner}/repositories/{repo}/access:
+    parameters:
+    - name: owner
+      in: path
+      required: true
+      description: The repository's owner on GitHub.
+      schema: {type: string, pattern: '^[A-Za-z0-9-]+$'}
+    - name: repo
+      in: path
+      required: true
+      description: The repository's name.
+      schema: {type: string, pattern: '^[A-Za-z0-9._-]+$'}
+    get:
+      tags: [catalog]
+      operationId: repositoryAccess
+      summary: Whether the caller may use a repository
+      description: |
+        To say it while the repository is being chosen. **The answer is a start's (`PUT /agents/{agent}`) or a
+        declaration's (`POST /repositories`)** about the caller's access: `200` when it wouldn't refuse the repository,
+        and otherwise its own refusal. Both check again: access may be lost in between. It says nothing about the rest
+        of a start, such as its credentials.
+      parameters:
+      - name: use
+        in: query
+        required: true
+        description: What for. An `agent` needs what its profile's secrets call for; a `declaration` needs `admin`.
+        schema: {type: string, enum: [agent, declaration]}
+      - name: profile
+        in: query
+        description: The agent's profile; by default, the one an agent starts with. For `use=agent` only.
+        schema: {type: string}
+      responses:
+        '200':
+          description: They may.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RepositoryAccess'}
+        default: {$ref: '#/components/responses/Problem'}
+
   /organizations:
     get:
       tags: [organizations]
@@ -1441,6 +1506,25 @@ components:
         others:
           type: boolean
           description: An owner that isn't listed may do too, since Angband's configuration doesn't name its own.
+
+    OwnerRepositoryList:
+      type: object
+      required: [repositories]
+      properties:
+        repositories:
+          type: array
+          description: The repositories' names, without their owner, in alphabetical order.
+          items: {type: string}
+          example: [angband-spike]
+
+    RepositoryAccess:
+      type: object
+      required: [repository]
+      properties:
+        repository:
+          type: string
+          description: owner/repo, as GitHub spells it.
+          example: org-b/angband-spike
 
     OrganizationList:
       type: object

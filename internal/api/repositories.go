@@ -37,6 +37,8 @@ type RepositoryGitHub interface {
 	Installed(ctx context.Context, via, repository string) (fullName string, ok bool, err error)
 	// PermissionOf is an account's permission on a repository: admin, write, read or none.
 	PermissionOf(ctx context.Context, via, owner, repo string, githubID int64) (string, error)
+	// Reached are the owner's repositories the App reaches, as owner/repo, without the archived ones.
+	Reached(ctx context.Context, via, owner string) ([]string, error)
 }
 
 // Repositories is the setting of these operations; nil where repositories can't be declared through the API.
@@ -73,6 +75,11 @@ func (g GatewayGitHub) Installed(ctx context.Context, via, repository string) (n
 
 func (g GatewayGitHub) PermissionOf(ctx context.Context, via, owner, repo string, id int64) (p string, err error) {
 	err = g.with(via, func(c *controller.GitHub) (err error) { p, err = c.PermissionOf(ctx, owner, repo, id); return })
+	return
+}
+
+func (g GatewayGitHub) Reached(ctx context.Context, via, owner string) (l []string, err error) {
+	err = g.with(via, func(c *controller.GitHub) (err error) { l, err = c.Reached(ctx, owner); return })
 	return
 }
 
@@ -250,6 +257,35 @@ func (s *Server) ListRepositories(ctx context.Context, _ gen.ListRepositoriesReq
 	return out, nil
 }
 
+// nameable refuses what can't be a declared repository's name, before anything is asked.
+func nameable(repository string) error {
+	if _, _, err := agent.ParseRepo(repository); err != nil {
+		return err
+	}
+	if len(repository) > maxObjectName/2 { // each _ of its name is two characters
+		return bad("%s: too long", repository)
+	}
+	return nil
+}
+
+// declarable checks that the caller may declare a repository now, and returns it as GitHub spells it: GitHub says
+// they're its admin, and nobody declared it. RepositoryAccess answers with it too.
+func (s *Server) declarable(ctx context.Context, repository string) (string, error) {
+	full, err := s.onGitHub(ctx, repository, "admin")
+	if err != nil {
+		return "", err
+	}
+	switch _, err := s.ownRepositories().Get(ctx, v1alpha1.RepositoryName(full), metav1.GetOptions{}); {
+	case err == nil:
+		return "", declaredAlready(full)
+	case !apierrors.IsNotFound(err):
+		return "", s.ownFailure("get", err)
+	}
+	return full, nil
+}
+
+func declaredAlready(repository string) error { return conflict("%s is declared already", repository) }
+
 // DeclareRepository declares a repository in the caller's name, once GitHub said they're its admin.
 func (s *Server) DeclareRepository(ctx context.Context, req gen.DeclareRepositoryRequestObject) (gen.DeclareRepositoryResponseObject, error) {
 	if err := s.canDeclare(); err != nil {
@@ -258,11 +294,8 @@ func (s *Server) DeclareRepository(ctx context.Context, req gen.DeclareRepositor
 	if req.Body == nil {
 		return nil, bad("a repository is required")
 	}
-	if _, _, err := agent.ParseRepo(req.Body.Repository); err != nil {
+	if err := nameable(req.Body.Repository); err != nil {
 		return nil, err
-	}
-	if len(req.Body.Repository) > maxObjectName/2 { // each _ of its name is two characters
-		return nil, bad("%s: too long", req.Body.Repository)
 	}
 	admin, err := s.isAdmin(ctx)
 	if err != nil {
@@ -272,7 +305,7 @@ func (s *Server) DeclareRepository(ctx context.Context, req gen.DeclareRepositor
 	if err != nil {
 		return nil, err
 	}
-	if spec.Repository, err = s.onGitHub(ctx, req.Body.Repository, "admin"); err != nil {
+	if spec.Repository, err = s.declarable(ctx, req.Body.Repository); err != nil {
 		return nil, err
 	}
 	ss := sessionOf(ctx)
@@ -284,8 +317,8 @@ func (s *Server) DeclareRepository(ctx context.Context, req gen.DeclareRepositor
 	o, err := s.ownRepositories().Create(ctx, &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": v1alpha1.GroupVersion.String(), "kind": "Repository",
 		"metadata": map[string]any{"name": v1alpha1.RepositoryName(spec.Repository)}, "spec": m}}, metav1.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
-		return nil, conflict("%s is declared already", spec.Repository)
+	if apierrors.IsAlreadyExists(err) { // since declarable looked
+		return nil, declaredAlready(spec.Repository)
 	}
 	if err != nil {
 		return nil, s.ownFailure("declare", err)

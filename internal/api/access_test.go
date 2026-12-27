@@ -111,12 +111,29 @@ func TestGitHubAccess(t *testing.T) {
 		}
 		return a
 	}
-	up := func(tok, repo, profile string) answer {
+	start := func(tok, repo, profile string) answer {
 		body := `{"repository":"` + repo + `"`
 		if profile != "" {
 			body += `,"profile":"` + profile + `"`
 		}
 		return ask(call{method: "PUT", path: "/v1/agents/t142", token: tok, body: body + "}"})
+	}
+	// The check of one (plans/granted-organizations.md, step D) agrees with each start: the same refusal, or 200 when
+	// GitHub isn't why the start fails.
+	up := func(tok, repo, profile string) answer {
+		t.Helper()
+		a := start(tok, repo, profile)
+		owner, name, _ := strings.Cut(repo, "/")
+		q := "?use=agent"
+		if profile != "" {
+			q += "&profile=" + profile
+		}
+		c := ask(call{method: "GET", path: "/v1/owners/" + owner + "/repositories/" + name + "/access" + q, token: tok})
+		if c.status != 200 && (c.status != a.status || c.p.Code != a.p.Code || c.detail != a.detail) ||
+			c.status == 200 && (strings.Contains(a.detail, "GitHub") || strings.Contains(a.detail, "no profile")) {
+			t.Errorf("%s with %q: checked %d %s, started %d %s", repo, profile, c.status, c.detail, a.status, a.detail)
+		}
+		return a
 	}
 	extend := func(tok string) answer {
 		return ask(call{method: "POST", path: "/v1/agents/orca/extend", token: tok, body: `{"ttlSeconds":600}`})
@@ -159,7 +176,17 @@ func TestGitHubAccess(t *testing.T) {
 	refused("Bob has no access", up(bob, "Org/ro-only", "repo-ro"), 403, gen.Forbidden, "you have no access to Org/ro-only")
 	refused("another owner's repository of the same name", up(alice, "alice/rw", ""), 409, gen.Conflict, "has no access to alice/rw")
 	passed("Alice writes", up(alice, "Org/rw", ""))
-	passed("an unknown profile is the start's to refuse", up(bob, "Org/ro-only", "nowhere"))
+	refused("a name too long to declare, not for an agent", up(alice, "Org/"+strings.Repeat("x", 130), ""), 409, gen.Conflict, "has no access to")
+	refused("an unknown profile", up(bob, "Org/ro-only", "nowhere"), 400, gen.Invalid, `no profile "nowhere"`)
+	gh.err = errors.New("down")
+	refused("GitHub down", up(alice, "Org/rw", ""), 503, gen.Unavailable, "couldn't be asked about Org/rw")
+	gh.err = nil
+	for q, want := range map[string]string{"?use=other": `use "other"`, "": ""} {
+		refused("a check for "+q, ask(call{method: "GET", path: "/v1/owners/Org/repositories/rw/access" + q, token: alice}), 400, gen.Invalid, want)
+	}
+	if st, _, b := do(t, hs, call{method: "GET", path: "/v1/owners/org/repositories/RW/access?use=agent", token: alice}); st != 200 || !strings.Contains(string(b), `"Org/rw"`) {
+		t.Errorf("as GitHub spells it: %d %s", st, b)
+	}
 
 	// An extension: what the grant's scopes need. Unscoped, read is enough; scoped to GITHUB_APP_RW, write.
 	passed("an unscoped grant, Alice reads", extend(alice))
