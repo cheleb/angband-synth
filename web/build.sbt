@@ -163,14 +163,17 @@ lazy val server = project
     },
     // The development server's settings: docker-compose.yml's database, Vite's pages, the stand-in for angband-api
     // (scripts/fake-api.sh), and the API's documentation at /docs.
-    reStart / envVars ++= Map(
-      "DATABASE_USER"     -> "docker",
-      "DATABASE_PASSWORD" -> "docker",
-      "SERVER_DOCS"       -> "true",
-      "SERVER_ORIGIN"     -> "http://localhost:5173",
-      "ANGBAND_API_URL"   -> sys.env.getOrElse(
-        "ANGBAND_API_URL",
-        s"http://localhost:${sys.env.getOrElse("FAKE_API_PORT", "8888")}" // the stand-in's, scripts/fake-api.sh
+    // Read each time: sbt 2 would keep the values of the first run, whatever FAKE_API_PORT says since.
+    reStart / envVars := Def.uncached(
+      (reStart / envVars).value ++ Map(
+        "DATABASE_USER"     -> "docker",
+        "DATABASE_PASSWORD" -> "docker",
+        "SERVER_DOCS"       -> "true",
+        "SERVER_ORIGIN"     -> "http://localhost:5173",
+        "ANGBAND_API_URL"   -> sys.env.getOrElse(
+          "ANGBAND_API_URL",
+          s"http://localhost:${sys.env.getOrElse("FAKE_API_PORT", "8888")}" // the stand-in's, scripts/fake-api.sh
+        )
       )
     ),
     serverDependencies,
