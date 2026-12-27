@@ -1,6 +1,6 @@
 # The organizations a user works in: granted by an admin
 
-**Status: accepted (2026-12-26); steps A to D done, E written.** Follows the dropdown of organizations (#347), and replaces the plan to filter by each
+**Status: accepted (2026-12-26); done 2026-12-27, live on OrbStack** (steps A to E; #355, #359, #362, #364). Follows the dropdown of organizations (#347), and replaces the plan to filter by each
 user's access on GitHub (#353). Amends decision 33 of [phase-8-api-and-web.md](phase-8-api-and-web.md).
 
 ## Goal
