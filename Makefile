@@ -74,13 +74,14 @@ cache-image:
 # TEST_DATABASE_URL names a PostgreSQL (`make web-db` starts one). web-content is the last part alone, untested: what
 # the e2e tests and the published image need.
 WEB_IMAGE := web/target/image
+# testFull: sbt 2's test skips what passed before.
 WEB_SBT = server/stage
-web: WEB_SBT = scalafmtCheckAll; compile; Test/compile; test; server/stage
+web: WEB_SBT = scalafmtCheckAll; compile; Test/compile; testFull; server/stage
 web web-content:
 	cd web && sbt -batch "$(WEB_SBT)"
 	cd web/modules/client && bun install --frozen-lockfile && MOD=ESModule bun run build
 	rm -rf $(WEB_IMAGE) && mkdir -p $(WEB_IMAGE)/app $(WEB_IMAGE)/static
-	cp -R web/modules/backend/server/target/universal/stage/lib $(WEB_IMAGE)/lib
+	cp -R web/target/stage/server/lib $(WEB_IMAGE)/lib
 	mv $(WEB_IMAGE)/lib/dev.cheleb.*-SNAPSHOT.jar $(WEB_IMAGE)/app/
 	cp -R web/modules/client/dist $(WEB_IMAGE)/static/public
 	find $(WEB_IMAGE)/static -name '*.map' -delete
@@ -89,7 +90,7 @@ web web-content:
 # exception goes in web/osv-scanner.toml, with its reason and an end date. It sends package names and versions to osv.dev.
 web-vuln:
 	cd web && sbt -batch server/writeLockfile
-	osv-scanner scan source --config web/osv-scanner.toml --lockfile web/modules/backend/server/target/gradle.lockfile \
+	osv-scanner scan source --config web/osv-scanner.toml --lockfile web/target/gradle.lockfile \
 	  --lockfile web/modules/client/bun.lock
 
 web-db:
@@ -103,7 +104,7 @@ web-image:
 # working on the web UI with no cluster (plans/web-standalone.md). Built for this machine, never published.
 web-fake-image:
 	cd web && sbt -batch fakeApi/stage
-	docker build -f web/modules/backend/fake-api/Dockerfile -t angband/web-fake:dev web/modules/backend/fake-api/target/universal/stage
+	docker build -f web/modules/backend/fake-api/Dockerfile -t angband/web-fake:dev web/target/stage/fake-api
 
 # The same for the image itself, its base's packages too: fails on what a newer version fixes.
 web-image-vuln:

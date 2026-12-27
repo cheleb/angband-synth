@@ -7,4 +7,4 @@ addSbtPlugin("com.github.sbt"     % "sbt-native-packager"      % "1.13.0")
 // Dev scripts (scripts-managed/), Vite build integration
 addSbtPlugin("dev.cheleb" % "sbt-fullstack-js" % "0.0.9")
 // Restarts the server on code change (~server/reStart)
-addSbtPlugin("io.spray" % "sbt-revolver" % "0.10.0")
+addSbtPlugin("com.indoorvivants" % "sbt-revolver" % "0.11.2")

@@ -1636,3 +1636,18 @@ woken by the first grant, wrote the User's status in between. A status write giv
   matters to the decision then refuses it, and the other writer's is still kept.
 - **A test against an API server alone has no other writer.** Ours passed on a real one, without the controller. The test
   now makes the status write itself, between the read and the write.
+
+## 105. sbt 2 keeps results, and finds its own folders (2026-12-27)
+
+The web UI's build went from sbt 1.13 to 2.1. The plugins were the visible part; what could have gone wrong without an error was elsewhere.
+
+- **`test` skips what passed before.** `make web` runs `testFull`, or CI could be green on tests it didn't run. Compare the names of the tests
+  that ran before and after, not only the result: 237 both times.
+- **A task's result is cached.** One that writes a file of its own (`server/writeLockfile`) needs `Def.uncached`. Changing `api/openapi.yaml` still
+  makes the contract tests fail: tried, with a first try that changed nothing in the file and so proved nothing.
+- **A setting alone in `build.sbt` now goes to every module,** no longer to the root only: `name` gave them all one folder, and
+  `Test / fork := false` would have changed how the server's tests run. Both are the root's now.
+- **Commands go to a server in the background, which keeps the environment it started with:** `MOD=ESModule` could have built the pages in
+  development mode. `web/.sbtopts` has `--server`: one of its own for each command, as before.
+- **Its folders have the Scala version in their names** (`target/out/jvm/scala-3.10.1/server`). What the Makefile reads has a place of its own,
+  `web/target/stage` and `web/target/gradle.lockfile`.
