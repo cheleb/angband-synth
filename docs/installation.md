@@ -538,10 +538,10 @@ and back, from the page itself. The dump is private: kept out of this repository
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Page 16, step 1: count the rows, `pg_dump` to a private folder. The web UI isn't used until step 4 is done | the file has `database dump complete` | to do |
-| 2 | Merge #317; ArgoCD deploys it | the database's log: `appears to be PostgreSQL data in: /var/lib/postgresql/18/docker` | to do |
-| 3 | Page 16, step 3: `move18 docker docker-old`, and the pod again | it prints `docker-old`; the rollout ends | to do |
-| 4 | Page 16, step 4: restart the web UI, restore | `rows` says 19 and step 1's numbers; the web UI shows what waited | to do |
+| 1 | Page 16, step 1: count the rows, `pg_dump` to a private folder. The web UI isn't used until step 4 is done | the file has `database dump complete` | done 2026-12-27, by the user |
+| 2 | Merge #317; ArgoCD deploys it | the database's log: `appears to be PostgreSQL data in: /var/lib/postgresql/18/docker` | done 2026-12-27: merged at 14:52 UTC; ArgoCD `Synced` and `Healthy` on it |
+| 3 | Page 16, step 3: `move18 docker docker-old`, and the pod again | it prints `docker-old`; the rollout ends | done 2026-12-27: the volume has `18/docker-old` and `19/docker`; the pod started at 14:56 UTC, no restart since |
+| 4 | Page 16, step 4: restart the web UI, restore | `rows` says 19 and step 1's numbers; the web UI shows what waited | done 2026-12-27: 19.0, with 2 registrations, 2 repositories and no profile; the migrations have their dates of before (2026-12-14 to 25), so this is the dump's data. The web UI answers since 14:58 UTC |
 | 5 | Some days later: remove 18's folder | only `19` in `/var/lib/postgresql` | to do |
 
 ## What the full guide settled
