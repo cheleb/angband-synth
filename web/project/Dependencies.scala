@@ -1,5 +1,3 @@
-import org.portablescala.sbtplatformdeps.PlatformDepsPlugin.autoImport.*
-
 import sbt.*
 import sbt.Keys.*
 
@@ -32,17 +30,17 @@ object Dependencies {
 
   val testingDependencies =
     libraryDependencies ++= Seq(
-      "dev.zio"       %%% "zio-test"     % Versions.zio   % Test,
-      "dev.zio"       %%% "zio-test-sbt" % Versions.zio   % Test,
-      "org.scalameta" %%% "munit"        % Versions.munit % Test
+      "dev.zio"       %% "zio-test"     % Versions.zio   % Test,
+      "dev.zio"       %% "zio-test-sbt" % Versions.zio   % Test,
+      "org.scalameta" %% "munit"        % Versions.munit % Test
     )
 
   val sharedDependencies =
     libraryDependencies ++= Seq(
-      "com.softwaremill.sttp.tapir" %%% "tapir-core"       % Versions.tapir,
-      "com.softwaremill.sttp.tapir" %%% "tapir-json-zio"   % Versions.tapir,
-      "dev.cheleb"                  %%% "zio-tapir-shared" % Versions.zioLaminarTapir,
-      "dev.zio"                     %%% "zio-json"         % Versions.zioJson
+      "com.softwaremill.sttp.tapir" %% "tapir-core"       % Versions.tapir,
+      "com.softwaremill.sttp.tapir" %% "tapir-json-zio"   % Versions.tapir,
+      "dev.cheleb"                  %% "zio-tapir-shared" % Versions.zioLaminarTapir,
+      "dev.zio"                     %% "zio-json"         % Versions.zioJson
     )
 
   val domainBackendDependencies =
@@ -75,7 +73,7 @@ object Dependencies {
   // The stand-in for angband-api and GitHub's page (modules/backend/fake-api): a zio-http server of Tapir endpoints.
   val fakeApiDependencies =
     libraryDependencies ++= Seq(
-      "com.softwaremill.sttp.tapir" %% "tapir-zio-http-server"         % Versions.tapir,
+      "com.softwaremill.sttp.tapir" %% "tapir-zio-http-server"          % Versions.tapir,
       "com.atlassian.oai"            % "swagger-request-validator-core" % Versions.openApiValidator
     )
 
@@ -107,10 +105,10 @@ object Dependencies {
 
   val clientDependencies =
     libraryDependencies ++= Seq(
-      "com.raquo"           %%% "laminar"            % Versions.laminar,
-      "io.frontroute"       %%% "frontroute"         % Versions.frontroute,
-      "dev.cheleb"          %%% "zio-tapir-laminar"  % Versions.zioLaminarTapir,
-      "io.github.nguyenyou" %%% "webawesome-laminar" % Versions.webawesomeLaminar,
-      "org.scala-js"        %%% "scalajs-dom"        % Versions.scalajsDom
+      "com.raquo"           %% "laminar"            % Versions.laminar,
+      "io.frontroute"       %% "frontroute"         % Versions.frontroute,
+      "dev.cheleb"          %% "zio-tapir-laminar"  % Versions.zioLaminarTapir,
+      "io.github.nguyenyou" %% "webawesome-laminar" % Versions.webawesomeLaminar,
+      "org.scala-js"        %% "scalajs-dom"        % Versions.scalajsDom
     )
 }

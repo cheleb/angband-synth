@@ -1,11 +1,10 @@
 import org.scalajs.linker.interface.ModuleSplitStyle
 
+import com.typesafe.sbt.packager
 import Dependencies.*
 import DeploymentSettings.*
 
 val scala3 = "3.10.1"
-
-name := "Angband Mairon Console"
 
 inThisBuild(
   List(
@@ -38,7 +37,9 @@ lazy val root = project
     client
   )
   .disablePlugins(RevolverPlugin)
+  // Here, not at the top of this file: sbt 2 gives a setting on its own to every module.
   .settings(
+    name           := "Angband Mairon Console",
     publish / skip := true
   )
 
@@ -125,6 +126,7 @@ lazy val fakeApi = project
       IO.copyFile(contract, copy)
       Seq(copy)
     }.taskValue,
+    Universal / packager.Keys.stagingDirectory := (ThisBuild / baseDirectory).value / "target" / "stage" / "fake-api",
     fakeApiDependencies,
     testingDependencies,
     serverOverrides,
@@ -147,11 +149,15 @@ lazy val server = project
   .dependsOn(fakeApi % Test)
   .settings(
     fork := true,
+    // What the Makefile and the images read has a fixed place: sbt 2's own folders have the Scala version in their names.
+    Universal / packager.Keys.stagingDirectory := (ThisBuild / baseDirectory).value / "target" / "stage" / "server",
     // sbt has no lock file, and its jars don't all say what they are: the scanner reads this one, in Gradle's format.
-    writeLockfile := {
-      val file    = target.value / "gradle.lockfile"
-      val modules = (Runtime / externalDependencyClasspath).value.flatMap(_.get(moduleID.key))
-      val lines   = modules.map(m => s"${m.organization}:${m.name}:${m.revision}=runtimeClasspath").distinct.sorted
+    writeLockfile := Def.uncached { // written each time: sbt 2 keeps a task's result otherwise
+      val file    = (ThisBuild / baseDirectory).value / "target" / "gradle.lockfile"
+      val modules = (Runtime / externalDependencyClasspath).value
+        .flatMap(_.get(moduleIDStr))
+        .map(Classpaths.moduleIdJsonKeyFormat.read)
+      val lines = modules.map(m => s"${m.organization}:${m.name}:${m.revision}=runtimeClasspath").distinct.sorted
       IO.writeLines(file, "# Written by server/writeLockfile" +: lines :+ "empty=")
       file
     },
@@ -211,5 +217,3 @@ lazy val client = project
     clientDependencies,
     publish / skip := true
   )
-
-Test / fork := false
