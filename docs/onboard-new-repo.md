@@ -46,6 +46,7 @@ angband logs <agent>                             # angband-authz's decisions: an
 
 | Symptom | Missing |
 |---|---|
+| `angband up` says "an admin hasn't granted you …" | the organization, granted to you by an Angband admin ([page 14](guide/14-users.md#the-organizations-a-user-works-in-by-grant)) |
 | `angband up` is refused, naming the repository and your access on GitHub | your own access: a collaborator or a team on GitHub |
 | `angband up` says "Angband's GitHub App has no access to …" | step 2 (the installation) |
 | `angband up` says "Angband isn't installed on …" | the organization isn't onboarded, or its `GitHubInstallation` isn't accepted ([another organization](onboard-organization.md#another-organization)) |

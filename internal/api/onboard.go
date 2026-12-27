@@ -223,7 +223,7 @@ func (s *Server) ListOrganizations(ctx context.Context, _ gen.ListOrganizationsR
 }
 
 // ListOwners is what any user may choose a repository's owner from: the organizations a start isn't refused for
-// (NotInstalled), by name.
+// (NotInstalled, mayWorkIn), by name.
 func (s *Server) ListOwners(ctx context.Context, _ gen.ListOwnersRequestObject) (gen.ListOwnersResponseObject, error) {
 	out := gen.ListOwners200JSONResponse{Owners: []string{}, Others: true}
 	if s.Catalog == nil {
@@ -240,6 +240,8 @@ func (s *Server) ListOwners(ctx context.Context, _ gen.ListOwnersRequestObject) 
 			out.Owners = append(out.Owners, o.Spec.Owner)
 		}
 	}
+	u := sessionOf(ctx).user
+	out.Owners = slices.DeleteFunc(out.Owners, func(o string) bool { return mayWorkIn(u, o) != nil })
 	slices.SortFunc(out.Owners, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	return out, nil
 }

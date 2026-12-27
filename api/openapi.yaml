@@ -310,8 +310,9 @@ paths:
       operationId: grantUserOrganization
       summary: Grant a user a GitHub organization to work in (an admin's)
       description: |
-        Nothing requires it yet, but for `federated` there; agents and repositories will
-        (plans/granted-organizations.md). Granted already, it stays. Not for a pending user, nor an organization
+        On the repositories of `owner`, whatever their access on GitHub, a user without it starts and extends no agent,
+        declares or changes no repository, and their labels start no run (plans/granted-organizations.md). An agent that
+        runs when it is taken back keeps its grant until it expires. Granted already, it stays. Not for a pending user, nor an organization
         Angband doesn't know (`409`). An admin may grant themselves.
       responses:
         '200':
@@ -507,7 +508,9 @@ paths:
       operationId: listOwners
       summary: The GitHub organizations whose repositories Angband can work in
       description: |
-        For any user: what to choose a repository's owner from. Those that are `ready` only, by name; what each is
+        For any user: what to choose a repository's owner from. Those that are `ready` and that an admin granted them
+        only (`PUT /users/{user}/organizations/{owner}`): on another's repositories, no agent starts or is extended, and
+        nothing is declared (`403`, `forbidden`). By name; what each is
         exactly, and the others, are an admin's (`GET /organizations`). A user's own access to a repository is GitHub's
         to say, when an agent starts or a repository is declared.
       responses:

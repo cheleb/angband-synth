@@ -150,7 +150,12 @@ agent; its image's contract; the clone. With `Accept: text/event-stream`, each s
 it happens, then `done` with the agent, or `error` with a problem. Otherwise the answer comes once the agent is up.
 Asking again is harmless: it resumes a start that stopped half-way.
 
-**GitHub decides first** (decision 33, step 13a). Before anything is made, the API asks GitHub, with the App's
+**An admin's grant, then GitHub** ([granted-organizations.md](../../plans/granted-organizations.md)). A repository of an
+organization no admin granted the caller is `403 forbidden` ("an admin hasn't granted you `<owner>`"), and GitHub isn't
+asked: at a start, at an extension, and to declare or change a repository, for admins too
+([page 14](14-users.md#the-organizations-a-user-works-in-by-grant)).
+
+**GitHub decides next** (decision 33, step 13a). Before anything is made, the API asks GitHub, with the App's
 `GITHUB_APP_CHECK`, whether the App's installation reaches the repository (`409 conflict` otherwise) and what the
 caller's own access to it is. A profile whose repository-scoped secrets may write (the catalog's `permissions`: `write`
 or `admin` on anything) needs `write`; one that only reads needs `read`; a catalog that can't be read counts as writing.
@@ -162,8 +167,8 @@ repository's organization's installation** (step 14c): an accepted `GitHubInstal
 (`ANGBAND_PH_GITHUB_APP_CHECK__<OWNER>`), or the catalog's. An organization with no accepted installation is `409
 conflict` before GitHub is asked: "Angband isn't installed on `<owner>`", or "Angband's installation on `<owner>` isn't
 accepted (`<reason>`)" ([onboarding one](../onboard-organization.md#another-organization)). The same goes for declaring a repository. Without
-`api.repositories`, GitHub isn't asked: the App's installation is then the only limit, or a catalog ceiling if a
-secret has one.
+`api.repositories`, GitHub isn't asked: the admin's grant and the App's installation are then the only limits, and a
+catalog ceiling if a secret has one.
 
 **What the user can act on is a problem with a code**, not `internal`: a name, profile or credential that doesn't
 exist is `400 invalid`; a name another repository's agent has is `409 name_taken`; a grant angband-authz refused or an
@@ -272,7 +277,7 @@ With `api.organizations.enabled`, an admin adds a GitHub organization through Gi
 | `PUT /v1/organizations/{owner}/anthropic` `{name?}` | its link to an Anthropic organization (step 16c), on any object, onboarded here or by hand: only to one that is `ready`, `{}` for none. An old catalog's own installation (`409`) is made an object first (step 17). `GET /v1/organizations` says each one's `anthropic`: `none`, or the linked one's state (`missing` when it's gone); an old catalog's own has none, and a `detail` |
 | `GET /v1/anthropic-organizations` | the `AnthropicOrganization`s, by name and state: never their IDs |
 
-**What anyone may read** is `GET /v1/owners`: the names of the organizations that are ready, to choose a repository's
+**What anyone may read** is `GET /v1/owners`: the names of the organizations that are ready and granted to them, to choose a repository's
 owner from (`others`: an owner it doesn't list may do too, with an old catalog whose own installation names none).
 
 **The link is the admins'; the Anthropic organizations are an operator's** (plans/anthropic-organizations.md, decision

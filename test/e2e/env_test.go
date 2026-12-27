@@ -120,14 +120,16 @@ func setup() (*env, error) {
 	return e, nil
 }
 
-// federatedBaseline gives Alice and Bob, and only them, the organization's access on the test repository's
-// organization, for agents and runs (step 15b: without it, the default credential, federated, is refused): exactly
-// that, whatever a test left. Carol has none.
+// federatedBaseline gives Alice, Bob and Carol the test organizations to work in (plans/granted-organizations.md: without
+// one, nothing starts there), and Alice and Bob, and only them, the organization's access on the test repository's
+// organization, for agents and runs (step 15b: without it, the federated credential is refused): exactly that, whatever a
+// test left.
 func (e *env) federatedBaseline(ctx context.Context) error {
 	owner, _, _ := strings.Cut(e.repo, "/")
-	for _, id := range []string{aliceID, bobID} {
-		for _, p := range []string{`{"spec":{"federated":null}}`,
-			fmt.Sprintf(`{"spec":{"federated":{%q:{"agents":true,"runs":true}}}}`, strings.ToLower(owner))} {
+	orgs := fmt.Sprintf(`{"spec":{"federated":null,"organizations":[%q,"org-b","org-c"]}}`, strings.ToLower(owner))
+	federated := fmt.Sprintf(`{"spec":{"federated":{%q:{"agents":true,"runs":true}}}}`, strings.ToLower(owner))
+	for id, patches := range map[string][]string{aliceID: {orgs, federated}, bobID: {orgs, federated}, carolID: {orgs}} {
+		for _, p := range patches {
 			if _, err := e.dyn.Resource(userGVR).Patch(ctx, id, types.MergePatchType, []byte(p), metav1.PatchOptions{}); err != nil {
 				return err
 			}

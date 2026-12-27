@@ -23,6 +23,7 @@ angband login --api https://<api.host> --ca angband-ca.crt     # prints a code t
 ## 3. A first agent
 
 ```sh
+angband users organizations <you> <owner> grant         # as an admin: the organizations each user works in, yours too
 angband up <owner/repo>                                 # one the GitHub App is installed on, and listed in the catalog
 angband check <agent>                                   # every rule: pass
 angband exec <agent> -- git ls-remote origin            # GitHub, through the gateway
@@ -34,6 +35,7 @@ angband down <agent>
 
 | What you see | What to look at |
 |--------------|-----------------|
+| `an admin hasn't granted you …` | the first command above, run by an admin (`api.admins`) |
 | `credential unavailable for secret GITHUB_APP_RW` | `kubectl -n angband-egress logs deploy/angband-authz \| grep '"deny"'`: its `detail` has GitHub's answer. `Integration not found`: the client ID or the key isn't this app's |
 | `Angband's GitHub App has no access to …`, or GitHub refuses the token (the deny's `detail`) | the App's installation, on GitHub: add the repository there |
 | `invalid x-api-key` | the Anthropic key in the store: `scripts/store.sh put` again |

@@ -52,6 +52,7 @@ A refusal stays: asking again doesn't change it. `angband users add <handle>` is
 - **Not your own state:** another admin changes it.
 - **Organizations** (active and suspended users): those they work in, granted from the ones Angband knows, and taken back
   (asked first), as `angband users organizations` does ([page 14](14-users.md#the-organizations-a-user-works-in-by-grant)).
+  **Required:** without one, they start no agent and declare no repository there. Grant it once someone is approved.
 - **The organization's Claude access** (active and suspended users): granted in one of those organizations, for their agents,
   their runs or both, and taken back, as `angband users federated` does ([page 14](14-users.md#the-organizations-claude-access-by-grant)).
   An admin may grant themselves.

@@ -156,6 +156,8 @@ decides (phase 8, decision 21). The admins are users, listed by id in `api.admin
 2. An admin runs `angband users` (those waiting come first), checks the GitHub account, then `angband users approve
    <handle>`, or `reject`.
 3. Once approved, angband-users makes their namespace and the same login works, within seconds.
+4. The admin grants them the organizations they work in ([below](#the-organizations-a-user-works-in-by-grant)): `angband users
+   organizations <handle> <organization> grant`. Until then they start nothing.
 
 **Someone who hasn't asked:** `angband users add <handle>` makes them a user at once. The API asks GitHub whose the
 handle is, and the `User` gets that account's number. An organization is refused, and so is a handle that GitHub doesn't
@@ -183,16 +185,22 @@ ClusterRole `angband-api-admins`, and an admission policy (`angband-api-signup`)
 
 ## The organizations a user works in, by grant
 
-**An admin grants a user each GitHub organization they work in** (step B of
-[plans/granted-organizations.md](../../plans/granted-organizations.md)):
+**An admin grants a user each GitHub organization they work in**
+([plans/granted-organizations.md](../../plans/granted-organizations.md)):
 
 ```sh
 angband users organizations <handle> <organization> grant|revoke
 angband users                                                    # ORGANIZATIONS: org-a,org-b
 ```
 
-- **Only the organization's Claude access (below) requires it so far.** Agents and repositories will, in a later step: until
-  then, access on GitHub is enough for them. **Grant everyone theirs before that step goes live,** admins included.
+- **It is required (step C), and so is their access on GitHub.** Without it, on that organization's repositories, whatever
+  GitHub says, which isn't asked:
+  - **angband-api** starts and extends no agent, and declares or changes no repository: `403`, "an admin hasn't granted you
+    `<organization>`". Removing what they declared still works. `GET /v1/owners` lists theirs only.
+  - **The controller** starts no run on their label: the issue's comment says why.
+- **Admins need it too.** A new user has none: grant it once they're approved.
+- **Taken back, a running agent keeps its grant until it expires,** as when access is lost on GitHub: it can't be extended.
+  To stop it now, `angband down`, or suspend them and stop it.
 - **On the `User`**, as `spec.organizations`: logins, lower-cased. The chart never renders it, so ArgoCD leaves it as it is.
   The web UI's *Admin*, *Users* does the same ([page 16](16-web.md#the-users-for-the-admins)); a user sees theirs in `GET /v1/me`.
 - **An organization Angband knows** (`409` otherwise), ready or not. Not for a pending user: approve them first. An admin
@@ -257,7 +265,8 @@ In this order: each step needs the one before it. It is how the first user was a
    again to renew the token). It lives in `angband-users`, not an agents' namespace: there, anyone who can create pods
    or Jobs (the controller included) could run a pod as it, and act as the user. Check it with `kubectl auth can-i
    create pods --subresource exec` (`can-i create pods/exec` always says no: a subresource is asked with `--subresource`).
-6. **Their first agent.** With the API on: `angband login --api https://<api.host>` (with `--ca` when its CA isn't a
+6. **Their organizations:** an admin grants each ([above](#the-organizations-a-user-works-in-by-grant)), or nothing starts.
+7. **Their first agent.** With the API on: `angband login --api https://<api.host>` (with `--ca` when its CA isn't a
    public one), then `angband up <owner/repo>` (with `--anthropic personal` for their subscription); their
    `githubId` in the list is what lets them in. Without it, from their context: `export
    KUBECONFIG=~/.kube/angband-<name>`, then the same commands. Their preference, if any, is theirs to set:
@@ -301,6 +310,9 @@ context. Then the environment's old value can go: `scripts/store.sh delete --env
 | T150a | A user with no grant: `federated` refused at `up` before anything is made, with what to do |
 | T150b | A grant written by hand with the federated secret for a user without the grant isn't accepted (`FederatedNotGranted`), and is once an admin grants it |
 | T150c | A user granted for agents only: their agent works, their labelled run is refused with what to do; the grant taken back: their running agent's grant no longer accepted, `extend` refused |
+| T160a | An organization taken back from a user with access on GitHub: no start, declaration or extension; their running agent keeps its grant |
+| T160b | Their label starts nothing, and the issue says why |
+| T160c | Granted again: their agent is extended, their label starts a run |
 | T123c | angband-users can't put anyone else in that list, nor write another ClusterRole |
 | T123d | Suspended: refused, and off the list |
 | T124a | `angband signup`: pending, with no namespace, and refused everything but who they are |

@@ -315,6 +315,11 @@ func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor, owner
 	if !ok {
 		return target{}, fmt.Sprintf("the label `%s` runs as the person who put it on, and @%s is not one of this cluster's users", t.Label, actor), nil
 	}
+	// The organizations they work in are an admin's to grant (plans/granted-organizations.md), as for their agents.
+	if !slices.Contains(u.Organizations, strings.ToLower(owner)) {
+		return target{}, fmt.Sprintf("no Angband admin granted @%s the organization %s: one grants it (angband users organizations %s %s grant)",
+			actor, owner, u.GitHub, owner), nil
+	}
 	ns := agent.UserNamespace(u.ID)
 	prefs, err := c.Runs.Preferences(ctx, ns)
 	if pe := (*PreferenceError)(nil); errors.As(err, &pe) {
