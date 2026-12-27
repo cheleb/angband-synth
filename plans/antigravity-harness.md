@@ -1,6 +1,6 @@
 # Antigravity, a second harness
 
-**Status: proposed (2026-12-23).** Step 18. It replaces 7c ([phase-7-next.md](phase-7-next.md), Gemini CLI, postponed
+**Status: accepted; 18a, the spike, done (2026-12-28): go.** Step 18. It replaces 7c ([phase-7-next.md](phase-7-next.md), Gemini CLI, postponed
 on 2026-12-10): the Antigravity CLI (`agy`) is Google's successor to the Gemini CLI. OpenCode comes after it, and the
 two together say what to generalize.
 
@@ -29,11 +29,41 @@ Sources are secondary blogs and Google's install page, which is why 18a comes fi
 - **Vertex AI:** a route exists through Application Default Credentials (`AGY_ADC_AUTH`, or `enableAdc` in the settings), and so does workload identity federation. Whether they work headless is unconfirmed.
 - **Terms:** whether calling `agy` from another tool is acceptable is an open question on Google's forum. Like `allowPersonal`, the chart keeps it off until the operator has read them.
 
+## What 18a found (2026-12-28, `agy` 1.6.4)
+
+Two setups, no product code. **The recorder:** `agy` in the agent image, on a network with no way out, where every name
+led to a server of ours that wrote down each request. **The gateway:** the e2e kind cluster, with one more provider and
+one more catalog secret, that host routed to the real Google.
+
+| Question | Answer |
+|----------|--------|
+| **How the key travels** | A header, `X-Goog-Api-Key`, on `generativelanguage.googleapis.com`. angband-authz swaps it with **catalog data only**: `surfaces: [x-goog-api-key]` |
+| **Through the gateway** | The placeholder swapped (`allow`, `secrets: [GEMINI_API_KEY]`); Google refused the made-up key we stored. An agent whose grant has no such secret is refused, and `agy` prints angband-authz's words |
+| **With a valid key** | Yes: with Gemini 3.6 Flash, `agy -p` fixed a bug in a file, ran a command and gave its output (93 s for 5 calls, nearly all of it waiting for Google). The key was nowhere in the agent: its variable held the placeholder, and no file in HOME or `/tmp` had a key |
+| **The free tier** | It allows **no request at all** to `agy`'s default model, Gemini 4 Neon (429, `limit: 0`), and its Flash models were overloaded: 3.6 answered in 2 to 42 s, with some 503s; 3.7 and 3.8 not once with an answer. The gateway's log shows the wait was Google's |
+| **Its CA** | `SSL_CERT_FILE` is enough; without it, `agy` refuses the gateway's certificate and exits with 3 |
+| **No terminal** | `agy -p … --output-format json </dev/null` works: 0 with an answer, 1 without a key |
+| **The setting it needs** | `{"modelProvider": "gemini"}` in `~/.gemini/antigravity-cli/settings.json`. Without it, `-p` waits 60 s for a Google sign-in, even with a key |
+| **First interactive start** | A setup that begins with a colour scheme; no sign-in with that setting. What marks it done: to find in 18b |
+| **The other hosts** | `play.googleapis.com/log` (telemetry, every run) and `www.gstatic.com` (the plugin marketplaces, interactive only). It works without either |
+| **Telemetry** | No switch: `enableTelemetry` is kept with a Google account, not read from the file. Blocked, it makes **every run end 5 s late**. With `play.googleapis.com` at `127.0.0.1` in the pod's `hostAliases`, no wait |
+| **Updates** | `AGY_CLI_DISABLE_AUTO_UPDATE` is in the binary, not in the documentation. No update call was seen in 28 s, with or without it |
+| **The image** | GitHub releases for Linux arm64 and x64, with a sha256 each: 122 to 133 MB packed, 355 MB unpacked (arm64). glibc only |
+| **A Google sign-in** (decision 6) | It refreshes at `oauth2.googleapis.com/token`, with the refresh token in the request's **body**, then calls `*-pa.googleapis.com`. angband-authz swaps headers only, and we found no long-lived token like `claude setup-token`'s |
+
+**So:**
+- **18b and 18c: go.**
+- **18c's guide says it:** a key from a project with billing, or a Flash model chosen (`--model`, or `model` in the settings). The free
+  tier's refusal is long, and doesn't say that another model would work.
+- **18b** also needs the settings file in the wrapper, and the telemetry host's alias in agents' pods.
+- **18f doesn't fit as it stands.** angband-authz would have to hold the refresh token and refresh it itself, as it mints the App's
+  tokens. Not worth planning before 18c, and the terms question comes first.
+
 ## Decisions
 
 | # | Topic | Proposal |
 |---|-------|----------|
-| 1 | **The personal credential** | The user's own Gemini API key, a personal secret like `CLAUDE_OAUTH` (scope user, `angband secrets set GEMINI_API_KEY`). The agent's `GEMINI_API_KEY` holds a placeholder, and angband-authz swaps it on `generativelanguage.googleapis.com`. 18a checks how `agy` sends the key: a header (`x-goog-api-key`) is swapped as today; a query parameter (`?key=`) needs a new surface. A free key comes from Google AI Studio with any Google account. |
+| 1 | **The personal credential** | The user's own Gemini API key, a personal secret like `CLAUDE_OAUTH` (scope user, `angband secrets set GEMINI_API_KEY`). The agent's `GEMINI_API_KEY` holds a placeholder, and angband-authz swaps it on `generativelanguage.googleapis.com`. 18a checks how `agy` sends the key: a header (`x-goog-api-key`) is swapped as today; a query parameter (`?key=`) needs a new surface. A free key comes from Google AI Studio with any Google account, but it can't use the default model (18a). |
 | 2 | **The organization's access** | Vertex AI through Google Cloud workload identity federation: angband-authz trades its service account token at `sts.googleapis.com` for a Google access token, as it does with Anthropic, and caches one per organization. On the organization's side: a Google Cloud project with billing, and a workload identity pool provider that trusts the cluster's issuer and subject. |
 | 3 | **Its object** | A new cluster-scoped kind, `GoogleCloudProject`: its project, location, pool and provider, IDs only, checked by angband-authz like an `AnthropicOrganization`. `GitHubInstallation.spec` gains `google:`, linked by an admin like `anthropic:`. One provider-typed kind for both waits for OpenCode. |
 | 4 | **The image** | `agy` in the same agent image, with a second wrapper that writes its settings (`modelProvider`) before the first run. The image contract test covers both programs. On OrbStack, `make agent-image` after the change. |
