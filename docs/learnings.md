@@ -955,7 +955,8 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
   every Secret, and each new one is a values file and a command.
 - **PostgreSQL's image reads its password once,** when its volume is empty. The store's copy can change without it.
 - **Since PostgreSQL 18, its image keeps data in a directory per major version.** The volume goes one level higher than in
-  older examples, and a new major version starts empty beside the old data.
+  older examples. A new major version refuses to start beside the old data (corrected 2026-12-27: this said it starts empty,
+  which nobody had tried. A rehearsal on a copy took a minute, and changed the procedure).
 - **PostgreSQL's first start listens on its socket before its port.** A readiness probe over the socket says yes too early.
 - **A scan that always fails is one nobody reads.** Debian leaves some vulnerabilities open, so the image's scan fails only
   on what a newer version fixes, and counts the others. Try it on an old image first: it has to be able to fail.
