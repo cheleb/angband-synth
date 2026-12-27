@@ -1645,6 +1645,9 @@ The web UI's build went from sbt 1.13 to 2.1. The plugins were the visible part;
   that ran before and after, not only the result: 237 both times.
 - **A task's result is cached.** One that writes a file of its own (`server/writeLockfile`) needs `Def.uncached`. Changing `api/openapi.yaml` still
   makes the contract tests fail: tried, with a first try that changed nothing in the file and so proved nothing.
+- **A task that reads the environment is cached too, across folders and restarts.** `reStart / envVars` kept `FAKE_API_PORT=18888` from a test, and
+  the development server then called that port with nothing set: "Angband doesn't answer". It needs `Def.uncached`. Missed at first: the server
+  had been seen starting and restarting, but nobody had logged in.
 - **A setting alone in `build.sbt` now goes to every module,** no longer to the root only: `name` gave them all one folder, and
   `Test / fork := false` would have changed how the server's tests run. Both are the root's now.
 - **Commands go to a server in the background, which keeps the environment it started with:** `MOD=ESModule` could have built the pages in
