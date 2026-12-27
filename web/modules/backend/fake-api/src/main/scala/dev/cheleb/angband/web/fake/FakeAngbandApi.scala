@@ -391,14 +391,16 @@ final class FakeAngbandApi private (
     ZStream.fromZIO(state.get).flatMap { s =>
       if s.agentOf(user, name).exists(_.repository != wanted.repository) then
         ZStream.succeed(stopped(problem(409, "name_taken", s"agent $name already exists, for another")))
-      else if !wanted.repository.startsWith("angband/") then
-        ZStream(
-          say(s"grant $name"),
-          stopped(
-            problem(409, "conflict", s"grant $name not accepted: ${wanted.repository} isn't one of the GitHub App's")
+      else
+        s.mayStart(user, wanted.repository, wanted.profile)
+          .fold(
+            refused => ZStream.succeed(stopped(refused)),
+            // One that angband-authz refuses, once it's begun.
+            full =>
+              if full == "angband/refused" then
+                ZStream(say(s"grant $name"), stopped(problem(409, "conflict", s"grant $name not accepted")))
+              else goesOn
           )
-        )
-      else goesOn
     }
 
   private def stopped(why: Problem) = ServerSentEvent(Some(why.toJson), Some(StartEvent.error))
@@ -544,10 +546,38 @@ final class FakeAngbandApi private (
 
   private val owners = AngbandApi.owners
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
-    .serverLogicSuccess(_ =>
+    .serverLogicSuccess(user =>
       _ =>
         state.get.map(s =>
-          OwnerList(s.organizations.filter(_.state == "ready").map(_.owner).sortBy(_.toLowerCase), others = false)
+          OwnerList(
+            s.organizations
+              .filter(o => o.state == "ready" && user.organizations.contains(o.owner.toLowerCase))
+              .map(_.owner)
+              .sortBy(_.toLowerCase),
+            others = false
+          )
+        )
+    )
+
+  private val ownerRepositories = AngbandApi.ownerRepositories
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      owner =>
+        state.get.map(
+          _.mayWorkIn(user, owner)
+            .map(_ => OwnerRepositoryList(reached.getOrElse(owner.toLowerCase, Nil).sortBy(_.toLowerCase)))
+        )
+    )
+
+  private val repositoryAccess = AngbandApi.repositoryAccess
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogic(user =>
+      (owner, repo, use, profile) =>
+        state.get.map(s =>
+          (use match
+            case RepositoryUse.Agent       => s.mayStart(user, s"$owner/$repo", profile)
+            case RepositoryUse.Declaration => s.mayDeclare(user, s"$owner/$repo")
+          ).map(RepositoryAccess(_))
         )
     )
 
@@ -818,6 +848,8 @@ final class FakeAngbandApi private (
       updateRepository,
       removeRepository,
       owners,
+      ownerRepositories,
+      repositoryAccess,
       listOrganizations,
       startOrganization,
       finishOrganizationApp,
@@ -896,7 +928,7 @@ object FakeAngbandApi:
 
   /**
    * An old catalog's own installation (step 17: no link, its detail says so),
-   * and one a cluster admin applied by hand.
+   * and two a cluster admin applied by hand.
    */
   val knownOrganizations = List(
     Organization(
@@ -906,6 +938,14 @@ object FakeAngbandApi:
       detail = Some("the catalog's own installation, and the catalog's Anthropic organization: an old catalog")
     ),
     Organization(
+      "angband",
+      managed = false,
+      "ready",
+      app = Some("Iv1.angband"),
+      installationId = Some("4242"),
+      anthropic = Some(AnthropicLink(state = "none"))
+    ),
+    Organization(
       "org-b",
       managed = false,
       "ready",
@@ -913,6 +953,26 @@ object FakeAngbandApi:
       installationId = Some("4343"),
       anthropic = Some(AnthropicLink(state = "none"))
     )
+  )
+
+  /**
+   * What Angband's GitHub App reaches, by owner. In `angband`, any other name
+   * does too: the specs make some up.
+   */
+  val reached: Map[String, List[String]] = Map(
+    "angband" -> List(
+      "alices-tools",
+      "beacon",
+      "compass",
+      "grond",
+      "harbor",
+      "lantern",
+      "orca",
+      "palantir",
+      "quill",
+      "silmaril"
+    ),
+    "org-b" -> List("angband-spike", "Tools")
   )
 
   val knownAnthropic = List(
@@ -1170,18 +1230,68 @@ object FakeAngbandApi:
       copy(repositories = repositories.filterNot(_.repository.equalsIgnoreCase(r.repository)) :+ r)
 
     /**
-     * The GitHub App reaches the owner `angband`'s, and everyone is admin of
-     * them but of those named `alices-`.
+     * As angband-api, before GitHub is asked: an organization that is ready,
+     * and granted.
      */
+    def mayWorkIn(user: User, owner: String): Either[Problem, Unit] =
+      if !known(owner).exists(_.state == "ready") then
+        Left(problem(409, "conflict", s"Angband isn't installed on $owner"))
+      else if !user.organizations.contains(owner.toLowerCase) then
+        Left(
+          problem(
+            403,
+            "forbidden",
+            s"an admin hasn't granted you $owner: ask one (angband users organizations ${user.github} $owner grant)"
+          )
+        )
+      else Right(())
+
+    /**
+     * The repository, as GitHub spells it, if the App reaches it (`reached`).
+     */
+    private def onGitHub(user: User, name: String): Either[Problem, String] =
+      val (owner, repo) = name.splitAt(name.indexOf('/'))
+      mayWorkIn(user, owner).flatMap(_ =>
+        reached
+          .getOrElse(owner.toLowerCase, Nil)
+          .find(_.equalsIgnoreCase(repo.drop(1)))
+          .map(known => s"${owner.toLowerCase}/$known")
+          .orElse(Option.when(owner.equalsIgnoreCase("angband"))(name))
+          .toRight(problem(409, "conflict", s"Angband's GitHub App has no access to $name"))
+      )
+
+    /**
+     * Everyone writes them, and is their admin, but of those named `alices-`:
+     * only Alice does.
+     */
+    private def alices(user: User, name: String) = name.contains("/alices-") && user.github != alice.github
+
+    def mayDeclare(user: User, name: String): Either[Problem, String] =
+      onGitHub(user, name)
+        .filterOrElse(!alices(user, _), problem(403, "forbidden", s"you aren't an admin of $name on GitHub"))
+        .filterOrElse(
+          full => !repositories.exists(_.repository.equalsIgnoreCase(full)),
+          problem(409, "conflict", s"$name is declared already")
+        )
+
+    def mayStart(user: User, name: String, profile: Option[String]): Either[Problem, String] =
+      profile.filterNot(p => profiles.exists(_.name == p)) match
+        case Some(unknown) => Left(problem(400, "invalid", s"no profile \"$unknown\""))
+        case None          =>
+          onGitHub(user, name).filterOrElse(
+            !alices(user, _),
+            problem(403, "forbidden", s"you have read access to $name on GitHub; this agent needs write")
+          )
+
     def declare(user: User, name: String, wanted: RepositoryTriggers): (Either[Problem, DeclaredRepository], State) =
-      if !name.startsWith("angband/") then
-        (Left(problem(409, "conflict", s"Angband's GitHub App has no access to $name")), this)
-      else if name.startsWith("angband/alices-") && user.github != alice.github then
-        (Left(problem(403, "forbidden", s"you aren't an admin of $name on GitHub")), this)
-      else if repositories.exists(_.repository.equalsIgnoreCase(name)) then
-        (Left(problem(409, "conflict", s"$name is declared already")), this)
-      else
-        written(user, DeclaredRepository(name, Nil, "", Nil, None, Some(user.github), createdAt = Some(since)), wanted)
+      mayDeclare(user, name) match
+        case Left(refused) => (Left(refused), this)
+        case Right(full)   =>
+          written(
+            user,
+            DeclaredRepository(full, Nil, "", Nil, None, Some(user.github), createdAt = Some(since)),
+            wanted
+          )
 
     def change(user: User, name: String, wanted: RepositoryTriggers): (Either[Problem, DeclaredRepository], State) =
       changeable(user, name) match
@@ -1306,16 +1416,26 @@ object FakeAngbandApi:
     User(idOf(a.githubId), a.github, a.githubId, state, createdAt = Some(since))
 
   /**
+   * Those an admin granted them.
+   */
+  private[fake] def workingIn(user: User, organizations: String*) = user.copy(organizations = organizations.toList)
+
+  /**
    * When everything here was made: the contract has a time on users and
    * repositories, and the pages don't show it.
    */
   private[fake] val since = OffsetDateTime.parse("2026-12-01T09:00:00Z")
 
   /**
-   * Alice and Bob, and Carol, suspended: Dan and Erin are nobody yet.
+   * Alice and Bob, who work in `angband`, and Carol, suspended: Dan and Erin
+   * are nobody yet.
    */
   private[fake] def defaultUsers =
-    List(userOf(alice, UserState.active), userOf(bob, UserState.active), userOf(carol, UserState.suspended))
+    List(
+      workingIn(userOf(alice, UserState.active), "angband"),
+      workingIn(userOf(bob, UserState.active), "angband"),
+      userOf(carol, UserState.suspended)
+    )
 
   def agentOf(
     name: String,

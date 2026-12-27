@@ -1414,6 +1414,14 @@ body:has(.agents-page) header.app-header a {
   appearance: auto;
 }
 
+/* Room for two lines, empty or not: an answer doesn't push the buttons away. */
+.repository-access {
+  min-height: 2.6em;
+  margin: 0.4rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.3;
+}
+
 .repository-field textarea.scene-field {
   height: auto;
   padding: 0.6rem 0.75rem;

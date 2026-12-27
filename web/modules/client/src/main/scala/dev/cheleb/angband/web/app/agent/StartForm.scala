@@ -76,7 +76,8 @@ object StartForm:
       cls := "repository-form",
       RepositoryField(
         repository,
-        "Cloned into the agent's workspace. Angband's GitHub App must have access to it."
+        "Cloned into the agent's workspace. Angband's GitHub App must have access to it.",
+        Some(profile)
       ),
       Forms.field(
         "Name",

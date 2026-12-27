@@ -146,6 +146,10 @@ angband-authz's log ──▶ angband-api ──▶ angband-web ──Server-Sen
 *Start an agent*: its repository, a profile, a credential for each provider (yours to begin with, if you have a preference), and for how long.
 The form says what each profile may use and reach. It does what `angband up` does, and the same checks answer.
 
+- **The repository:** its organization, among those an admin granted you, then its name. The field offers the repositories Angband's GitHub App
+  reaches there, **private ones too**, and takes any name typed, or `owner/name` pasted. A name offered isn't a promise: once it's picked, or you
+  leave the field, angband-api says there whether you may use it, with the profile chosen. *Start* doesn't wait for that, and checks again.
+- **"No organization is granted to you"?** Ask an admin ([page 14](14-users.md#the-organizations-a-user-works-in-by-grant)).
 - **It goes on if you leave the page,** unlike `angband up` when you close the terminal. The agent's page shows its steps as they come, and finds
   them again for ten minutes after the end.
 - **It stopped half-way?** The page says why, and *Try again* resumes it. If angband-web restarts meanwhile, the steps are lost: start the same
@@ -221,7 +225,7 @@ page adds **what it writes, live**, then *complete*.
 
 **The database holds what waits, the cluster what is live:** never two copies of the same thing.
 
-1. *Add a repository*: `owner/name`, a profile, and its triggers. A trigger is a label and a command, with **one argument on each line**: no
+1. *Add a repository*: chosen [as for an agent](#starting-one), and checked there for what *Up* needs; a profile, and its triggers. A trigger is a label and a command, with **one argument on each line**: no
    shell reads it, so there's nothing to quote.
 2. *Up*. angband-api checks it all now, as you: you're its admin on GitHub, the GitHub App reaches it, its profile is one triggers may use here. A
    refusal says which, and what you saved stays.
@@ -500,6 +504,7 @@ scripts/objects.sh restore --apply angband-objects.json    # does it
 |------|---------------|
 | T136a | Bob saves a repository: no object exists. An admin sees it, Carol doesn't, and neither can put it up |
 | T136b | Not its admin on GitHub, or the organization's access written straight into the database: refused at *Up*. A second person is told whose it is |
+| T136f | The form: the organization's repositories, and the check of one, which answers as *Up* and a start do; not to a stranger, nor for an organization Angband isn't in |
 | T136c | Changed, the old trigger still runs until *Apply*. *Down* is refused during the run, for an admin and the CLI too |
 | T136d | Up, nothing waits. Down, its settings are saved and its label starts nothing; up again, it does |
 | T136e | The changes that wait lost, then restored with the commands above; what is up never was. Put down by an admin, its settings are Bob's |

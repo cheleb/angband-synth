@@ -600,12 +600,23 @@ object HttpApiSpec extends ZIOSpecDefault:
     test("refused on the way: the steps, and why it stopped") {
       for
         (_, alices) <- startingAs(alice)
-        (path, body) = wanted("someone/else", "refused")
+        (path, body) = wanted("angband/refused", "refused")
         _           <- alices.post(path, body)
         last        <- startUntil(alices, "refused")(ended)
       yield assertTrue(
         last.exists(_.steps.size == 1),
-        last.flatMap(_.end).flatMap(_.problem).exists(_.contains("isn't one of the GitHub App's"))
+        last.flatMap(_.end).flatMap(_.problem).exists(_.contains("not accepted"))
+      )
+    },
+    test("in an organization not granted: refused before anything starts, though the check wasn't asked") {
+      for
+        (_, alices) <- startingAs(alice)
+        (path, body) = wanted("org-b/tools", "ungranted")
+        _           <- alices.post(path, body)
+        last        <- startUntil(alices, "ungranted")(ended)
+      yield assertTrue(
+        last.exists(_.steps.isEmpty),
+        last.flatMap(_.end).flatMap(_.problem).exists(_.contains("an admin hasn't granted you org-b"))
       )
     },
     test("what can't be right isn't asked") {
@@ -1169,19 +1180,87 @@ object HttpApiSpec extends ZIOSpecDefault:
         !now.exists(_.repository == "angband/never")
       )
     },
-    test("whose repositories: any user's to read, the ready organizations only") {
+    test("whose repositories: any user's to read, the ready organizations granted to them only") {
       for
         alices     <- signedIn(alice)
+        _          <- alices.put(organization(bob, "org-b"), "")
         state      <- alices.get("/onboard/org-c").map(page => form(page)._1.split("state=").last)
         _          <- alices.post("/api/organizations/org-c/app", GitHubCode("c-org-c", state).toJson)
         installing <- signedIn(bob).flatMap(_.get("/api/owners"))
+        _          <- alices.put(organization(bob, "org-c"), "")
+        waiting    <- signedIn(bob).flatMap(_.get("/api/owners"))
         _          <- alices.put("/api/organizations/org-c/installation", GitHubInstallation("4711").toJson)
         ready      <- signedIn(bob).flatMap(_.get("/api/owners"))
+        _          <- alices.delete(organization(bob, "org-c"))
+        _          <- alices.delete(organization(bob, "org-b"))
         _          <- alices.delete("/api/organizations/org-c")
         nobody     <- browser.flatMap(_.get("/api/owners"))
       yield assertTrue(
-        installing.body == """{"owners":["angband-e2e","org-b"],"others":false}""",
-        ready.body == """{"owners":["angband-e2e","org-b","org-c"],"others":false}""",
+        installing.body == """{"owners":["angband","org-b"],"others":false}""",
+        waiting.body == installing.body,
+        ready.body == """{"owners":["angband","org-b","org-c"],"others":false}""",
+        nobody.status == 401
+      )
+    },
+    test("an organization's repositories: to whoever is granted it, once GitHub answers") {
+      val of = "/api/owners/repositories?owner="
+      for
+        api     <- fake
+        alices  <- signedIn(alice)
+        bobs    <- signedIn(bob)
+        refused <- bobs.get(s"${of}org-b")
+        _       <- alices.put(organization(bob, "org-b"), "")
+        granted <- bobs.get(s"${of}Org-B")
+        _       <- alices.delete(organization(bob, "org-b"))
+        unknown <- bobs.get(s"${of}org-z")
+        wrong   <- ZIO.foreach(List("", "..", "a%2Fb", "org-b%2F..%2Fx"))(o => bobs.get(of + o))
+        _       <- api.down(true)
+        down    <- bobs.get(s"${of}angband")
+        _       <- api.down(false)
+        nobody  <- browser.flatMap(_.get(s"${of}angband"))
+      yield assertTrue(
+        refused.status == 403,
+        refused.body.contains("an admin hasn't granted you org-b"),
+        granted.body == """["angband-spike","Tools"]""",
+        unknown.status == 409,
+        wrong.forall(_.status == 400),
+        down.status == 503,
+        nobody.status == 401
+      )
+    },
+    test("the check of a repository says what a start, or putting it up, does") {
+      def check(who: Browser, repository: String, use: String) =
+        who.get(s"/api/owners/access?repository=$repository&use=$use")
+      for
+        api      <- fake
+        bobs     <- signedIn(bob)
+        alices   <- signedIn(alice)
+        fine     <- check(bobs, "angband/ORCA", "agent&profile=repo-rw")
+        reads    <- check(bobs, "angband/alices-tools", "agent&profile=repo-rw")
+        hers     <- check(alices, "angband/alices-tools", "agent&profile=repo-rw")
+        profile  <- check(bobs, "angband/orca", "agent&profile=nowhere")
+        admin    <- check(bobs, "angband/alices-tools", "declaration")
+        path     <- save(bobs, "angband/alices-tools") *> one(bobs, "angband/alices-tools").map(_._2)
+        up       <- bobs.post(s"$path/up")
+        _        <- bobs.delete(path)
+        ungiven  <- check(bobs, "org-b/tools", "declaration")
+        _        <- api.declare(Some(alice), "angband/checked")
+        declared <- check(bobs, "angband/checked", "declaration")
+        wrong    <- ZIO.foreach(List("orca", "angband/..", "angband/a/b"))(check(bobs, _, "agent"))
+        other    <- check(bobs, "angband/orca", "other")
+        nobody   <- browser.flatMap(check(_, "angband/orca", "agent"))
+      yield assertTrue(
+        fine.body == """{"repository":"angband/orca"}""",
+        reads.status == 403,
+        reads.body.contains("you have read access to angband/alices-tools on GitHub; this agent needs write"),
+        hers.status == 200,
+        profile.status == 400,
+        admin.status == 403,
+        (admin.status, admin.body) == (up.status, up.body),
+        ungiven.status == 403,
+        declared.status == 409,
+        wrong.forall(_.status == 400),
+        other.status == 400,
         nobody.status == 401
       )
     },
@@ -1325,7 +1404,7 @@ object HttpApiSpec extends ZIOSpecDefault:
         installed.body.fromJson[GitHubOrganization].exists(_.state == "ready"),
         listed.exists(o => o.owner == "org-c" && o.managed && o.state == "ready"),
         removed.status == 200,
-        after.map(_.owner) == List("angband-e2e", "org-b")
+        after.map(_.owner) == List("angband-e2e", "angband", "org-b")
       )
     },
     test("only an admin; the configured and the hand-made ones aren't the pages' to change") {
@@ -1523,14 +1602,14 @@ object HttpApiSpec extends ZIOSpecDefault:
         badLogin <- alices.put(organization(bob, "not_a_login"), "")
         taken    <- alices.delete(organization(bob, "org-b"))
       yield assertTrue(
-        granted.body.fromJson[Member].exists(_.organizations == List("org-b")),
-        shown.find(_.github == "bob").exists(m => m.organizations == List("org-b") && m.federated.nonEmpty),
+        granted.body.fromJson[Member].exists(_.organizations == List("angband", "org-b")),
+        shown.find(_.github == "bob").exists(m => m.organizations == List("angband", "org-b") && m.federated.nonEmpty),
         byBob.status == 403,
         backBob.status == 403,
         unknown.status == 409,
         badLogin.status == 400,
         taken.status == 200,
-        taken.body.fromJson[Member].exists(m => m.organizations.isEmpty && m.federated.isEmpty)
+        taken.body.fromJson[Member].exists(m => m.organizations == List("angband") && m.federated.isEmpty)
       )
     }
   ) @@ TestAspect.sequential

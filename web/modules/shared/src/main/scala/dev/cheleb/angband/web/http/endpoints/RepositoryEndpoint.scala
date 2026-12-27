@@ -64,6 +64,32 @@ object RepositoryEndpoint extends BaseEndpoint:
     .out(jsonBody[Owners])
     .description("The GitHub organizations a repository may be in, for its settings or an agent")
 
+  /**
+   * By query, as `down`'s name is in its body: what someone types isn't a path.
+   */
+  val ofOwner: PublicEndpoint[String, Throwable, List[String], Any] = baseEndpoint
+    .tag("repositories")
+    .name("of an organization")
+    .get
+    .in("owners" / "repositories")
+    .in(query[String]("owner"))
+    .out(jsonBody[List[String]])
+    .description("The names of the repositories Angband reaches in an organization")
+
+  val access: PublicEndpoint[(String, RepositoryUse, Option[String]), Throwable, LiveRepository, Any] = baseEndpoint
+    .tag("repositories")
+    .name("access")
+    .get
+    .in("owners" / "access")
+    .in(query[String]("repository"))
+    .in(query[RepositoryUse]("use"))
+    .in(query[Option[String]]("profile"))
+    .out(jsonBody[LiveRepository])
+    .description(
+      "Whether the user may use a repository (owner/name): as GitHub spells it, or what starting an agent there, or " +
+        "putting it up, would answer"
+    )
+
   val profiles: PublicEndpoint[Unit, Throwable, List[String], Any] = baseEndpoint
     .tag("repositories")
     .name("profiles")

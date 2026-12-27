@@ -1,5 +1,6 @@
 package dev.cheleb.angband.web.onboarding
 
+import dev.cheleb.angband.web.angbandapi
 import dev.cheleb.angband.web.angbandapi.AngbandClient
 import dev.cheleb.angband.web.http.*
 import dev.cheleb.angband.web.http.endpoints.RepositoryEndpoint
@@ -51,6 +52,30 @@ class OnboardingController private (sessions: SessionService, repositories: Onbo
           .logged("the owners")
     )
 
+  private val ofOwner: ServerEndpoint[Any, Task] = RepositoryEndpoint.ofOwner
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      owner =>
+        (OnboardingServiceLive.repositoryName(s"$owner/any") *> Accounts.user(session))
+          .flatMap(user => angband.ownerRepositories(user.token.value, owner).mapError(Failures.toBrowser))
+          .logged("an organization's repositories")
+    )
+
+  private val access: ServerEndpoint[Any, Task] = RepositoryEndpoint.access
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      (repository, use, profile) =>
+        (for
+          name         <- OnboardingServiceLive.repositoryName(repository)
+          (owner, repo) = OnboardingServiceLive.ownerAndName(name)
+          user         <- Accounts.user(session)
+          asked         = use match
+                    case RepositoryUse.Agent       => angbandapi.RepositoryUse.Agent
+                    case RepositoryUse.Declaration => angbandapi.RepositoryUse.Declaration
+          full <- angband.repositoryAccess(user.token.value, owner, repo, asked, profile).mapError(Failures.toBrowser)
+        yield LiveRepository(full)).logged("the access to a repository")
+    )
+
   private val profiles: ServerEndpoint[Any, Task] = RepositoryEndpoint.profiles
     .withSession(sessions)
     .serverLogicRecoverErrors(session =>
@@ -62,7 +87,8 @@ class OnboardingController private (sessions: SessionService, repositories: Onbo
           .logged("profiles")
     )
 
-  override val routes: List[ServerEndpoint[Any, Task]] = List(list, add, change, up, down, forget, owners, profiles)
+  override val routes: List[ServerEndpoint[Any, Task]] =
+    List(list, add, change, up, down, forget, owners, ofOwner, access, profiles)
 
 object OnboardingController:
   def makeZIO: URIO[SessionService & OnboardingService & AngbandClient, OnboardingController] =

@@ -216,7 +216,8 @@ object OnboardingServiceLive:
    * angband-api's own limits (`api/openapi.yaml`): told when saving, not only
    * once it goes up.
    */
-  private val repositoryPattern = "[A-Za-z0-9-]+/[A-Za-z0-9._-]+".r
+  // As angband-api: a name that starts with a dot is none (`..` would be a path).
+  private val repositoryPattern = "[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*".r
   private val maxRepository     = 126
   private val maxTriggers       = 16
   private val maxLabel          = 50
@@ -287,7 +288,7 @@ object OnboardingServiceLive:
         .mapBoth(why => InvalidException(s"${t.label}: $why"), NewTrigger(t.label, t.command, t.profile, _))
     )
 
-  private def ownerAndName(repository: String): (String, String) =
+  def ownerAndName(repository: String): (String, String) =
     val (owner, name) = repository.span(_ != '/')
     (owner, name.drop(1))
 

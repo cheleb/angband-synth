@@ -82,7 +82,7 @@ object RepositoriesPage:
       )(
         RepositoryField(
           name,
-          "You must be its admin on GitHub, and Angband's GitHub App must have access to it. That's checked when it goes up."
+          "You must be its admin on GitHub, and Angband's GitHub App must have access to it. That's checked again when it goes up."
         )
       )
     )
