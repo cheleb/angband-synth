@@ -182,6 +182,25 @@ func TestWebRepositories(t *testing.T) {
 		refused(t, alice, nethttp.MethodPost, mine+"/up", nethttp.StatusNotFound, "") // in whose name?
 	})
 
+	t.Run("T136f the form: the organization's repositories, and whether one may be used", func(t *testing.T) {
+		owner, repo, _ := strings.Cut(E.repo, "/")
+		const list = "/api/owners/repositories?owner="
+		if r := bob.call(t, nethttp.MethodGet, list+owner, ""); r.code != nethttp.StatusOK || !strings.Contains(r.body, `"`+repo+`"`) || !strings.Contains(r.body, `"`+repo+`-other"`) {
+			t.Errorf("the repositories: %s", r)
+		}
+		refused(t, bob, nethttp.MethodGet, list+"nowhere-org", nethttp.StatusConflict, "isn't installed on nowhere-org")
+		refused(t, newBrowser(t, c), nethttp.MethodGet, list+owner, nethttp.StatusUnauthorized, "")
+		of := func(full, use string) string { return "/api/owners/access?repository=" + full + "&use=" + use }
+		for _, path := range []string{of(strings.ToUpper(other.repo), "declaration"), of(strings.ToUpper(other.repo), "agent&profile=repo-rw")} {
+			if r := bob.call(t, nethttp.MethodGet, path, ""); r.code != nethttp.StatusOK || !strings.Contains(r.body, `"`+other.repo+`"`) {
+				t.Errorf("%s: %s", path, r)
+			}
+		}
+		refused(t, carol, nethttp.MethodGet, of(other.repo, "declaration"), nethttp.StatusForbidden, "aren't an admin of")
+		refused(t, bob, nethttp.MethodGet, of(owner+"/nowhere", "agent"), nethttp.StatusConflict, "has no access to")
+		refused(t, bob, nethttp.MethodGet, of(owner+"/..", "agent"), nethttp.StatusBadRequest, "owner/name")
+	})
+
 	t.Run("T136b the database says what it wants: GitHub knows who is its admin", func(t *testing.T) {
 		hers := save(t, carol)
 		refused(t, carol, nethttp.MethodPost, hers+"/up", nethttp.StatusForbidden, "aren't an admin of")

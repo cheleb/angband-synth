@@ -39,8 +39,11 @@ enum Scenario:
     this match
       case Empty =>
         fake.change(_.copy(users = List(userOf(alice, UserState.active)), organizations = Nil, anthropic = Nil))
-      case Default => fake.change(_.copy(users = defaultUsers)) *> samples(fake, now)
-      case Busy    => Default.seed(fake, now) *> busy(fake, now)
+      case Default =>
+        // Alice has a choice of organizations, Bob has one, whoever joins has none.
+        val users = defaultUsers.map(u => if u.github == alice.github then workingIn(u, "angband", "org-b") else u)
+        fake.change(_.copy(users = users)) *> samples(fake, now)
+      case Busy => Default.seed(fake, now) *> busy(fake, now)
 
 object Scenario:
 

@@ -231,6 +231,19 @@ object AngbandApi:
   val owners: Endpoint[String, Unit, Problem, OwnerList, Any] =
     secured.get.in("owners").out(jsonBody[OwnerList])
 
+  private val repositoriesOf = "owners" / path[String]("owner") / "repositories"
+
+  val ownerRepositories: Endpoint[String, String, Problem, OwnerRepositoryList, Any] =
+    secured.get.in(repositoriesOf).out(jsonBody[OwnerRepositoryList])
+
+  val repositoryAccess
+    : Endpoint[String, (String, String, RepositoryUse, Option[String]), Problem, RepositoryAccess, Any] =
+    secured.get
+      .in(repositoriesOf / path[String]("repo") / "access")
+      .in(query[RepositoryUse]("use"))
+      .in(query[Option[String]]("profile"))
+      .out(jsonBody[RepositoryAccess])
+
   val organizations: Endpoint[String, Unit, Problem, OrganizationList, Any] =
     secured.get.in("organizations").out(jsonBody[OrganizationList])
 
@@ -304,6 +317,8 @@ object AngbandApi:
     updateRepository,
     removeRepository,
     owners,
+    ownerRepositories,
+    repositoryAccess,
     organizations,
     startOrganization,
     finishOrganizationApp,
@@ -460,6 +475,30 @@ final case class OrganizationAnthropic(name: Option[String]) derives JsonCodec, 
  * doesn't list may do too.
  */
 final case class OwnerList(owners: List[String], others: Boolean) derives JsonCodec, Schema
+
+/**
+ * The names of the repositories Angband's GitHub App reaches there, without
+ * their owner.
+ */
+final case class OwnerRepositoryList(repositories: List[String]) derives JsonCodec, Schema
+
+/**
+ * owner/repo, as GitHub spells it.
+ */
+final case class RepositoryAccess(repository: String) derives JsonCodec, Schema
+
+/**
+ * What a repository is chosen for.
+ */
+enum RepositoryUse:
+  case Agent, Declaration
+
+object RepositoryUse:
+  given Codec[String, RepositoryUse, CodecFormat.TextPlain] =
+    Codec.derivedEnumeration[String, RepositoryUse](
+      word => RepositoryUse.values.find(_.toString.toLowerCase == word),
+      _.toString.toLowerCase
+    )
 
 final case class OrganizationList(organizations: List[Organization]) derives JsonCodec, Schema
 

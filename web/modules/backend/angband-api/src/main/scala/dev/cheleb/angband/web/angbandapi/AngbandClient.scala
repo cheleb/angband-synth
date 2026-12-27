@@ -105,6 +105,23 @@ trait AngbandClient:
   def owners(token: String): IO[ApiFailure, OwnerList]
 
   /**
+   * The repositories' names in one of them.
+   */
+  def ownerRepositories(token: String, owner: String): IO[ApiFailure, List[String]]
+
+  /**
+   * Whether the user may use a repository, as GitHub spells it: refused as a
+   * start or a declaration would be. `profile` is an agent's.
+   */
+  def repositoryAccess(
+    token: String,
+    owner: String,
+    repo: String,
+    use: RepositoryUse,
+    profile: Option[String]
+  ): IO[ApiFailure, String]
+
+  /**
    * The GitHub organizations Angband works in, and onboarding one through
    * GitHub's App manifest flow (an admin's, step 14e).
    */
@@ -227,6 +244,18 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
     secured(AngbandApi.removeRepository, token, (owner, repo))
 
   override def owners(token: String): IO[ApiFailure, OwnerList] = secured(AngbandApi.owners, token, ())
+
+  override def ownerRepositories(token: String, owner: String): IO[ApiFailure, List[String]] =
+    secured(AngbandApi.ownerRepositories, token, owner).map(_.repositories)
+
+  override def repositoryAccess(
+    token: String,
+    owner: String,
+    repo: String,
+    use: RepositoryUse,
+    profile: Option[String]
+  ): IO[ApiFailure, String] =
+    secured(AngbandApi.repositoryAccess, token, (owner, repo, use, profile)).map(_.repository)
 
   override def organizations(token: String): IO[ApiFailure, List[Organization]] =
     secured(AngbandApi.organizations, token, ()).map(_.organizations)
