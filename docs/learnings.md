@@ -1654,3 +1654,15 @@ The web UI's build went from sbt 1.13 to 2.1. The plugins were the visible part;
   development mode. `web/.sbtopts` has `--server`: one of its own for each command, as before.
 - **Its folders have the Scala version in their names** (`target/out/jvm/scala-3.10.1/server`). What the Makefile reads has a place of its own,
   `web/target/stage` and `web/target/gradle.lockfile`.
+
+## 106. A second harness, seen from outside first (2026-12-28)
+
+What `agy` does was found in small runs, before any product code ([antigravity-harness.md](../plans/antigravity-harness.md), 18a).
+
+- **Record first, then use the gateway.** On a network with no way out, where every name leads to a TLS server of ours, a made-up key shows
+  the header, the hosts and the first-run files. The gateway's deny log gives hosts only.
+- **Our swap took a second provider with catalog data alone:** a host, a header, a placeholder.
+- **A blocked host can cost time instead of an error.** Telemetry packets dropped by the NetworkPolicy made each run end 5 s late; the same host at
+  `127.0.0.1` is refused at once.
+- **"API key not valid" proves the way out, not the swap:** Google says the same of the raw placeholder. The swap is in angband-authz's log.
+- **A valid key isn't a usable one:** the free tier's limit for the default model is 0.
