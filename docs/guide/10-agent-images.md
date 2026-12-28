@@ -2,7 +2,7 @@
 
 Any image can run as an Angband agent if it follows the **agent image contract**. The contract is what the agent's pod
 (`internal/agent`) asks of its image. Our own image, `images/agent/`, follows it. So can other repositories' images,
-such as `angband-orca`'s, without Angband knowing what's inside them.
+such as [`angband-harnesses`](https://github.com/cheleb/angband-harnesses)'s (`angband-orca` until 2026-12-28), without Angband knowing what's inside them.
 
 ## The contract, version 1
 
@@ -74,20 +74,20 @@ agents:
 
 A running agent keeps its image: after a change, `angband down` then `angband up`.
 
-**Orca** runs this way on OrbStack (2026-12-07): angband-orca's image, the profile `orca` in
+**Orca** runs this way on OrbStack (2026-12-07): the Orca image of angband-harnesses, the profile `orca` in
 `deploy/values/orbstack.yaml` (with a 10 Gi workspace, for builds), and
 `angband exec <agent> -- orca run quick_tested "<task>"`. Its flows open PRs, one at a time or several at once in
 worktrees. They end by opening a PR, so the App token needs `pull_requests: write` (the
 [cheatsheet](../cheatsheet.md): "Give the GitHub App a new permission").
 
 - **Orca 0.2.1's built-in flows never run the project's tests.** Their review loop runs the `format` and `lint`
-  commands of `.orca/settings.properties`, not `test`. angband-orca's image adds `quick_tested` and
+  commands of `.orca/settings.properties`, not `test`. Our Orca image adds `quick_tested` and
   `implement_tested`, which run `test` as a gate: failures go back to the coding agent, and the PR opens only if they
   pass.
 - **What it reaches:** `api.anthropic.com`, `github.com` and `api.github.com`; and when it builds a project, the Maven
   hosts, through the artifact cache ([page 11](11-artifact-cache.md)). Orca itself and its flows come from the image.
 
-How to run it, and what the runs found: angband-orca's README, its plan 1, and
+How to run it, and what the runs found: angband-harnesses' README, its plan 1, and
 [`plans/phase-7f-stage-2.md`](../../plans/phase-7f-stage-2.md).
 
 ## Our image

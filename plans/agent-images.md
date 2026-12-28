@@ -1,6 +1,6 @@
 # Agent images in their own repository, `angband-harnesses`
 
-**Status: accepted (2026-12-28).** It replaces step 18b of [antigravity-harness.md](antigravity-harness.md).
+**Status: accepted (2026-12-28); step 2, the rename, done the same day.** It replaces step 18b of [antigravity-harness.md](antigravity-harness.md).
 
 **Goal:** one image per harness, with or without Orca, from one definition of each part. Today the contract, `gh` and `claude` are
 installed twice, here (`images/agent`) and in `angband-orca`, whose `claude` lacks the first-run wrapper (#261).

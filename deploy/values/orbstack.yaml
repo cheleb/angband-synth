@@ -85,5 +85,5 @@ agents:
   imagePullPolicy: Never
   git: {name: angband-spike, email: angband-spike@users.noreply.github.com}
   # The profiles are declared on the web UI (Admin → Profiles, docs/guide/16-web.md): orca, for Orca
-  # (github.com/cheleb/angband-orca), moved there on 2026-12-19 (docs/installation.md, part M). Only the chart's
+  # (github.com/cheleb/angband-harnesses), moved there on 2026-12-19 (docs/installation.md, part M). Only the chart's
   # defaults stay here.
