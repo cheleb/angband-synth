@@ -3,7 +3,7 @@ TOOL := go tool -modfile=tools/go.mod
 IMAGE ?= ghcr.io/cheleb/angband-authz
 TAG ?= dev
 
-.PHONY: all generate test lint vuln secrets verify image cache-image agent-image web web-content web-vuln web-db web-image web-fake-image web-image-vuln chart rules e2e-cluster e2e e2e-real
+.PHONY: all generate test lint vuln secrets verify image cache-image web web-content web-vuln web-db web-image web-fake-image web-image-vuln chart rules e2e-cluster e2e e2e-real
 
 all: generate lint test
 
@@ -110,10 +110,6 @@ web-fake-image:
 web-image-vuln:
 	scripts/image-vulns.sh ghcr.io/cheleb/angband-web:$(TAG)
 
-# The agent image (images/agent, target claude) for this machine's architecture, as OrbStack's values name it.
-agent-image:
-	docker build --target claude -t angband/agent:dev images/agent
-
 # The chart's alerts: extracted from the rendered PrometheusRule, checked, and unit-tested with promtool against
 # sample series (test/rules/angband-authz.test.yaml).
 rules:
@@ -131,4 +127,5 @@ e2e:
 # Stage 2: the same tests and the claude CLI's, against the real GitHub and Anthropic, on OrbStack (your
 # credentials in ~/.config/angband-spike; ArgoCD's auto-sync paused first, as for the spike's suite).
 e2e-real:
+	docker build --target e2e --build-arg BASE=angband-agent-claude:dev -t angband-e2e-agent-claude:dev images/angband-e2e-agent
 	go test -tags e2e -count=1 -timeout 60m -v ./test/e2e/ -args -real $(E2E_ARGS)

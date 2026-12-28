@@ -281,7 +281,7 @@ func cliChecks(t, top *testing.T, op user, repo, other string) {
 		}
 	})
 
-	// The negative controls of T87: images/agent's broken-* targets, one rule broken each (deploy/values/e2e.yaml).
+	// The negative controls of T87: images/angband-e2e-agent's broken-* targets, one rule broken each (deploy/values/e2e.yaml).
 	// Each must fail on its own rule and no other; an image without a supported contract isn't cloned into.
 	t.Run("T88 check and up catch a broken image, on the right rule", func(t *testing.T) {
 		if E.real {

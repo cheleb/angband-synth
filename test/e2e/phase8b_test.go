@@ -52,7 +52,7 @@ func TestPhase8b(t *testing.T) {
 
 	t.Run("T69 the pass-through listener knows named hosts only, and doesn't decrypt", func(t *testing.T) {
 		az := E.netprobe(t, "app=angband-authz") // T68's restart replaced the pod probed in T67
-		// -k in both stages: the agent image has no system CA bundle (images/agent), and nothing here needs trust.
+		// -k in both stages: the agent image has no system CA bundle (the contract), and nothing here needs trust.
 		// What's checked is the certificate's issuer (the upstream's own, not Angband's), then that the gateway
 		// closes the connection; without -k, curl would stop before connecting (exit 77: no CA bundle).
 		r := E.execIn(t, E.egress, az, "netprobe", "sh", "-c", fmt.Sprintf(`curl -s -k -o /dev/null -w '%%{http_code}\n%%{certs}' -m 15 --connect-to api.github.com:443:%s https://api.github.com/zen`, tokens))

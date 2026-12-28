@@ -1,8 +1,7 @@
 # 10. Agent images
 
 Any image can run as an Angband agent if it follows the **agent image contract**. The contract is what the agent's pod
-(`internal/agent`) asks of its image. Our own image, `images/agent/`, follows it. So can other repositories' images,
-such as [`angband-harnesses`](https://github.com/cheleb/angband-harnesses)'s (`angband-orca` until 2026-12-28), without Angband knowing what's inside them.
+(`internal/agent`) asks of its image. [Ours](#our-images) follow it. So can any other, without Angband knowing what's inside it.
 
 ## The contract, version 1
 
@@ -52,7 +51,7 @@ the CLI's Roles: the probes are a shell script sent through `exec`, using `sh` a
 the image (no contract, or an unsupported version), the agent stays, uncloned, so that `check` can show the rest; remove
 it with `angband down`.
 
-**The negative controls.** The end-to-end tests (T88) build three broken variants of our image (`images/agent`,
+**The negative controls.** The end-to-end tests (T88) build three broken variants of our base (`images/angband-e2e-agent`,
 targets `broken-*`), each breaking one rule: no contract file, version 99, and a `curl` that trusts a CA of its own.
 Each must fail on exactly its rule.
 
@@ -65,7 +64,7 @@ not the user's: there is no `--image` flag. A profile that runs another image:
 agents:
   profiles:
     orca:
-      image: registry.example/angband-orca@sha256:…
+      image: registry.example/angband-agent-claude-orca@sha256:…
       secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]
       hosts: [github.com, api.github.com, api.anthropic.com]
       repoScoped: [GITHUB_APP_RW]
@@ -90,16 +89,20 @@ worktrees. They end by opening a PR, so the App token needs `pull_requests: writ
 How to run it, and what the runs found: angband-harnesses' README, its plan 1, and
 [`plans/phase-7f-stage-2.md`](../../plans/phase-7f-stage-2.md).
 
-## Our image
+## Our images
 
-`images/agent/Dockerfile`, on Debian trixie slim, built for amd64 and arm64 (not published yet):
+They are built in [angband-harnesses](https://github.com/cheleb/angband-harnesses), one per harness, with or without Orca:
 
-| Target | What | Used by |
+| Image | What | Where it comes from |
 |---|---|---|
-| `base` | The contract: user 10001, `git`, `gh`, `curl`, the contract file and label | other images, as a model to copy |
-| `e2e` | `base` + the tests' probes (`nc`, `dig`, `nslookup`, `jq`, `openssl`) | stage 1 of the end-to-end tests |
-| `claude` | `e2e` + `claude` (its native binary, behind a wrapper that marks its first-run setup done: `claude-wrapper.sh`) and `ripgrep` | agents (OrbStack: `make agent-image`), stage 2 |
-| `broken-*` | `e2e` with one rule broken | the negative controls (T88) |
+| `angband-agent-base` | The contract: user 10001, `git`, `gh`, `curl`, `jq`, `ripgrep` | published: `ghcr.io/cheleb/angband-agent-base` |
+| `angband-agent-orca-base` | The same on a JDK, with Orca, `sbt`, `scala-cli` and `cs` | published: `ghcr.io/cheleb/angband-agent-orca-base` |
+| `angband-agent-claude`, `angband-agent-claude-orca` | One of the two, and `claude` behind a wrapper that marks its first-run setup done | **built by each operator:** `docker buildx bake --load claude claude-orca` |
+
+**An image with a harness is never published:** that would be redistributing someone else's program.
+
+**The tests' agents** are here, in `images/angband-e2e-agent`: the published base, pinned by digest, with network probes (`nc`, `dig`, `nslookup`,
+`openssl`), and the `broken-*` variants of T88. `make e2e-real` puts the same probes on `angband-agent-claude:dev`.
 
 ## Changing the contract
 

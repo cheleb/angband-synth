@@ -56,10 +56,10 @@ else
   docker build -q -f images/angband-controller/Dockerfile -t angband-controller:$TAG . >/dev/null & b5=$!
   docker build -q -f images/angband-api/Dockerfile -t angband-api:$TAG . >/dev/null & b7=$!
   docker build -q -f images/angband-users/Dockerfile -t angband-users:$TAG . >/dev/null & b8=$!
-  docker build -q --target e2e -t angband-e2e-agent:$TAG images/agent >/dev/null & b3=$!   # images/agent without claude
+  docker build -q --target e2e -t angband-e2e-agent:$TAG images/angband-e2e-agent >/dev/null & b3=$!
   wait $b1 && wait $b2 && wait $b3 && wait $b4 && wait $b5 && wait $b7 && wait $b8
   # The broken agents (angband check's negative controls): small layers on the e2e target, built after it.
-  for b in contract version trust; do docker build -q --target "broken-$b" -t "angband-e2e-agent-broken-$b:$TAG" images/agent >/dev/null; done
+  for b in contract version trust; do docker build -q --target "broken-$b" -t "angband-e2e-agent-broken-$b:$TAG" images/angband-e2e-agent >/dev/null; done
 fi
 # A JDK (TestJavaTrust: Java's trust of the gateway), pinned by its multi-arch digest; Renovate bumps it.
 JDK=eclipse-temurin:21-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbccb6aa7966d569656d0

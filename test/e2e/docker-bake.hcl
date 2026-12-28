@@ -74,9 +74,9 @@ target "fake-upstream" {
   cache-to   = cache("fake").to
 }
 
-# images/agent without claude.
+# The agents: the published base + the tests' probes.
 target "agent" {
-  context    = "images/agent"
+  context    = "images/angband-e2e-agent"
   target     = "e2e"
   tags       = ["angband-e2e-agent:e2e"]
   cache-from = cache("agent").from
@@ -87,7 +87,7 @@ target "agent" {
 target "agent-broken" {
   name       = "agent-broken-${which}"
   matrix     = { which = ["contract", "version", "trust"] }
-  context    = "images/agent"
+  context    = "images/angband-e2e-agent"
   target     = "broken-${which}"
   tags       = ["angband-e2e-agent-broken-${which}:e2e"]
   cache-from = cache("agent").from

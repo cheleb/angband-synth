@@ -37,7 +37,7 @@ catalog:
 
 # The agents' image (1 in 3-angband.md: you build it) and how they reach Anthropic when nobody chooses.
 agents:
-  image: registry.example.com/angband/agent:1     # CHANGE
+  image: registry.example.com/angband-agent-claude:1     # CHANGE
   git: {name: angband-agent, email: angband-agent@users.noreply.github.com}
   credentials:
     anthropic:

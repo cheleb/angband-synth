@@ -4,11 +4,12 @@
 
 ## 1. The agents' image
 
-Agents run in an image that you build and keep, because it holds the tools you choose. Ours has `claude`, `git` and `gh`:
+Agents run in an image that you build and keep, because it holds the tools you choose. Ours has `claude`, `git` and `gh`, and is built from
+[angband-harnesses](https://github.com/cheleb/angband-harnesses). `*.platform` is your nodes' platform:
 
 ```sh
-docker build --platform linux/amd64 --target claude -t registry.example.com/angband/agent:1 images/agent    # your nodes' platform
-docker push registry.example.com/angband/agent:1
+git clone https://github.com/cheleb/angband-harnesses && cd angband-harnesses
+docker buildx bake --set '*.platform=linux/amd64' --set claude.tags=registry.example.com/angband-agent-claude:1 --push claude
 ```
 
 **The nodes must be able to pull it by themselves:** the agents' pods carry no registry password. To use another image:
