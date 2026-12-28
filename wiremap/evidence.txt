@@ -1,6 +1,6 @@
 service angband-agent {
   at internal/agent/objects.go | return map[string]string{"app": "angband-agent", LabelAgent: name}
-  call angband-egress-gateway at internal/agent/objects.go | HostAliases:                  []corev1.HostAlias{{IP: s.GatewayIP, Hostnames: slices.Clone(c.Hosts)}},
+  call angband-egress-gateway at internal/agent/objects.go | out := []corev1.HostAlias{{IP: gatewayIP, Hostnames: slices.Clone(c.Hosts)}}
   call angband-egress-gateway at deploy/charts/angband/values.yaml | service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
 }
 service angband-api {
@@ -62,7 +62,7 @@ service angband-web {
 }
 job angband-run {
   at internal/agent/runs.go | func Job(c *Config, r RunSpec) (*batchv1.Job, error) {
-  call angband-egress-gateway at internal/agent/objects.go | HostAliases:                  []corev1.HostAlias{{IP: s.GatewayIP, Hostnames: slices.Clone(c.Hosts)}},
+  call angband-egress-gateway at internal/agent/objects.go | out := []corev1.HostAlias{{IP: gatewayIP, Hostnames: slices.Clone(c.Hosts)}}
   call angband-egress-gateway at deploy/charts/angband/values.yaml | service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
 }
 store angband_web {

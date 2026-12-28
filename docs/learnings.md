@@ -1688,3 +1688,14 @@ An agent got one credential of every provider, which is right only while there i
 - **A second provider, made up, found what one never could:** `setup.sh` waited for one personal value per user, and the start form
   sent a choice for every provider.
 - **angband-authz logs its personal values one line per key.** The last line alone isn't the total.
+
+## 109. A second harness's image (2026-12-28)
+
+`agy`, in [angband-harnesses](https://github.com/cheleb/angband-harnesses/pull/11) ([agent-images.md](../plans/agent-images.md), step 7).
+
+- **A first-run screen isn't always one to skip.** `claude`'s calls a host agents can't reach; `agy`'s works offline, and holds
+  Google's terms and a consent to data collection. The image leaves it to the person.
+- **`agy` replaces a model name it doesn't know with its default,** which a free key can't use. The image's smoke test looks its
+  model up in `agy models`, which answers with no network.
+- **A new field in the agents' configuration costs a format version,** and an update of every CLI: it's read strictly. One
+  telemetry host wasn't worth it, so it's in the code.

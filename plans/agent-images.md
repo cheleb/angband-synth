@@ -1,6 +1,6 @@
 # Agent images in their own repository, `angband-harnesses`
 
-**Status: accepted (2026-12-28); steps 2 to 6 done the same day** (angband-harnesses #9 and #10; #383, live on OrbStack: [installation.md](../docs/installation.md), parts AG and AH). **Next: step 7.** It replaces step 18b of [antigravity-harness.md](antigravity-harness.md).
+**Status: accepted (2026-12-28); steps 2 to 6 done the same day** (angband-harnesses #9 and #10; #383, live on OrbStack: [installation.md](../docs/installation.md), parts AG and AH). **Step 7 too; next: 18c.** It replaces step 18b of [antigravity-harness.md](antigravity-harness.md).
 
 **Goal:** one image per harness, with or without Orca, from one definition of each part. Today the contract, `gh` and `claude` are
 installed twice, here (`images/agent`) and in `angband-orca`, whose `claude` lacks the first-run wrapper (#261).
@@ -26,7 +26,7 @@ then replaces one layer, and a new harness is one recipe, whatever is under it.
 4. **Orca on the shared contract:** Azul's image stays the parent. `claude` goes last, with the first-run wrapper it lacks today. `HOME` stays `/workspace/home`.
 5. **`angband-synth` switches:** OrbStack's values name `angband-agent-claude`; the `orca` profile's image is changed by hand on the web page. The test image and its `broken-*` variants build on the published base, pinned by digest. The rest of `images/agent` and `make agent-image` go.
 6. **`harness` in profiles:** an agent gets its harness's credentials only. No `harness` means `claude`, so existing profiles don't change. CRD, API, CLI and web UI. Its plan: [profile-harness.md](profile-harness.md).
-7. **`agy`:** its recipe, its wrapper (`modelProvider`), and `play.googleapis.com` at 127.0.0.1 in agents' pods. Then 18c, personal keys. OpenCode follows as step 19.
+7. **`agy`:** its recipe, its wrapper (`modelProvider`), and `play.googleapis.com` at 127.0.0.1 in agents' pods (those of a harness other than `claude`). *Done 2026-12-28: angband-harnesses #11, and the pull request that adds this line.* Then 18c, personal keys. OpenCode follows as step 19.
 
 ## Checks
 
