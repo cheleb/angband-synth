@@ -340,6 +340,8 @@ agents:
   # The harnesses, the coding agents a profile may name (harness; none: claude), and the credentials above each one uses:
   # an agent or a run gets those, and none of another harness's (plans/profile-harness.md). image: for its profiles that
   # name none; claude's is the image above, and another harness without one needs it in each profile.
+  # Antigravity (agy) isn't here: an environment adds it, once its operator has read Google's terms
+  # (docs/guide/17-antigravity.md has the five settings).
   harnesses:
     claude: {credentials: [anthropic]}
   # What a grant holds besides its credentials (angband up --profile): what the agent may touch, and its tools. env

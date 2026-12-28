@@ -19,6 +19,8 @@ data:
       # (scope user, plans/phase-7g-users.md): each user stores their own, `angband secrets set CLAUDE_OAUTH`, and an agent gets its namespace's user's, as CLAUDE_CODE_OAUTH_TOKEN with
       # `angband up --anthropic personal`. Needs secretStore.personalKeys to list it.
       CLAUDE_OAUTH: {placeholder: ANGBAND_PH_CLAUDE_OAUTH, hosts: [api.anthropic.com], surfaces: [authorization], source: {type: file}, scope: user}
+      # A person's Gemini API key, for agy (docs/guide/17-antigravity.md): personal too, sent in a header of its own.
+      GEMINI_API_KEY: {placeholder: ANGBAND_PH_GEMINI_API_KEY, hosts: [generativelanguage.googleapis.com], surfaces: [x-goog-api-key], source: {type: file}, scope: user}
       ANTHROPIC_FEDERATED:
         placeholder: ANGBAND_PH_ANTHROPIC_FEDERATED
         hosts: [api.anthropic.com]

@@ -10,6 +10,7 @@ providers:
 - {host: httpbin.org}                 # the echo host (leak tests)
 - {host: expired.badssl.com}          # an expired certificate (upstream verification test)
 - {host: api.anthropic.com, tokenEndpoint: true}
+- {host: generativelanguage.googleapis.com}   # Gemini, for the harness antigravity
 - {host: repo1.maven.org, cache: true}
 - {host: repo.maven.apache.org, cache: true}
 - {host: repo.scala-sbt.org, cache: true}
@@ -61,8 +62,8 @@ catalog:
     ANTHROPIC_API_KEY: {placeholder: ANGBAND_PH_ANTHROPIC_API_KEY, hosts: [api.anthropic.com], surfaces: [x-api-key], source: {type: file}}
     # Each user's own (7g step 3): Alice's and Bob's are in the store, Carol has none.
     CLAUDE_OAUTH: {placeholder: ANGBAND_PH_CLAUDE_OAUTH, hosts: [api.anthropic.com], surfaces: [authorization], source: {type: file}, scope: user}
-    # TEST ONLY: the made-up provider of the harness other (agents.harnesses). Alice alone has a value.
-    OTHER_KEY: {placeholder: ANGBAND_PH_OTHER_KEY, hosts: [httpbin.org], surfaces: [authorization], source: {type: file}, scope: user}
+    # Each user's own Gemini API key, for the harness antigravity (step 18c). Alice alone has one.
+    GEMINI_API_KEY: {placeholder: ANGBAND_PH_GEMINI_API_KEY, hosts: [generativelanguage.googleapis.com], surfaces: [x-goog-api-key], source: {type: file}, scope: user}
     ANTHROPIC_FEDERATED:
       placeholder: ANGBAND_PH_ANTHROPIC_FEDERATED
       hosts: [api.anthropic.com]
@@ -108,7 +109,7 @@ secretStore:
   env: e2e
   transit: {enabled: true}
   keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY, E2E_MIRROR_READ]
-  personalKeys: [CLAUDE_OAUTH, OTHER_KEY]
+  personalKeys: [CLAUDE_OAUTH, GEMINI_API_KEY]
 
 reconciler:
   image: {repository: angband-users, tag: e2e, pullPolicy: Never}   # built and loaded into kind by setup.sh
@@ -126,15 +127,15 @@ agents:
   image: angband-e2e-agent:e2e
   imagePullPolicy: Never
   git: {name: angband-e2e, email: angband-e2e@users.noreply.github.com}
-  # TEST ONLY: a second harness and its provider, made up (plans/profile-harness.md, T161): the echo host stands for the
-  # provider, and its image is the tests' under another name (setup.sh).
+  # A second harness, as an environment adds one (docs/guide/17-antigravity.md, T161): its image is the tests' own, under
+  # another name (setup.sh), with no agy in it.
   credentials:
-    other:
+    gemini:
       default: personal
       choices:
-        personal: {secret: OTHER_KEY, env: {OTHER_API_KEY: ANGBAND_PH_OTHER_KEY}, hosts: [httpbin.org]}
+        personal: {secret: GEMINI_API_KEY, env: {GEMINI_API_KEY: ANGBAND_PH_GEMINI_API_KEY}, hosts: [generativelanguage.googleapis.com]}
   harnesses:
-    other: {image: "angband-e2e-agent-other:e2e", credentials: [other]}
+    antigravity: {image: "angband-e2e-agent-antigravity:e2e", credentials: [gemini]}
   # TEST ONLY: images/angband-e2e-agent's broken-* targets, one contract rule broken each: angband check's negative controls
   # (test/e2e, T88). The grant is repo-rw's: up clones the (private) test repository when the contract allows it.
   profiles:
@@ -144,7 +145,7 @@ agents:
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
     broken-trust: {image: "angband-e2e-agent-broken-trust:e2e", secrets: [GITHUB_APP_RW], hosts: [github.com, api.github.com],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
-    other: {harness: other, secrets: [GITHUB_APP_RW], hosts: [github.com, api.github.com],
+    antigravity: {harness: antigravity, secrets: [GITHUB_APP_RW], hosts: [github.com, api.github.com],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
     # TEST ONLY: repo-rw plus the fake corporate mirror and its injected read account (the external backend).
     mirror: {secrets: [GITHUB_APP_RW, E2E_MIRROR_READ], hosts: [github.com, api.github.com, mirror.angband-e2e.test],
@@ -181,7 +182,7 @@ controller:
     profile: repo-rw
     runAs: labeller
     command: [sh, -c, 'echo "ran as the labeller"']
-  # On the harness other (T161d).
-  - label: "angband:e2e-other"
-    profile: other
-    command: [sh, -c, 'test -n "$OTHER_API_KEY" && test -z "$CLAUDE_CODE_OAUTH_TOKEN$ANTHROPIC_AUTH_TOKEN"']
+  # On the harness antigravity (T161d).
+  - label: "angband:e2e-antigravity"
+    profile: antigravity
+    command: [sh, -c, 'test -n "$GEMINI_API_KEY" && test -z "$CLAUDE_CODE_OAUTH_TOKEN$ANTHROPIC_AUTH_TOKEN"']

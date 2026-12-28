@@ -66,8 +66,8 @@ JDK=eclipse-temurin:21-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbc
 # Built FROM it, not tagged: a pulled multi-arch image keeps its index, and kind load then looks for every platform's
 # layers ("content digest … not found", CI's Docker); a build holds this machine's platform only.
 docker image inspect angband-e2e-jdk:$TAG >/dev/null 2>&1 || echo "FROM $JDK" | docker build -q -t angband-e2e-jdk:$TAG - >/dev/null
-docker tag angband-e2e-agent:$TAG angband-e2e-agent-other:$TAG   # the harness other's (T161)
-kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-web:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG angband-e2e-agent-other:$TAG $BROKEN angband-e2e-jdk:$TAG
+docker tag angband-e2e-agent:$TAG angband-e2e-agent-antigravity:$TAG   # the harness antigravity's (T161)
+kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-web:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG angband-e2e-agent-antigravity:$TAG $BROKEN angband-e2e-jdk:$TAG
 
 step "made-up credentials ($CREDS)"
 mkdir -p "$CREDS"; chmod 700 "$CREDS"
@@ -83,7 +83,7 @@ for who in e2e-alice e2e-bob e2e-carol e2e-dan; do   # writers: users, and someo
   [[ -s $CREDS/writer-token-$who ]] || { umask 077; printf 'ghp_%s' "$(rnd 36)" > "$CREDS/writer-token-$who"; }
 done
 [[ -s $CREDS/mirror-read ]] || { umask 077; printf 'e2e-reader:%s' "$(rnd 32)" > "$CREDS/mirror-read"; }   # the fake manager's account
-[[ -s $CREDS/other-key ]] || { umask 077; printf 'other-%s' "$(rnd 40)" > "$CREDS/other-key"; }   # Alice's, for the harness other (T161)
+[[ -s $CREDS/gemini-key ]] || { umask 077; printf 'AIzaE2E%s' "$(rnd 32)" > "$CREDS/gemini-key"; }   # Alice's, for the harness antigravity (T161)
 [[ -s $CREDS/oauth-client-secret ]] || { umask 077; printf %s "$(rnd 40)" > "$CREDS/oauth-client-secret"; }   # the OAuth app's (T128)
 [[ -s $CREDS/web-db-password ]] || { umask 077; printf %s "$(rnd 40)" > "$CREDS/web-db-password"; }   # the web UI's database's
 if [[ ! -s $CREDS/github-app.pem ]]; then
@@ -119,7 +119,7 @@ step "the fake upstream"
 kubectl -n $FAKE_NS create secret tls angband-fake-upstream-ca --cert="$CREDS/test-ca.crt" --key="$CREDS/test-ca.key" \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n $FAKE_NS create secret generic angband-fake-upstream-creds --from-file=pat="$CREDS/github-token" \
-  --from-file=api-key="$CREDS/anthropic-api-key" --from-file=claude-oauth-alice="$CREDS/claude-oauth-alice" --from-file=claude-oauth-bob="$CREDS/claude-oauth-bob" --from-file=app-public-key.pem="$CREDS/github-app.pub.pem" \
+  --from-file=api-key="$CREDS/anthropic-api-key" --from-file=claude-oauth-alice="$CREDS/claude-oauth-alice" --from-file=claude-oauth-bob="$CREDS/claude-oauth-bob" --from-file=gemini-key="$CREDS/gemini-key" --from-file=app-public-key.pem="$CREDS/github-app.pub.pem" \
   --from-file=app-public-key-org-b.pem="$CREDS/github-app-org-b.pub.pem" \
   --from-file=oauth-client-secret="$CREDS/oauth-client-secret" --from-file=mirror-read="$CREDS/mirror-read" --from-file=triage-token="$CREDS/triage-token" \
   --from-file=writer-token-e2e-alice="$CREDS/writer-token-e2e-alice" --from-file=writer-token-e2e-bob="$CREDS/writer-token-e2e-bob" \
@@ -164,7 +164,7 @@ scripts/store.sh delete --env e2e CLAUDE_OAUTH 2>/dev/null || true   # the envir
 scripts/store.sh setup-user --env e2e --user a11ce000-0000-4000-8000-000000000001
 scripts/store.sh put --env e2e --user a11ce000-0000-4000-8000-000000000001 CLAUDE_OAUTH - < "$CREDS/claude-oauth-alice"
 scripts/store.sh put --env e2e --user b0b00000-0000-4000-8000-000000000002 CLAUDE_OAUTH - < "$CREDS/claude-oauth-bob"
-scripts/store.sh put --env e2e --user a11ce000-0000-4000-8000-000000000001 OTHER_KEY - < "$CREDS/other-key"   # nobody else has one
+scripts/store.sh put --env e2e --user a11ce000-0000-4000-8000-000000000001 GEMINI_API_KEY - < "$CREDS/gemini-key"   # nobody else has one
 # Dan isn't a user (yet): the tests make him one while everything runs (T123), and his value is here already.
 scripts/store.sh put --env e2e --user "$DAN_ID" CLAUDE_OAUTH - < "$CREDS/claude-oauth-bob"
 scripts/store.sh put --env e2e E2E_MIRROR_READ "$CREDS/mirror-read"

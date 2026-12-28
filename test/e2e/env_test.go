@@ -487,7 +487,7 @@ func (e *env) detectorFiles() map[string]string {
 		"ANTHROPIC_API_KEY": filepath.Join(e.creds, "anthropic-api-key"),
 		"GITHUB_APP_KEY":    filepath.Join(e.creds, "github-app.pem"),
 		"E2E_MIRROR_READ":   filepath.Join(e.creds, "mirror-read"), // stage 1 only: the fake manager's injected account
-		"OTHER_KEY":         filepath.Join(e.creds, "other-key"),   // stage 1 only: Alice's, for the harness other
+		"GEMINI_API_KEY":    filepath.Join(e.creds, "gemini-key"),  // stage 1 only: Alice's
 		// stage 1 only: the users' own subscriptions (personal values, 7g step 3)
 		"CLAUDE_OAUTH_ALICE": filepath.Join(e.creds, "claude-oauth-alice"),
 		"CLAUDE_OAUTH_BOB":   filepath.Join(e.creds, "claude-oauth-bob"),

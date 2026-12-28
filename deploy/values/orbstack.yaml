@@ -8,6 +8,7 @@ providers:
 - {host: httpbin.org}                 # test host: echoes request headers (leak tests)
 - {host: expired.badssl.com}          # test host: expired certificate (upstream verification test)
 - {host: api.anthropic.com, tokenEndpoint: true}
+- {host: generativelanguage.googleapis.com}   # Gemini, for the harness antigravity (docs/guide/17-antigravity.md)
 - {host: repo1.maven.org, cache: true}
 - {host: repo.maven.apache.org, cache: true}
 - {host: repo.scala-sbt.org, cache: true}
@@ -25,7 +26,8 @@ secretStore:
   keys: [GITHUB_TOKEN, ANTHROPIC_API_KEY]
   # Each user's own (plans/phase-7g-users.md, step 3): CLAUDE_OAUTH is your Claude subscription, at
   # angband/orbstack/users/<id>/CLAUDE_OAUTH (scope user in deploy/catalog/grants.yaml).
-  personalKeys: [CLAUDE_OAUTH]
+  # GEMINI_API_KEY: your Gemini API key, for agy.
+  personalKeys: [CLAUDE_OAUTH, GEMINI_API_KEY]
 
 # The users (plans/phase-7g-users.md; docs/guide/14-users.md): each gets angband-u-<id>, made by
 # angband-users. kube (kubectl only; angband-api needs none): a ServiceAccount in angband-users, made by scripts/user-context.sh.
@@ -85,6 +87,15 @@ agents:
   image: angband-agent-claude:dev
   imagePullPolicy: Never
   git: {name: angband-spike, email: angband-spike@users.noreply.github.com}
+  # Antigravity (agy), next to claude (docs/guide/17-antigravity.md): each person's own Gemini key. An agent gets it with a
+  # profile on this harness; the image is built here, like claude's (make images in angband-harnesses).
+  credentials:
+    gemini:
+      default: personal
+      choices:
+        personal: {secret: GEMINI_API_KEY, env: {GEMINI_API_KEY: ANGBAND_PH_GEMINI_API_KEY}, hosts: [generativelanguage.googleapis.com]}
+  harnesses:
+    antigravity: {image: "angband-agent-antigravity:dev", credentials: [gemini]}
   # The profiles are declared on the web UI (Admin → Profiles, docs/guide/16-web.md): orca, for Orca
   # (github.com/cheleb/angband-harnesses), moved there on 2026-12-19 (docs/installation.md, part M). Only the chart's
   # defaults stay here.

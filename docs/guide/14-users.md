@@ -96,7 +96,7 @@ A preference isn't a secret, and isn't the admin's either: it isn't in the list,
 
 ## Personal secrets
 
-A catalog secret marked **`scope: user`**, such as `CLAUDE_OAUTH`, has **a value per user**: `angband/<env>/users/<id>/<KEY>`
+A catalog secret marked **`scope: user`**, such as `CLAUDE_OAUTH` or `GEMINI_API_KEY` ([page 17](17-antigravity.md)), has **a value per user**: `angband/<env>/users/<id>/<KEY>`
 in the store, synced into a Secret in **`angband-user-secrets`** (never the user's namespace). angband-authz watches that
 namespace, so a new or changed value takes effect within seconds of its sync, with no restart. An agent
 in `angband-u-<id>` gets that user's value; with no user (the shared namespace) or no value, its grant isn't accepted
