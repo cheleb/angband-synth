@@ -160,6 +160,24 @@ func workspaceSize(c *Config, p Profile) (resource.Quantity, error) {
 	return size, nil
 }
 
+// telemetryHosts are where harnesses send telemetry with no way to turn it off. No agent reaches them anyway, but
+// waiting for that ends each of agy's runs 5 s late (plans/antigravity-harness.md, 18a).
+var telemetryHosts = []string{"play.googleapis.com"}
+
+// hostAliases send the providers' hosts to the gateway, and the telemetry hosts nowhere: refused at once, in the pod
+// itself. The default harness has its own switch, in its image: its pods don't change.
+func hostAliases(c *Config, p Profile, gatewayIP string) []corev1.HostAlias {
+	out := []corev1.HostAlias{{IP: gatewayIP, Hostnames: slices.Clone(c.Hosts)}}
+	if cmp.Or(p.Harness, DefaultHarness) == DefaultHarness {
+		return out
+	}
+	none := slices.DeleteFunc(slices.Clone(telemetryHosts), func(h string) bool { return slices.Contains(c.Hosts, h) })
+	if len(none) > 0 {
+		out = append(out, corev1.HostAlias{IP: "127.0.0.1", Hostnames: none})
+	}
+	return out
+}
+
 // podSpec is the pod of an agent and of a run (one definition, so a change reaches both): not in the mesh, PSA
 // restricted, trusting only Angband's CA, placeholders only, the workspace at WorkspaceDir (a volume named
 // "workspace" the caller provides), running command.
@@ -187,7 +205,7 @@ func podSpec(c *Config, p Profile, s Spec, command []string) corev1.PodSpec {
 	pod := corev1.PodSpec{
 		AutomountServiceAccountToken: ptr.To(false),
 		EnableServiceLinks:           ptr.To(false),
-		HostAliases:                  []corev1.HostAlias{{IP: s.GatewayIP, Hostnames: slices.Clone(c.Hosts)}},
+		HostAliases:                  hostAliases(c, p, s.GatewayIP),
 		SecurityContext: &corev1.PodSecurityContext{
 			RunAsNonRoot: ptr.To(true), RunAsUser: ptr.To[int64](uid), RunAsGroup: ptr.To[int64](uid), FSGroup: ptr.To[int64](uid),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},

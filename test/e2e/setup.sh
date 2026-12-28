@@ -222,9 +222,11 @@ kubectl -n $WEB_NS rollout status deploy/angband-web --timeout=300s   # restarte
 # as there are Secrets, or the first `up --anthropic personal` is refused.
 want=$(kubectl -n $PERSONAL_NS get secrets -o name | grep -c '^secret/angband-user-' || true)
 for _ in $(seq 1 60); do
-  ok=1
-  for p in $(kubectl -n $EGRESS get pods -l app=angband-authz -o name); do
-    got=$(kubectl -n $EGRESS logs "$p" | jq -nR 'reduce (inputs | fromjson? | select(.msg == "personal secret")) as $l ({}; .[$l.secret] = $l.users) | add // 0')   # a line per key
+  # A pod of the old rollout may go between the list and its logs: look again.
+  pods=$(kubectl -n $EGRESS get pods -l app=angband-authz -o name) || pods=
+  ok=${pods:+1}
+  for p in $pods; do
+    got=$(kubectl -n $EGRESS logs "$p" | jq -nR 'reduce (inputs | fromjson? | select(.msg == "personal secret")) as $l ({}; .[$l.secret] = $l.users) | add // 0') || got=gone   # a line per key
     [[ ${got:-0} == "$want" ]] || ok=
   done
   [[ -n $ok ]] && break; sleep 5

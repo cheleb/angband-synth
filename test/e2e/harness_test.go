@@ -81,6 +81,10 @@ func TestHarnesses(t *testing.T) {
 		if got := p.Spec.Containers[0].Image; got != "angband-e2e-agent-other:e2e" {
 			t.Errorf("its image: %s, want its harness's", got)
 		}
+		// Telemetry no agent may send is refused in the pod, at once (curl's exit code 7), rather than timing out.
+		if r := E.shIn(t, alice.ns, pod, `curl -s -m 5 https://play.googleapis.com/log; echo $?`); strings.TrimSpace(r.stdout) != "7" {
+			t.Errorf("play.googleapis.com: %q, want refused at once", trunc(r.stdout, 200))
+		}
 		t0 := time.Now()
 		// The echo host would answer with the value: only the code comes back.
 		if r := E.shIn(t, alice.ns, pod, `curl -sS -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $OTHER_API_KEY" https://httpbin.org/get`); r.stdout != "200" {

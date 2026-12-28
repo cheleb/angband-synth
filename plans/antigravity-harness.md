@@ -44,7 +44,7 @@ one more catalog secret, that host routed to the real Google.
 | **Its CA** | `SSL_CERT_FILE` is enough; without it, `agy` refuses the gateway's certificate and exits with 3 |
 | **No terminal** | `agy -p … --output-format json </dev/null` works: 0 with an answer, 1 without a key |
 | **The setting it needs** | `{"modelProvider": "gemini"}` in `~/.gemini/antigravity-cli/settings.json`. Without it, `-p` waits 60 s for a Google sign-in, even with a key |
-| **First interactive start** | A setup that begins with a colour scheme; no sign-in with that setting. What marks it done: to find in 18b |
+| **First interactive start** | A setup that begins with a colour scheme; no sign-in with that setting. What marks it done: `cache/onboarding.json`, next to the settings. Its second page is Google's terms and a consent to data collection, so the image doesn't mark it done (step 7 of [agent-images.md](agent-images.md)) |
 | **The other hosts** | `play.googleapis.com/log` (telemetry, every run) and `www.gstatic.com` (the plugin marketplaces, interactive only). It works without either |
 | **Telemetry** | No switch: `enableTelemetry` is kept with a Google account, not read from the file. Blocked, it makes **every run end 5 s late**. With `play.googleapis.com` at `127.0.0.1` in the pod's `hostAliases`, no wait |
 | **Updates** | `AGY_CLI_DISABLE_AUTO_UPDATE` is in the binary, not in the documentation. No update call was seen in 28 s, with or without it |

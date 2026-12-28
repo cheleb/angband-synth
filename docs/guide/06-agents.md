@@ -11,6 +11,7 @@ Defined once, in `internal/agent` (`objects.go`), used by the CLI and the end-to
 | `readOnlyRootFilesystem`, with `emptyDir` (or the workspace volume) for `HOME` and `/tmp` | Nothing persists outside the intended places |
 | `automountServiceAccountToken: false` | Agents can't talk to the Kubernetes API, let alone manage grants (T64) |
 | `hostAliases`: the provider hosts → the gateway's ClusterIP | Sends the chosen hosts to the gateway without DNS tricks or a mesh |
+| `hostAliases`: `play.googleapis.com` → `127.0.0.1`, unless the harness is `claude` | `agy`'s telemetry can't be turned off. Agents can't reach that host, and waiting for it ended each run 5 s late |
 | Label `angband.io/agent: <name>` | The name of its AgentGrant |
 | Environment: placeholders only | `GITHUB_TOKEN=ANGBAND_PH_…`, `ANTHROPIC_AUTH_TOKEN=ANGBAND_PH_…` |
 | Trusts **only** our CA (below) | Stricter than adding it to the system bundle; the network reaches only the gateway anyway |
