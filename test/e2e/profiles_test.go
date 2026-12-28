@@ -36,8 +36,9 @@ func TestProfileObjects(t *testing.T) {
 		if err := yaml.Unmarshal([]byte(cm.Data[agent.ConfigKey]), &raw); err != nil {
 			t.Fatal(err)
 		}
-		if raw["version"] != float64(agent.ConfigVersion) || raw["profiles"] != nil {
-			t.Errorf("the ConfigMap: version %v, profiles %v; want version %d and none", raw["version"], raw["profiles"], agent.ConfigVersion)
+		// Not agent.ConfigVersion: the code reads a new format before the chart writes it.
+		if v, _ := raw["version"].(float64); v < 5 || v > agent.ConfigVersion || raw["profiles"] != nil {
+			t.Errorf("the ConfigMap: version %v, profiles %v; want version 5 to %d and none", raw["version"], raw["profiles"], agent.ConfigVersion)
 		}
 		for _, name := range []string{"repo-rw", "mirror"} {
 			u, err := profiles.Get(bg(t), name, metav1.GetOptions{})

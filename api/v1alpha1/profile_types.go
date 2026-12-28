@@ -30,7 +30,14 @@ type Profile struct {
 // ProfileSpec is internal/agent's Profile, and whether triggers may use it.
 // +kubebuilder:validation:XValidation:rule="!has(self.repoScoped) || self.repoScoped.all(s, has(self.secrets) && s in self.secrets)",message="repoScoped: each one of its secrets"
 type ProfileSpec struct {
-	// The agent image; the cluster's default (the chart's agents.image) when empty.
+	// The coding agent it runs, one of the chart's agents.harnesses: claude when empty. Its agents get that harness's
+	// credentials, and no other's (plans/profile-harness.md).
+	// +optional
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Harness string `json:"harness,omitempty"`
+
+	// The agent image; when empty, its harness's, or the cluster's default (the chart's agents.image) for claude.
 	// +optional
 	// +kubebuilder:validation:MaxLength=512
 	Image string `json:"image,omitempty"`

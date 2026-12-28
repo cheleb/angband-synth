@@ -64,9 +64,9 @@ type Runs interface {
 	Start(ctx context.Context, s Start) (string, error)
 	List(ctx context.Context) ([]Run, error)
 	MarkReported(ctx context.Context, r Run) error
-	// Preferences are a user's own credential choices (the angband-user ConfigMap in their namespace): provider →
-	// choice, none if they have none.
-	Preferences(ctx context.Context, namespace string) (map[string]string, error)
+	// Credentials are those a run with this profile may have (its harness's), and the user's own choices among them (the
+	// angband-user ConfigMap in their namespace): provider → choice, none if they have none.
+	Credentials(ctx context.Context, namespace, profile string) (agent.Credentials, map[string]string, error)
 }
 
 // Controller is one poll after another.
@@ -83,12 +83,10 @@ type Controller struct {
 	Runs     Runs
 	Log      *slog.Logger
 	Deadline time.Duration // 0: the agents' ConfigMap's
-	// Credentials are the cluster's (the agents' ConfigMap's): a labeller's run resolves its author's choices with them.
-	Credentials agent.Credentials
-	Now         func() time.Time
-	waiting     map[string]bool // issues told they wait for a free run (once each, per process)
-	watched     []string        // the repositories last logged
-	going       Going           // as of this poll
+	Now      func() time.Time
+	waiting  map[string]bool // issues told they wait for a free run (once each, per process)
+	watched  []string        // the repositories last logged
+	going    Going           // as of this poll
 }
 
 // Poll reports the runs that ended, then starts runs for the labelled issues, within MaxRuns.
@@ -321,7 +319,11 @@ func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor, owner
 			actor, owner, u.GitHub, owner), nil
 	}
 	ns := agent.UserNamespace(u.ID)
-	prefs, err := c.Runs.Preferences(ctx, ns)
+	credentials, prefs, err := c.Runs.Credentials(ctx, ns, t.Profile)
+	if r, ok := agent.RefusalOf(err); ok {
+		// The profile is gone, or its harness is: an admin's to fix, not retried.
+		return target{}, fmt.Sprintf("the label `%s` can't start a run: %s", t.Label, r.Msg), nil
+	}
 	if pe := (*PreferenceError)(nil); errors.As(err, &pe) {
 		// A preference that isn't one of the cluster's choices is the user's to fix: refused, not retried.
 		return target{}, fmt.Sprintf("@%s's preferences can't be used: %s", actor, hideID(pe.Error(), u.ID)), nil
@@ -331,10 +333,10 @@ func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor, owner
 	}
 	granted := u.Federated[strings.ToLower(owner)].Runs
 	grantIt := fmt.Sprintf("an admin grants it (angband users federated %s %s runs)", u.GitHub, owner)
-	// Every provider resolved, as the run will have it: the trigger's, else the user's choice, else the cluster's default.
+	// Every provider of the profile's harness resolved, as the run will have it: the trigger's, else the user's choice, else the cluster's default.
 	creds := map[string]string{}
-	for _, prov := range slices.Sorted(maps.Keys(c.Credentials)) {
-		pr := c.Credentials[prov]
+	for _, prov := range slices.Sorted(maps.Keys(credentials)) {
+		pr := credentials[prov]
 		choice := cmp.Or(prefs[prov], pr.Default)
 		if t.RunAs == v1alpha1.RunAsFederated {
 			if org := pick(pr, func(cr agent.Credential) bool { return cr.ByGrant }); org != "" {

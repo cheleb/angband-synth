@@ -41,8 +41,6 @@ allowPersonal: %v
 	// differs).
 	w.c.Users = userdir.Static(userdir.User{ID: aliceID, GitHub: "e2e-alice", GitHubID: 1001, Organizations: []string{strings.ToLower(owner)},
 		Federated: map[string]v1alpha1.FederatedAccess{strings.ToLower(owner): {Runs: true}}})
-	w.c.Credentials = agent.Credentials{"anthropic": {Default: "federated", Choices: map[string]agent.Credential{
-		"federated": {Secret: "ANTHROPIC_FEDERATED", ByGrant: true}, "personal": {Secret: SubscriptionSecret}}}}
 	return w
 }
 
@@ -75,7 +73,7 @@ func TestLabellerFederatedGrant(t *testing.T) {
 	t.Run("no subscription to fall back to: refused", func(t *testing.T) {
 		w := labellerWorld(t, true)
 		w.withoutRuns()
-		delete(w.c.Credentials["anthropic"].Choices, "personal")
+		delete(w.runs.credentials["anthropic"].Choices, "personal")
 		n := w.start("ghp_alice", "angband:me")
 		if cm := w.comments(n); len(w.runs.starts) != 0 || len(cm) != 1 || !strings.Contains(cm[0], "no subscription to use instead") {
 			t.Errorf("starts %+v, comments %q", w.runs.starts, cm)
@@ -169,6 +167,8 @@ func TestLabellerRefused(t *testing.T) {
 		{"not a user", "ghp_dan", false, nil, nil, "@dan is not one of this cluster's users"},
 		{"personal, not allowed", "ghp_alice", false, map[string]string{"anthropic": "personal"}, nil, "anthropic=personal, a personal subscription"},
 		{"a bad preference", "ghp_alice", false, nil, &PreferenceError{Err: fmt.Errorf("your preferences (ConfigMap %s/angband-user): anthropic: \"gold\" is not one of the cluster's choices", aliceNS)}, "can't be used"},
+		{"the profile's harness is gone", "ghp_alice", true, nil, &agent.Refusal{Kind: agent.Invalid, Msg: "no harness \"other\" (the cluster has claude)"},
+			"the label `angband:me` can't start a run: no harness \"other\""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := labellerWorld(t, c.allow)
@@ -254,9 +254,9 @@ func TestEveryRunIsTheLabellers(t *testing.T) {
 	})
 	personalDefault := func(allow bool) *world {
 		w := labellerWorld(t, allow)
-		pr := w.c.Credentials["anthropic"]
+		pr := w.runs.credentials["anthropic"]
 		pr.Default = "personal"
-		w.c.Credentials["anthropic"] = pr
+		w.runs.credentials["anthropic"] = pr
 		return w
 	}
 	t.Run("the default, a subscription, allowed: hers", func(t *testing.T) {
