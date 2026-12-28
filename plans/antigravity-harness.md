@@ -66,10 +66,10 @@ one more catalog secret, that host routed to the real Google.
 | 1 | **The personal credential** | The user's own Gemini API key, a personal secret like `CLAUDE_OAUTH` (scope user, `angband secrets set GEMINI_API_KEY`). The agent's `GEMINI_API_KEY` holds a placeholder, and angband-authz swaps it on `generativelanguage.googleapis.com`. 18a checks how `agy` sends the key: a header (`x-goog-api-key`) is swapped as today; a query parameter (`?key=`) needs a new surface. A free key comes from Google AI Studio with any Google account, but it can't use the default model (18a). |
 | 2 | **The organization's access** | Vertex AI through Google Cloud workload identity federation: angband-authz trades its service account token at `sts.googleapis.com` for a Google access token, as it does with Anthropic, and caches one per organization. On the organization's side: a Google Cloud project with billing, and a workload identity pool provider that trusts the cluster's issuer and subject. |
 | 3 | **Its object** | A new cluster-scoped kind, `GoogleCloudProject`: its project, location, pool and provider, IDs only, checked by angband-authz like an `AnthropicOrganization`. `GitHubInstallation.spec` gains `google:`, linked by an admin like `anthropic:`. One provider-typed kind for both waits for OpenCode. |
-| 4 | **The image** | `agy` in the same agent image, with a second wrapper that writes its settings (`modelProvider`) before the first run. The image contract test covers both programs. On OrbStack, `make agent-image` after the change. |
+| 4 | **The image** | *Amended 2026-12-28 ([agent-images.md](agent-images.md)):* **an image of its own,** `angband-agent-antigravity`, in the repository `angband-harnesses`, with a wrapper that writes its settings (`modelProvider`) before the first run. *(It was to go in the same image as `claude`.)* |
 | 5 | **The choice per agent and run** | A `gemini` provider in the profiles' boundary, with choices `personal` and `federated` (later `subscription`, decision 6); `--credential gemini=…` on `up`, with no new flag. The web UI's start form already lists providers. A run follows step 15: its labeller's key by default, the organization's access if granted. |
 | 6 | **Google account sign-in** | Wanted, later (18f), as a second personal choice beside the key, like `claude` on a Pro/Max subscription. 18a looks at what `agy` caches after a sign-in, whether it refreshes against `oauth2.googleapis.com`, and whether a long-lived token can be made once on the user's machine (as `claude setup-token` does), then stored and swapped. 18f is dropped if the answer is no, or if the terms forbid it. |
-| 7 | **Orca** | Runs too. Here, the credentials and the profile choice; in angband-orca, `agy -p` as a stage, and `agy` with the same wrapper in its image. Checked after 18c: a labelled issue starts an Orca run whose stages use `agy` on a personal key. |
+| 7 | **Orca** | Runs too. Here, the credentials and the profile choice; in `angband-harnesses` (`angband-orca` until its rename), `agy -p` as a stage, and the image `angband-agent-antigravity-orca`. Checked after 18c: a labelled issue starts an Orca run whose stages use `agy` on a personal key. |
 
 ## Steps
 
@@ -82,14 +82,14 @@ one more catalog secret, that host routed to the real Google.
       - `-p` with no terminal;
       - what a sign-in caches (decision 6).
       - **Go/no-go** for 18b.
-    - **18b, the image:** `agy`, its wrapper and settings in `images/agent`; the image contract test; Renovate follows its version.
+    - **18b, the image:** replaced by [agent-images.md](agent-images.md): one image per harness, in `angband-harnesses`. `agy` is its step 7.
     - **18c, personal:**
       - the `gemini` provider and its `personal` choice;
       - the `GEMINI_API_KEY` personal secret;
       - angband-authz's swap for its hosts;
       - the chart's switch, off by default.
       - **e2e:** the fake upstream answers like Gemini; an agent's `agy -p` works on a placeholder with no deny, and without the switch it is refused in words.
-      - Orca's side follows in angband-orca.
+      - Orca's side follows in `angband-harnesses`.
     - **18d, federated** (needs a Google Cloud project; without one, it waits, as 7e did):
       - `GoogleCloudProject`;
       - the STS exchange and its cache in angband-authz;
@@ -110,7 +110,7 @@ Vertex AI: new outside nodes and edges, each in its step.
 | After | On OrbStack | What could go wrong, and what stops it |
 |-------|-------------|----------------------------------------|
 | 18a | Nothing | A spike in kind, with the user's key only in a kind secret |
-| 18b | A larger image, after `make agent-image` | `claude` broken by the image: the contract test runs both programs |
+| 18b | New images' names, `claude` as before | See [agent-images.md](agent-images.md): the current images stay usable until `angband-synth` switches |
 | 18c | Nothing until the switch is on and a user stores a key | A key leaking to the agent: placeholders only, as for `CLAUDE_OAUTH`; e2e checks the agent never holds it |
 | 18d | Nothing until an operator adds a project | A project that doesn't trust the cluster: refused by the check, as for Anthropic |
 
