@@ -57,8 +57,8 @@ Each must fail on exactly its rule.
 
 ## Choosing images per cluster
 
-Which images agents may run is the cluster's choice, in the chart's values (`agents.image`, and a profile's `image`),
-not the user's: there is no `--image` flag. A profile that runs another image:
+Which images agents may run is the cluster's choice, in the chart's values (a profile's `image`,
+else its harness's in `agents.harnesses`, else `agents.image`, which is `claude`'s), not the user's: there is no `--image` flag. A profile that runs another image:
 
 ```yaml
 agents:

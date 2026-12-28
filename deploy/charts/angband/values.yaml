@@ -316,7 +316,7 @@ telemetry:
 # The agents the CLI starts (angband up, phase 6): their defaults, published in the ConfigMap angband-agents of the
 # agents' namespace, which the CLI reads (internal/agent). The hosts in their hostAliases are the providers'.
 agents:
-  image: ""                             # required to start agents; no agent image is published yet
+  image: ""                             # required to start agents: the claude harness's; no agent image is published yet
   imagePullPolicy: IfNotPresent
   forge: https://github.com             # repositories are cloned from <forge>/<owner>/<repo>
   git: {name: angband-agent, email: angband-agent@users.noreply.github.com}
@@ -337,6 +337,11 @@ agents:
       choices:
         federated: {secret: ANTHROPIC_FEDERATED, env: {ANTHROPIC_AUTH_TOKEN: ANGBAND_PH_ANTHROPIC_FEDERATED}, hosts: [api.anthropic.com], byGrant: true}   # the organization's
         personal: {secret: CLAUDE_OAUTH, env: {CLAUDE_CODE_OAUTH_TOKEN: ANGBAND_PH_CLAUDE_OAUTH}, hosts: [api.anthropic.com]}        # a person's subscription
+  # The harnesses, the coding agents a profile may name (harness; none: claude), and the credentials above each one uses:
+  # an agent or a run gets those, and none of another harness's (plans/profile-harness.md). image: for its profiles that
+  # name none; claude's is the image above, and another harness without one needs it in each profile.
+  harnesses:
+    claude: {credentials: [anthropic]}
   # What a grant holds besides its credentials (angband up --profile): what the agent may touch, and its tools. env
   # maps variables to placeholders only: the CLI refuses anything else. What actually limits an agent is still its
   # grant, checked by angband-authz: an App secret scoped to the repository GitHub lets its user reach (decision 33).

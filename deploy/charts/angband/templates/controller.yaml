@@ -30,7 +30,7 @@ narrowed by ValidatingAdmissionPolicies: RBAC can't look inside a grant or a Job
 {{- $p := index $.Values.agents.profiles . }}
 {{- if has "CLAUDE_OAUTH" $p.secrets }}{{ fail (printf "controller.profiles, or a trigger's: %s holds CLAUDE_OAUTH, a person's subscription: not for unattended runs" .) }}{{ end }}
 {{- $secrets = concat $secrets $p.secrets }}
-{{- $images = append $images (default $.Values.agents.image $p.image) }}
+{{- $images = append $images (include "angband.profileImage" (dict "root" $ "name" .)) }}
 {{- end }}
 {{- /* A run resolves its labeller's own choices (step 15d: every run is theirs): any of the cluster's, a subscription
 only if allowed. */ -}}

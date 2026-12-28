@@ -70,6 +70,7 @@ func TestProfileObjects(t *testing.T) {
 				"exfiltrate.example.com is none"},
 			"a secret the catalog hasn't": {map[string]any{"secrets": []any{"NOT_IN_THE_CATALOG"}, "hosts": []any{"github.com"}},
 				"NOT_IN_THE_CATALOG is none"},
+			"a harness the cluster hasn't": {map[string]any{"harness": "nobodys", "hosts": []any{"github.com"}}, "nobodys is none"},
 			"a person's secret, for triggers": {map[string]any{"secrets": []any{"CLAUDE_OAUTH"}, "hosts": []any{"api.anthropic.com"},
 				"triggers": true}, "holds no person's secret"},
 			"a value in env": {map[string]any{"hosts": []any{"github.com"},

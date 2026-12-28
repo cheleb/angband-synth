@@ -207,6 +207,35 @@ is both personal and shared. A JSON list.
 {{- $p | uniq | sortAlpha | toJson }}
 {{- end }}
 
+{{/* The harnesses (plans/profile-harness.md), checked as the CLI, the API and the controller check them: a mistake stops
+     here, not at the first agent. */}}
+{{- define "angband.harnesses" -}}
+{{- $creds := .Values.agents.credentials | default dict -}}
+{{- $hs := .Values.agents.harnesses | default dict -}}
+{{- if not (hasKey $hs "claude") }}{{ fail "agents.harnesses: claude, the default one, is missing" }}{{ end -}}
+{{- $out := dict -}}
+{{- range $name, $h := $hs -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $name) }}{{ fail (printf "agents.harnesses: %q is not a name (lower-case letters, digits and dashes, 63 at most)" $name) }}{{ end -}}
+{{- $h = $h | default dict -}}
+{{- range $h.credentials }}{{ if not (hasKey $creds .) }}{{ fail (printf "agents.harnesses.%s: %s is not in agents.credentials (%s)" $name . (keys $creds | sortAlpha | join ", ")) }}{{ end }}{{ end -}}
+{{- $e := dict "credentials" ($h.credentials | default list) -}}
+{{- with $h.image }}{{ $_ := set $e "image" . }}{{ end -}}
+{{- $_ := set $out $name $e -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end }}
+
+{{/* The image of the profile $name of agents.profiles: its own, its harness's, or, for claude, agents.image. */}}
+{{- define "angband.profileImage" -}}
+{{- $p := index .root.Values.agents.profiles .name -}}
+{{- $harness := $p.harness | default "claude" -}}
+{{- $hs := include "angband.harnesses" .root | fromJson -}}
+{{- if not (hasKey $hs $harness) }}{{ fail (printf "agents.profiles.%s: no harness %s in agents.harnesses (%s)" .name $harness (keys $hs | sortAlpha | join ", ")) }}{{ end -}}
+{{- $image := $p.image | default (index $hs $harness).image -}}
+{{- if and (not $image) (ne $harness "claude") }}{{ fail (printf "agents.profiles.%s: harness %s has no image: name one, there or in agents.harnesses" .name $harness) }}{{ end -}}
+{{- $image | default .root.Values.agents.image -}}
+{{- end }}
+
 {{/* The API server, as a NetworkPolicy's peers: cluster.apiServer.ip and ips, each an address or a range. */}}
 {{- define "angband.apiServerPeers" -}}
 {{- $a := .Values.cluster.apiServer -}}

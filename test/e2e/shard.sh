@@ -7,7 +7,7 @@
 # The patterns have no $: make would take it for one of its variables.
 #   make e2e E2E_ARGS="$(test/e2e/shard.sh 1)"
 set -euo pipefail
-first='TestPhase8b|TestSecretsThroughTheAPI|TestWebRepositories|TestController|TestRenewal|TestPhase7f'
+first='TestPhase8b|TestSecretsThroughTheAPI|TestWebRepositories|TestController|TestRenewal|TestHarnesses|TestPhase7f'
 case ${1:-} in
   1) echo "-run '^(TestNetworkPolicyProbe|$first)'" ;;
   2) echo "-skip '^(TestUnits|$first)'" ;;
