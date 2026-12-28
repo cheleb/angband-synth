@@ -570,8 +570,8 @@ readers (6a) and the user's own CLI come before the chart that writes it (6b). *
 | 1 | Merge 6a (#388), then its digests (#389) | the pods run the images `deploy/values/orbstack.yaml` pins | done 2026-12-28 |
 | 2 | `git pull && go install ./cmd/angband` | `go version -m $(which angband)` names a commit from after #388 | done 2026-12-28 |
 | 3 | Merge 6b (#390); ArgoCD applies the chart | `angband-agents`, in the agents' namespace and each user's, says `version: 6` with `harnesses`; running agents keep their pod and grant | done 2026-12-28: `Synced` and `Healthy`, format 6 in all four namespaces, both agents untouched |
-| 4 | Merge 6c, then its digests | *Admin*, *Profiles*: `orca` says *claude (the cluster's default)*; the start form has *Credential for anthropic*; the tab *Anthropic* lists the organizations | to do |
-| 5 | Start an agent from the web UI, and label an issue whose trigger uses `orca` | both work as before | to do |
+| 4 | Merge 6c (#392), then its digests (#394) | *Admin*, *Profiles*: `orca` says *claude (the cluster's default)*; the start form has *Credential for anthropic*; the tab *Anthropic* lists the organizations | done 2026-12-28: the pods run the pinned images, and the three pages were checked by the user |
+| 5 | Start an agent from the web UI, and label an issue whose trigger uses `orca` | both work as before | done 2026-12-28: an agent on the default image, `angband-agent-claude:dev`, was up in 9 s, then stopped; a run on `angband-scala` (issue 36) succeeded on `orca`'s image in under 2 minutes, its grant with `CLAUDE_OAUTH` and `api.anthropic.com` |
 
 ## What the full guide settled
 

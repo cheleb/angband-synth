@@ -1,6 +1,6 @@
 # A profile names its harness
 
-**Status: accepted (2026-12-28).** Step 6 of [agent-images.md](agent-images.md).
+**Status: done (2026-12-28)**, live on OrbStack ([installation.md](../docs/installation.md), part AH). Step 6 of [agent-images.md](agent-images.md).
 
 **Goal:** an agent or a run gets the credentials of its harness, and no others. Today everyone gets one credential from every provider. With only Anthropic that works, but adding Gemini would give each `claude` agent a Gemini key, and could refuse users who have none.
 
@@ -18,7 +18,7 @@
 2. **6a, readers:** the `harness` field in the CRD, and one function that gives a profile's credentials. The CLI, API and controller all use it, for the choice, the organization's access check and the subscription check. They accept the new configuration format (6), but the chart still writes 5: nothing changes on OrbStack.
 3. **Digests:** the usual pull request deploys 6a's images. The user also updates their `angband` CLI, as an older one refuses format 6. *Done 2026-12-28 (#388, #389).*
 4. **6b, the chart:** it writes `harnesses` and format 6, with the admission rule. End-to-end tests with a made-up second harness and provider (T161). *Done 2026-12-28 (#390).*
-5. **6c, the API and web UI:** `harness` in a profile's declaration and in the lists; a choice on the *Profiles* form; the start form shows only the profile's credentials. Guide pages 6, 10 and 16, and the OrbStack record.
+5. **6c, the API and web UI:** `harness` in a profile's declaration and in the lists; a choice on the *Profiles* form; the start form shows only the profile's credentials. Guide pages 6, 10 and 16, and the OrbStack record. *Done 2026-12-28 (#392).*
 
 **Checks**
 - In kind, with a second harness `other` and its provider: a `claude` agent has no secret, variable or host of `other`, and the reverse. The same for a labelled run.
