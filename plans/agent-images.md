@@ -25,7 +25,7 @@ then replaces one layer, and a new harness is one recipe, whatever is under it.
 3. **Base and `claude`,** next to today's Orca image: the script and the `claude` wrapper come from `images/agent`. A smoke test per image; Renovate for versions and checksums.
 4. **Orca on the shared contract:** Azul's image stays the parent. `claude` goes last, with the first-run wrapper it lacks today. `HOME` stays `/workspace/home`.
 5. **`angband-synth` switches:** OrbStack's values name `angband-agent-claude`; the `orca` profile's image is changed by hand on the web page. The test image and its `broken-*` variants build on the published base, pinned by digest. The rest of `images/agent` and `make agent-image` go.
-6. **`harness` in profiles:** an agent gets its harness's credentials only. No `harness` means `claude`, so existing profiles don't change. CRD, API, CLI and web UI.
+6. **`harness` in profiles:** an agent gets its harness's credentials only. No `harness` means `claude`, so existing profiles don't change. CRD, API, CLI and web UI. Its plan: [profile-harness.md](profile-harness.md).
 7. **`agy`:** its recipe, its wrapper (`modelProvider`), and `play.googleapis.com` at 127.0.0.1 in agents' pods. Then 18c, personal keys. OpenCode follows as step 19.
 
 ## Checks
