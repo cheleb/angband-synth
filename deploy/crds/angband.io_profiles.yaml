@@ -93,6 +93,13 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              harness:
+                description: |-
+                  The coding agent it runs, one of the chart's agents.harnesses: claude when empty. Its agents get that harness's
+                  credentials, and no other's (plans/profile-harness.md).
+                maxLength: 63
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
               hosts:
                 description: 'The hosts the agent may reach: each one a provider''s
                   (the admission policy).'
@@ -105,8 +112,8 @@ spec:
                 type: array
                 x-kubernetes-list-type: set
               image:
-                description: The agent image; the cluster's default (the chart's agents.image)
-                  when empty.
+                description: The agent image; when empty, its harness's, or the cluster's
+                  default (the chart's agents.image) for claude.
                 maxLength: 512
                 type: string
               repoScoped:

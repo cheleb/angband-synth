@@ -58,10 +58,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 
-	// The cluster's credentials: a run resolves its labeller's choices with them. (The triggers are the Repository
-	// objects', which angband-users checks.)
-	agents, err := agent.LoadConfig(ctx, kc, dyn, ns)
-	if err != nil {
+	// The agents' defaults are read again for each run; here, so that a cluster without them is said at the start. (The
+	// triggers are the Repository objects', which angband-users checks.)
+	if _, err := agent.LoadConfig(ctx, kc, dyn, ns); err != nil {
 		fatal("the agents' defaults", err)
 	}
 	var deadline time.Duration
@@ -95,7 +94,6 @@ func main() {
 		Named:        runs.Named,
 		Log:          log,
 		Deadline:     deadline,
-		Credentials:  agents.Credentials,
 	}
 
 	// One replica polls at a time (a Lease): two would double the API calls, though the label claim keeps runs single.

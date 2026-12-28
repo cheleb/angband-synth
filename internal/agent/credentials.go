@@ -16,7 +16,8 @@ import (
 
 // Credentials (format version 4, plans/phase-7g-users.md decisions 6–7): what an agent acts as with a provider, chosen
 // apart from its profile. A profile says what an agent may touch and which tools it runs; for each provider here
-// (anthropic, and later others), exactly one choice is added: its secret, its environment, its hosts. Angband knows no
+// (anthropic, and later others), exactly one choice is added: its secret, its environment, its hosts. From format version 6, only for the providers of the
+// profile's harness (harness.go). Angband knows no
 // provider by name: they're the cluster's, in the ConfigMap.
 type Credentials map[string]Provider
 
