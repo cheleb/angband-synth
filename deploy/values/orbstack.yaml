@@ -45,7 +45,7 @@ api:
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
   organizations: {enabled: true}      # admins onboard organizations (docs/onboard-organization.md, through angband-api)
-  image: {digest: sha256:7e7041aa68f63a387f9d4b2a0d4af44ac116153d17643b3cb16371307126f155}   # pinned like the others
+  image: {digest: sha256:ce00e5bb453d3878b30cad2b97f67eb3a96fff9598142620f14d65c9ebe9a26d}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
@@ -58,18 +58,18 @@ web:
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:1b0519e1adfb1d255d6ae6b8d9a12df6fb74a18968cafad3f22475f0219fc1a2}
+  image: {pullPolicy: Always, digest: sha256:c8bea745effe577a46875d3c8718b77b3f229679223c83fa1a1cb2a5852ac084}
 reconciler:                              # angband-users
-  image: {digest: sha256:87ef2b567f1eb3807152c035cea02e2f613b3262782c20199b9fc12307677bad}
+  image: {digest: sha256:82265d268a54f51d15b4ec270757641f29df4e649c7e7922af652a7bb826780b}
 cache:
-  image: {digest: sha256:753742e423691061be2f114f33d6cd96fca55a7e0e1c4a7b1da72119993c4d5e}
+  image: {digest: sha256:da811ceb0b9debc6164373c6ec934e635fe668093fae67780646dfa15b218887}
 
 # angband-controller (phase 7d): a label on an issue starts a run. Which repositories, and their triggers, aren't here:
 # people onboard them on the web UI (docs/guide/16-web.md, "Your repositories"), or with angband repositories.
 controller:
   allowPersonal: true
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:1bbda7e86c53bc69e5e747bb905f1fa01933f210143ac34afdf2ee604a5e182f}
+  image: {pullPolicy: Always, digest: sha256:4ac07809e189856c1f666f599d8d30745ca43f1cb198e3f485e3b92af7c9b847}
   # What their triggers may use: a profile's "Triggers may use it", on the web UI (Admin → Profiles).
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
