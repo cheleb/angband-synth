@@ -1,6 +1,6 @@
 # Antigravity, a second harness
 
-**Status: accepted; 18a, the spike, done (2026-12-28): go.** Step 18. It replaces 7c ([phase-7-next.md](phase-7-next.md), Gemini CLI, postponed
+**Status: accepted; 18a, the spike (2026-12-28: go), the image, and 18c, personal keys (2026-12-29), done.** Step 18. It replaces 7c ([phase-7-next.md](phase-7-next.md), Gemini CLI, postponed
 on 2026-12-10): the Antigravity CLI (`agy`) is Google's successor to the Gemini CLI. OpenCode comes after it, and the
 two together say what to generalize.
 
@@ -83,7 +83,7 @@ one more catalog secret, that host routed to the real Google.
       - what a sign-in caches (decision 6).
       - **Go/no-go** for 18b.
     - **18b, the image:** replaced by [agent-images.md](agent-images.md): one image per harness, in `angband-harnesses`. `agy` is its step 7.
-    - **18c, personal:**
+    - **18c, personal** (*done 2026-12-29: [page 17](../docs/guide/17-antigravity.md)*; the switch is the harness itself, which the chart doesn't have; e2e asks the fake Gemini with curl, as CI has no image with `agy`, which was run there by hand):
       - the `gemini` provider and its `personal` choice;
       - the `GEMINI_API_KEY` personal secret;
       - angband-authz's swap for its hosts;
