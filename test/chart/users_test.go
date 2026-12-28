@@ -169,13 +169,13 @@ func TestPersonalSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := cfg.Personal; p == nil || !reflect.DeepEqual(p.Keys, []string{"CLAUDE_OAUTH"}) || p.Env != "e2e" || p.Store != "angband-store" || p.Namespace != ns {
+	if p := cfg.Personal; p == nil || !reflect.DeepEqual(p.Keys, []string{"CLAUDE_OAUTH", "OTHER_KEY"}) || p.Env != "e2e" || p.Store != "angband-store" || p.Namespace != ns {
 		t.Errorf("angband-users' personal secrets: %+v", p)
 	}
 	for _, id := range []string{alice, bob} {
 		name := "angband-user-" + id + "-claude-oauth"
 		es := users.ExternalSecrets(&v1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: id}}, cfg)
-		if len(es) != 1 || es[0].GetName() != name || es[0].GetNamespace() != ns {
+		if len(es) != 2 || es[0].GetName() != name || es[0].GetNamespace() != ns || es[1].GetName() != "angband-user-"+id+"-other-key" { // one for each key
 			t.Fatalf("%s: %v", name, es)
 		}
 		o := es[0].Object

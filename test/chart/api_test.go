@@ -77,7 +77,7 @@ func TestAPIOn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the API refuses the chart's configuration: %v", err)
 	}
-	if cfg.GitHub.ClientID == "" || len(cfg.PersonalSecrets) != 1 {
+	if cfg.GitHub.ClientID == "" || !slices.Equal(cfg.PersonalSecrets, []string{"CLAUDE_OAUTH", "OTHER_KEY"}) {
 		t.Errorf("configuration: %+v", cfg)
 	}
 	// The ingress routes the API's name to the API, and nothing else.

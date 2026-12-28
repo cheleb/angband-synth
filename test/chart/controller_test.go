@@ -75,11 +75,11 @@ func TestControllerOn(t *testing.T) {
 	if err := yaml.UnmarshalStrict(raw, &rp); err != nil {
 		t.Errorf("the Repository doesn't decode strictly: %v", err)
 	}
-	if rp.Name != v1alpha1.RepositoryName(rp.Spec.Repository) || rp.Spec.DeclaredBy != "" || len(rp.Spec.Triggers) != 4 ||
+	if rp.Name != v1alpha1.RepositoryName(rp.Spec.Repository) || rp.Spec.DeclaredBy != "" || len(rp.Spec.Triggers) != 5 ||
 		rp.Spec.Triggers[1].RunAs != v1alpha1.RunAsLabeller || rp.Spec.Triggers[3].RunAs != v1alpha1.RunAsLabeller {
 		t.Errorf("Repository %s: %+v", rp.Name, rp.Spec)
 	}
-	if ts, err := trigger.Of(&rp.Spec); err != nil || len(ts) != 4 {
+	if ts, err := trigger.Of(&rp.Spec); err != nil || len(ts) != 5 {
 		t.Errorf("its triggers: %v", err)
 	}
 	// The configuration is one the controller reads.
@@ -89,8 +89,8 @@ func TestControllerOn(t *testing.T) {
 	// The policies' parameters: the trigger profiles, their secrets and images, the deadline. A subscription too: the
 	// e2e values allow it (step 15d).
 	p := kinds["ConfigMap/angband-controller-policy/angband-agents"]
-	for k, want := range map[string]string{"secrets": "ANTHROPIC_FEDERATED,CLAUDE_OAUTH,GITHUB_APP_RW", "profiles": "repo-rw",
-		"images": "angband-e2e-agent:e2e", "deadline": "10m"} {
+	for k, want := range map[string]string{"secrets": "ANTHROPIC_FEDERATED,CLAUDE_OAUTH,GITHUB_APP_RW,OTHER_KEY", "profiles": "other,repo-rw",
+		"images": "angband-e2e-agent-other:e2e,angband-e2e-agent:e2e", "deadline": "10m"} {
 		if got := str(dig(p, "data", k)); got != want {
 			t.Errorf("policy %s = %q, want %q", k, got, want)
 		}
@@ -223,7 +223,7 @@ func TestControllerLabeller(t *testing.T) {
 	// Personal allowed, the subscription joins the policy's secrets.
 	for _, o := range renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.allowPersonal=true") {
 		if dig(o, "metadata", "name") == "angband-controller-policy" {
-			if s := str(dig(o, "data", "secrets")); s != "ANTHROPIC_FEDERATED,CLAUDE_OAUTH,GITHUB_APP_RW" {
+			if s := str(dig(o, "data", "secrets")); s != "ANTHROPIC_FEDERATED,CLAUDE_OAUTH,GITHUB_APP_RW,OTHER_KEY" {
 				t.Errorf("allowPersonal: policy secrets %q", s)
 			}
 		}

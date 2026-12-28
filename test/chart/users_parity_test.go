@@ -161,13 +161,20 @@ func TestUsersParity(t *testing.T) {
 }
 
 // withoutProfiles is the agents' ConfigMap's data but its profiles, and their format version: since phase 8, step 12a,
-// they're Profile objects (format version 5), which no namespace holds. Everything else must still be 7g's.
+// they're Profile objects (format version 5), which no namespace holds. Nor the harnesses (format version 6), with the
+// credential of the one the e2e values make up. Everything else must still be 7g's.
 func withoutProfiles(data any) any {
 	c, _ := parsed(data).(map[string]any)
 	if cfg, ok := c["config.yaml"].(map[string]any); ok {
 		out := map[string]any{}
 		for k, v := range cfg {
-			if k != "profiles" && k != "version" {
+			switch k {
+			case "profiles", "version", "harnesses":
+			case "credentials":
+				creds := maps.Clone(v.(map[string]any))
+				delete(creds, "other")
+				out[k] = creds
+			default:
 				out[k] = v
 			}
 		}

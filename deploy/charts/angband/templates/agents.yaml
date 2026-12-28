@@ -3,10 +3,11 @@
 {{- range .Values.providers }}{{ $hosts = append $hosts .host }}{{ end -}}
 # The agents' defaults, read by the CLI (angband up) from the agents' namespace: internal/agent.Config. version is
 # the format (2: a profile may set its workspace size; 3: the runs' defaults; 4: the credentials; 5: no profiles, which
-# are Profile objects, below): the CLI refuses one it doesn't know. In the shared namespace; angband-users copies it
-# into each user's.
+# are Profile objects, below; 6: the harnesses): the CLI refuses one it doesn't know. In the shared namespace;
+# angband-users copies it into each user's.
+{{- $harnesses := include "angband.harnesses" . | fromJson }}
 {{- $config := dict
-      "version" 5
+      "version" 6
       "image" .Values.agents.image
       "imagePullPolicy" .Values.agents.imagePullPolicy
       "caBundle" "angband-ca"
@@ -18,6 +19,7 @@
       "workspace" .Values.agents.workspace
       "runs" .Values.agents.runs
       "credentials" .Values.agents.credentials
+      "harnesses" $harnesses
       | toYaml }}
 ---
 apiVersion: v1
@@ -33,6 +35,7 @@ data:
 Others are declared through angband-api, and ArgoCD leaves them alone: it prunes only what it made. */ -}}
 {{- $triggers := include "angband.triggerProfiles" . | fromJsonArray }}
 {{- range $name, $p := .Values.agents.profiles }}
+{{- $_ := include "angband.profileImage" (dict "root" $ "name" $name) }}{{/* its harness is there, with an image */}}
 ---
 apiVersion: angband.io/v1alpha1
 kind: Profile
@@ -40,6 +43,9 @@ metadata:
   name: {{ $name }}
   labels: {{- $labels | nindent 4 }}
 spec:
+  {{- with $p.harness }}
+  harness: {{ . }}
+  {{- end }}
   {{- with $p.image }}
   image: {{ . | quote }}
   {{- end }}
@@ -63,7 +69,7 @@ spec:
   triggers: true
   {{- end }}
 {{- end }}
-{{- /* What a Profile may hold beyond its own schema: hosts among the providers', secrets among the catalog's when the
+{{- /* What a Profile may hold beyond its own schema: a harness and hosts the cluster has, secrets among the catalog's when the
 chart writes it (else angband-authz refuses a grant of one it hasn't), and no person's secret in one that triggers use.
 The admission policy angband-profiles reads this ConfigMap; it holds for whoever writes a Profile, kubectl included. */}}
 ---
@@ -75,6 +81,7 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 data:
   hosts: {{ $hosts | sortAlpha | join "," | quote }}
+  harnesses: {{ keys $harnesses | sortAlpha | join "," | quote }}
   catalog: {{ ternary (keys .Values.catalog.secrets | sortAlpha | join ",") "" .Values.catalog.create | quote }}
   personal: {{ append (include "angband.personalKeys" . | fromJsonArray) "CLAUDE_OAUTH" | uniq | sortAlpha | join "," | quote }}
 ---
@@ -95,6 +102,9 @@ spec:
   validations:
   - expression: "object.spec.hosts.all(h, h in variables.hosts)"
     messageExpression: "'hosts: only those of the providers (' + params.data.hosts + '): ' + object.spec.hosts.filter(h, !(h in variables.hosts)).join(', ') + ' is none'"
+    reason: Invalid
+  - expression: "!has(object.spec.harness) || object.spec.harness in params.data.harnesses.split(',')"
+    messageExpression: "'harness: only one of the cluster (' + params.data.harnesses + '): ' + object.spec.harness + ' is none'"
     reason: Invalid
   - expression: "params.data.catalog == '' || !has(object.spec.secrets) || object.spec.secrets.all(s, s in params.data.catalog.split(','))"
     messageExpression: "'secrets: only those of the catalog (' + params.data.catalog + '): ' + object.spec.secrets.filter(s, !(s in params.data.catalog.split(','))).join(', ') + ' is none'"
