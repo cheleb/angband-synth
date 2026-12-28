@@ -45,14 +45,14 @@ api:
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
   organizations: {enabled: true}      # admins onboard organizations (docs/onboard-organization.md, through angband-api)
-  image: {digest: sha256:ce00e5bb453d3878b30cad2b97f67eb3a96fff9598142620f14d65c9ebe9a26d}   # pinned like the others
+  image: {digest: sha256:d17cf4aecb6d6fa4b8cfdfb0d91eac5ad4f210501f8bcde9058deb90d3caf5e6}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
 web:
   enabled: true
   host: angband-web.k8s.orb.local
-  image: {digest: sha256:75e56470a622f82feeb796674126030a1c6baf497c31bc7f341e631dc5817419}   # pinned like the others
+  image: {digest: sha256:0841cc54ae09313b859b0113670f2defd4f1525d9dee27071beede3f92ccd91f}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
@@ -60,7 +60,7 @@ web:
 authz:
   image: {pullPolicy: Always, digest: sha256:c8bea745effe577a46875d3c8718b77b3f229679223c83fa1a1cb2a5852ac084}
 reconciler:                              # angband-users
-  image: {digest: sha256:82265d268a54f51d15b4ec270757641f29df4e649c7e7922af652a7bb826780b}
+  image: {digest: sha256:6ef8e6c4c3b24dfb3c0a5682e602498e9b1094e43368449638cf67a23ae0e6a1}
 cache:
   image: {digest: sha256:da811ceb0b9debc6164373c6ec934e635fe668093fae67780646dfa15b218887}
 
@@ -69,7 +69,7 @@ cache:
 controller:
   allowPersonal: true
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:4ac07809e189856c1f666f599d8d30745ca43f1cb198e3f485e3b92af7c9b847}
+  image: {pullPolicy: Always, digest: sha256:db7ee9892eb942afe2fc24b8bb223999fee5500b72d1ca1f589f25d371f3581a}
   # What their triggers may use: a profile's "Triggers may use it", on the web UI (Admin → Profiles).
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
