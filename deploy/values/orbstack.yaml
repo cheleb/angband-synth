@@ -45,7 +45,7 @@ api:
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
   organizations: {enabled: true}      # admins onboard organizations (docs/onboard-organization.md, through angband-api)
-  image: {digest: sha256:127b184d8ccc3d7248149c26365fd93196ebe6bebb3f62c9f82aa65eacc49b69}   # pinned like the others
+  image: {digest: sha256:333189a5d78be1c87a647544554019d80f92322abfb62981f2e63de957dd50a0}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
@@ -58,9 +58,9 @@ web:
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:e9692abf595e1421b031c25bab01c8fc1873fde85f6eaad93ff3766f747bed34}
+  image: {pullPolicy: Always, digest: sha256:142db01da9ea89a53aac942890ef06f03be481f529eaf36091c0e72505fb6ee9}
 reconciler:                              # angband-users
-  image: {digest: sha256:676a6a6645b5d60416a095dd8546fd10f52fcb01e47f023559c90883e9e331c0}
+  image: {digest: sha256:c0c6502ca69dd556eded87ccada67e7091ede5b9272f2dc3ef27a3ae665dd8cb}
 cache:
   image: {digest: sha256:3dbe4d4d261c8ea50b79094b2c1722744d097e04cd5ec4307488cf35426297c8}
 
@@ -69,7 +69,7 @@ cache:
 controller:
   allowPersonal: true
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:74ae3636fc3e0af670b69a881f91e5cc96af5d9aa98f2501e9d29eb2e1eec594}
+  image: {pullPolicy: Always, digest: sha256:b8336c223c0b5951870805b2612e6a61a0c2a4a3e22a64ee03112b897c14693a}
   # What their triggers may use: a profile's "Triggers may use it", on the web UI (Admin → Profiles).
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
