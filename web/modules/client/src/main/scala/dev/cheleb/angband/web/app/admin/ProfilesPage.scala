@@ -153,6 +153,7 @@ object ProfilesPage:
         settings(
           Option.when(both)("What is applied"),
           a.settings,
+          a.harness.fold("the cluster's default")(h => s"$h (the cluster's default)"),
           s"${a.image} (the cluster's default)",
           s"${a.workspaceSize} (the cluster's default)",
           a.declaredBy.map(by => UserPages.field("Applied by", span(by)))
@@ -163,6 +164,7 @@ object ProfilesPage:
           Option.when(both)("What waits"),
           s.settings,
           "the cluster's default",
+          "the harness's, or the cluster's default",
           "the cluster's default",
           Some(UserPages.field("Saved by", span(s.savedBy)))
         )
@@ -172,6 +174,7 @@ object ProfilesPage:
   private def settings(
     title: Option[String],
     s: ProfileSettings,
+    defaultHarness: String,
     defaultImage: String,
     defaultSize: String,
     by: Option[Modifier[HtmlElement]]
@@ -181,6 +184,7 @@ object ProfilesPage:
       title.map(h3(_)),
       dl(
         cls := "agent-facts profile-facts",
+        UserPages.field("Harness", span(s.harness.getOrElse(defaultHarness))),
         UserPages.field("Hosts", span(s.hosts.mkString(", "))),
         UserPages.field("Secrets", span(if s.secrets.isEmpty then "none" else s.secrets.mkString(", "))),
         UserPages.field(
@@ -300,6 +304,7 @@ object ProfilesPage:
     val secrets                                              = Var(initial.secrets.toSet)
     val scoped                                               = Var(initial.repositoryScoped.toSet)
     val typed                                                = Var(initial.secrets.mkString(", "))
+    val harness                                              = Var(initial.harness.getOrElse(""))
     val image                                                = Var(initial.image.getOrElse(""))
     val workspace                                            = Var(initial.workspaceSize.getOrElse(""))
     val env                                                  = Var(initial.env.map(e => s"${e.name}=${e.placeholder}").mkString("\n"))
@@ -318,12 +323,14 @@ object ProfilesPage:
           EnvVar(k.trim, v.drop(1).trim)
         },
         Option(workspace.now().trim).filter(_.nonEmpty),
-        triggers.now()
+        triggers.now(),
+        Option(harness.now()).filter(_.nonEmpty)
       )
     val known = boundary.map(_.secrets)
     div(
       cls := "repository-form profile-form",
       first,
+      child.maybe <-- boundary.map(_.harnesses).distinct.map(_.map(harnesses(_, harness))),
       field("Hosts it may reach", checks(boundary.map(_.hosts), hosts), small("The providers': the chart's list.")),
       field(
         "Secrets its grant holds",
@@ -363,7 +370,7 @@ object ProfilesPage:
         "Image",
         input(
           cls         := "scene-field",
-          placeholder := "the cluster's default",
+          placeholder := "the harness's, or the cluster's default",
           controlled(value <-- image.signal, onInput.mapToValue --> image.writer)
         )
       ),
@@ -386,6 +393,31 @@ object ProfilesPage:
         cls := "request-actions",
         child <-- known.map(k => ActionButton(save(wanted(k)), error.writer)(cls := "scene-button", submit)),
         button(typ := "button", cls := "scene-button secondary", "Cancel", onClick --> (_ => cancel()))
+      )
+    )
+
+  /**
+   * The default one is chosen by naming none: the profile follows the
+   * cluster's. One saved before that the cluster no longer has stays shown, so
+   * that angband-api says why.
+   */
+  private def harnesses(all: List[Harness], chosen: Var[String]): HtmlElement =
+    val default = all.filter(_.default)
+    val listed  = default.map(h => "" -> s"${h.name} (the cluster's default)") ++ all.map(h => h.name -> h.name)
+    val gone    = List(chosen.now()).filter(now => !listed.exists(_._1 == now)).map(h => h -> h)
+    field(
+      "Harness",
+      Forms.choice(listed ++ gone, chosen),
+      child <-- chosen.signal.map(now =>
+        small(
+          (if now.isEmpty then default else all.filter(_.name == now)).headOption.fold(
+            "Angband's configuration no longer has it."
+          )(h =>
+            val uses =
+              if h.credentials.isEmpty then "no credential" else s"credentials for ${h.credentials.mkString(", ")} only"
+            s"The coding agent the image runs. Its agents get $uses."
+          )
+        )
       )
     )
 

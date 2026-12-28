@@ -23,7 +23,8 @@ final case class ProfileSettingsJson(
   hosts: List[String],
   env: List[EnvJson],
   workspaceSize: Option[String],
-  triggers: Boolean
+  triggers: Boolean,
+  harness: Option[String] = None // absent in the rows from before it
 ) derives JsonCodec
 
 given DbCodec[ProfileSettingsJson] =

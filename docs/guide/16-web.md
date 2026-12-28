@@ -74,10 +74,12 @@ phases as a repository:
 - **The form chooses within the boundary, never widens it:** hosts among the providers' (the chart's `providers`, a
   reviewed change), secrets among the catalog's, by name. Variables are `NAME=ANGBAND_PH_…`: a placeholder, never a
   value. *Triggers may use it* lets runs hold its secrets and image (never a person's secret, `CLAUDE_OAUTH`).
+- **Its harness** is one of the cluster's (`agents.harnesses`, [page 6](06-agents.md)), `claude` when the profile names none:
+  the coding agent its image runs. Its agents get a credential for each provider that harness uses, and no other.
 - **Each says where it stands:** *saved, not applied*, *applied* (however it was declared), *changes waiting* (what is applied
   beside what waits: *Apply* puts the changes in place, *Discard the changes* drops them), and **Angband's
   configuration**, read-only: changed in the values, not here.
-- **What a profile leaves to the cluster stays so:** its image and workspace size are shown as *the cluster's default*,
+- **What a profile leaves to the cluster stays so:** its harness, image and workspace size are shown as *the cluster's default*,
   and changing something else doesn't fix them to today's.
 - ***Remove*** (asked first) takes the object away and saves its settings, for whoever declared it (changes that waited are
   kept instead); agents running with it keep their grant until it ends. A profile a
@@ -112,7 +114,7 @@ GitHub to angband-api to the store: neither the browser nor the web UI holds it.
   *none*; **Link** (or **Unlink**) writes it through angband-api. An old catalog's own installation (one with an
   installation of its own, before step 17) has no link: *the catalog's, as said above*, until an operator makes it
   an object ([catalog-free-organizations.md](../../plans/catalog-free-organizations.md)).
-- **The *Harness* tab** (`/harness`, step 17e), beside *Organizations*: each Anthropic organization's state and the GitHub organizations linked to it,
+- **The *Anthropic* tab** (`/anthropic`, step 17e; *Harness* until 2026-12-28), beside *Organizations*: each Anthropic organization's state and the GitHub organizations linked to it,
   and *Add an Anthropic organization*, with its IDs. *Remove* is for one added here and linked by none
   ([page 4](04-credential-sources.md#more-anthropic-organizations)).
 - **angband-api decides,** as for users: only its admins, an organization it doesn't know yet, a code used once.
@@ -143,7 +145,7 @@ angband-authz's log ──▶ angband-api ──▶ angband-web ──Server-Sen
 
 ### Starting one
 
-*Start an agent*: its repository, a profile, a credential for each provider (yours to begin with, if you have a preference), and for how long.
+*Start an agent*: its repository, a profile, a credential for each provider the profile's harness uses (yours to begin with, if you have a preference), and for how long.
 The form says what each profile may use and reach. It does what `angband up` does, and the same checks answer.
 
 - **The repository:** its organization, among those an admin granted you, then its name. The field offers the repositories Angband's GitHub App

@@ -1658,12 +1658,21 @@ components:
           description: The hosts the agent may reach.
           items: {type: string}
         workspaceSize: {type: string, description: "The workspace's size.", example: 10Gi}
+        harness: {type: string, description: "The coding agent it runs. Absent when angband-api is too old to say.", example: claude}
+        credentials:
+          type: array
+          description: |
+            The providers (`GET /credentials`) its harness uses: an agent gets one credential for each, and none of
+            another provider's. Empty when the cluster no longer has its harness. Absent when angband-api is too old to say.
+          items: {type: string}
+          example: [anthropic]
         clusterDefaults:
           type: array
           description: |
-            Those of `image` and `workspaceSize` the profile doesn't set: the cluster's defaults, given above as they are
-            now. To declare the same profile again, leave them out. Absent when angband-api is too old to say.
-          items: {type: string, enum: [image, workspaceSize]}
+            Those of `harness`, `image` and `workspaceSize` the profile doesn't set: the cluster's defaults (its harness's
+            image, when that has one), given above as they are now. To declare the same profile again, leave them out.
+            Absent when angband-api is too old to say.
+          items: {type: string, enum: [harness, image, workspaceSize]}
           example: [workspaceSize]
         env:
           type: array
@@ -1686,7 +1695,8 @@ components:
       required: [hosts]
       additionalProperties: false
       properties:
-        image: {type: string, maxLength: 512, description: "The agent image; the cluster's default when absent."}
+        harness: {type: string, pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$', maxLength: 63, description: "The coding agent it runs, one of `GET /providers`' harnesses; the default one when absent.", example: claude}
+        image: {type: string, maxLength: 512, description: "The agent image; its harness's, or the cluster's default, when absent."}
         secrets:
           type: array
           maxItems: 32
@@ -1720,6 +1730,22 @@ components:
           type: array
           description: The catalog's secrets, by name; absent when angband-api can't read the catalog.
           items: {type: string}
+        harnesses:
+          type: array
+          description: The coding agents a profile may run. Absent when angband-api is too old to say.
+          items: {$ref: '#/components/schemas/Harness'}
+
+    Harness:
+      type: object
+      required: [name, credentials]
+      properties:
+        name: {type: string, example: claude}
+        default: {type: boolean, description: "The harness of a profile that names none.", default: false}
+        credentials:
+          type: array
+          description: The providers (`GET /credentials`) it uses.
+          items: {type: string}
+          example: [anthropic]
 
     CredentialProviderList:
       type: object

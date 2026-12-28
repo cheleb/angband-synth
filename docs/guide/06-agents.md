@@ -102,6 +102,8 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
   its image runs, `claude` when it names none. The cluster's harnesses are the chart's `agents.harnesses`, each with the
   `credentials` it uses and, if wanted, the `image` of its profiles that name none. An agent or a run gets one credential for
   each of its harness's providers, and nothing of another harness's: no secret, variable or host.
+  `--credential` for another harness's provider is refused, and a saved default for one isn't used. An admin declares a
+  profile's harness on the web UI ([page 16](16-web.md#the-profiles-for-the-admins)) or through the API.
 - **Who may run agents** is the cluster admin's decision. Since phase 7g, a user listed in the values' `users` gets a namespace of their own, `angband-u-<id>`, where angband-users binds them, and nowhere else ([page 14](14-users.md)). In the shared namespace, the chart defines two Roles and binds them to nobody: **`angband-agent-operator`** in the agents' namespace (grants, StatefulSets, Jobs, pods, `pods/exec` and `pods/log`, the workspace volumes, the defaults ConfigMap) and **`angband-agent-logs`** in the egress namespace (the gateway Service, for `up`; its name is from when it also reached angband-logs). Someone running agents there the kubeconfig's way needs both:
 
   ```

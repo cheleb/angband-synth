@@ -16,7 +16,7 @@ import scala.scalajs.js.URIUtils.encodeURIComponent
  * The GitHub organizations Angband works in, for the admins (step 14e):
  * onboarding one through GitHub's App manifest flow, removing one onboarded
  * here, and linking any to an Anthropic organization (step 16c), which are
- * `HarnessPage`'s. angband-api decides who may, at each call.
+ * `AnthropicPage`'s. angband-api decides who may, at each call.
  */
 object OrganizationsPage:
 

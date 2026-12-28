@@ -1678,3 +1678,13 @@ The agents' images moved to angband-harnesses ([agent-images.md](../plans/agent-
 - **The tests' tools had leaked into the agents' image:** `nc`, `dig` and `openssl` were there for the tests alone. They are a layer of the
   tests' image now, on whichever image is tested.
 - **An OrbStack restart seals both stores,** its own and kind's. The sign: `Vault is sealed`, or `openbao-0` at `0/1`.
+
+## 108. A profile names its harness (2026-12-28)
+
+An agent got one credential of every provider, which is right only while there is one ([profile-harness.md](../plans/profile-harness.md)).
+
+- **The readers go out before the writer.** ArgoCD applies the chart at the merge, and new images only with their digests: a new
+  configuration format is read by every program (the user's CLI too) one pull request before the chart writes it.
+- **A second provider, made up, found what one never could:** `setup.sh` waited for one personal value per user, and the start form
+  sent a choice for every provider.
+- **angband-authz logs its personal values one line per key.** The last line alone isn't the total.

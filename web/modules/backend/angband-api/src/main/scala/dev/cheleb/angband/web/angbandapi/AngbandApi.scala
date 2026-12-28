@@ -641,7 +641,8 @@ final case class ProfileList(default: String, profiles: List[Profile]) derives J
  * `declaredBy` is a handle, absent for a profile from Angband's configuration.
  * `image` and `workspaceSize` are what agents get: the cluster's defaults when
  * it names none, and `clusterDefaults` then names them (absent: an angband-api
- * too old to say).
+ * too old to say). `credentials` are the providers its `harness` uses; both are
+ * absent when it is too old.
  */
 final case class Profile(
   name: String,
@@ -653,7 +654,9 @@ final case class Profile(
   env: Option[List[ProfileEnv]],
   triggers: Option[Boolean],
   declaredBy: Option[String],
-  clusterDefaults: Option[List[String]] = None
+  clusterDefaults: Option[List[String]] = None,
+  harness: Option[String] = None,
+  credentials: Option[List[String]] = None
 ) derives JsonCodec,
       Schema
 
@@ -669,15 +672,23 @@ final case class ProfileDeclaration(
   hosts: List[String],
   env: Option[List[ProfileEnv]],
   workspaceSize: Option[String],
-  triggers: Option[Boolean]
+  triggers: Option[Boolean],
+  harness: Option[String] = None
 ) derives JsonCodec,
       Schema
 
 /**
  * What a profile may choose from. `secrets` is absent when angband-api can't
- * read the catalog.
+ * read the catalog, and `harnesses` when it is too old to say.
  */
-final case class Providers(hosts: List[String], secrets: Option[List[String]]) derives JsonCodec, Schema
+final case class Providers(
+  hosts: List[String],
+  secrets: Option[List[String]],
+  harnesses: Option[List[Harness]] = None
+) derives JsonCodec,
+      Schema
+
+final case class Harness(name: String, default: Option[Boolean], credentials: List[String]) derives JsonCodec, Schema
 
 final case class CredentialProviderList(providers: List[CredentialProvider]) derives JsonCodec, Schema
 

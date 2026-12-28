@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	nethttp "net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/cheleb/angband-synth/internal/agent"
+	"github.com/cheleb/angband-synth/internal/api/gen"
 )
 
 // A profile names its harness (plans/profile-harness.md, T161): an agent and a run get its credentials, and none of
@@ -110,6 +112,28 @@ func TestHarnesses(t *testing.T) {
 			if _, err := E.kc.AppsV1().StatefulSets(bob.ns).Get(bg(t), agent.StatefulSetName(name), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 				t.Errorf("%v: an agent started anyway: %v", c.args, err)
 			}
+		}
+	})
+
+	t.Run("T161e an admin declares a profile on the other harness; one the cluster hasn't is refused", func(t *testing.T) {
+		const name = "t161e"
+		tok := c.token(t, "e2e-alice", aliceID)
+		t.Cleanup(func() { c.call(t, nethttp.MethodDelete, "/profiles/"+name, tok, nil) })
+		declare := func(harness string) apiResp {
+			return c.call(t, nethttp.MethodPut, "/profiles/"+name, tok, map[string]any{"harness": harness, "hosts": []string{"github.com"}})
+		}
+		if r := declare("nobodys"); r.code != nethttp.StatusBadRequest || !strings.Contains(r.String(), "no harness") {
+			t.Errorf("one the cluster hasn't: %s", r)
+		}
+		r := declare("other")
+		p := decode[gen.Profile](t, r)
+		if r.code != nethttp.StatusOK || p.Harness == nil || *p.Harness != "other" || p.Credentials == nil || !slices.Equal(*p.Credentials, []string{"other"}) ||
+			p.Image != "angband-e2e-agent-other:e2e" {
+			t.Errorf("declared: %s", r)
+		}
+		pv := decode[gen.Providers](t, c.call(t, nethttp.MethodGet, "/providers", tok, nil))
+		if pv.Harnesses == nil || len(*pv.Harnesses) != 2 || (*pv.Harnesses)[1].Name != "other" {
+			t.Errorf("the harnesses to choose from: %+v", pv.Harnesses)
 		}
 	})
 

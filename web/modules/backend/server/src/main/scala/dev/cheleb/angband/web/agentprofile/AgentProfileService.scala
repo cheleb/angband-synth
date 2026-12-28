@@ -66,9 +66,7 @@ final class AgentProfileServiceLive private (angband: AngbandClient, saved: Save
       )
 
   override def boundary(session: Session): Task[Boundary] =
-    admin(session).flatMap(a =>
-      angband.providers(a.user.token.value).mapBoth(Failures.toBrowser, p => Boundary(p.hosts, p.secrets))
-    )
+    admin(session).flatMap(a => angband.providers(a.user.token.value).mapBoth(Failures.toBrowser, boundaryOf))
 
   override def save(session: Session, profile: NewAgentProfile): Task[Unit] =
     for
@@ -120,7 +118,8 @@ final class AgentProfileServiceLive private (angband: AngbandClient, saved: Save
                  s.hosts,
                  Option.when(s.env.nonEmpty)(s.env.map(e => ProfileEnv(e.name, e.placeholder))),
                  s.workspaceSize,
-                 Some(s.triggers)
+                 Some(s.triggers),
+                 s.harness
                )
              )
              .mapError(Failures.toBrowser)
@@ -249,12 +248,23 @@ object AgentProfileServiceLive:
         p.hosts,
         p.env.getOrElse(Nil).map(e => EnvVar(e.name, e.placeholder)),
         Option.unless(defaults.contains("workspaceSize"))(p.workspaceSize),
-        p.triggers.getOrElse(false)
+        p.triggers.getOrElse(false),
+        p.harness.filterNot(_ => defaults.contains("harness"))
       ),
       p.declaredBy,
       p.image,
       p.workspaceSize,
-      exact = p.clusterDefaults.isDefined
+      exact = p.clusterDefaults.isDefined,
+      harness = p.harness
+    )
+
+  private def boundaryOf(p: Providers): Boundary =
+    Boundary(
+      p.hosts,
+      p.secrets,
+      p.harnesses.map(
+        _.map(h => dev.cheleb.angband.web.agentprofile.Harness(h.name, h.default.contains(true), h.credentials))
+      )
     )
 
   private def gone(name: String) = NotFoundException(
@@ -274,7 +284,8 @@ object AgentProfileServiceLive:
       repositoryScoped = words(settings.repositoryScoped),
       hosts = words(settings.hosts),
       env = settings.env.map(e => EnvVar(e.name.trim, e.placeholder.trim)).filter(_.name.nonEmpty),
-      workspaceSize = settings.workspaceSize.map(_.trim).filter(_.nonEmpty)
+      workspaceSize = settings.workspaceSize.map(_.trim).filter(_.nonEmpty),
+      harness = settings.harness.map(_.trim).filter(_.nonEmpty)
     )
     problemOf(tidied).fold(ZIO.succeed(tidied.transformInto[SavedSettings]))(why => ZIO.fail(InvalidException(why)))
 
@@ -283,6 +294,8 @@ object AgentProfileServiceLive:
     if s.hosts.isEmpty then Some("A profile needs a host")
     else if s.hosts.sizeIs > maxHosts || s.secrets.sizeIs > maxSecrets || s.env.sizeIs > maxEnv then
       Some(s"At most $maxHosts hosts, $maxSecrets secrets and $maxEnv variables")
+    else if s.harness.exists(h => !namePattern.matches(h) || h.length > maxName) then
+      Some("A harness's name: lower-case letters, digits and dashes, 63 at most")
     else
       s.secrets
         .find(!secretPattern.matches(_))

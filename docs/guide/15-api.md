@@ -252,7 +252,7 @@ curl doesn't speak `angband.exec.v1`; the CLI does (`angband exec`, once logged 
 for users, and Kubernetes decides (the ClusterRole `angband-api-admins` gets `profiles`, and the admission policy
 `angband-api-profiles` holds that what the API writes names the admin asking, and never touches a profile from
 Angband's configuration). A profile chooses within the boundary: its hosts among the providers' (`GET /v1/providers`),
-its secrets among the catalog's (angband-api reads their names, only, from angband-authz's catalog ConfigMap), and one
+its harness among the cluster's (there too), its secrets among the catalog's (angband-api reads their names, only, from angband-authz's catalog ConfigMap), and one
 triggers may use holds no person's secret. Refused with `409`: replacing or removing a configuration profile, removing
 one a repository's trigger names, or making it no longer usable by triggers while one does (the answer names the
 repositories). Agents already running keep the grant they were given.

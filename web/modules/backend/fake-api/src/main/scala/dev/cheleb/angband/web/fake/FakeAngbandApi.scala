@@ -391,6 +391,12 @@ final class FakeAngbandApi private (
     ZStream.fromZIO(state.get).flatMap { s =>
       if s.agentOf(user, name).exists(_.repository != wanted.repository) then
         ZStream.succeed(stopped(problem(409, "name_taken", s"agent $name already exists, for another")))
+      else if s.foreign(wanted).nonEmpty then
+        ZStream.succeed(
+          stopped(
+            problem(400, "invalid", s"credential ${s.foreign(wanted).mkString}: the profile's harness doesn't use it")
+          )
+        )
       else
         s.mayStart(user, wanted.repository, wanted.profile)
           .fold(
@@ -522,7 +528,7 @@ final class FakeAngbandApi private (
 
   private val listProviders = AngbandApi.providers
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
-    .serverLogicSuccess(_ => _ => ZIO.succeed(Providers(providerHosts, Some(catalog))))
+    .serverLogicSuccess(_ => _ => ZIO.succeed(Providers(providerHosts, Some(catalog), Some(harnesses))))
 
   private val credentials = AngbandApi.credentials
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
@@ -894,7 +900,15 @@ object FakeAngbandApi:
    * The cluster's boundary: what a profile may choose from.
    */
   val providerHosts = List("api.anthropic.com", "api.github.com", "github.com", "repo1.maven.org")
-  val catalog       = List("CLAUDE_OAUTH", "GITHUB_APP_RO", "GITHUB_APP_RW", "MAVEN")
+  val catalog       = List("CLAUDE_OAUTH", "GITHUB_APP_RO", "GITHUB_APP_RW", "MAVEN", "OTHER_KEY")
+
+  /**
+   * Two harnesses, each with its provider, so that the pages show the choice
+   * and keep the two apart. `other` is made up.
+   */
+  val harnesses = List(Harness("claude", Some(true), List("anthropic")), Harness("other", Some(false), List("other")))
+
+  private def credentialsOf(harness: String) = harnesses.find(_.name == harness).map(_.credentials).getOrElse(Nil)
 
   /**
    * Angband's configuration's: no one declared them.
@@ -910,7 +924,9 @@ object FakeAngbandApi:
       None,
       Some(true),
       None,
-      Some(Nil)
+      Some(List("harness")),
+      Some("claude"),
+      Some(List("anthropic"))
     ),
     Profile(
       "repo-rw",
@@ -922,7 +938,9 @@ object FakeAngbandApi:
       Some(List(ProfileEnv("GH_TOKEN", "ANGBAND_PH_GITHUB_APP_RW"))),
       Some(false),
       None,
-      Some(List("image", "workspaceSize"))
+      Some(List("harness", "image", "workspaceSize")),
+      Some("claude"),
+      Some(List("anthropic"))
     )
   )
 
@@ -1188,13 +1206,16 @@ object FakeAngbandApi:
           ),
           this
         )
+      else if d.harness.exists(h => !harnesses.exists(_.name == h)) then
+        (Left(problem(400, "invalid", s"no harness ${d.harness.mkString} (the cluster has claude, other)")), this)
       else if d.triggers.contains(true) && secrets.contains("CLAUDE_OAUTH") then
         (
           Left(problem(400, "invalid", "CLAUDE_OAUTH is a person's secret: a profile triggers may use holds none")),
           this
         )
       else
-        val p = Profile(
+        val harness = d.harness.getOrElse("claude")
+        val p       = Profile(
           name,
           d.image.getOrElse("example.org/agent:1"),
           secrets,
@@ -1205,8 +1226,11 @@ object FakeAngbandApi:
           Some(d.triggers.contains(true)),
           Some(admin.github),
           Some(
-            Option.when(d.image.isEmpty)("image").toList ++ Option.when(d.workspaceSize.isEmpty)("workspaceSize")
-          )
+            Option.when(d.harness.isEmpty)("harness").toList ++ Option.when(d.image.isEmpty)("image") ++
+              Option.when(d.workspaceSize.isEmpty)("workspaceSize")
+          ),
+          Some(harness),
+          Some(credentialsOf(harness))
         )
         (Right(p), copy(profiles = profiles.filterNot(_.name == name) :+ p))
 
@@ -1219,6 +1243,13 @@ object FakeAngbandApi:
             if repositories.exists(r => r.profile.contains(name) || r.triggers.exists(_.profile.contains(name))) =>
           (Left(problem(409, "conflict", s"profile $name can't be removed: a repository's triggers use it")), this)
         case Some(_) => (Right(()), copy(profiles = profiles.filterNot(_.name == name)))
+
+    /**
+     * A credential asked for that the profile's harness doesn't use.
+     */
+    def foreign(wanted: AgentStart): Option[String] =
+      val used = profiles.find(_.name == wanted.profile.getOrElse("repo-rw")).flatMap(_.credentials)
+      wanted.credentials.getOrElse(Map.empty).keys.find(p => used.exists(!_.contains(p)))
 
     def personalSecretOf(user: User, name: String): PersonalSecret =
       PersonalSecret(name, secrets.get((user.id, name)).map(_._2))
@@ -1403,6 +1434,11 @@ object FakeAngbandApi:
           CredentialChoice("federated", "ANTHROPIC_WIF", List("api.anthropic.com")),
           CredentialChoice("personal", "CLAUDE_OAUTH", List("api.anthropic.com"), Some(true))
         )
+      ),
+      CredentialProvider(
+        "other",
+        "personal",
+        List(CredentialChoice("personal", "OTHER_KEY", List("repo1.maven.org"), Some(true)))
       )
     )
   )
@@ -1410,7 +1446,7 @@ object FakeAngbandApi:
   /**
    * The secrets each user has their own value of.
    */
-  val personal: List[String] = List("CLAUDE_OAUTH", "NPM_TOKEN")
+  val personal: List[String] = List("CLAUDE_OAUTH", "NPM_TOKEN", "OTHER_KEY")
 
   private[fake] def userOf(a: Account, state: String) =
     User(idOf(a.githubId), a.github, a.githubId, state, createdAt = Some(since))

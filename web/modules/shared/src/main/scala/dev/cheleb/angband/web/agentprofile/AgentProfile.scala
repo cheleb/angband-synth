@@ -61,8 +61,9 @@ final case class Saved(
 
 /**
  * In the cluster. `declaredBy` is absent for one from Angband's configuration.
- * `image` and `workspaceSize` are what agents get; `settings` has them only
- * when the profile sets them, not when they're the cluster's defaults.
+ * `harness` (absent: angband-api is too old to say), `image` and
+ * `workspaceSize` are what agents get; `settings` has them only when the
+ * profile sets them, not when they're the cluster's defaults.
  *
  * `exact` is false when angband-api is too old to tell the two apart: such
  * settings aren't to be copied, or the defaults of today would stay.
@@ -72,13 +73,14 @@ final case class Applied(
   declaredBy: Option[String],
   image: String,
   workspaceSize: String,
-  exact: Boolean
+  exact: Boolean,
+  harness: Option[String] = None
 ) derives JsonCodec,
       Schema
 
 /**
- * What an agent started with the profile may use and reach. `image` and
- * `workspaceSize`: the cluster's defaults when absent.
+ * What an agent started with the profile may use and reach. `harness`, `image`
+ * and `workspaceSize`: the cluster's defaults when absent.
  */
 final case class ProfileSettings(
   image: Option[String],
@@ -87,7 +89,8 @@ final case class ProfileSettings(
   hosts: List[String],
   env: List[EnvVar],
   workspaceSize: Option[String],
-  triggers: Boolean
+  triggers: Boolean,
+  harness: Option[String] = None
 ) derives JsonCodec,
       Schema:
 
@@ -96,6 +99,7 @@ final case class ProfileSettings(
    */
   def sameAs(other: ProfileSettings): Boolean =
     image == other.image && workspaceSize == other.workspaceSize && triggers == other.triggers &&
+      harness == other.harness &&
       secrets.toSet == other.secrets.toSet && repositoryScoped.toSet == other.repositoryScoped.toSet &&
       hosts.toSet == other.hosts.toSet && env.toSet == other.env.toSet
 
@@ -112,7 +116,19 @@ final case class NewAgentProfile(name: String, settings: ProfileSettings, starte
       Schema
 
 /**
- * What a profile may choose from: the cluster's providers' hosts, and the
- * catalog's secrets when angband-api can read them.
+ * What a profile may choose from: the cluster's providers' hosts, the catalog's
+ * secrets when angband-api can read them, and the harnesses when it isn't too
+ * old to say.
  */
-final case class Boundary(hosts: List[String], secrets: Option[List[String]]) derives JsonCodec, Schema
+final case class Boundary(
+  hosts: List[String],
+  secrets: Option[List[String]],
+  harnesses: Option[List[Harness]] = None
+) derives JsonCodec,
+      Schema
+
+/**
+ * A coding agent. `default`: a profile's that names none. `credentials`: the
+ * providers it uses.
+ */
+final case class Harness(name: String, default: Boolean, credentials: List[String]) derives JsonCodec, Schema

@@ -63,7 +63,7 @@ else its harness's in `agents.harnesses`, else `agents.image`, which is `claude`
 ```yaml
 agents:
   profiles:
-    orca:
+    orca:                        # harness: claude, when it names none
       image: registry.example/angband-agent-claude-orca@sha256:…
       secrets: [GITHUB_APP_RW, ANTHROPIC_FEDERATED]
       hosts: [github.com, api.github.com, api.anthropic.com]
