@@ -98,8 +98,8 @@ func (s Spec) check(c *Config) (Profile, error) {
 	if err != nil {
 		return Profile{}, err
 	}
-	// The profile plus one credential per provider: the grant and the environment are built from both.
-	return c.Credentials.with(p, s.Credentials)
+	// The profile plus one credential per provider of its harness: the grant and the environment are built from both.
+	return c.resolve(p, s.Credentials)
 }
 
 // Profile is a profile an agent may start with, or why it can't.
@@ -184,10 +184,6 @@ func podSpec(c *Config, p Profile, s Spec, command []string) corev1.PodSpec {
 	for _, k := range slices.Sorted(maps.Keys(p.Env)) {
 		env = append(env, corev1.EnvVar{Name: k, Value: p.Env[k]})
 	}
-	image := c.Image
-	if p.Image != "" {
-		image = p.Image
-	}
 	pod := corev1.PodSpec{
 		AutomountServiceAccountToken: ptr.To(false),
 		EnableServiceLinks:           ptr.To(false),
@@ -198,7 +194,7 @@ func podSpec(c *Config, p Profile, s Spec, command []string) corev1.PodSpec {
 		},
 		TerminationGracePeriodSeconds: ptr.To[int64](10),
 		Containers: []corev1.Container{{
-			Name: Container, Image: image, ImagePullPolicy: corev1.PullPolicy(c.ImagePullPolicy), Env: env,
+			Name: Container, Image: p.Image, ImagePullPolicy: corev1.PullPolicy(c.ImagePullPolicy), Env: env,
 			Command:    command,
 			WorkingDir: WorkspaceDir,
 			SecurityContext: &corev1.SecurityContext{

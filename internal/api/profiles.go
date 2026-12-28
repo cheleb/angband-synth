@@ -38,7 +38,11 @@ func (s *Server) profileOf(cfg *agent.Config, name string, p agent.Profile) gen.
 	} else {
 		defaults = append(defaults, gen.WorkspaceSize)
 	}
-	out := gen.Profile{Name: name, Image: cmp.Or(p.Image, cfg.Image), Secrets: orEmpty(p.Secrets), Hosts: orEmpty(p.Hosts),
+	image, err := cfg.ImageOf(p)
+	if err != nil {
+		image = p.Image // its harness is gone, or has no image: listed all the same, and refused at the start
+	}
+	out := gen.Profile{Name: name, Image: image, Secrets: orEmpty(p.Secrets), Hosts: orEmpty(p.Hosts),
 		WorkspaceSize: size, ClusterDefaults: &defaults, Triggers: ptr(p.Triggers)}
 	if len(p.RepoScoped) > 0 {
 		out.RepositoryScoped = ptr(slices.Clone(p.RepoScoped))

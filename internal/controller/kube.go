@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -104,18 +105,27 @@ func (k *KubeRuns) Named(ctx context.Context) (map[string]bool, error) {
 	return out, nil
 }
 
-// Preferences are a user's own choices, in their namespace (the controller's Role there reads angband-user).
-func (k *KubeRuns) Preferences(ctx context.Context, namespace string) (map[string]string, error) {
+// Credentials are those of the profile's harness, read at each run (an admin may have changed the profile since the last
+// one), and the user's own choices among them, in their namespace (the controller's Role there reads angband-user).
+func (k *KubeRuns) Credentials(ctx context.Context, namespace, profile string) (agent.Credentials, map[string]string, error) {
 	cfg, err := agent.LoadConfig(ctx, k.Agents.KC, k.Agents.Dyn, namespace)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	prefs, err := agent.UserCredentials(ctx, k.Agents.KC, namespace, cfg.Credentials)
+	p, err := cfg.Profile(cmp.Or(profile, agent.DefaultProfile))
+	if err != nil {
+		return nil, nil, err
+	}
+	creds, err := cfg.CredentialsOf(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	prefs, err := agent.UserCredentials(ctx, k.Agents.KC, namespace, creds)
 	var st apierrors.APIStatus
 	if err != nil && !errors.As(err, &st) {
-		return nil, &PreferenceError{Err: err} // what the user wrote, not the API failing
+		return nil, nil, &PreferenceError{Err: err} // what the user wrote, not the API failing
 	}
-	return prefs, err
+	return creds, prefs, err
 }
 
 // List is every run the controller started that still exists, in every namespace (Kubernetes deletes a finished

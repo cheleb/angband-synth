@@ -50,7 +50,9 @@ type fakeRuns struct {
 	starts  []Start                      // what Start was given
 	fail    error                        // Start's error, if set
 	prefs   map[string]map[string]string // namespace → its user's preferences
-	prefErr error                        // Preferences' error, if set
+	prefErr error                        // Credentials' error, if set
+	// credentials are the profile's harness's, whatever the profile.
+	credentials agent.Credentials
 }
 
 func (f *fakeRuns) Start(_ context.Context, s Start) (string, error) {
@@ -69,8 +71,8 @@ func (f *fakeRuns) Start(_ context.Context, s Start) (string, error) {
 	return name, nil
 }
 
-func (f *fakeRuns) Preferences(_ context.Context, ns string) (map[string]string, error) {
-	return f.prefs[ns], f.prefErr
+func (f *fakeRuns) Credentials(_ context.Context, ns, _ string) (agent.Credentials, map[string]string, error) {
+	return f.credentials, f.prefs[ns], f.prefErr
 }
 
 func (f *fakeRuns) List(context.Context) ([]Run, error) {
@@ -152,16 +154,15 @@ func newWorldWith(t *testing.T, config, triggers string, people map[string]fakeu
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.runs = &fakeRuns{}
+	w.runs = &fakeRuns{credentials: agent.Credentials{"anthropic": {Default: "federated", Choices: map[string]agent.Credential{
+		"federated": {Secret: "ANTHROPIC_FEDERATED", ByGrant: true}, "personal": {Secret: SubscriptionSecret}}}}}
 	w.repos = []Repository{watching(t, owner+"/"+repo, triggers)}
 	// Since step 15d a run is always its labeller's: the owner is a user, granted the organization's access for runs,
 	// the cluster's default.
 	w.c = &Controller{Cfg: cfg, Runs: w.runs, Repositories: func(context.Context) ([]Repository, error) { return w.repos, w.reposErr }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		GitHub: &GitHub{BaseURL: "https://api.github.com", Token: w.app, HTTP: &http.Client{Transport: handlerTransport{w.gh}}},
 		Users: userdir.Static(userdir.User{ID: ownerID, GitHub: owner, GitHubID: 1000, Organizations: []string{strings.ToLower(owner)},
-			Federated: map[string]v1alpha1.FederatedAccess{owner: {Runs: true}}}),
-		Credentials: agent.Credentials{"anthropic": {Default: "federated", Choices: map[string]agent.Credential{
-			"federated": {Secret: "ANTHROPIC_FEDERATED", ByGrant: true}, "personal": {Secret: SubscriptionSecret}}}}}
+			Federated: map[string]v1alpha1.FederatedAccess{owner: {Runs: true}}})}
 	return w
 }
 

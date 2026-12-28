@@ -127,8 +127,17 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	if err != nil {
 		return err
 	}
-	// The credentials: a flag first, then the user's own preference (angband-user), then the cluster's default.
-	prefs, err := UserCredentials(ctx, c.KC, c.Namespace, cfg.Credentials)
+	profile, err := cfg.Profile(o.Profile)
+	if err != nil {
+		return err
+	}
+	creds, err := cfg.CredentialsOf(profile)
+	if err != nil {
+		return err
+	}
+	// The credentials, of the profile's harness only: a flag first, then the user's own preference (angband-user), then
+	// the cluster's default.
+	prefs, err := UserCredentials(ctx, c.KC, c.Namespace, creds)
 	if err != nil {
 		return err
 	}
@@ -144,9 +153,9 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	}
 	o.Credentials = chosen
 	if o.Granted != nil {
-		final := cfg.Credentials.Chosen(chosen)
+		final := creds.Chosen(chosen)
 		for _, prov := range slices.Sorted(maps.Keys(final)) {
-			if c, ok := cfg.Credentials[prov].Choices[final[prov]]; ok && c.ByGrant {
+			if c, ok := creds[prov].Choices[final[prov]]; ok && c.ByGrant {
 				if err := o.Granted(prov, final[prov]); err != nil {
 					return err
 				}

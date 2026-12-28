@@ -169,7 +169,10 @@ func Limits(policy map[string]string, agents *agent.Config, profiles []string) m
 			continue
 		}
 		secrets = append(secrets, p.Secrets...)
-		images = append(images, cmp.Or(p.Image, agents.Image))
+		// Without an image, no run of it starts: nothing to allow.
+		if image, err := agents.ImageOf(p); err == nil {
+			images = append(images, image)
+		}
 	}
 	slices.Sort(secrets)
 	slices.Sort(images)

@@ -32,8 +32,9 @@ const (
 	ConfigKey     = "config.yaml"
 	// ConfigVersion is the format the chart writes; the ConfigMap says which one it holds. This package reads it and
 	// every older one (MinConfigVersion): version 2 added a profile's workspace size, version 3 the runs' defaults,
-	// version 4 the credentials (credentials.go), version 5 none of the profiles: they're Profile objects (LoadConfig).
-	ConfigVersion    = 5
+	// version 4 the credentials (credentials.go), version 5 none of the profiles: they're Profile objects (LoadConfig),
+	// version 6 the harnesses (harness.go).
+	ConfigVersion    = 6
 	MinConfigVersion = 1
 	// PlaceholderPrefix starts every value an agent may hold for a secret.
 	PlaceholderPrefix = "ANGBAND_PH_"
@@ -61,6 +62,8 @@ type Config struct {
 	Runs *RunDefaults `json:"runs,omitempty"`
 	// Credentials are chosen apart from the profile (format version 4): credentials.go.
 	Credentials Credentials `json:"credentials,omitempty"`
+	// Harnesses say which of the credentials each one uses (format version 6): harness.go.
+	Harnesses map[string]Harness `json:"harnesses,omitempty"`
 }
 
 // RunDefaults are a run's limits (Go durations, such as 2h): its deadline, and how long a finished run stays
@@ -120,6 +123,8 @@ type Workspace struct {
 
 // Profile is what an agent's grant holds, which placeholders its environment carries, and which image it runs.
 type Profile struct {
+	// Harness is the coding agent it runs, one of the cluster's: DefaultHarness when empty (a Profile object's).
+	Harness string `json:"-"`
 	// Image, if set, replaces the default image (phase 7, decision 4: which images run is the cluster's choice).
 	Image   string   `json:"image,omitempty"`
 	Secrets []string `json:"secrets"`
@@ -193,6 +198,9 @@ func ParseConfig(data string) (*Config, error) {
 			return nil, fmt.Errorf("%s: %w", ConfigMapName, err)
 		}
 	}
+	if err := c.checkHarnesses(); err != nil {
+		return nil, fmt.Errorf("%s: %w", ConfigMapName, err)
+	}
 	if err := c.checkProfiles(ConfigMapName); err != nil {
 		return nil, err
 	}
@@ -216,8 +224,13 @@ func (c *Config) checkProfiles(where string) error {
 	return nil
 }
 
-// CheckProfile checks a profile as the configuration's are, against its credentials too.
+// CheckProfile checks a profile before it's saved: as the configuration's are, against its credentials too, and that
+// an agent can start with it (its harness is the cluster's, and has an image). A saved one isn't held to the last at each
+// reading: a harness taken out of the chart must not stop the other profiles' agents.
 func (c *Config) CheckProfile(p Profile) error {
+	if _, err := c.ImageOf(p); err != nil {
+		return err
+	}
 	if err := c.Credentials.checkProfile(p); err != nil {
 		return err
 	}
@@ -241,7 +254,7 @@ func (c *Config) TriggerProfiles(older []string) []string {
 
 // ProfileOf is a Profile object as internal/agent uses it.
 func ProfileOf(o *v1alpha1.Profile) Profile {
-	p := Profile{Image: o.Spec.Image, Secrets: o.Spec.Secrets, Hosts: o.Spec.Hosts, RepoScoped: o.Spec.RepoScoped,
+	p := Profile{Harness: o.Spec.Harness, Image: o.Spec.Image, Secrets: o.Spec.Secrets, Hosts: o.Spec.Hosts, RepoScoped: o.Spec.RepoScoped,
 		Triggers: o.Spec.Triggers, DeclaredBy: o.Spec.DeclaredBy}
 	if p.Secrets == nil {
 		p.Secrets = []string{}

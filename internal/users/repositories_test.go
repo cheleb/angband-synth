@@ -301,6 +301,12 @@ func TestLimits(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("limits:\n got %v\nwant %v", got, want)
 	}
+	// Format 6: a profile without an image runs its harness's; one that can't run allows no image.
+	six := &agent.Config{Version: 6, Image: "example.org/agent:1", Harnesses: map[string]agent.Harness{"claude": {}, "other": {Image: "example.org/other:1"}, "bare": {}},
+		Profiles: map[string]agent.Profile{"plain": {}, "other": {Harness: "other"}, "bare": {Harness: "bare"}, "gone": {Harness: "gone"}}}
+	if got := Limits(map[string]string{}, six, []string{"bare", "gone", "other", "plain"}); got["images"] != "example.org/agent:1,example.org/other:1" {
+		t.Errorf("format 6: images %q", got["images"])
+	}
 	if got := Limits(map[string]string{"deadline": "1h"}, agents, nil); got["secrets"] != "" || got["images"] != "" {
 		t.Errorf("no trigger profile: %v", got)
 	}
