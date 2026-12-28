@@ -17,7 +17,7 @@
 1. **Plan:** this file as `plans/profile-harness.md`, linked from `plans/agent-images.md`.
 2. **6a, readers:** the `harness` field in the CRD, and one function that gives a profile's credentials. The CLI, API and controller all use it, for the choice, the organization's access check and the subscription check. They accept the new configuration format (6), but the chart still writes 5: nothing changes on OrbStack.
 3. **Digests:** the usual pull request deploys 6a's images. The user also updates their `angband` CLI, as an older one refuses format 6. *Done 2026-12-28 (#388, #389).*
-4. **6b, the chart:** it writes `harnesses` and format 6, with the admission rule. End-to-end tests with a made-up second harness and provider (T161).
+4. **6b, the chart:** it writes `harnesses` and format 6, with the admission rule. End-to-end tests with a made-up second harness and provider (T161). *Done 2026-12-28 (#390).*
 5. **6c, the API and web UI:** `harness` in a profile's declaration and in the lists; a choice on the *Profiles* form; the start form shows only the profile's credentials. Guide pages 6, 10 and 16, and the OrbStack record.
 
 **Checks**

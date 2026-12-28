@@ -296,12 +296,17 @@ func TestAsTheUser(t *testing.T) {
 				t.Errorf("%s: the cluster's defaults are %v, want %v", what, p.ClusterDefaults, want)
 			}
 		}
-		defaults("neither set", p, gen.Image, gen.WorkspaceSize)
+		const harness, image, size = gen.ProfileClusterDefaultsHarness, gen.ProfileClusterDefaultsImage, gen.ProfileClusterDefaultsWorkspaceSize
+		defaults("none set", p, harness, image, size)
+		if p.Harness == nil || *p.Harness != "claude" || p.Credentials == nil || !slices.Equal(*p.Credentials, []string{"anthropic"}) {
+			t.Errorf("its harness: %v, on %v", p.Harness, p.Credentials)
+		}
 		// Set to what the default is today is still set.
 		for body, want := range map[string][]gen.ProfileClusterDefaults{
-			`{"hosts": ["github.com"], "image": "example.org/agent:1"}`:                         {gen.WorkspaceSize},
-			`{"hosts": ["github.com"], "workspaceSize": "1Gi"}`:                                 {gen.Image},
-			`{"hosts": ["github.com"], "image": "example.org/agent:1", "workspaceSize": "1Gi"}`: {},
+			`{"hosts": ["github.com"], "image": "example.org/agent:1"}`:                         {harness, size},
+			`{"hosts": ["github.com"], "workspaceSize": "1Gi"}`:                                 {harness, image},
+			`{"hosts": ["github.com"], "image": "example.org/agent:1", "workspaceSize": "1Gi"}`: {harness},
+			`{"hosts": ["github.com"], "harness": "claude"}`:                                    {image, size},
 		} {
 			var set gen.Profile
 			if st, _, b := put("sized", body, alice); st != 200 || json.Unmarshal(b, &set) != nil {
@@ -316,12 +321,15 @@ func TestAsTheUser(t *testing.T) {
 		if get("/v1/profiles", bob, &pl); len(pl.Profiles) != 2 || pl.Profiles[0].Name != "mine" || pl.Profiles[1].DeclaredBy != nil {
 			t.Errorf("Bob sees it, and the configuration's as such: %+v", pl)
 		} else {
-			defaults("in the list", pl.Profiles[0], gen.Image, gen.WorkspaceSize)
-			defaults("the configuration's", pl.Profiles[1], gen.Image, gen.WorkspaceSize)
+			defaults("in the list", pl.Profiles[0], harness, image, size)
+			defaults("the configuration's", pl.Profiles[1], harness, image, size)
 		}
 		var pv gen.Providers
 		if st := get("/v1/providers", bob, &pv); st != 200 || !slices.Equal(pv.Hosts, []string{"api.anthropic.com", "api.github.com", "github.com"}) || pv.Secrets != nil {
 			t.Errorf("the providers: %d %+v", st, pv)
+		}
+		if h := pv.Harnesses; h == nil || len(*h) != 1 || (*h)[0].Name != "claude" || !*(*h)[0].Default || !slices.Equal((*h)[0].Credentials, []string{"anthropic"}) {
+			t.Errorf("the harnesses: %+v", h)
 		}
 
 		st, h, b := put("bobs", mine, bob)
@@ -331,6 +339,7 @@ func TestAsTheUser(t *testing.T) {
 		for what, c := range map[string]struct{ name, body, word string }{
 			"a host no provider has":          {"mine", `{"hosts": ["github.com", "exfiltrate.example.com"]}`, "exfiltrate.example.com is no provider's"},
 			"a person's secret, for triggers": {"mine", `{"secrets": ["CLAUDE_OAUTH"], "hosts": ["api.anthropic.com"], "triggers": true}`, "a person's secret"},
+			"a harness the cluster hasn't":    {"mine", `{"hosts": ["github.com"], "harness": "nobodys"}`, "no harness"},
 			"a value in env":                  {"mine", `{"hosts": ["github.com"], "env": [{"name": "X", "placeholder": "ghp_value"}]}`, ""},
 		} {
 			st, h, b := put(c.name, c.body, alice)

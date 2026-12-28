@@ -38,12 +38,28 @@ final case class StartEnd(problem: Option[String] = None) derives JsonCodec
  */
 final case class StartChoices(defaultProfile: String, profiles: List[Profile], providers: List[Provider])
     derives JsonCodec,
-      Schema
+      Schema:
+
+  /**
+   * Those the profile's harness uses: angband-api refuses a credential for
+   * another. All of them when it is too old to say.
+   */
+  def providersOf(profile: String): List[Provider] =
+    val used = profiles.find(_.name == profile).flatMap(_.credentials)
+    providers.filter(p => used.forall(_.contains(p.name)))
 
 /**
  * What an agent with this profile may use (secrets, by name) and reach.
+ * `credentials`: the providers its harness uses.
  */
-final case class Profile(name: String, secrets: List[String], hosts: List[String]) derives JsonCodec, Schema
+final case class Profile(
+  name: String,
+  secrets: List[String],
+  hosts: List[String],
+  harness: Option[String] = None,
+  credentials: Option[List[String]] = None
+) derives JsonCodec,
+      Schema
 
 /**
  * Who answers the agent's model calls, for instance. `chosen`: the user's own

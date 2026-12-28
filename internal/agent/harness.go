@@ -60,6 +60,14 @@ func (c *Config) harness(p Profile) (string, Harness, error) {
 	return name, h, nil
 }
 
+// HarnessNames are the harnesses a profile may name, sorted.
+func (c *Config) HarnessNames() []string {
+	if c.Version < 6 {
+		return []string{DefaultHarness}
+	}
+	return slices.Sorted(maps.Keys(c.Harnesses))
+}
+
 // CredentialsOf are the credentials an agent with this profile may be given: its harness's providers, and no other's.
 func (c *Config) CredentialsOf(p Profile) (Credentials, error) {
 	_, h, err := c.harness(p)

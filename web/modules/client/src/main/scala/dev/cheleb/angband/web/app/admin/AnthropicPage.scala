@@ -10,17 +10,17 @@ import dev.cheleb.ziotapir.laminar.*
 import zio.*
 
 /**
- * Who gives the agents their model, for the admins: the Anthropic organizations
+ * Where Claude's access comes from, for the admins: the Anthropic organizations
  * (step 17e), each with its check, by angband-authz, and the GitHub
  * organizations linked to it (on `OrganizationsPage`); one added here and
  * linked by none may be removed. Adding one needs its IDs, from its Anthropic
  * Console, where its admins have set up a federation rule that trusts this
  * cluster: without it, it's only refused.
  */
-object HarnessPage:
+object AnthropicPage:
 
   def apply(): HtmlElement =
-    OrganizationsPage.page("Harness", Pages.harness)(list())
+    OrganizationsPage.page("Anthropic", Pages.anthropic)(list())
 
   private def list(): HtmlElement =
     val found                            = Var(Option.empty[List[AnthropicOrganization]])
@@ -31,7 +31,7 @@ object HarnessPage:
       onMountCallback(_ =>
         reload.catchAll(failure => ZIO.succeed(error.set(Some(ActionButton.messageOf(failure))))).run
       ),
-      h2("Claude: Anthropic organizations"),
+      h2("Anthropic organizations"),
       p(
         cls := "request-when",
         "Where a GitHub organization's Claude access (federated) comes from. Each one's admins set up, in its ",

@@ -23,7 +23,8 @@ object SavedProfilePortContract:
     List("github.com", "repo.scala-sbt.org"),
     List(EnvVar("GH_TOKEN", "ANGBAND_PH_GITHUB_APP_RW")),
     Some("10Gi"),
-    true
+    true,
+    Some("other")
   )
   private val minimal = Settings(None, Nil, Nil, List("github.com"), Nil, None, false)
 

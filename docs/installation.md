@@ -560,6 +560,19 @@ the values and on the page; `angband/agent:dev` and `angband/orca:dev` stay unti
 | 5 | A label on an issue whose trigger uses `orca` | the run succeeds and opens its pull request | done 2026-12-28: a run on `angband-scala` succeeded on the new image and opened its pull request, in 2 minutes |
 | 6 | Once no agent runs on them: `docker rmi angband/agent:dev angband/orca:dev` | an agent still starts | done 2026-12-28: both removed |
 
+## AH. A profile names its harness, on OrbStack
+
+[profile-harness.md](../plans/profile-harness.md). **The order matters:** a program from before 6a refuses the configuration's format 6, so the
+readers (6a) and the user's own CLI come before the chart that writes it (6b). **Rolling back:** revert 6b alone; 6a reads both formats.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Merge 6a (#388), then its digests (#389) | the pods run the images `deploy/values/orbstack.yaml` pins | done 2026-12-28 |
+| 2 | `git pull && go install ./cmd/angband` | `go version -m $(which angband)` names a commit from after #388 | done 2026-12-28 |
+| 3 | Merge 6b (#390); ArgoCD applies the chart | `angband-agents`, in the agents' namespace and each user's, says `version: 6` with `harnesses`; running agents keep their pod and grant | done 2026-12-28: `Synced` and `Healthy`, format 6 in all four namespaces, both agents untouched |
+| 4 | Merge 6c, then its digests | *Admin*, *Profiles*: `orca` says *claude (the cluster's default)*; the start form has *Credential for anthropic*; the tab *Anthropic* lists the organizations | to do |
+| 5 | Start an agent from the web UI, and label an issue whose trigger uses `orca` | both work as before | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

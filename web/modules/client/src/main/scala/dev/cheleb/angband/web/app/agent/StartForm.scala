@@ -45,7 +45,9 @@ object StartForm:
     val profile     = Var(choices.defaultProfile)
     val lasting     = Var(Durations.usual)
     val credentials = choices.providers.map(p => p -> Var(p.chosen))
-    val error       = Var(Option.empty[String])
+    // The profile's harness's: another provider's credential is refused.
+    def offered(profile: String) = choices.providersOf(profile).map(_.name).toSet
+    val error                    = Var(Option.empty[String])
 
     def start =
       val agent = Option(name.now().trim).filter(_.nonEmpty).getOrElse(NewAgent.nameFor(repository.now()))
@@ -67,7 +69,9 @@ object StartForm:
               repository.now().trim,
               Some(profile.now()),
               lasting.now().toInt,
-              credentials.map((p, chosen) => p.name -> chosen.now()).toMap
+              credentials.collect {
+                case (p, chosen) if offered(profile.now()).contains(p.name) => p.name -> chosen.now()
+              }.toMap
             )
           )
         ) *> ZIO.succeed(BrowserNavigation.pushState(url = AgentParts.address(agent)))
@@ -94,18 +98,10 @@ object StartForm:
         Forms.choice(choices.profiles.map(p => p.name -> p.name), profile),
         child.maybe <-- profile.signal.map(chosen => choices.profiles.find(_.name == chosen).map(reach))
       ),
-      credentials.map((provider, chosen) =>
-        Forms.field(
-          s"Credential for ${provider.name}",
-          Forms.choice(
-            provider.choices.map(c => c.name -> (if c.personal then s"${c.name}, your own" else c.name)),
-            chosen
-          ),
-          child.maybe <-- chosen.signal.map(c =>
-            provider.choices.find(_.name == c).map(c => small(s"Uses ${c.secret}, on ${c.hosts.mkString(", ")}."))
-          )
-        )
-      ),
+      children <-- profile.signal
+        .map(offered)
+        .distinct
+        .map(names => credentials.filter((p, _) => names.contains(p.name)).map(credential)),
       Forms.field(
         "For how long",
         Durations.choice(lasting),
@@ -119,8 +115,21 @@ object StartForm:
       )
     )
 
+  private def credential(provider: Provider, chosen: Var[String]): HtmlElement =
+    Forms.field(
+      s"Credential for ${provider.name}",
+      Forms.choice(
+        provider.choices.map(c => c.name -> (if c.personal then s"${c.name}, your own" else c.name)),
+        chosen
+      ),
+      child.maybe <-- chosen.signal.map(c =>
+        provider.choices.find(_.name == c).map(c => small(s"Uses ${c.secret}, on ${c.hosts.mkString(", ")}."))
+      )
+    )
+
   private def reach(profile: Profile): HtmlElement =
     small(
+      profile.harness.fold("")(h => s"Runs $h. "),
       s"Uses ${if profile.secrets.isEmpty then "no secret" else profile.secrets.mkString(", ")}. ",
       s"Reaches ${if profile.hosts.isEmpty then "nothing" else profile.hosts.mkString(", ")}."
     )

@@ -29,20 +29,24 @@ type Catalog struct {
 // profileOf is a profile as the API says it: what it leaves to the cluster is filled in, and named in clusterDefaults.
 func (s *Server) profileOf(cfg *agent.Config, name string, p agent.Profile) gen.Profile {
 	defaults := []gen.ProfileClusterDefaults{} // never nil: empty says it sets both
+	if p.Harness == "" {
+		defaults = append(defaults, gen.ProfileClusterDefaultsHarness)
+	}
 	if p.Image == "" {
-		defaults = append(defaults, gen.Image)
+		defaults = append(defaults, gen.ProfileClusterDefaultsImage)
 	}
 	size := cfg.Workspace.Size
 	if p.Workspace != nil && p.Workspace.Size != "" {
 		size = p.Workspace.Size
 	} else {
-		defaults = append(defaults, gen.WorkspaceSize)
+		defaults = append(defaults, gen.ProfileClusterDefaultsWorkspaceSize)
 	}
 	image, err := cfg.ImageOf(p)
 	if err != nil {
 		image = p.Image // its harness is gone, or has no image: listed all the same, and refused at the start
 	}
-	out := gen.Profile{Name: name, Image: image, Secrets: orEmpty(p.Secrets), Hosts: orEmpty(p.Hosts),
+	creds, _ := cfg.CredentialsOf(p) // none when its harness is gone
+	out := gen.Profile{Name: name, Harness: ptr(cmp.Or(p.Harness, agent.DefaultHarness)), Credentials: ptr(sortedKeys(creds)), Image: image, Secrets: orEmpty(p.Secrets), Hosts: orEmpty(p.Hosts),
 		WorkspaceSize: size, ClusterDefaults: &defaults, Triggers: ptr(p.Triggers)}
 	if len(p.RepoScoped) > 0 {
 		out.RepositoryScoped = ptr(slices.Clone(p.RepoScoped))
@@ -87,8 +91,8 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-// ListProviders is what a profile may choose from: the providers' hosts (the agents' configuration's), and the
-// catalog's secrets when they can be read.
+// ListProviders is what a profile may choose from: the providers' hosts and the harnesses (the agents' configuration's), and
+// the catalog's secrets when they can be read.
 func (s *Server) ListProviders(ctx context.Context, _ gen.ListProvidersRequestObject) (gen.ListProvidersResponseObject, error) {
 	ac := sessionOf(ctx).agents
 	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
@@ -96,6 +100,15 @@ func (s *Server) ListProviders(ctx context.Context, _ gen.ListProvidersRequestOb
 		return nil, err
 	}
 	out := gen.ListProviders200JSONResponse{Hosts: slices.Sorted(slices.Values(orEmpty(cfg.Hosts)))}
+	harnesses := []gen.Harness{}
+	for _, h := range cfg.HarnessNames() {
+		creds, err := cfg.CredentialsOf(agent.Profile{Harness: h})
+		if err != nil {
+			return nil, err
+		}
+		harnesses = append(harnesses, gen.Harness{Name: h, Default: ptr(h == agent.DefaultHarness), Credentials: sortedKeys(creds)})
+	}
+	out.Harnesses = &harnesses
 	if names, ok := s.catalogSecrets(ctx); ok {
 		out.Secrets = &names
 	}
@@ -146,6 +159,9 @@ func (s *Server) usedBy(ctx context.Context, profile string) ([]string, error) {
 // same, for kubectl too, but not in these words.
 func (s *Server) declaredProfile(ctx context.Context, cfg *agent.Config, d *gen.ProfileDeclaration) (v1alpha1.ProfileSpec, error) {
 	spec := v1alpha1.ProfileSpec{Hosts: d.Hosts, DeclaredBy: sessionOf(ctx).user.ID}
+	if d.Harness != nil {
+		spec.Harness = *d.Harness
+	}
 	if d.Image != nil {
 		spec.Image = strings.TrimSpace(*d.Image)
 	}

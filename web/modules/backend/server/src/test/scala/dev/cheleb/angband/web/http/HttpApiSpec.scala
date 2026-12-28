@@ -546,9 +546,10 @@ object HttpApiSpec extends ZIOSpecDefault:
       yield assertTrue(
         hers.defaultProfile == "repo-rw",
         hers.profiles.map(_.name) == List("orca", "repo-rw"),
-        hers.providers.map(p => (p.name, p.chosen)) == List(("anthropic", "personal")),
-        hers.providers.flatMap(_.choices).filter(_.personal).map(_.name) == List("personal"),
-        his.providers.map(_.chosen) == List("federated"),
+        hers.providers.map(p => (p.name, p.chosen)) == List(("anthropic", "personal"), ("other", "personal")),
+        hers.providersOf("orca").map(_.name) == List("anthropic"),
+        hers.providersOf("orca").flatMap(_.choices).filter(_.personal).map(_.name) == List("personal"),
+        his.providersOf("orca").map(_.chosen) == List("federated"),
         nobody.status == 401
       )
     },
@@ -1281,9 +1282,13 @@ object HttpApiSpec extends ZIOSpecDefault:
         hers   <- settings(alices)
         nobody <- browser.flatMap(_.get("/api/settings"))
       yield assertTrue(
-        hers.providers.map(p => (p.name, p.chosen)) == List(("anthropic", "personal")),
+        hers.providers.map(p => (p.name, p.chosen)) == List(("anthropic", "personal"), ("other", "personal")),
         hers.secrets.map(s => (s.name, s.storedAt.isDefined, s.usedBy)) ==
-          List(("CLAUDE_OAUTH", false, List("anthropic: personal")), ("NPM_TOKEN", false, Nil)),
+          List(
+            ("CLAUDE_OAUTH", false, List("anthropic: personal")),
+            ("NPM_TOKEN", false, Nil),
+            ("OTHER_KEY", false, List("other: personal"))
+          ),
         nobody.status == 401
       )
     },
@@ -1344,11 +1349,11 @@ object HttpApiSpec extends ZIOSpecDefault:
         mine    <- settings(bobs)
         _       <- bobs.put("/api/settings/credentials", Defaults(Map.empty).toJson)
       yield assertTrue(
-        before.providers.map(_.chosen) == List("federated"),
+        before.providersOf("repo-rw").map(_.chosen) == List("federated"),
         chosen.status == 200,
-        after.providers.map(_.chosen) == List("personal"),
+        after.providersOf("repo-rw").map(_.chosen) == List("personal"),
         refused.status == 400,
-        mine.providers.map(_.chosen) == List("personal")
+        mine.providers.map(p => (p.name, p.chosen)) == List(("anthropic", "personal"), ("other", "personal"))
       )
     }
   ) @@ TestAspect.sequential
@@ -1665,7 +1670,38 @@ object HttpApiSpec extends ZIOSpecDefault:
           bobs.body.contains("sbt") // the start form offers it
         )
     },
-    test("what a profile may choose from: the providers' hosts, the catalog's secrets") {
+    test("a profile names its harness: kept, applied, and its agents are offered its credentials only") {
+      for
+        alices  <- signedIn(alice)
+        named    = sbt.copy(harness = Some("other"))
+        _       <- saving(alices, "named", named)
+        waiting <- profilesOf(alices)
+        _       <- alices.post("/api/agent-profiles/named/apply")
+        live    <- profilesOf(alices)
+        choices <- alices.get("/api/agent-choices").flatMap(a => read[pages.StartChoices](a))
+        _       <- saving(alices, "unknown", sbt.copy(harness = Some("nobodys")))
+        unknown <- alices.post("/api/agent-profiles/unknown/apply")
+        badName <- saving(alices, "bad", sbt.copy(harness = Some("Not A Name")))
+        // The default one, by naming none: said, and not among its settings.
+        _    <- alices.post("/api/agent-profiles", profiles.NewAgentProfile("named", sbt, Some(named)).toJson)
+        both <- profilesOf(alices)
+        _    <- alices.post("/api/agent-profiles/named/apply")
+        back <- profilesOf(alices)
+      yield
+        def one(l: List[profiles.AgentProfile]) = l.find(_.name == "named")
+        assertTrue(
+          one(waiting).flatMap(_.saved).map(_.settings).contains(named),
+          one(live).flatMap(_.applied).exists(a => a.settings == named && a.harness.contains("other")),
+          choices.providersOf("named").map(_.name) == List("other"),
+          choices.providersOf("repo-rw").map(_.name) == List("anthropic"),
+          unknown.status == 400,
+          unknown.body.contains("no harness nobodys"),
+          badName.status == 400,
+          one(both).map(_.status).contains(profiles.Status.Changed),
+          one(back).flatMap(_.applied).exists(a => a.settings == sbt && a.harness.contains("claude"))
+        )
+    },
+    test("what a profile may choose from: the providers' hosts, the catalog's secrets, the harnesses") {
       for
         alices <- signedIn(alice)
         got    <- alices.get("/api/providers")
@@ -1673,7 +1709,10 @@ object HttpApiSpec extends ZIOSpecDefault:
         got.status == 200,
         got.body
           .fromJson[profiles.Boundary]
-          .exists(b => b.hosts.contains("github.com") && b.secrets.exists(_.contains("MAVEN")))
+          .exists(b =>
+            b.hosts.contains("github.com") && b.secrets.exists(_.contains("MAVEN")) &&
+              b.harnesses.exists(_.map(h => (h.name, h.default)) == List(("claude", true), ("other", false)))
+          )
       )
     },
     test(

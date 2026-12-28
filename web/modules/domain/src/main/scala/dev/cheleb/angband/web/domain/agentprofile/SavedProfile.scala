@@ -29,7 +29,8 @@ final case class Settings(
   hosts: List[String],
   env: List[EnvVar],
   workspaceSize: Option[String],
-  triggers: Boolean
+  triggers: Boolean,
+  harness: Option[String] = None
 )
 
 final case class EnvVar(name: String, placeholder: String)
