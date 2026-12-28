@@ -138,7 +138,7 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 |---|---|
 | Install the CLI | `go install github.com/cheleb/angband-synth/cmd/angband@<version>` |
 | The cluster is ready for agents: the defaults and the two Roles (from the chart) | `kubectl -n angband-agents get configmap angband-agents && kubectl -n angband-agents get role angband-agent-operator && kubectl -n angband-egress get role angband-agent-logs` |
-| Build the agent image on OrbStack (images/agent, with claude; before the first `up`, and after each change to it) | `make agent-image` |
+| Build the agents' images on OrbStack, with claude and with Orca (before the first `up`, and for a new version) | in a clone of [angband-harnesses](https://github.com/cheleb/angband-harnesses): `git pull && docker buildx bake --load claude claude-orca` |
 | Which agent image `up` will use | `kubectl -n angband-agents get configmap angband-agents -o jsonpath='{.data.config\.yaml}' \| grep -E '^(image\|imagePullPolicy):'` |
 | Add a user, with a namespace of their own (cluster admin; [page 14](guide/14-users.md#adding-a-user)) | In the values' `users`: `{id: <uuidgen \| tr A-F a-f>, github: <handle>, githubId: <number>, kube: {user: <name>}}`; after the sync, angband-users makes their namespace (`kubectl get user <id>`: `Ready`); for kubectl, a kubeconfig whose context names `angband-u-<id>` |
 | Who asked to join, and everyone else (an admin, [page 14](guide/14-users.md#signing-up)) | `angband users` |
@@ -160,7 +160,7 @@ Details: [`deploy/cert-manager/README.md`](../deploy/cert-manager/README.md).
 | Does the agent's image follow the agent image contract? ([page 10](guide/10-agent-images.md)) | `angband check <agent>` |
 | What angband-authz decided for it (through angband-api: your own namespace's agents only) | `angband logs <agent> [--since 10m] [-f]` |
 | Stop it (asks first) | `angband down <agent> [--keep-workspace]` |
-| **An Orca agent** (the Orca image of [angband-harnesses](https://github.com/cheleb/angband-harnesses), built with its `make image`; the App needs `pull_requests: write`, below) | `angband up <owner/repo> --profile orca`, then `angband exec <agent> -- orca run quick_tested "<task>"` |
+| **An Orca agent** (the image `angband-agent-claude-orca`, built as above; the App needs `pull_requests: write`, below) | `angband up <owner/repo> --profile orca`, then `angband exec <agent> -- orca run quick_tested "<task>"` |
 | Orca with the project's tests as a gate (`test` in `.orca/settings.properties`; Orca's built-in flows never run it): the PR opens only if they pass | `orca run quick_tested "<task>"` or `orca run implement_tested "<task>"` |
 | A bigger workspace for a profile's agents (builds' caches; new agents only: `down`, then `up`) | `workspace: {size: 10Gi}` under `agents.profiles.<name>` in the values |
 | The profiles (`Profile` objects: the chart's, from `agents.profiles`, have no `declaredBy`) | `kubectl get profiles` |

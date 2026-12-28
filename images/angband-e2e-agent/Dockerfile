@@ -1,0 +1,34 @@
+# TEST ONLY: the end-to-end tests' agents, on angband-harnesses' published base (docs/guide/10-agent-images.md).
+#   e2e       the base + the tests' network probes: nc, dig, nslookup, openssl.
+#   broken-*  e2e with one contract rule broken: the negative controls of `angband check` (T88, stage 1).
+# Stage 2 puts the same probes on the claude image instead: make e2e-real gives BASE.
+ARG BASE=ghcr.io/cheleb/angband-agent-base:main@sha256:3535011ddc9590f8f22b26929caf580295f99c9f64421ff3342a2982121210ee
+
+FROM ${BASE} AS e2e
+USER root
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends netcat-openbsd dnsutils openssl; \
+    test ! -e /etc/ssl/certs/ca-certificates.crt; \
+    rm -rf /var/lib/apt/lists/*
+USER 10001
+
+FROM e2e AS broken-contract
+USER root
+RUN rm /usr/share/angband/contract
+USER 10001
+
+FROM e2e AS broken-version
+USER root
+RUN echo 99 > /usr/share/angband/contract
+USER 10001
+
+# A curl that ignores the environment and trusts a CA of its own, which the gateway's certificates don't chain to.
+FROM e2e AS broken-trust
+USER root
+RUN set -eu; \
+    mkdir -p /usr/share/broken; \
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null -out /usr/share/broken/ca.crt -subj "/CN=unrelated CA" -days 3650; \
+    printf '#!/bin/sh\nexec /usr/bin/curl --cacert /usr/share/broken/ca.crt "$@"\n' > /usr/local/bin/curl; \
+    chmod 755 /usr/local/bin/curl
+USER 10001

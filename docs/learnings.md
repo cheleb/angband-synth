@@ -1666,3 +1666,15 @@ What `agy` does was found in small runs, before any product code ([antigravity-h
   `127.0.0.1` is refused at once.
 - **"API key not valid" proves the way out, not the swap:** Google says the same of the raw placeholder. The swap is in angband-authz's log.
 - **A valid key isn't a usable one:** the free tier's limit for the default model is 0.
+
+## 107. One image per harness, in their own repository (2026-12-28)
+
+The agents' images moved to angband-harnesses ([agent-images.md](../plans/agent-images.md), steps 3 to 5).
+
+- **The harness goes last, on a named context:** a recipe says `FROM base`, and `docker-bake.hcl` says which base. `claude` has one recipe with or
+  without Orca, and a new version changes 1 layer of 6, or of 14.
+- **Two jobs that create the same GHCR package at once: one is refused.** On the first push of `angband-agent-orca-base`, amd64 and arm64 came 41 ms
+  apart, and amd64 got `denied`. Run again, it passed: the package existed.
+- **The tests' tools had leaked into the agents' image:** `nc`, `dig` and `openssl` were there for the tests alone. They are a layer of the
+  tests' image now, on whichever image is tested.
+- **An OrbStack restart seals both stores,** its own and kind's. The sign: `Vault is sealed`, or `openbao-0` at `0/1`.

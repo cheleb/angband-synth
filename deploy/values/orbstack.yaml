@@ -79,9 +79,10 @@ telemetry:
   accessLogProvider: angband-access-log-otlp   # deploy/istio/overlay.yaml
   grafanaDashboard: true
 
-# The agents the CLI starts: images/agent (claude, gh, git), built on this machine with `make agent-image`.
+# The agents the CLI starts: claude's, built on this machine from github.com/cheleb/angband-harnesses
+# (docker buildx bake --load claude).
 agents:
-  image: angband/agent:dev
+  image: angband-agent-claude:dev
   imagePullPolicy: Never
   git: {name: angband-spike, email: angband-spike@users.noreply.github.com}
   # The profiles are declared on the web UI (Admin → Profiles, docs/guide/16-web.md): orca, for Orca

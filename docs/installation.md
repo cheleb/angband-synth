@@ -544,6 +544,22 @@ and back, from the page itself. The dump is private: kept out of this repository
 | 4 | Page 16, step 4: restart the web UI, restore | `rows` says 19 and step 1's numbers; the web UI shows what waited | done 2026-12-27: 19.0, with 2 registrations, 2 repositories and no profile; the migrations have their dates of before (2026-12-14 to 25), so this is the dump's data. The web UI answers since 14:58 UTC |
 | 5 | Some days later: remove 18's folder | only `19` in `/var/lib/postgresql` | to do |
 
+## AG. The agents' images from angband-harnesses, on OrbStack
+
+[agent-images.md](../plans/agent-images.md), step 5. The images are built on this machine, from a clone of
+[angband-harnesses](https://github.com/cheleb/angband-harnesses), and the digest PRs don't touch them. **Step 1 comes before the merge:** with
+`imagePullPolicy: Never`, an agent whose image isn't there doesn't start. Running agents keep their image. **Rolling back:** the previous names in
+the values and on the page; `angband/agent:dev` and `angband/orca:dev` stay until step 6.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | In the clone: `git pull`, then `docker buildx bake --load claude claude-orca` | `docker images` lists `angband-agent-claude:dev` and `angband-agent-claude-orca:dev` | to do |
+| 2 | Merge step 5's pull request; ArgoCD applies the values | `kubectl -n angband-agents get configmap angband-agents -o jsonpath='{.data.config\.yaml}'` has `image: angband-agent-claude:dev` | to do |
+| 3 | The web UI, *Admin*, *Profiles*, `orca`: image `angband-agent-claude-orca:dev`, save, *Apply* | `kubectl get profile orca -o jsonpath='{.spec.image}'` says so, and `angband-controller-limits` holds it | to do |
+| 4 | `angband down <agent>`, then `angband up <owner/repo>`; `angband check <agent>` | every rule passes; `claude` starts with no login | to do |
+| 5 | A label on an issue whose trigger uses `orca` | the run succeeds and opens its pull request | to do |
+| 6 | Once no agent runs on them: `docker rmi angband/agent:dev angband/orca:dev` | an agent still starts | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

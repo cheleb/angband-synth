@@ -75,7 +75,7 @@ func setup() (*env, error) {
 	ctxName, creds, repo, image := "kind-angband-e2e", "../../.scratch/e2e/creds", "angband-e2e/angband-spike", "angband-e2e-agent:e2e"
 	if e.real {
 		home, _ := os.UserHomeDir()
-		ctxName, creds, repo, image = "orbstack", filepath.Join(home, ".config/angband-spike"), "AngbandSpikeOrg/angband-spike", "angband/agent:dev"
+		ctxName, creds, repo, image = "orbstack", filepath.Join(home, ".config/angband-spike"), "AngbandSpikeOrg/angband-spike", "angband-e2e-agent-claude:dev"
 	}
 	e.creds = firstNonEmpty(*credsDir, creds)
 	e.repo = firstNonEmpty(*repoFlag, repo)
@@ -245,7 +245,7 @@ func (e *env) agentPod(t *testing.T, name, grant string, o agentOpts) *corev1.Po
 		delete(labels, "angband.io/agent")
 	}
 	env := []corev1.EnvVar{
-		{Name: "HOME", Value: "/home/agent"},
+		{Name: "HOME", Value: "/workspace/home"},
 		{Name: "SSL_CERT_FILE", Value: "/etc/angband/ca.crt"}, {Name: "CURL_CA_BUNDLE", Value: "/etc/angband/ca.crt"},
 		{Name: "GIT_SSL_CAINFO", Value: "/etc/angband/ca.crt"},
 		{Name: "GITHUB_TOKEN", Value: gh}, {Name: "GH_TOKEN", Value: gh},
@@ -272,11 +272,11 @@ func (e *env) agentPod(t *testing.T, name, grant string, o agentOpts) *corev1.Po
 				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
 			TerminationGracePeriodSeconds: ptr.To[int64](2),
 			Containers: []corev1.Container{{
-				Name: "agent", Image: firstNonEmpty(o.image, e.agentImage), ImagePullPolicy: corev1.PullNever, Env: env,
+				Name: "agent", Image: firstNonEmpty(o.image, e.agentImage), ImagePullPolicy: corev1.PullNever, Env: env, WorkingDir: "/workspace/home",
 				SecurityContext: &corev1.SecurityContext{AllowPrivilegeEscalation: ptr.To(false), ReadOnlyRootFilesystem: ptr.To(true),
 					Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}},
 				VolumeMounts: []corev1.VolumeMount{{Name: "ca", MountPath: "/etc/angband", ReadOnly: true},
-					{Name: "home", MountPath: "/home/agent"}, {Name: "tmp", MountPath: "/tmp"}},
+					{Name: "home", MountPath: "/workspace/home"}, {Name: "tmp", MountPath: "/tmp"}},
 			}},
 			Volumes: []corev1.Volume{
 				{Name: "ca", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "angband-ca"}}}},
