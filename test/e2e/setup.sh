@@ -224,7 +224,7 @@ want=$(kubectl -n $PERSONAL_NS get secrets -o name | grep -c '^secret/angband-us
 for _ in $(seq 1 60); do
   ok=1
   for p in $(kubectl -n $EGRESS get pods -l app=angband-authz -o name); do
-    got=$(kubectl -n $EGRESS logs "$p" | jq -rR 'fromjson? | select(.msg == "personal secret") | .users' | tail -1)
+    got=$(kubectl -n $EGRESS logs "$p" | jq -nR 'reduce (inputs | fromjson? | select(.msg == "personal secret")) as $l ({}; .[$l.secret] = $l.users) | add // 0')   # a line per key
     [[ ${got:-0} == "$want" ]] || ok=
   done
   [[ -n $ok ]] && break; sleep 5
