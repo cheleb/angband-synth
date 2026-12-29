@@ -1,6 +1,6 @@
 # Antigravity, a second harness
 
-**Status: accepted; 18a, the spike (2026-12-28: go), the image, and 18c, personal keys (2026-12-29), done.** Step 18. It replaces 7c ([phase-7-next.md](phase-7-next.md), Gemini CLI, postponed
+**Status: accepted; 18a, the spike (2026-12-28: go), the image, and 18c, personal keys (2026-12-29, live on OrbStack: [installation.md](../docs/installation.md), part AI), done.** Step 18. It replaces 7c ([phase-7-next.md](phase-7-next.md), Gemini CLI, postponed
 on 2026-12-10): the Antigravity CLI (`agy`) is Google's successor to the Gemini CLI. OpenCode comes after it, and the
 two together say what to generalize.
 
