@@ -37,7 +37,7 @@ import (
 	"github.com/cheleb/angband-synth/internal/fakeupstream"
 )
 
-var served = []string{"api.github.com", "github.com", "api.anthropic.com", "generativelanguage.googleapis.com", "sts.googleapis.com", "httpbin.org",
+var served = []string{"api.github.com", "github.com", "api.anthropic.com", "generativelanguage.googleapis.com", "sts.googleapis.com", "aiplatform.googleapis.com", "httpbin.org",
 	"repo1.maven.org", "repo.maven.apache.org", "repo.scala-sbt.org", "nexus.angband-e2e.test"}
 
 func main() {
@@ -133,7 +133,7 @@ func run(log *slog.Logger) error {
 	cfg := fakeupstream.Config{
 		PAT: read("pat"), AppClientID: os.Getenv("FAKE_APP_CLIENT_ID"), AppPublicKey: appKey,
 		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot, Installations: more, Accounts: accounts,
-		APIKey: read("api-key"), Subscriptions: subscriptions(secrets), GeminiKeys: strings.Fields(read("gemini-key")), GoogleProviders: strings.Fields(os.Getenv("FAKE_GOOGLE_PROVIDERS")), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
+		APIKey: read("api-key"), Subscriptions: subscriptions(secrets), GeminiKeys: strings.Fields(read("gemini-key")), GoogleProviders: pairs(os.Getenv("FAKE_GOOGLE_PROVIDERS")), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
 		Federations: pairs(os.Getenv("FAKE_FEDERATIONS")), Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
 		MirrorCredential: read("mirror-read"), OAuthClientID: os.Getenv("FAKE_OAUTH_CLIENT_ID"),
 		OAuthSecret: read("oauth-client-secret"), OAuthCallback: os.Getenv("FAKE_OAUTH_CALLBACK"),
@@ -349,7 +349,7 @@ func subscriptions(dir string) map[string]string {
 	return out
 }
 
-// pairs reads "a:b c:d" (more organizations' federation rules: FAKE_FEDERATIONS="fdrl_…:org …").
+// pairs reads "a:b c:d" (Google's providers and their projects; more organizations' federation rules: FAKE_FEDERATIONS="fdrl_…:org …").
 func pairs(s string) map[string]string {
 	out := map[string]string{}
 	for _, kv := range strings.Fields(s) {

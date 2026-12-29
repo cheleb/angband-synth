@@ -9,6 +9,8 @@ providers:
 - {host: expired.badssl.com}          # test host: expired certificate (upstream verification test)
 - {host: api.anthropic.com, tokenEndpoint: true}
 - {host: generativelanguage.googleapis.com}   # Gemini, for the harness antigravity (docs/guide/17-antigravity.md)
+- {host: aiplatform.googleapis.com}        # Gemini on an organization's Google Cloud project (Vertex AI)
+- {host: oauth2.googleapis.com, answered: true}   # agy asks for a token there: angband-authz answers
 - {host: repo1.maven.org, cache: true}
 - {host: repo.maven.apache.org, cache: true}
 - {host: repo.scala-sbt.org, cache: true}

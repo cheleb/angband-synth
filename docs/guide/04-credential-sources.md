@@ -148,13 +148,13 @@ spec:
 ## Google Cloud projects
 
 An organization's Gemini access is a Google Cloud project whose **workload identity pool trusts this cluster**. angband-authz exchanges its
-ServiceAccount token for a Google access token, as it does with Anthropic, and there is no key to store. **For now angband-authz only checks the
-projects:** no agent gets a token from one until step 18d2 of [plans/antigravity-harness.md](../../plans/antigravity-harness.md).
+ServiceAccount token for a Google access token, as it does with Anthropic, and there is no key to store. **angband-authz is ready to give agents
+those tokens, but no profile asks for them yet:** that's step 18d3 of [plans/antigravity-harness.md](../../plans/antigravity-harness.md).
 
 ```yaml
 apiVersion: angband.io/v1alpha1
 kind: GoogleCloudProject
-metadata: {name: acme}                  # a DNS label: GitHub organizations will name it (spec.google)
+metadata: {name: acme}                  # a DNS label: GitHub organizations name it (spec.google)
 spec:
   projectId: acme-gemini
   projectNumber: "100000000001"
@@ -172,6 +172,14 @@ spec:
   `Valid`; `Refused`, with Google's answer (an unknown pool or provider, or one that doesn't trust this cluster); or `Unreachable`, tried again.
   An accepted one stays accepted while Google can't be reached. **`Valid` doesn't say the roles are there:** a missing one only shows at the first
   call to Vertex AI.
+- **An operator links it** to a GitHub organization: `kubectl patch ghi <name> --type merge -p '{"spec":{"google":"acme"}}'`.
+- **The link protects the project: no link, no Google access, whoever holds a grant.** In the catalog, `GOOGLE_FEDERATED` has the source
+  `{type: google-wif}`, with no setting and no fallback. angband-authz takes the project from the grant's repository (`angband.io/repo`), and
+  a grant whose organization isn't linked to an accepted project isn't accepted at all (`NoGoogleCloudProject`; `NoRepository` when it names
+  none). Someone's grant of the organization's access, for agents or runs, is needed too: it is the same one as Claude's.
+- **An agent's own token request is answered by angband-authz.** `agy` asks `oauth2.googleapis.com/token` for a token before it calls Vertex AI.
+  For a grant that holds the secret, angband-authz answers with the placeholder (`answer` in its log), and swaps it on
+  `aiplatform.googleapis.com`; anything else there gets a 403. The provider is marked `answered: true`: the gateway has no route to Google for it.
 - **Google's token endpoint is fixed,** `https://sts.googleapis.com/v1/token`: no object can send angband-authz's identity elsewhere. The chart's
   `tokenHosts` passes it through the gateway for angband-authz alone; no profile may name it.
 - **The cluster's keys** go to each project's provider again after a rotation ([the runbook](09-operations.md#the-clusters-signing-key-rotated)).

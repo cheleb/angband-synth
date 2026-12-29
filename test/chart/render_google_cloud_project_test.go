@@ -88,3 +88,31 @@ func sameWords(a, b string) bool {
 	slices.Sort(y)
 	return slices.Equal(x, y)
 }
+
+// A host angband-authz answers itself (18d2): agents reach it, with a certificate, and it has no way out.
+func TestAnsweredHost(t *testing.T) {
+	const host = "oauth2.googleapis.com"
+	objs := renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1")
+	var routes int
+	for _, o := range objs {
+		b, err := yaml.Marshal(dig(o, "spec"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), host) {
+			continue
+		}
+		switch o["kind"] {
+		case "ServiceEntry", "DestinationRule":
+			t.Errorf("%s has a way out: %s/%s", host, o["kind"], str(dig(o, "metadata", "name")))
+		case "VirtualService":
+			routes++
+			if http := dig(o, "spec", "http").([]any); len(http) != 1 || dig(o, "spec", "http", 0, "route") != nil || dig(o, "spec", "http", 0, "directResponse", "status") == nil {
+				t.Errorf("%s's route: %v, want a direct 403", host, http)
+			}
+		}
+	}
+	if routes != 1 {
+		t.Errorf("%d routes for %s, want 1", routes, host)
+	}
+}

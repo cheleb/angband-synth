@@ -46,7 +46,8 @@ var injectSchemes = map[string]bool{"basic": true, "bearer": true, "none": true}
 
 // SourceSpec says where a secret's value comes from. "file" (the default) reads the file named after
 // the secret. "anthropic-wif" (6b): workload identity federation, no stored value. "github-app" (7):
-// installation tokens minted with the App's private key.
+// installation tokens minted with the App's private key. "google-wif" (18d2 of plans/antigravity-harness.md): workload
+// identity federation at Google, with no settings: each repository's organization's GoogleCloudProject has them.
 type SourceSpec struct {
 	Type            string `json:"type"`
 	WIFConfig              // anthropic-wif settings (flattened: federationRuleId, organizationId, ...)
@@ -56,6 +57,7 @@ type SourceSpec struct {
 // Sources builds (or reuses) the sources of minted secrets. A nil field makes that type unavailable.
 type Sources struct {
 	WIF       func(name string, cfg WIFConfig) CredentialSource
+	Google    func(name string, cfg GoogleConfig) CredentialSource
 	GitHubApp func(name string, cfg GitHubAppConfig, signer AppSigner) CredentialSource
 	Transit   func(key string) AppSigner // nil: no secret store configured in this process
 	// ExtraTokenHosts adds hosts that token endpoints may use (from the Deployment, never from the grants).
@@ -104,6 +106,9 @@ type Policy struct {
 	// an installation's link names one. Set with WithAnthropic.
 	anthropic map[string]WIFConfig
 	newWIF    func(name string, cfg WIFConfig) CredentialSource // Sources.WIF: a linked organization's tokens
+	// google are the accepted GoogleCloudProjects' IDs, by name: an installation's link names one. Set with WithGoogle.
+	google    map[string]GoogleConfig
+	newGoogle func(name string, cfg GoogleConfig) CredentialSource // Sources.Google
 	// tokenHosts are Sources.ExtraTokenHosts: where a linked organization's own tokenUrl may point.
 	tokenHosts []string
 }
@@ -162,6 +167,9 @@ func (p *Policy) namesOwner() bool {
 // federatedFor is an anthropic-wif secret as a grant for repository owner uses it: the catalog's, or with the
 // owner's Anthropic organization's IDs at the secret's own token endpoint, or unavailable (why).
 func (p *Policy) federatedFor(s *Secret, owner string) *Secret {
+	if s.Kind == googleWIF {
+		return p.googleFor(s, owner)
+	}
 	if s.Kind != "anthropic-wif" || (s.Unavailable != "" && !s.LinkedOnly) {
 		return s
 	}
@@ -284,7 +292,7 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 	if err := yaml.UnmarshalStrict(data, &f); err != nil {
 		return nil, fmt.Errorf("parse grants: %w", err)
 	}
-	p := &Policy{newWIF: src.WIF, tokenHosts: src.ExtraTokenHosts}
+	p := &Policy{newWIF: src.WIF, newGoogle: src.Google, tokenHosts: src.ExtraTokenHosts}
 	names := make([]string, 0, len(f.Secrets))
 	for n := range f.Secrets {
 		names = append(names, n)
@@ -379,6 +387,9 @@ func ParseGrants(data []byte, readValue func(name string) (string, error), src S
 			default:
 				sec.Source = src.WIF(n, spec.Source.WIFConfig)
 			}
+		case googleWIF:
+			// No settings to read: the token endpoint is Google's, the IDs a linked project's (googleFor).
+			sec.LinkedOnly, sec.Unavailable = true, "google-wif: no Google Cloud project of its own: a repository's organization's, linked to it"
 		case "github-app":
 			cfg := spec.Source.GitHubAppConfig
 			// Scopable even when unavailable: a grant's meaning doesn't depend on the key being there (its requests

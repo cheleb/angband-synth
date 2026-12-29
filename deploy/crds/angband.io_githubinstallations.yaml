@@ -82,7 +82,6 @@ spec:
                 description: |-
                   The GoogleCloudProject the organization's Gemini access (federated) on the owner's repositories comes from
                   (plans/antigravity-harness.md, decision 12), by name. None: no such access on them, whoever an admin granted it to.
-                  Read from step 18d2.
                 maxLength: 63
                 pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
                 type: string

@@ -1719,3 +1719,13 @@ Step 18d1 ([antigravity-harness.md](../plans/antigravity-harness.md)): a Google 
   decrypting listener and a place in every profile's choices. It has its own list now, `tokenHosts`.
 - **The new link had to be closed to admins explicitly:** the policy that lets them change one field compares the others by name, so a new field
   passes unless it's added there.
+
+## 112. A token request answered at the gateway (2026-12-29)
+
+Step 18d2: agents get an organization's Google tokens through its link.
+
+- **ext_authz can answer, not only refuse:** a "denied" response with the status 200 and a body goes to the client as it is, and nothing is
+  forwarded. So `agy` gets a token from "Google" with no program in its image, and the token is the placeholder.
+- **A host that's only answered needs no way out:** the gateway's route there is a 403, so a mistake in angband-authz can't send anything to Google.
+- **One grant for two providers is safe if the other half is per provider:** the admin's grant says who, the link says what. angband-authz checks
+  both, so linking is the act that opens a project.

@@ -51,3 +51,21 @@ func TestGoogleSTS(t *testing.T) {
 		}
 	}
 }
+
+// Vertex AI takes a token the fake exchanged, for its own project only (18d2).
+func TestVertex(t *testing.T) {
+	f := testFake(t, "")
+	tok := f.mint("ya29.fake-", issued{kind: "google", owner: "acme-gemini", expires: time.Now().Add(time.Hour)})
+	at := func(project string) string {
+		return "https://aiplatform.googleapis.com/v1/projects/" + project + "/locations/global/publishers/google/models/m:generateContent"
+	}
+	if code, out := do(t, f, "POST", at("acme-gemini"), "Bearer "+tok, map[string]any{}); code != 200 || out["project"] != "acme-gemini" {
+		t.Errorf("its project: %d %v", code, out)
+	}
+	if code, _ := do(t, f, "POST", at("other-gemini"), "Bearer "+tok, map[string]any{}); code != 403 {
+		t.Errorf("another project: %d, want 403", code)
+	}
+	if code, _ := do(t, f, "POST", at("acme-gemini"), "Bearer ANGBAND_PH_GOOGLE_FEDERATED", map[string]any{}); code != 401 {
+		t.Errorf("a placeholder: %d, want 401", code)
+	}
+}

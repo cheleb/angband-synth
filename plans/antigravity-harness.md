@@ -132,6 +132,8 @@ one more catalog secret, that host routed to the real Google.
         request (decision 8). **Wiremap:** `aiplatform.googleapis.com`.
         - **e2e:** the fake Vertex AI says which project's token it got; an unlinked organization's grant isn't accepted; an agent without the
           secret gets no answer at `oauth2.googleapis.com`.
+        - *As built:* `oauth2.googleapis.com` is a provider marked `answered`: agents reach the gateway there, which has no route to Google. Any
+          request but `POST /token`, or from a grant without the secret, is refused.
       - **18d3, agents and runs** (`internal/agent`, `internal/api`, `internal/controller`, `angband-harnesses`): the choice `federated` of `gemini`, the
         project in the agent's environment (decision 9), refusals in words before angband-authz's; `agy`'s wrapper on this route (decision 10).
         - **e2e:** Alice, granted, starts one; Bob isn't, and is told what to ask for. By hand, the real `agy` in kind against the fakes.

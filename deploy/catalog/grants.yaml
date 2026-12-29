@@ -30,6 +30,9 @@ data:
           federationRuleId: __WIF_RULE_ID__
           organizationId: __WIF_ORG_ID__
           workspaceId: __WIF_WORKSPACE_ID__
+      # An organization's Gemini, on its Google Cloud project (docs/guide/04-credential-sources.md): no ID here, each
+      # organization's GitHubInstallation is linked to its GoogleCloudProject. angband-authz must know google-wif first.
+      GOOGLE_FEDERATED: {placeholder: ANGBAND_PH_GOOGLE_FEDERATED, hosts: [aiplatform.googleapis.com], surfaces: [authorization], source: {type: google-wif}}
       GITHUB_APP_RO:
         placeholder: ANGBAND_PH_GITHUB_APP_RO
         hosts: [github.com, api.github.com]

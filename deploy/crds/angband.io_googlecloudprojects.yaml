@@ -100,7 +100,7 @@ spec:
               conditions:
                 description: |-
                   Accepted: whether Google exchanged angband-authz's token with these IDs, at the last check. Only an accepted one
-                  gives tokens (step 18d2). What the token may do is the project's IAM's to say: a missing role shows at the first call.
+                  gives tokens. What the token may do is the project's IAM's to say: a missing role shows at the first call.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

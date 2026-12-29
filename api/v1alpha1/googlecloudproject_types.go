@@ -61,7 +61,7 @@ type GoogleCloudProjectSpec struct {
 // GoogleCloudProjectStatus is written by angband-authz.
 type GoogleCloudProjectStatus struct {
 	// Accepted: whether Google exchanged angband-authz's token with these IDs, at the last check. Only an accepted one
-	// gives tokens (step 18d2). What the token may do is the project's IAM's to say: a missing role shows at the first call.
+	// gives tokens. What the token may do is the project's IAM's to say: a missing role shows at the first call.
 	// +optional
 	// +listType=map
 	// +listMapKey=type

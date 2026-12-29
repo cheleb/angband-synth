@@ -57,6 +57,7 @@ type Installation struct {
 	InstallationID string
 	Key            string // the Transit key that signs for its App
 	Anthropic      string // its AnthropicOrganization's name ("": none, so no federation there)
+	Google         string // its GoogleCloudProject's name ("": none, so no Google access there, whoever holds a grant)
 }
 
 // ownerKey is how owners are compared: GitHub logins are case-insensitive.

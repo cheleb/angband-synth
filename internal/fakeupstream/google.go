@@ -3,8 +3,9 @@ package fakeupstream
 import (
 	"context"
 	"crypto/rsa"
+	"encoding/json"
+	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 )
@@ -30,7 +31,8 @@ func (f *Fake) googleSTS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	provider, ok := strings.CutPrefix(p.Get("audience"), "//iam.googleapis.com/")
-	if !ok || !slices.Contains(f.cfg.GoogleProviders, provider) {
+	project, known := f.cfg.GoogleProviders[provider]
+	if !ok || !known {
 		refuse(http.StatusBadRequest, "invalid_target", "The target service indicated by the \"audience\" parameters is invalid. This might either be because the pool or provider is disabled or deleted or because it doesn't exist.")
 		return
 	}
@@ -45,6 +47,36 @@ func (f *Fake) googleSTS(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "invalid_grant", "The subject token is rejected.")
 		return
 	}
-	tok := f.mint("ya29.fake-", issued{kind: "google", owner: provider, expires: f.cfg.Now().Add(time.Hour)})
+	tok := f.mint("ya29.fake-", issued{kind: "google", owner: project, expires: f.cfg.Now().Add(time.Hour)})
 	writeJSON(w, http.StatusOK, map[string]any{"access_token": tok, "issued_token_type": "urn:ietf:params:oauth:token-type:access_token", "token_type": "Bearer", "expires_in": 3599})
+}
+
+// vertex is Gemini on Vertex AI as agy calls it (18d2): a token the fake exchanged, for the project it's from. Its answer names
+// that project: the tests tell organizations apart.
+func (f *Fake) vertex(w http.ResponseWriter, r *http.Request) {
+	t, ok := f.lookup(credential(r), "google")
+	if !ok {
+		geminiError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Request had invalid authentication credentials.")
+		return
+	}
+	at, call, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/locations/global/publishers/google/models/")
+	if at != t.owner {
+		geminiError(w, http.StatusForbidden, "PERMISSION_DENIED", "Permission 'aiplatform.endpoints.predict' denied on resource (or it may not exist).")
+		return
+	}
+	model, method, _ := strings.Cut(call, ":")
+	answer := map[string]any{
+		"candidates":   []any{map[string]any{"index": 0, "finishReason": "STOP", "content": map[string]any{"role": "model", "parts": []any{map[string]string{"text": "PONG"}}}}},
+		"modelVersion": model, "project": t.owner,
+	}
+	switch {
+	case r.Method == http.MethodPost && method == "generateContent":
+		writeJSON(w, http.StatusOK, answer)
+	case r.Method == http.MethodPost && method == "streamGenerateContent":
+		b, _ := json.Marshal(answer)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: %s\r\n\r\n", b)
+	default:
+		geminiError(w, http.StatusNotFound, "NOT_FOUND", "fake upstream: "+r.Method+" "+r.URL.Path)
+	}
 }

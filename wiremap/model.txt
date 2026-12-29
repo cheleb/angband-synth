@@ -15,6 +15,7 @@ service angband-controller on go {
   call angband-egress-gateway
 }
 service angband-egress-gateway {
+  call aiplatform.googleapis.com
   call angband-authz
   call angband-cache
   call api.anthropic.com
@@ -36,6 +37,7 @@ job angband-run {
 }
 store angband_web on postgres
 store openbao on openbao outside
+external aiplatform.googleapis.com outside
 external api.anthropic.com outside
 external api.github.com outside
 external generativelanguage.googleapis.com outside

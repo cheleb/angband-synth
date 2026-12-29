@@ -19,7 +19,7 @@ import (
 type Secret struct {
 	Name         string            // e.g. GITHUB_TOKEN
 	Placeholder  string            // e.g. ANGBAND_PH_GITHUB_TOKEN (may carry a prefix such as ghp_)
-	Kind         string            // the source type: file, anthropic-wif, github-app
+	Kind         string            // the source type: file, anthropic-wif, google-wif, github-app
 	Value        string            // real value; never logged
 	Hosts        []string          // allowed destination hosts (path.Match patterns, e.g. "*.github.com")
 	Surfaces     []string          // allowed request headers (lowercase), e.g. ["authorization"]
@@ -31,7 +31,7 @@ type Secret struct {
 	Owner        string            // github-app: the catalog's installation's account ("": only short names mean it)
 	APIURL       string            // github-app: the API it calls ("": GitHub's)
 	WIF          *WIFConfig        // anthropic-wif: its settings, when its token endpoint is one it may call
-	LinkedOnly   bool              // anthropic-wif: no IDs of its own, only a repository's linked organization's (step 17)
+	LinkedOnly   bool              // anthropic-wif, google-wif: no IDs of its own, only a repository's linked organization's (step 17)
 	Template     bool              // github-app: no installation of its own, only the organizations' (step 17)
 	Ambiguous    string            // non-empty: the plain placeholder of a scope over several owners (why it's denied)
 	Inject       *InjectSpec       // non-nil: no placeholder; set as this header for granted agents on its hosts
@@ -80,6 +80,7 @@ type Decision struct {
 	Code   string            // the same as a fixed code (Deny*), for metrics: no host, agent or value in it
 	Leak   bool              // the deny is a placeholder leak (as opposed to e.g. an unknown caller)
 	Secret string            // for a leak: the catalog secret whose placeholder leaked ("" if unknown)
+	Answer string            // allowed, and answered here, with this JSON body: the request goes nowhere (google.go)
 	Detail string            // internal detail for the log only (never sent to the caller)
 }
 
@@ -101,6 +102,8 @@ const (
 	DenyCredentialUnavailable = "credential_unavailable"
 	// A github-app secret's plain placeholder when its scope spans several owners: which installation is unsaid.
 	DenyAmbiguousInstallation = "ambiguous_installation"
+	// Google's token endpoint (googleTokenHost), which angband-authz answers itself or refuses: never passed on.
+	DenyNotAnswered = "not_answered"
 	// A github-app secret's placeholder for an owner its grant's scope doesn't name.
 	DenyOwnerNotInScope = "owner_not_in_scope"
 )

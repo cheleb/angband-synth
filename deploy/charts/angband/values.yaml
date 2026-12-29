@@ -55,6 +55,8 @@ cluster:
 # requests to angband-cache, which fetches misses through that same pass-through listener (the cache block below).
 # caSecret: a Secret (key ca.crt) in the egress namespace that the gateway verifies the host's certificate against,
 # instead of the public CAs.
+# answered: angband-authz answers for the host itself; nothing goes there, and the gateway has no route to it. Only
+# oauth2.googleapis.com, where agy asks for a token (docs/guide/04-credential-sources.md#google-cloud-projects).
 #
 # Opt-in, instead of angband-cache: a corporate repository manager (Nexus, Artifactory), per host. The gateway
 # rewrites pathPrefix to the url's path on the manager; angband-authz adds its credential if the catalog has an

@@ -7,18 +7,24 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/cheleb/angband-synth/api/v1alpha1"
 )
+
+// googleWIF is the catalog's source type for the organization's Gemini access.
+const googleWIF = "google-wif"
 
 // The organization's Gemini access (plans/antigravity-harness.md, step 18d): a Google Cloud project's workload identity
 // pool trusts this cluster's angband-authz, which exchanges its ServiceAccount token for a Google access token.
@@ -148,4 +154,164 @@ func (c *GoogleProjectChecker) Sync(ctx context.Context, u *unstructured.Unstruc
 		return
 	}
 	writeAccepted(ctx, c.Dyn, v1alpha1.GoogleCloudProjectResource, "googlecloudproject", "project", u, ok, reason, msg, c.Now, c.Log)
+}
+
+// GoogleSource is one project's Google access token: exchanged when it's needed, cached, renewed before it expires.
+type GoogleSource struct{ tokenCache }
+
+// NewGoogleSource exchanges at tokenURL ("": Google's; only tests have another).
+func NewGoogleSource(name string, cfg GoogleConfig, mint TokenMinter, client *http.Client, log *slog.Logger, maxCache time.Duration, tokenURL string) *GoogleSource {
+	if tokenURL == "" {
+		tokenURL = googleTokenURL
+	}
+	return &GoogleSource{tokenCache{name: name, kind: googleWIF, msg: "google token minted", log: log, maxCache: maxCache, now: time.Now,
+		fetch: func(ctx context.Context) (string, time.Duration, []any, error) {
+			tok, ttl, err := exchangeGoogle(ctx, tokenURL, cfg, mint, client)
+			return tok, ttl, []any{"pool", cfg.Pool, "provider", cfg.Provider}, err
+		}}}
+}
+
+// GoogleProjectStore holds the accepted GoogleCloudProjects (Accepted=True for their current generation, as the elected
+// replica wrote it): the ones a link may use.
+type GoogleProjectStore struct {
+	mu sync.RWMutex
+	m  map[string]GoogleConfig // by name
+}
+
+func NewGoogleProjectStore() *GoogleProjectStore {
+	return &GoogleProjectStore{m: map[string]GoogleConfig{}}
+}
+
+// Upsert reads an object; it says whether the accepted projects changed.
+func (s *GoogleProjectStore) Upsert(u *unstructured.Unstructured) bool {
+	var obj v1alpha1.GoogleCloudProject
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &obj); err != nil {
+		return s.Delete(u.GetName())
+	}
+	accepted := false
+	for _, c := range obj.Status.Conditions {
+		if c.Type == "Accepted" && c.Status == metav1.ConditionTrue && c.ObservedGeneration == obj.Generation {
+			accepted = true
+		}
+	}
+	if !accepted {
+		return s.Delete(u.GetName())
+	}
+	cfg := GoogleConfig{ProjectNumber: obj.Spec.ProjectNumber, Pool: obj.Spec.Pool, Provider: obj.Spec.Provider}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before, had := s.m[u.GetName()]
+	s.m[u.GetName()] = cfg
+	return !had || before != cfg
+}
+
+// Delete forgets an object; it says whether the accepted projects changed.
+func (s *GoogleProjectStore) Delete(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, had := s.m[name]
+	delete(s.m, name)
+	return had
+}
+
+// Accepted are the accepted projects, by name: a copy.
+func (s *GoogleProjectStore) Accepted() map[string]GoogleConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return maps.Clone(s.m)
+}
+
+// WithGoogle is the same policy with these accepted Google Cloud projects (by name): a new snapshot.
+func (p *Policy) WithGoogle(projects map[string]GoogleConfig) *Policy {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	c.google = projects
+	return &c
+}
+
+// googleOf is the Google Cloud project a repository's owner spends: its GitHubInstallation's link, to an accepted
+// GoogleCloudProject. There is no fallback: why says what is missing.
+func (p *Policy) googleOf(owner string) (cfg GoogleConfig, why string) {
+	in, ok := p.installs[ownerKey(owner)]
+	switch {
+	case !ok && p.catalogOwner(owner):
+		return cfg, fmt.Sprintf("%s is the catalog's own installation, which can't be linked to a Google Cloud project "+
+			"(make %s a GitHubInstallation: plans/catalog-free-organizations.md)", owner, owner)
+	case !ok:
+		return cfg, fmt.Sprintf("Angband has no accepted installation on %s, so no Google Cloud project there", owner)
+	case in.Google == "":
+		return cfg, fmt.Sprintf("%s is linked to no Google Cloud project, so no Google access there, whoever holds a grant "+
+			"(an operator links it: kubectl patch ghi <its installation> --type merge -p '{\"spec\":{\"google\":\"<name>\"}}')", owner)
+	}
+	cfg, ok = p.google[in.Google]
+	if !ok {
+		return cfg, fmt.Sprintf("%s is linked to the Google Cloud project %s, which isn't accepted (kubectl get gcproj %s)", owner, in.Google, in.Google)
+	}
+	return cfg, ""
+}
+
+const googleNoRepository = "the grant names no repository, so no organization to take a Google Cloud project from"
+
+// googleFor is a google-wif secret as a grant for repository owner uses it: its organization's project's tokens, or
+// unavailable (why).
+func (p *Policy) googleFor(s *Secret, owner string) *Secret {
+	c := *s
+	c.Source, c.Unavailable = nil, ""
+	cfg, why := GoogleConfig{}, googleNoRepository
+	if owner != "" {
+		cfg, why = p.googleOf(owner)
+	}
+	switch {
+	case why != "":
+		c.Unavailable = googleWIF + ": " + why
+	case p.newGoogle == nil:
+		c.Unavailable = googleWIF + ": not available in this process"
+	default:
+		c.Source = p.newGoogle(s.Name, cfg)
+	}
+	return &c
+}
+
+// noGoogle says why a grant's google-wif secret has no Google Cloud project for its repository's owner, or "". Such a grant
+// isn't accepted: the link protects the project, whoever an admin granted the organization's access to (decision 11).
+func (p *Policy) noGoogle(byName map[string]*Secret, g *AgentGrant) (reason, msg string) {
+	owner, _, _ := strings.Cut(g.Repo, "/")
+	for _, n := range g.Spec.Secrets {
+		if byName[n].Kind != googleWIF {
+			continue
+		}
+		if owner == "" {
+			return ReasonNoRepository, fmt.Sprintf("%s: %s; start agents with the organization's access in your own namespace, on a repository", n, googleNoRepository)
+		}
+		if _, why := p.googleOf(owner); why != "" {
+			return ReasonNoGoogleCloudProject, fmt.Sprintf("%s for %s: %s", n, g.Repo, why)
+		}
+	}
+	return "", ""
+}
+
+// googleTokenHost is where Google's client libraries, and so agy, trade a credentials file for an access token. No agent's
+// request goes there (decision 8): angband-authz answers it, with the placeholder, which it swaps on the calls that follow.
+const googleTokenHost = "oauth2.googleapis.com"
+
+func isGoogleTokenHost(host string) bool {
+	return strings.EqualFold(strings.TrimSuffix(host, "."), googleTokenHost)
+}
+
+// answerGoogleToken answers POST /token for a grant that holds a google-wif secret, and refuses everything else there.
+// What the request proves is not looked at: the grant is what gives access, and the answer has no secret in it.
+func answerGoogleToken(headers map[string]string, secrets []*Secret, granted map[string]bool) Decision {
+	path, _, _ := strings.Cut(headers[":path"], "?")
+	if headers[":method"] != http.MethodPost || path != "/token" {
+		return deny(DenyNotAnswered, false, "%s: only POST /token, which angband-authz answers itself", googleTokenHost)
+	}
+	for _, s := range secrets {
+		if s.Kind == googleWIF && granted[s.Name] {
+			b, _ := json.Marshal(map[string]any{"access_token": s.Placeholder, "token_type": "Bearer", "expires_in": 3599})
+			return Decision{Allow: true, Answer: string(b), Used: []string{s.Name}}
+		}
+	}
+	return deny(DenyNotAnswered, false, "%s: no Google access granted to this agent", googleTokenHost)
 }
