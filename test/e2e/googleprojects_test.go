@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,7 +124,8 @@ func TestGoogleCloudProjects(t *testing.T) {
 
 // Step 18d2 (plans/antigravity-harness.md, decisions 8 and 11): an agent's Google tokens are its repository's organization's
 // project's, none when unlinked, whoever holds a grant; and agy's own token request is answered by angband-authz, with the
-// placeholder (T163). No profile gives the secret yet (18d3): the test adds it to the grants of Alice's agents.
+// placeholder (T163). Step 18d3: the choice gemini=federated gives all of that to an agent and a run, with their project's ID,
+// and refuses in words who isn't granted it, or an organization with no project (T164).
 func TestGoogleCloudProjectOfRepository(t *testing.T) {
 	if E.real {
 		t.Skip("stage 1 only: the projects are the fake's")
@@ -131,6 +133,7 @@ func TestGoogleCloudProjectOfRepository(t *testing.T) {
 	c := apiConnect(t)
 	alice, _ := apiUser(t, c, "e2e-alice", aliceID)
 	aliceNS := agent.UserNamespace(aliceID)
+	bob, _ := apiUser(t, c, "e2e-bob", bobID)
 	projects := E.dyn.Resource(v1alpha1.GoogleCloudProjectResource)
 	first, _, _ := strings.Cut(E.repo, "/")
 	first = strings.ToLower(first)
@@ -166,7 +169,7 @@ func TestGoogleCloudProjectOfRepository(t *testing.T) {
 	}
 	t.Cleanup(func() { restoreFederated(t) })
 	if _, err := E.dyn.Resource(userGVR).Patch(bg(t), aliceID, types.MergePatchType,
-		fmt.Appendf(nil, `{"spec":{"federated":{%q:{"agents":true},"org-b":{"agents":true}}}}`, first), metav1.PatchOptions{}); err != nil {
+		fmt.Appendf(nil, `{"spec":{"federated":{%q:{"agents":true,"runs":true},"org-b":{"agents":true}}}}`, first), metav1.PatchOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	grants := E.dyn.Resource(v1alpha1.AgentGrantResource).Namespace(aliceNS)
@@ -191,6 +194,7 @@ func TestGoogleCloudProjectOfRepository(t *testing.T) {
 		return E.curlIn(t, aliceNS, agent.PodName(name), fmt.Sprintf(`-m 30 -H "Authorization: Bearer %s" -H 'content-type: application/json' `+
 			`-d '{"contents":[]}' https://aiplatform.googleapis.com/v1/projects/%s/locations/global/publishers/google/models/m:generateContent`, ph, project))
 	}
+	const told = `echo "$GOOGLE_CLOUD_PROJECT $GOOGLE_CLOUD_LOCATION key=${GEMINI_API_KEY-unset}"`
 	const ask = `-m 30 -d 'grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=x' https://oauth2.googleapis.com/token`
 
 	t.Run("T163a without the secret: no answer to the token request, no call", func(t *testing.T) {
@@ -257,6 +261,73 @@ func TestGoogleCloudProjectOfRepository(t *testing.T) {
 		var h http
 		if !eventually(30*time.Second, time.Second, func() bool { h = vertex(t, "t163b", "e2e-gemini-2"); return h.code == 200 }) {
 			t.Errorf("t163b, linked again: %d %s", h.code, h.body)
+		}
+	})
+	up := func(t *testing.T, u user, ns, name, repo string, args ...string) cliResult {
+		t.Helper()
+		t.Cleanup(func() { agentDown(t, ns, name) })
+		var r cliResult
+		eventually(30*time.Second, 2*time.Second, func() bool {
+			r = u.run(t, "", append([]string{"up", repo, "--name", name, "--profile", "antigravity", "--ttl", "10m", "--credential", "gemini=federated"}, args...)...)
+			return r.code == 0 || !strings.Contains(r.String(), "GitHub couldn't be asked")
+		})
+		return r
+	}
+
+	t.Run("T164a Alice, granted, starts one on each organization's project, and is told which", func(t *testing.T) {
+		for name, a := range map[string]struct{ repo, project string }{"t164a": {E.repo, "e2e-gemini"}, "t164b": {"org-b/angband-spike", "e2e-gemini-2"}} {
+			if r := up(t, alice, aliceNS, name, a.repo); r.code != 0 {
+				t.Errorf("up %s: %s", a.repo, r)
+				continue
+			}
+			if got := strings.TrimSpace(E.shIn(t, aliceNS, agent.PodName(name), told).stdout); got != a.project+" global key=unset" {
+				t.Errorf("%s is told %q, want %s", name, got, a.project)
+			}
+			if h := E.curlIn(t, aliceNS, agent.PodName(name), ask); h.code != 200 || !strings.Contains(h.body, ph) {
+				t.Errorf("%s asks for a token: %d %s", name, h.code, h.body)
+			}
+			if h := vertex(t, name, a.project); h.code != 200 || !strings.Contains(h.body, `"project":"`+a.project+`"`) {
+				t.Errorf("%s calls Vertex AI: %d %s", name, h.code, h.body)
+			}
+		}
+	})
+
+	t.Run("T164c a labelled run on the organization's access is told its project", func(t *testing.T) {
+		n := E.newIssue(t, "T164c")
+		E.labelIssue(t, aliceWriter, n, "angband:e2e-gemini") // its command fails without the project, or with a key
+		s := E.waitIssue(t, n, 3*time.Minute, "done", func(s issueState) bool {
+			return slices.Contains(s.labels, "angband:done") || slices.Contains(s.labels, "angband:failed")
+		})
+		if !hasComment(s, "succeeded") {
+			t.Errorf("comments %q", s.comments)
+		}
+	})
+
+	t.Run("T164b refused, in words, and nothing started: Bob, not granted; Alice, on an organization with no project", func(t *testing.T) {
+		if _, err := E.dyn.Resource(userGVR).Patch(bg(t), bobID, types.MergePatchType, []byte(`{"spec":{"federated":null}}`), metav1.PatchOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		var r cliResult
+		if !eventually(15*time.Second, time.Second, func() bool { // angband-api sees the change on its watch
+			r = up(t, bob, agent.UserNamespace(bobID), "t164c", E.repo)
+			return r.code != 0
+		}) || !strings.Contains(r.stderr, "hasn't granted it to you on ") || !strings.Contains(r.stderr, "--credential gemini=personal") {
+			t.Errorf("Bob's: %s", r)
+		}
+		if err := link(bg(t), "org-b", ""); err != nil {
+			t.Fatal(err)
+		}
+		if r := up(t, alice, aliceNS, "t164d", "org-b/angband-spike"); r.code == 0 || !strings.Contains(r.stderr, "org-b is linked to no Google Cloud project") {
+			t.Errorf("Alice's: %s", r)
+		}
+		// Her agent there can't be extended either.
+		if r := alice.run(t, "", "extend", "t163b", "--ttl", "10m"); r.code == 0 || !strings.Contains(r.stderr, "org-b is linked to no Google Cloud project") {
+			t.Errorf("extend: %s", r)
+		}
+		for ns, name := range map[string]string{agent.UserNamespace(bobID): "t164c", aliceNS: "t164d"} {
+			if _, err := E.kc.AppsV1().StatefulSets(ns).Get(bg(t), agent.StatefulSetName(name), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+				t.Errorf("%s: an agent started anyway: %v", name, err)
+			}
 		}
 	})
 }

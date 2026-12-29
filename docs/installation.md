@@ -607,9 +607,22 @@ before this step refuses a whole catalog that has the source `google-wif`, and k
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Merge the pull request, then its digests; wait for the rollout | the pods of angband-authz run the pinned image | to do |
-| 2 | `git pull`, then the catalog: `scripts/render-grants.sh orbstack \| kubectl --context orbstack apply -f -` | angband-authz logs the catalog as loaded, with one more secret, and `google-wif secret: linked organizations only` | to do |
-| 3 | Link the organization whose repositories may use the project: `kubectl --context orbstack patch ghi <name> --type merge -p '{"spec":{"google":"angband"}}'` | `kubectl --context orbstack get ghi` says it's still `Valid` | to do |
+| 1 | Merge the pull request, then its digests; wait for the rollout | the pods of angband-authz run the pinned image | done 2026-12-29: #407, then #408; both pods ran the pinned image within 20 seconds of the digests' merge |
+| 2 | `git pull`, then the catalog: `scripts/render-grants.sh orbstack \| kubectl --context orbstack apply -f -` | angband-authz logs the catalog as loaded, with one more secret, and `google-wif secret: linked organizations only` | done 2026-12-29: 10 secrets, `linked organizations only`. **It was applied 11 minutes too early,** before #408: the old angband-authz refused it (`unsupported source type`) and kept the previous one, so nothing broke. Had one of its pods restarted in between, it would have had no catalog at all. The new pods loaded it by themselves |
+| 3 | Link the organization whose repositories may use the project: `kubectl --context orbstack patch ghi <name> --type merge -p '{"spec":{"google":"angband"}}'` | `kubectl --context orbstack get ghi` says it's still `Valid` | done 2026-12-29: `metabookmarks`, linked to `angband`, `True`, `Valid` |
+
+## AL. An agent and a run on the organization's Gemini, on OrbStack
+
+[page 17](guide/17-antigravity.md#on-your-organizations-gemini), step 18d3. **It spends the project's money.** **Rolling back:** take the grant back
+(`angband users federated <you> metabookmarks none`); a running agent's access stops within seconds.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Merge the pull request, then its digests | the pods of angband-api and angband-controller run the pinned images | to do |
+| 2 | In `angband-harnesses`: merge its pull request, `git pull`, `make images` | `make -k -j3 smoke-images` passes | to do |
+| 3 | `angband users federated <you> metabookmarks both` | `angband users` shows `metabookmarks(agents,runs)` | to do |
+| 4 | `angband up metabookmarks/<repo> --profile <one on antigravity> --credential gemini=federated`, then `angband exec <agent> -- agy -p "Reply with PONG only"` | an answer; angband-authz's log has `answer` for `oauth2.googleapis.com`, then `allow` for `aiplatform.googleapis.com` | to do |
+| 5 | A labelled Orca run there, with a trigger whose `runAs` is `federated` | its pull request; the same two lines in the log | to do |
 
 ## What the full guide settled
 

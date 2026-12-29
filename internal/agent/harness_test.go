@@ -183,7 +183,7 @@ func envNames(env []corev1.EnvVar) []string {
 
 // The telemetry hosts lead nowhere, for a harness other than the default one: claude's pods stay as they were. A host
 // the cluster has as a provider goes to the gateway, whatever it is.
-func TestTelemetryHosts(t *testing.T) {
+func TestPointlessHosts(t *testing.T) {
 	aliases := func(harness string, hosts ...string) []corev1.HostAlias {
 		return hostAliases(&Config{Hosts: hosts}, Profile{Harness: harness}, "10.96.0.10")
 	}
@@ -192,10 +192,10 @@ func TestTelemetryHosts(t *testing.T) {
 			t.Errorf("harness %q: %+v", h, a)
 		}
 	}
-	if a := aliases("other", "github.com"); len(a) != 2 || a[1].IP != "127.0.0.1" || !slices.Equal(a[1].Hostnames, telemetryHosts) {
+	if a := aliases("other", "github.com"); len(a) != 2 || a[1].IP != "127.0.0.1" || !slices.Equal(a[1].Hostnames, pointlessHosts) {
 		t.Errorf("another harness: %+v", a)
 	}
-	if a := aliases("other", "play.googleapis.com"); len(a) != 1 || !slices.Equal(a[0].Hostnames, []string{"play.googleapis.com"}) {
+	if a := aliases("other", "play.googleapis.com"); !slices.Equal(a[0].Hostnames, []string{"play.googleapis.com"}) || slices.Contains(a[1].Hostnames, "play.googleapis.com") {
 		t.Errorf("a provider's host: %+v", a)
 	}
 }

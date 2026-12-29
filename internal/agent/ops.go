@@ -49,6 +49,9 @@ type Client struct {
 	// Installations, if set, say how the grants name the repository (step 14b): up and extend write owner/repo when an
 	// installation names the owner. Unset, the short name, as before.
 	Installations *Installations
+	// Links, if set, reads the organizations' links to a Google Cloud project (GoogleProjectOf): angband-api's own identity,
+	// as users can't read those objects. Unset, Dyn does.
+	Links dynamic.Interface
 }
 
 // grants is where the grants are written.
@@ -103,7 +106,7 @@ type UpOptions struct {
 	Credentials map[string]string // provider → choice (format 4); a provider left out gets its default
 	// Granted says whether the caller may have a choice marked byGrant (the organization's access); nil: anyone may,
 	// angband-authz still checks. Asked before anything is made.
-	Granted func(provider, choice string) error
+	Granted func(provider, choice string, pr Provider) error
 }
 
 // DefaultProfile is the profile up uses without --profile.
@@ -152,11 +155,11 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 		}
 	}
 	o.Credentials = chosen
+	final := creds.Chosen(chosen)
 	if o.Granted != nil {
-		final := creds.Chosen(chosen)
 		for _, prov := range slices.Sorted(maps.Keys(final)) {
 			if c, ok := creds[prov].Choices[final[prov]]; ok && c.ByGrant {
-				if err := o.Granted(prov, final[prov]); err != nil {
+				if err := o.Granted(prov, final[prov], creds[prov]); err != nil {
 					return err
 				}
 			}
@@ -165,13 +168,17 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 	if err := c.Installations.NotInstalled(o.Owner); err != nil {
 		return err
 	}
+	project, err := c.googleEnv(ctx, creds, final, o.Owner)
+	if err != nil {
+		return err
+	}
 	gw, err := c.KC.CoreV1().Services(cfg.Gateway.Namespace).Get(ctx, cfg.Gateway.Name, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("the egress gateway's Service (its address goes in the agent's hostAliases): %w", err)
 	}
 	spec := Spec{Name: o.Name, Namespace: c.Namespace, Owner: o.Owner, Repo: o.Repo, Profile: o.Profile,
 		ExpiresAt: time.Now().Add(o.TTL), GatewayIP: gw.Spec.ClusterIP, Credentials: o.Credentials,
-		Scoped: c.Installations.ScopeName(o.Owner, o.Repo)}
+		Scoped: c.Installations.ScopeName(o.Owner, o.Repo), Project: project}
 	grant, err := Grant(cfg, spec)
 	if err != nil {
 		return err

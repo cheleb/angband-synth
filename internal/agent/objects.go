@@ -44,6 +44,9 @@ type Spec struct {
 	Credentials map[string]string
 	// Scoped is how the grant's scopes name the repository (Installations.ScopeName); "" is Repo, the short name.
 	Scoped string
+	// Project tells the agent its organization's Google Cloud project (googleEnv): IDs, the one thing in its environment
+	// that is neither the cluster's configuration nor a placeholder.
+	Project map[string]string
 }
 
 var (
@@ -160,18 +163,19 @@ func workspaceSize(c *Config, p Profile) (resource.Quantity, error) {
 	return size, nil
 }
 
-// telemetryHosts are where harnesses send telemetry with no way to turn it off. No agent reaches them anyway, but
-// waiting for that ends each of agy's runs 5 s late (plans/antigravity-harness.md, 18a).
-var telemetryHosts = []string{"play.googleapis.com"}
+// pointlessHosts are what harnesses call with no way to turn it off, and work without. No agent reaches them anyway, but
+// waiting for that is long (plans/antigravity-harness.md): agy's telemetry, which ends each of its runs 5 s late (18a), and
+// on Vertex AI, who it runs as and its list of models, a minute at each start (18d3).
+var pointlessHosts = []string{"play.googleapis.com", "www.googleapis.com", "businessaicode.googleapis.com"}
 
-// hostAliases send the providers' hosts to the gateway, and the telemetry hosts nowhere: refused at once, in the pod
+// hostAliases send the providers' hosts to the gateway, and the pointless ones nowhere: refused at once, in the pod
 // itself. The default harness has its own switch, in its image: its pods don't change.
 func hostAliases(c *Config, p Profile, gatewayIP string) []corev1.HostAlias {
 	out := []corev1.HostAlias{{IP: gatewayIP, Hostnames: slices.Clone(c.Hosts)}}
 	if cmp.Or(p.Harness, DefaultHarness) == DefaultHarness {
 		return out
 	}
-	none := slices.DeleteFunc(slices.Clone(telemetryHosts), func(h string) bool { return slices.Contains(c.Hosts, h) })
+	none := slices.DeleteFunc(slices.Clone(pointlessHosts), func(h string) bool { return slices.Contains(c.Hosts, h) })
 	if len(none) > 0 {
 		out = append(out, corev1.HostAlias{IP: "127.0.0.1", Hostnames: none})
 	}
@@ -201,6 +205,9 @@ func podSpec(c *Config, p Profile, s Spec, command []string) corev1.PodSpec {
 	}
 	for _, k := range slices.Sorted(maps.Keys(p.Env)) {
 		env = append(env, corev1.EnvVar{Name: k, Value: p.Env[k]})
+	}
+	for _, k := range slices.Sorted(maps.Keys(s.Project)) {
+		env = append(env, corev1.EnvVar{Name: k, Value: s.Project[k]})
 	}
 	pod := corev1.PodSpec{
 		AutomountServiceAccountToken: ptr.To(false),

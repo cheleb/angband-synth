@@ -137,6 +137,7 @@ agents:
       default: personal
       choices:
         personal: {secret: GEMINI_API_KEY, env: {GEMINI_API_KEY: ANGBAND_PH_GEMINI_API_KEY}, hosts: [generativelanguage.googleapis.com]}
+        federated: {secret: GOOGLE_FEDERATED, env: {CLOUDSDK_AUTH_ACCESS_TOKEN: ANGBAND_PH_GOOGLE_FEDERATED}, hosts: [aiplatform.googleapis.com, oauth2.googleapis.com], byGrant: true}   # the organization's
   harnesses:
     antigravity: {image: "angband-e2e-agent-antigravity:e2e", credentials: [gemini]}
   # TEST ONLY: images/angband-e2e-agent's broken-* targets, one contract rule broken each: angband check's negative controls
@@ -189,3 +190,8 @@ controller:
   - label: "angband:e2e-antigravity"
     profile: antigravity
     command: [sh, -c, 'test -n "$GEMINI_API_KEY" && test -z "$CLAUDE_CODE_OAUTH_TOKEN$ANTHROPIC_AUTH_TOKEN"']
+  # On the organization's Gemini (T164c): its Google Cloud project, and no key.
+  - label: "angband:e2e-gemini"
+    profile: antigravity
+    runAs: federated
+    command: [sh, -c, 'test "$GOOGLE_CLOUD_PROJECT" = e2e-gemini && test -z "$GEMINI_API_KEY"']

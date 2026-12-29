@@ -1,4 +1,4 @@
-# 17. Antigravity, on your own Gemini key
+# 17. Antigravity, on your own Gemini key or your organization's
 
 An agent or a run can use Google's Antigravity CLI, `agy`, instead of `claude`. It works with **your own Gemini API key**, which the
 agent never holds: like a Claude subscription ([page 12](12-claude-subscription.md)), it sits in the secret store, and angband-authz puts it in on
@@ -61,11 +61,38 @@ angband exec <agent> -- agy              # or: agy -p "<the task>"
 - **`agy -p` asks for nothing,** so a tool it isn't allowed to use is refused. In an agent, `--dangerously-skip-permissions`
   lets it work alone: what holds it is Angband's grant and network, not `agy`.
 
+## On your organization's Gemini
+
+`gemini=federated` uses the organization's Google Cloud project (Vertex AI) instead of your key. **The project pays.**
+
+```sh
+angband up <org/repo> --profile antigravity --credential gemini=federated
+```
+
+- **It takes two things:** the repository's organization linked to a Google Cloud project ([page 4](04-credential-sources.md#google-cloud-projects)), and
+  an admin's grant for you there (`angband users federated <you> <org> agents`), the same one as for Claude ([page 14](14-users.md#the-organizations-claude-access-by-grant)).
+  Without either, `up` is refused and says which. A labelled run uses it with `runAs: federated`, or if you prefer it (*Settings*) and are granted it for runs.
+- **The agent holds no key and no Google token.** It's told the project's ID (`GOOGLE_CLOUD_PROJECT`). `agy` asks Google for a token,
+  angband-authz answers with a placeholder, and swaps it on the way to `aiplatform.googleapis.com`.
+- **The model** is `agy`'s own default, not the cheap one of a free key: choose with `/model` or `--model`. On Google's side, a budget only alerts;
+  a [spend cap](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps) stops the spending.
+- **Linked to another project later:** an agent already started keeps the old project's ID, and Google refuses its calls. Take it down and up again.
+
+In the environment's values, next to `personal`:
+
+```yaml
+        federated: {secret: GOOGLE_FEDERATED, env: {CLOUDSDK_AUTH_ACCESS_TOKEN: ANGBAND_PH_GOOGLE_FEDERATED}, hosts: [aiplatform.googleapis.com, oauth2.googleapis.com], byGrant: true}
+```
+
+with the two hosts in `providers` (`oauth2.googleapis.com` marked `answered: true`), `sts.googleapis.com` in `tokenHosts`, and `GOOGLE_FEDERATED` in the catalog, as
+[`deploy/values/orbstack.yaml`](../../deploy/values/orbstack.yaml) and [`deploy/catalog/grants.yaml`](../../deploy/catalog/grants.yaml) have them. The image needs a wrapper that knows this
+route: [angband-harnesses](https://github.com/cheleb/angband-harnesses) from 2026-12-29.
+
 ## Orca, on `agy`
 
 On the image `angband-agent-antigravity-orca`, [Orca](10-agent-images.md)'s flows plan, code and review with `agy`. The profile is `orca`'s, with
 the harness `antigravity` and that image; the secret `GITHUB_APP_RW` is what lets a run push and open its pull request. A trigger's command
-is the same as with `claude` ([page 13](13-triggers.md)), and the run spends the labeller's own key.
+is the same as with `claude` ([page 13](13-triggers.md)), and the run spends the labeller's own key, or the organization's project with `runAs: federated`.
 
 - **The model is Orca's,** not the one in `agy`'s settings: `gemini-4-hydrogen`, and `gemini-4-hydrogen-low` for small tasks. Google's free tier has both.
   To choose another, see [angband-harnesses](https://github.com/cheleb/angband-harnesses#orcas-agent-is-the-images-harness).
@@ -76,4 +103,5 @@ is the same as with `claude` ([page 13](13-triggers.md)), and the run spends the
 
 ## What isn't there yet
 
-- **An organization's access** (Vertex AI, step 18d) and a Google account's sign-in (18f).
+- **Linking a Google Cloud project from the CLI or the web UI** (step 18e: an operator does it with `kubectl` until then), and a Google account's
+  sign-in (18f).

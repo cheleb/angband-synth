@@ -77,7 +77,7 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   users approve <who> let a user in: their GitHub handle or id; also reject (a pending one), suspend --yes
   users organizations <who> <org> grant|revoke
   users federated <who> <org> agents|runs|both|none
-                      grant a user the organization's Claude access in a GitHub organization, or take it back
+                      grant a user the organization's access (to Claude, and to Gemini where it's linked) in a GitHub organization, or take it back
   organizations       the GitHub organizations Angband works in (an admin's)
   organizations add <org>  onboard one: GitHub creates Angband's App there, from a browser here  --app-name
                       also remove <org> --yes (one onboarded here)

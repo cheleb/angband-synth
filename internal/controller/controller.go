@@ -367,6 +367,9 @@ func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor, owner
 		}
 		if pr.Choices[choice].ByGrant && !granted {
 			personal := pick(pr, func(cr agent.Credential) bool { return cr.Secret == SubscriptionSecret })
+			if personal == "" && !pr.Choices[pr.Default].ByGrant {
+				personal = pr.Default // another provider's: a person's own key, such as Gemini's
+			}
 			if personal == "" {
 				return target{}, fmt.Sprintf("@%s's credential is %s=%s, the organization's access, which no admin granted them "+
 					"on %s for runs, and this cluster has no subscription to use instead: %s", actor, prov, choice, owner, grantIt), nil

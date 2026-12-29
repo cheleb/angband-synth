@@ -148,8 +148,8 @@ spec:
 ## Google Cloud projects
 
 An organization's Gemini access is a Google Cloud project whose **workload identity pool trusts this cluster**. angband-authz exchanges its
-ServiceAccount token for a Google access token, as it does with Anthropic, and there is no key to store. **angband-authz is ready to give agents
-those tokens, but no profile asks for them yet:** that's step 18d3 of [plans/antigravity-harness.md](../../plans/antigravity-harness.md).
+ServiceAccount token for a Google access token, as it does with Anthropic, and there is no key to store. Agents and runs ask for
+it with the choice `gemini=federated` ([page 17](17-antigravity.md#on-your-organizations-gemini)). Plan: [plans/antigravity-harness.md](../../plans/antigravity-harness.md), step 18d.
 
 ```yaml
 apiVersion: angband.io/v1alpha1

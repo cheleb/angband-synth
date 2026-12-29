@@ -1729,3 +1729,15 @@ Step 18d2: agents get an organization's Google tokens through its link.
 - **A host that's only answered needs no way out:** the gateway's route there is a 403, so a mistake in angband-authz can't send anything to Google.
 - **One grant for two providers is safe if the other half is per provider:** the admin's grant says who, the link says what. angband-authz checks
   both, so linking is the act that opens a project.
+
+## 113. An agent on the organization's Gemini (2026-12-29)
+
+Step 18d3: `gemini=federated`, for agents and runs.
+
+- **A test value should differ wherever it may come from.** The credentials file and `GOOGLE_CLOUD_PROJECT` had the same project in the first tests, which hid that
+  `agy` only reads the file. The wrapper writes it now.
+- **"It works" isn't enough: time it, in a real pod.** The stand-in for Google answered 403 at once on hosts an agent can't reach. In a pod nothing answers, and `agy`
+  waited a minute before each start. Refused in the pod itself, the same run took under a second.
+- **A rule written for one provider hides in the words "the organization's access".** Granting it needed an Anthropic link, so an organization with only a Google
+  Cloud project could not have been used by anyone.
+- **In zsh, `"$i:e2e"` isn't `$i` then `:e2e`:** `:e` is a modifier. Images built that way got another name, and the tests ran the old ones. `${i}`.
