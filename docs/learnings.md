@@ -1708,3 +1708,14 @@ Step 18c ([antigravity-harness.md](../plans/antigravity-harness.md)): `agy` on e
 - **A made-up test double is best replaced once the real thing exists:** the e2e cluster's `other` is now `antigravity`, on a fake Gemini
   that refuses anything but the real key in `X-Goog-Api-Key`. It tests the configuration an operator writes.
 - **CI can't have an image with a harness,** so the real `agy` was run by hand in the e2e cluster, against the same fake.
+
+## 111. An organization's Gemini, without a key (2026-12-29)
+
+Step 18d1 ([antigravity-harness.md](../plans/antigravity-harness.md)): a Google Cloud project, checked by one token exchange.
+
+- **Google needs no service account in between:** Vertex AI takes the federated identity itself, with two roles on the project.
+- **Without Gemini's own key, the bill is the project's:** Google's trial credit no longer covers Gemini, and a budget only alerts.
+- **A host only our own service calls isn't a provider.** Providers are what agents may reach: a token endpoint listed there would have got a
+  decrypting listener and a place in every profile's choices. It has its own list now, `tokenHosts`.
+- **The new link had to be closed to admins explicitly:** the policy that lets them change one field compares the others by name, so a new field
+  passes unless it's added there.

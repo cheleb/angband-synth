@@ -2,9 +2,11 @@ package authz
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -298,6 +300,88 @@ func TestCRDFullNames(t *testing.T) {
 	store := NewInstallationStore()
 	if store.Upsert(got) || len(store.Accepted()) != 0 {
 		t.Errorf("a refused installation is accepted: %v", store.Accepted())
+	}
+}
+
+// GoogleCloudProject: a DNS label for a name, IDs of their shapes, global by default; a GitHubInstallation's link names
+// one; angband-authz's status write passes the schema (plans/antigravity-harness.md, step 18d1).
+func TestCRDGoogleCloudProjects(t *testing.T) {
+	root := repoRoot(t)
+	env := &envtest.Environment{CRDInstallOptions: envtest.CRDInstallOptions{Paths: []string{
+		filepath.Join(root, "deploy", "crds", "angband.io_googlecloudprojects.yaml"),
+		filepath.Join(root, "deploy", "crds", "angband.io_githubinstallations.yaml")}}, ErrorIfCRDPathMissing: true}
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("KUBEBUILDER_ASSETS not set: the CRD tests must run in CI")
+		}
+		t.Skip("KUBEBUILDER_ASSETS not set (run through the Makefile)")
+	}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.Stop() })
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dry := metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}
+	projects := dyn.Resource(v1alpha1.GoogleCloudProjectResource)
+	project := func(name string, spec map[string]any) *unstructured.Unstructured {
+		s := map[string]any{"projectId": "acme-gemini", "projectNumber": "100000000001", "pool": "angband", "provider": "cluster"}
+		for k, v := range spec {
+			s[k] = v
+			if v == nil {
+				delete(s, k)
+			}
+		}
+		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "GoogleCloudProject",
+			"metadata": map[string]any{"name": name}, "spec": s}}
+	}
+	for name, c := range map[string]struct {
+		u  *unstructured.Unstructured
+		ok bool
+	}{
+		"its IDs":                       {project("acme", nil), true},
+		"a location":                    {project("acme", map[string]any{"location": "europe-west1"}), true},
+		"a name that isn't a label":     {project("acme.corp", nil), false},
+		"no number":                     {project("acme", map[string]any{"projectNumber": nil}), false},
+		"the ID for a number":           {project("acme", map[string]any{"projectNumber": "acme-gemini"}), false},
+		"a pool that leaves its place":  {project("acme", map[string]any{"pool": "a/../../b"}), false},
+		"a provider with a path":        {project("acme", map[string]any{"provider": "cluster/x"}), false},
+		"a project ID with a path":      {project("acme", map[string]any{"projectId": "acme/gemini"}), false},
+		"a location that is a hostname": {project("acme", map[string]any{"location": "evil.example"}), false},
+	} {
+		if _, err := projects.Create(ctx, c.u, dry); (err == nil) != c.ok {
+			t.Errorf("%s: accepted=%v, want %v (%v)", name, err == nil, c.ok, err)
+		}
+	}
+	installs := dyn.Resource(v1alpha1.GitHubInstallationResource)
+	for link, ok := range map[string]bool{"acme": true, "acme-2": true, "Acme": false, "acme_2": false} {
+		u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "GitHubInstallation",
+			"metadata": map[string]any{"name": "org-b"}, "spec": map[string]any{"owner": "org-b", "clientId": "Iv23.x", "google": link,
+				"signer": map[string]any{"transit": map[string]any{"key": "github-app-e2e_org-b"}}}}}
+		if _, err := installs.Create(ctx, u, dry); (err == nil) != ok {
+			t.Errorf("link %q: accepted=%v, want %v (%v)", link, err == nil, ok, err)
+		}
+	}
+	created, err := projects.Create(ctx, project("acme", nil), metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l, _, _ := unstructured.NestedString(created.Object, "spec", "location"); l != "global" {
+		t.Errorf("location %q, want global by default", l)
+	}
+	c := &GoogleProjectChecker{Dyn: dyn, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now, Client: http.DefaultClient,
+		Mint: func(context.Context, string) (string, error) { return "", errors.New("no token here") }}
+	c.Sync(ctx, created)
+	got, err := projects.Get(ctx, "acme", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cond := acceptedCondition(got); cond["status"] != "False" || cond["reason"] != GoogleProjectUnreachable {
+		t.Errorf("status %v (was the status write rejected?)", cond)
 	}
 }
 

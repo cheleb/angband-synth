@@ -49,6 +49,8 @@ service angband-egress-gateway {
   call repo.scala-sbt.org at deploy/values/orbstack.yaml | - {host: repo.scala-sbt.org, cache: true}
   call repo1.maven.org at deploy/charts/angband/templates/routing.yaml | route: [{destination: {host: {{ . }}, port: {number: 443}}}]
   call repo1.maven.org at deploy/values/orbstack.yaml | - {host: repo1.maven.org, cache: true}
+  call sts.googleapis.com at deploy/charts/angband/templates/routing.yaml | route: [{destination: {host: {{ . }}, port: {number: 443}}}]
+  call sts.googleapis.com at deploy/charts/angband/values.yaml | tokenHosts: [sts.googleapis.com]
 }
 service angband-users {
   at deploy/charts/angband/values.yaml | name: angband-users
@@ -86,6 +88,8 @@ external repo.maven.apache.org {
 external repo.scala-sbt.org {
 }
 external repo1.maven.org {
+}
+external sts.googleapis.com {
 }
 actor user {
   call angband-api at deploy/charts/angband/templates/ingress.yaml | - destination: {host: {{ $a.name }}.{{ .Values.namespaces.api }}.svc.cluster.local, port: {number: 8080}}

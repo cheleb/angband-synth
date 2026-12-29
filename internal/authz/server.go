@@ -496,6 +496,23 @@ func Run(ctx context.Context, c Config) error {
 		},
 	})
 
+	// Google Cloud projects (plans/antigravity-harness.md, step 18d1): the elected replica checks each with one token
+	// exchange and writes it. Nothing uses one yet.
+	projectChecker := &GoogleProjectChecker{Dyn: dyn, Log: log, Mint: mint, Client: tokenClient, Now: time.Now}
+	projectChecks := newPending()
+	projectInf := grantFactory.ForResource(v1alpha1.GoogleCloudProjectResource).Informer()
+	checkProjects := func() {
+		for _, n := range projectInf.GetStore().ListKeys() {
+			projectChecks.add(n)
+		}
+	}
+	addProject := func(o any) {
+		if u, ok := o.(*unstructured.Unstructured); ok {
+			projectChecks.add(u.GetName())
+		}
+	}
+	projectInf.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: addProject, UpdateFunc: func(_, o any) { addProject(o) }})
+
 	// The grants ConfigMap → the secret catalog (swapped in one step; a bad file keeps the previous one).
 	// One load at a time: the ConfigMap's events, the files' and the personal Secrets' each cause one, and the last to
 	// finish must have read the newest values.
@@ -550,7 +567,7 @@ func Run(ctx context.Context, c Config) error {
 
 	// The personal secrets, in their own namespace (phase 8, step 5b): a user's new value is picked up as it appears.
 	synced := []cache.InformerSynced{nsInf.HasSynced, podInf.HasSynced, cmInf.HasSynced, grantInf.HasSynced, userInf.HasSynced, instInf.HasSynced,
-		orgInf.HasSynced}
+		orgInf.HasSynced, projectInf.HasSynced}
 	changed := newPending()
 	startPersonal := func(<-chan struct{}) {}
 	if c.PersonalNamespace != "" {
@@ -622,7 +639,7 @@ func Run(ctx context.Context, c Config) error {
 		ctx, cancel := context.WithTimeout(run, 60*time.Second)
 		defer cancel()
 		if !cache.WaitForCacheSync(ctx.Done(), synced...) {
-			err := fmt.Errorf("cache sync (are the AgentGrant, User, GitHubInstallation and AnthropicOrganization CRDs installed? may it read the personal secrets' namespace?): %w", ctx.Err())
+			err := fmt.Errorf("cache sync (are the AgentGrant, User, GitHubInstallation, AnthropicOrganization and GoogleCloudProject CRDs installed? may it read the personal secrets' namespace?): %w", ctx.Err())
 			syncErr.Store(&err)
 			g.Stop()
 			return
@@ -656,12 +673,25 @@ func Run(ctx context.Context, c Config) error {
 				case <-every.C:
 					checkAll()
 					checkOrgs()
+					checkProjects()
 				case <-soon.C:
 					for _, n := range unreachable(instInf.GetStore().List(), InstallationUnreachable) {
 						checks.add(n)
 					}
 					for _, n := range unreachable(orgInf.GetStore().List(), AnthropicOrgUnreachable) {
 						orgChecks.add(n)
+					}
+					for _, n := range unreachable(projectInf.GetStore().List(), GoogleProjectUnreachable) {
+						projectChecks.add(n)
+					}
+				case <-projectChecks.wake:
+					for _, n := range projectChecks.take() {
+						if !leading.Load() {
+							continue
+						}
+						if o, ok, _ := projectInf.GetStore().GetByKey(n); ok {
+							projectChecker.Sync(run, o.(*unstructured.Unstructured))
+						}
 					}
 				case <-orgChecks.wake:
 					for _, n := range orgChecks.take() {
@@ -686,6 +716,7 @@ func Run(ctx context.Context, c Config) error {
 		}()
 		checkAll()
 		checkOrgs()
+		checkProjects()
 		hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 		serving.Store(sigterm.Err() == nil) // not if SIGTERM came first
 		log.Info("caches synced, serving")
@@ -702,7 +733,7 @@ func Run(ctx context.Context, c Config) error {
 		lease = StatusLeaseName
 	}
 	go RunLeaderElection(ctx, LeaderConfig{Client: client, Namespace: grantsNS, Name: lease, Identity: id, Log: log},
-		func() { leading.Store(true); resyncStatus(); checkAll(); checkOrgs() },
+		func() { leading.Store(true); resyncStatus(); checkAll(); checkOrgs(); checkProjects() },
 		func() { leading.Store(false) })
 
 	drain := c.Drain

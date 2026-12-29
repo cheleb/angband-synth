@@ -52,7 +52,7 @@ ArgoCD doesn't track the manual objects, so it never prunes them.
 | Rotate a static secret | `scripts/store.sh put --env <env> <KEY> <file>`: in use within about 2 minutes, no restart |
 | Rotate the GitHub App key | generate a second key on GitHub (two can be active) → `store.sh import-app-key …` (in Transit; or `store.sh put … GITHUB_APP_PRIVATE_KEY` while it's a file) → wait for `github app token minted` with the new `key` fingerprint in angband-authz's log → delete the old key on GitHub, and the new `.pem` |
 | The store's pod restarted | it comes back sealed: `scripts/store.sh unseal`. Agents keep working meanwhile |
-| The cluster's signing key rotated | re-upload its keys to every Anthropic organization: [below](#the-clusters-signing-key-rotated) |
+| The cluster's signing key rotated | re-upload its keys to every Anthropic organization and Google Cloud project: [below](#the-clusters-signing-key-rotated) |
 | Add a provider host | add it to `providers` in `deploy/values/<env>.yaml` (`tokenEndpoint: true` if angband-authz mints tokens there); ArgoCD creates the ServiceEntry, route, DestinationRule and gateway server, and adds the host to the gateway certificate (measured: served about 4 minutes after the push). Still by hand: the catalog secret's `hosts`, the agents' `hostAliases` |
 | Run tests that change managed objects | pause auto-sync first (`kubectl -n argocd patch application angband --type=merge -p '{"spec":{"syncPolicy":{"automated":null}}}'`), or self-heal undoes the changes mid-run. Afterwards, re-apply `scripts/render-argocd.sh <env>`: ArgoCD restores everything |
 | Rotate the CA | automatic, by cron: `angband-rotate-ca run` every night does one step when due (every 180 days: a new CA, 2 days of overlap, the switch, then the old CA removed a day later). Check with `angband-rotate-ca status`; [`deploy/cert-manager/README.md`](../../deploy/cert-manager/README.md). A JVM build server running since before the new CA fails after the switch: restart it ([page 6](06-agents.md#trusting-the-ca-per-client)) |
@@ -80,6 +80,10 @@ new key signs**, and nothing fails.
    `~/.config/angband-catalog/<kube context>/`).
 3. Check: within 10 minutes every `AnthropicOrganization` is `Valid` again (`kubectl get anthropicorganizations`);
    angband-authz's log `federated token minted`.
+
+A `GoogleCloudProject`'s provider has the cluster's public keys too: upload them there as well, both keys together before a planned rotation:
+`kubectl get --raw /openid/v1/jwks > jwks.json`, then `gcloud iam workload-identity-pools providers update-oidc <provider> --location=global
+--workload-identity-pool=<pool> --project=<project> --jwk-json-path=jwks.json`. `kubectl get gcproj` says `Refused` until then.
 
 An organization missed keeps failing alone: its GitHub organizations' federated agents and runs get no token, the
 others work.

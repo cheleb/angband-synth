@@ -62,6 +62,14 @@ type GitHubInstallationSpec struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`
 	Anthropic string `json:"anthropic,omitempty"`
+
+	// The GoogleCloudProject the organization's Gemini access (federated) on the owner's repositories comes from
+	// (plans/antigravity-harness.md, decision 12), by name. None: no such access on them, whoever an admin granted it to.
+	// Read from step 18d2.
+	// +optional
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`
+	Google string `json:"google,omitempty"`
 }
 
 // InstallationSigner names the Transit key that signs the App's JWTs (github-app-<env>_<owner>, decision 9).

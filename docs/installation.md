@@ -588,6 +588,18 @@ the pull request, after deleting the profile.
 | 6 | Start an agent with it, then `angband exec <agent> -- agy -p "Reply with PONG only"` | `PONG`; the agent's log has `allow` with `GEMINI_API_KEY`, and its variable is the placeholder | done 2026-12-29: it answered, on `gemini-3.6-flash`; one `allow` with `GEMINI_API_KEY`, the placeholder in the agent, and no key in its files |
 | 7 | **Orca:** `make images` with angband-harnesses #12; the profile gets the image `angband-agent-antigravity-orca:dev`, `GITHUB_APP_RW` and triggers; label an issue whose trigger uses it | the run says `coding=antigravity:gemini-4-hydrogen` and opens a pull request; no `deny` | done 2026-12-29: `orca run quick` on `metabookmarks/testapp` opened its pull request (#3) in 2 min 19 s, on a free key: 35 calls to Gemini, no `deny`. Before #12, Orca started `claude`, which the image doesn't have |
 
+## AJ. A Google Cloud project for Gemini, on OrbStack
+
+[page 4](guide/04-credential-sources.md#google-cloud-projects), step 18d1. angband-authz checks the project; nothing uses it yet. **The project
+itself** (billing, the pool, the provider `orbstack`, the two roles) was made by hand on 2026-12-29, and a token from it got an answer from Gemini on
+Vertex AI. **Rolling back:** delete the object.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Merge the pull request, then its digests | `kubectl get crd googlecloudprojects.angband.io`; the pods of angband-authz run the pinned image | to do |
+| 2 | In `~/.config/angband-catalog/orbstack/`: `mv gcp.env gcp_<name>.env` | the file has `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER`, `GCP_POOL`, `GCP_PROVIDER` | to do |
+| 3 | `scripts/render-google-cloud-project.sh <name> \| kubectl --context orbstack apply -f -` | `kubectl --context orbstack get gcproj` says `True`, `Valid`, within seconds | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

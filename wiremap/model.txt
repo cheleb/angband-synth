@@ -24,6 +24,7 @@ service angband-egress-gateway {
   call repo.maven.apache.org
   call repo.scala-sbt.org
   call repo1.maven.org
+  call sts.googleapis.com
 }
 service angband-users on go
 service angband-web on scala {
@@ -42,6 +43,7 @@ external github.com outside
 external repo.maven.apache.org outside
 external repo.scala-sbt.org outside
 external repo1.maven.org outside
+external sts.googleapis.com outside
 actor user {
   call angband-api via angband-ingress
   call angband-web via angband-ingress

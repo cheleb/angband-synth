@@ -73,6 +73,11 @@ providers:
 - {host: repo.maven.apache.org, cache: true}   # Maven Central, as Maven and Gradle name it
 - {host: repo.scala-sbt.org, cache: true}      # sbt plugins (Ivy layout)
 
+# Hosts only Angband's own services call, for tokens: passed through the gateway (port 8444, as a provider's
+# tokenEndpoint), never an agent's: no listener for agents, no certificate, and no profile may name one. Google's exchange,
+# for the GoogleCloudProjects (docs/guide/04-credential-sources.md).
+tokenHosts: [sts.googleapis.com]
+
 gateway:
   service: angband-egress               # the Service agents reach (its ClusterIP goes in their hostAliases)
   internalService: angband-egress-internal

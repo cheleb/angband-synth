@@ -97,7 +97,7 @@ one more catalog secret, that host routed to the real Google.
 | 8 | **`agy` fetches a token itself** | It reads a Google credentials file and asks `oauth2.googleapis.com/token`. angband-authz **answers that request itself, with the placeholder**, only for a grant holding the federated secret; nothing goes to Google. `agy` then sends `Authorization: Bearer <placeholder>`, swapped as for `claude`. |
 | 9 | **The project's ID in the agent** | `agy` puts it in each URL, so the agent has it (`GOOGLE_CLOUD_PROJECT`), written at its start from the repository's organization's link. It isn't a secret. An agent that changes it gains nothing: the token is its organization's, which Google accepts only where that organization's pool has a role. |
 | 10 | **The image** | The credentials file is made when the image is built, with a throwaway key Google has never seen. The wrapper uses it when `AGY_ADC_AUTH` is set, and takes `modelProvider: gemini` out of the settings: left there, `agy` calls the Gemini API instead. |
-| 11 | **The admin's grant** | **The same one as Claude's:** per user and per GitHub organization, for agents, runs or both. It covers what the organization is linked to. So linking a Google project to an organization opens it to everyone already granted there: the link's page and command say so, with their names. |
+| 11 | **The admin's grant** | **The same one as Claude's:** per user and per GitHub organization, for agents, runs or both. It covers what the organization is linked to. So linking a Google project to an organization opens it to everyone already granted there: the link's page and command say so, with their names. *Accepted 2026-12-29, because the link protects the access:* **no link, no Google access, whoever holds a grant**, and angband-authz enforces it (18d2: such a grant isn't accepted), not only the pages. |
 | 12 | **The link** | `GitHubInstallation.spec.google`, 0 or 1, next to `anthropic`. None: no federation for Gemini there. |
 | 13 | **Hosts** | `aiplatform.googleapis.com` and `oauth2.googleapis.com` in the grant. `sts.googleapis.com` is angband-authz's alone, never an agent's. |
 
@@ -122,10 +122,13 @@ one more catalog secret, that host routed to the real Google.
       - Orca's side follows in `angband-harnesses` (*done 2026-12-29, #12: Orca 0.2.3 has its own backend for `agy`, so its image only names it as Orca's agent*).
     - **18d, federated:** each its own pull request, readers before writers, as steps 16 and 17 did for Anthropic. Decisions 7 to 13 below.
       - **18d1, the object, checked** (`api/v1alpha1`, `internal/authz`, the chart): `GoogleCloudProject` and its CRD;
-        `GitHubInstallation.spec.google`; the source `google-wif` in the catalog; angband-authz exchanges a token with each object's IDs and writes
+        `GitHubInstallation.spec.google`; angband-authz exchanges a token with each object's IDs and writes
         its `Accepted` condition. Nothing uses a link yet. A script prints an object from private IDs, as for Anthropic. **Wiremap:** `sts.googleapis.com`.
         - **e2e:** with a fake STS, an object with the right IDs is `Valid`, one with an unknown provider `Refused`, with Google's answer.
-      - **18d2, tokens from the repository's organization** (`internal/authz`): the swap at `aiplatform.googleapis.com`, and the answer to `agy`'s own token
+        - *As built:* Google's token endpoint is a constant in angband-authz, not a setting; the chart's new `tokenHosts` lets it through the
+          gateway for angband-authz alone, with no listener for agents. The check needs no catalog secret. The source `google-wif` moves to 18d2:
+          angband-authz refuses a whole catalog with a source type it doesn't know, so the program comes before the catalog that uses it.
+      - **18d2, tokens from the repository's organization** (`internal/authz`): the catalog's source `google-wif`; the swap at `aiplatform.googleapis.com`, and the answer to `agy`'s own token
         request (decision 8). **Wiremap:** `aiplatform.googleapis.com`.
         - **e2e:** the fake Vertex AI says which project's token it got; an unlinked organization's grant isn't accepted; an agent without the
           secret gets no answer at `oauth2.googleapis.com`.
