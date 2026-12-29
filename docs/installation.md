@@ -596,9 +596,9 @@ Vertex AI. **Rolling back:** delete the object.
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Merge the pull request, then its digests | `kubectl get crd googlecloudprojects.angband.io`; the pods of angband-authz run the pinned image | to do |
-| 2 | In `~/.config/angband-catalog/orbstack/`: `mv gcp.env gcp_<name>.env` | the file has `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER`, `GCP_POOL`, `GCP_PROVIDER` | to do |
-| 3 | `scripts/render-google-cloud-project.sh <name> \| kubectl --context orbstack apply -f -` | `kubectl --context orbstack get gcproj` says `True`, `Valid`, within seconds | to do |
+| 1 | Merge the pull request, then its digests | `kubectl get crd googlecloudprojects.angband.io`; the pods of angband-authz run the pinned image | done 2026-12-29: #404 and #405; ArgoCD rolled it out 4 minutes after the digests' merge |
+| 2 | In `~/.config/angband-catalog/orbstack/`: `mv gcp.env gcp_<name>.env` | the file has `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER`, `GCP_POOL`, `GCP_PROVIDER` | done 2026-12-29: `gcp_angband.env` |
+| 3 | `scripts/render-google-cloud-project.sh <name> \| kubectl --context orbstack apply -f -` | `kubectl --context orbstack get gcproj` says `True`, `Valid`, within seconds | done 2026-12-29: `angband`, `True`, `Valid`, by a real exchange with Google. It was applied before the new angband-authz ran, so it had no state at all for its first 2 minutes: the old one doesn't know the kind |
 
 ## What the full guide settled
 
