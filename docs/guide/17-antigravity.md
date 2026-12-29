@@ -61,7 +61,19 @@ angband exec <agent> -- agy              # or: agy -p "<the task>"
 - **`agy -p` asks for nothing,** so a tool it isn't allowed to use is refused. In an agent, `--dangerously-skip-permissions`
   lets it work alone: what holds it is Angband's grant and network, not `agy`.
 
+## Orca, on `agy`
+
+On the image `angband-agent-antigravity-orca`, [Orca](10-agent-images.md)'s flows plan, code and review with `agy`. The profile is `orca`'s, with
+the harness `antigravity` and that image; the secret `GITHUB_APP_RW` is what lets a run push and open its pull request. A trigger's command
+is the same as with `claude` ([page 13](13-triggers.md)), and the run spends the labeller's own key.
+
+- **The model is Orca's,** not the one in `agy`'s settings: `gemini-4-hydrogen`, and `gemini-4-hydrogen-low` for small tasks. Google's free tier has both.
+  To choose another, see [angband-harnesses](https://github.com/cheleb/angband-harnesses#orcas-agent-is-the-images-harness).
+- **The project's `.orca/settings.properties` wins:** one that says `codingAgent = claude` can't run on this image.
+- **The first run in a repository** also finds its format, lint and test commands, and commits them in that file with its pull request. Review them.
+- **Orca warns that it can't fully stop `agy` from writing in a read-only step** (planning, reviews): `agy` has no way to remove a tool. What
+  holds the agent is still Angband's grant and network.
+
 ## What isn't there yet
 
 - **An organization's access** (Vertex AI, step 18d) and a Google account's sign-in (18f).
-- **Orca on `agy`:** the image `angband-agent-antigravity-orca` exists, but Orca's flows still run `claude`.

@@ -83,7 +83,7 @@ worktrees. They end by opening a PR, so the App token needs `pull_requests: writ
   commands of `.orca/settings.properties`, not `test`. Our Orca image adds `quick_tested` and
   `implement_tested`, which run `test` as a gate: failures go back to the coding agent, and the PR opens only if they
   pass.
-- **What it reaches:** `api.anthropic.com`, `github.com` and `api.github.com`; and when it builds a project, the Maven
+- **What it reaches:** its harness's provider (`api.anthropic.com` for `claude`), `github.com` and `api.github.com`; and when it builds a project, the Maven
   hosts, through the artifact cache ([page 11](11-artifact-cache.md)). Orca itself and its flows come from the image.
 
 How to run it, and what the runs found: angband-harnesses' README, its plan 1, and
@@ -98,6 +98,7 @@ They are built in [angband-harnesses](https://github.com/cheleb/angband-harnesse
 | `angband-agent-base` | The contract: user 10001, `git`, `gh`, `curl`, `jq`, `ripgrep` | published: `ghcr.io/cheleb/angband-agent-base` |
 | `angband-agent-orca-base` | The same on a JDK, with Orca, `sbt`, `scala-cli` and `cs` | published: `ghcr.io/cheleb/angband-agent-orca-base` |
 | `angband-agent-claude`, `angband-agent-claude-orca` | One of the two, and `claude` behind a wrapper that marks its first-run setup done | **built by each operator:** `docker buildx bake --load claude claude-orca` |
+| `angband-agent-antigravity`, `angband-agent-antigravity-orca` | One of the two, and `agy` ([page 17](17-antigravity.md)). With Orca, it's the agent Orca's flows run | **built by each operator:** `docker buildx bake --load antigravity antigravity-orca` |
 
 **An image with a harness is never published:** that would be redistributing someone else's program.
 
