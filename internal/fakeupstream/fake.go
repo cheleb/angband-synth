@@ -47,8 +47,8 @@ type Config struct {
 	Audience         string            // the projected token's aud (default https://api.anthropic.com)
 	JWKS             KeySource         // the cluster's signing keys
 	Now              func() time.Time
-	GeminiKeys       []string // Gemini API keys (GEMINI_API_KEY)
-	GoogleProviders  []string // workload identity providers that trust the cluster, as projects/<number>/…/providers/<provider>
+	GeminiKeys       []string          // Gemini API keys (GEMINI_API_KEY)
+	GoogleProviders  map[string]string // workload identity providers that trust the cluster (projects/<number>/…/providers/<provider>) → their project's ID
 	// A corporate repository manager (angband-cache's external backend, phase 7f)
 	MirrorCredential string // user:password it requires (Basic); "" = it refuses everything
 }
@@ -149,6 +149,8 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.gemini(w, r)
 	case "sts.googleapis.com":
 		f.googleSTS(w, r)
+	case "aiplatform.googleapis.com":
+		f.vertex(w, r)
 	case "httpbin.org":
 		echo(w, r)
 	case "repo1.maven.org", "repo.maven.apache.org":

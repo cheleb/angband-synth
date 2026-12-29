@@ -3,6 +3,8 @@
 package e2e
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/cheleb/angband-synth/api/v1alpha1"
+	"github.com/cheleb/angband-synth/internal/agent"
 )
 
 // Step 18d1 (plans/antigravity-harness.md): Google Cloud projects, checked by angband-authz with one token exchange each,
@@ -114,6 +117,146 @@ func TestGoogleCloudProjects(t *testing.T) {
 		}
 		if _, err := E.dyn.Resource(installationGVR).Patch(bg(t), owner, types.MergePatchType, link, metav1.PatchOptions{}); err != nil {
 			t.Errorf("an operator links it: %v", err)
+		}
+	})
+}
+
+// Step 18d2 (plans/antigravity-harness.md, decisions 8 and 11): an agent's Google tokens are its repository's organization's
+// project's, none when unlinked, whoever holds a grant; and agy's own token request is answered by angband-authz, with the
+// placeholder (T163). No profile gives the secret yet (18d3): the test adds it to the grants of Alice's agents.
+func TestGoogleCloudProjectOfRepository(t *testing.T) {
+	if E.real {
+		t.Skip("stage 1 only: the projects are the fake's")
+	}
+	c := apiConnect(t)
+	alice, _ := apiUser(t, c, "e2e-alice", aliceID)
+	aliceNS := agent.UserNamespace(aliceID)
+	projects := E.dyn.Resource(v1alpha1.GoogleCloudProjectResource)
+	first, _, _ := strings.Cut(E.repo, "/")
+	first = strings.ToLower(first)
+	E.installation(t, "org-b", "Iv1.e2eorgb", "4343", "github-app-e2e_org-b")
+	for name, number := range map[string]string{"t163-first": "100000000001", "t163-second": "100000000002"} {
+		id := map[string]string{"t163-first": "e2e-gemini", "t163-second": "e2e-gemini-2"}[name]
+		_ = projects.Delete(bg(t), name, metav1.DeleteOptions{})
+		t.Cleanup(func() { _ = projects.Delete(context.Background(), name, metav1.DeleteOptions{}) })
+		u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "GoogleCloudProject",
+			"metadata": map[string]any{"name": name},
+			"spec":     map[string]any{"projectId": id, "projectNumber": number, "pool": "angband", "provider": "e2e-cluster"}}}
+		if _, err := projects.Create(bg(t), u, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(ctx context.Context, owner, to string) error {
+		v := "null"
+		if to != "" {
+			v = `"` + to + `"`
+		}
+		_, err := E.dyn.Resource(installationGVR).Patch(ctx, owner, types.MergePatchType, []byte(`{"spec":{"google":`+v+`}}`), metav1.PatchOptions{})
+		return err
+	}
+	t.Cleanup(func() { _ = link(context.Background(), first, "") })
+	if err := errors.Join(link(bg(t), first, "t163-first"), link(bg(t), "org-b", "t163-second")); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []string{first, "org-b"} {
+		var got string
+		if !eventually(30*time.Second, 500*time.Millisecond, func() bool { got = E.installationAccepted(t, o); return got == "True/Valid" }) {
+			t.Fatalf("%s's installation, linked: %q", o, got)
+		}
+	}
+	t.Cleanup(func() { restoreFederated(t) })
+	if _, err := E.dyn.Resource(userGVR).Patch(bg(t), aliceID, types.MergePatchType,
+		fmt.Appendf(nil, `{"spec":{"federated":{%q:{"agents":true},"org-b":{"agents":true}}}}`, first), metav1.PatchOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	grants := E.dyn.Resource(v1alpha1.AgentGrantResource).Namespace(aliceNS)
+	const ph = "ANGBAND_PH_GOOGLE_FEDERATED"
+	agents := map[string]struct{ repo, project, other string }{
+		"t163a": {E.repo, "e2e-gemini", "e2e-gemini-2"},
+		"t163b": {"org-b/angband-spike", "e2e-gemini-2", "e2e-gemini"},
+	}
+	for name, a := range agents {
+		t.Cleanup(func() { agentDown(t, aliceNS, name) })
+		// Each link was a new look at its installation: for a moment, a replica of angband-authz may not have it again yet.
+		var r cliResult
+		if !eventually(30*time.Second, 2*time.Second, func() bool {
+			r = alice.run(t, "", "up", a.repo, "--name", name, "--ttl", "10m")
+			return r.code == 0 || !strings.Contains(r.String(), "GitHub couldn't be asked")
+		}) || r.code != 0 {
+			t.Fatalf("up %s: %s", a.repo, r)
+		}
+	}
+	vertex := func(t *testing.T, name, project string) http {
+		t.Helper()
+		return E.curlIn(t, aliceNS, agent.PodName(name), fmt.Sprintf(`-m 30 -H "Authorization: Bearer %s" -H 'content-type: application/json' `+
+			`-d '{"contents":[]}' https://aiplatform.googleapis.com/v1/projects/%s/locations/global/publishers/google/models/m:generateContent`, ph, project))
+	}
+	const ask = `-m 30 -d 'grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=x' https://oauth2.googleapis.com/token`
+
+	t.Run("T163a without the secret: no answer to the token request, no call", func(t *testing.T) {
+		for name, a := range agents {
+			if h := E.curlIn(t, aliceNS, agent.PodName(name), ask); h.code != 403 || strings.Contains(h.body, ph) {
+				t.Errorf("%s asks for a token: %d %s, want 403", name, h.code, h.body)
+			}
+			if h := vertex(t, name, a.project); h.code != 403 {
+				t.Errorf("%s calls Vertex AI: %d %s, want 403", name, h.code, h.body)
+			}
+		}
+	})
+
+	for name := range agents {
+		g, err := grants.Get(bg(t), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		secrets, _, _ := unstructured.NestedStringSlice(g.Object, "spec", "secrets")
+		hosts, _, _ := unstructured.NestedStringSlice(g.Object, "spec", "hosts")
+		_ = unstructured.SetNestedStringSlice(g.Object, append(secrets, "GOOGLE_FEDERATED"), "spec", "secrets")
+		_ = unstructured.SetNestedStringSlice(g.Object, append(hosts, "aiplatform.googleapis.com", "oauth2.googleapis.com"), "spec", "hosts")
+		if _, err := grants.Update(bg(t), g, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("T163b with it: the token request gets the placeholder, and each call its organization's project's token", func(t *testing.T) {
+		for name, a := range agents {
+			var h http
+			if !eventually(30*time.Second, time.Second, func() bool { h = E.curlIn(t, aliceNS, agent.PodName(name), ask); return h.code == 200 }) ||
+				!strings.Contains(h.body, `"access_token":"`+ph+`"`) {
+				t.Errorf("%s asks for a token: %d %s, want the placeholder", name, h.code, h.body)
+			}
+			if h := vertex(t, name, a.project); h.code != 200 || !strings.Contains(h.body, `"project":"`+a.project+`"`) {
+				t.Errorf("%s calls Vertex AI: %d %s, want %s's answer", name, h.code, h.body, a.project)
+			}
+			if h := vertex(t, name, a.other); h.code != 403 || !strings.Contains(h.body, "PERMISSION_DENIED") {
+				t.Errorf("%s names the other organization's project: %d %s, want Google's refusal", name, h.code, h.body)
+			}
+		}
+	})
+
+	t.Run("T163c org-b unlinked: nothing for its agent, though Alice is granted it; linked again, it works", func(t *testing.T) {
+		if err := link(bg(t), "org-b", ""); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if !eventually(30*time.Second, 500*time.Millisecond, func() bool { got = E.acceptedIn(t, aliceNS, "t163b"); return got == "False/NoGoogleCloudProject" }) {
+			t.Errorf("t163b, org-b unlinked: %s, want False/NoGoogleCloudProject", got)
+		}
+		if h := vertex(t, "t163b", "e2e-gemini-2"); h.code != 403 || strings.Contains(h.body, "PERMISSION_DENIED") {
+			t.Errorf("t163b calls Vertex AI: %d %s, want angband-authz's refusal", h.code, h.body)
+		}
+		if h := E.curlIn(t, aliceNS, agent.PodName("t163b"), ask); h.code != 403 {
+			t.Errorf("t163b asks for a token: %d %s, want 403", h.code, h.body)
+		}
+		if got := E.acceptedIn(t, aliceNS, "t163a"); got != "True/Valid" {
+			t.Errorf("t163a, on the first organization: %s", got)
+		}
+		if err := link(bg(t), "org-b", "t163-second"); err != nil {
+			t.Fatal(err)
+		}
+		var h http
+		if !eventually(30*time.Second, time.Second, func() bool { h = vertex(t, "t163b", "e2e-gemini-2"); return h.code == 200 }) {
+			t.Errorf("t163b, linked again: %d %s", h.code, h.body)
 		}
 	})
 }

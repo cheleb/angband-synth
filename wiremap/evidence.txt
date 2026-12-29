@@ -31,6 +31,8 @@ service angband-controller {
 }
 service angband-egress-gateway {
   at deploy/charts/angband/values.yaml | deployment: angband-egress-gateway
+  call aiplatform.googleapis.com at deploy/charts/angband/templates/routing.yaml | - destination: {host: {{ .host }}, port: {number: 80}}
+  call aiplatform.googleapis.com at deploy/values/orbstack.yaml | - {host: aiplatform.googleapis.com}
   call angband-authz at deploy/charts/angband/templates/authz.yaml | provider: {name: {{ .Values.authz.name }}}
   call angband-authz at deploy/istio/overlay.yaml | service: angband-authz.angband-egress.svc.cluster.local
   call angband-cache at deploy/charts/angband/templates/routing.yaml | - destination: {host: {{ $.Values.cache.name }}.{{ $ns }}.svc.cluster.local, port: {number: 8080}}
@@ -74,6 +76,8 @@ store angband_web {
   on postgres at deploy/charts/angband/values.yaml | repository: postgres
 }
 store openbao {
+}
+external aiplatform.googleapis.com {
 }
 external api.anthropic.com {
 }

@@ -82,7 +82,24 @@ spec:
 {{- range .Values.providers }}
 {{- $name := include "angband.hostName" .host }}
 {{- $backend := include "angband.cacheBackend" . }}
-{{- if eq $backend "external" }}
+{{- if .answered }}
+{{- if or .tokenEndpoint .cache }}{{ fail (printf "provider %s: answered, so it has no tokenEndpoint nor cache" .host) }}{{ end }}
+---
+# {{ .host }}: answered by angband-authz itself (ext_authz, before the route), so it has no way out: no ServiceEntry, and what
+# would get past ext_authz gets a 403 from the gateway.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  hosts: [{{ .host }}]
+  gateways: [{{ $.Values.gateway.service }}]
+  exportTo: ["."]
+  http:
+  - directResponse: {status: 403}
+{{- else if eq $backend "external" }}
 {{- $u := urlParse (required (printf "provider %s: cache.url is required with backend external" .host) .cache.url) }}
 {{- $prefix := .cache.pathPrefix | default "/" }}
 {{- if not (and (hasPrefix "/" $prefix) (hasSuffix "/" $prefix)) }}{{ fail (printf "provider %s: cache.pathPrefix %q must start and end with /" .host $prefix) }}{{ end }}

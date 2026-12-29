@@ -99,6 +99,19 @@ func (s *server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 		}, nil
 	}
 
+	if d.Answer != "" {
+		// Envoy sends a "denied" response's status and body as they are: a 200 here is the answer, and nothing is forwarded.
+		s.log.Info("answer", append(attrs, "secrets", d.Used)...)
+		return &authv3.CheckResponse{
+			Status: &status.Status{Code: int32(codes.PermissionDenied)},
+			HttpResponse: &authv3.CheckResponse_DeniedResponse{DeniedResponse: &authv3.DeniedHttpResponse{
+				Status:  &typev3.HttpStatus{Code: typev3.StatusCode_OK},
+				Headers: []*corev3.HeaderValueOption{{Header: &corev3.HeaderValue{Key: "content-type", Value: "application/json; charset=utf-8"}, AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD}},
+				Body:    d.Answer,
+			}},
+		}, nil
+	}
+
 	s.log.Info("allow", append(attrs, "secrets", d.Used)...)
 	var set []*corev3.HeaderValueOption
 	for k, v := range d.Set {
@@ -255,6 +268,19 @@ func Run(ctx context.Context, c Config) error {
 		wifSources[k] = s
 		return s
 	}
+	// Google: one source per (secret, project), as above.
+	googleSources := map[string]*GoogleSource{}
+	newGoogle := func(name string, cfg GoogleConfig) CredentialSource {
+		wifMu.Lock()
+		defer wifMu.Unlock()
+		k := name + "|" + cfg.audience()
+		if s, ok := googleSources[k]; ok {
+			return s
+		}
+		s := NewGoogleSource(name, cfg, mint, tokenClient, log, maxCache, "")
+		googleSources[k] = s
+		return s
+	}
 	// GitHub App: one source per (secret, settings incl. scope, key), so a rotated key or a new scope gets its own
 	// cache, and agents with the same scope share a token. The family is the secret; Scoped() picks the per-scope source.
 	appSources := map[string]*GitHubAppSource{}
@@ -274,7 +300,7 @@ func Run(ctx context.Context, c Config) error {
 	}
 	// The personal secrets' values: an informer's, below (none without their namespace).
 	personal := NewPersonalValues()
-	sources := Sources{WIF: newWIF, GitHubApp: newGitHubApp, ExtraTokenHosts: c.ExtraTokenHosts,
+	sources := Sources{WIF: newWIF, Google: newGoogle, GitHubApp: newGitHubApp, ExtraTokenHosts: c.ExtraTokenHosts,
 		UserValues: personal.Values}
 	// The secret store's Transit engine: the GitHub App's key stays in the store, which signs the App's JWTs.
 	if c.StoreAddr != "" {
@@ -417,10 +443,11 @@ func Run(ctx context.Context, c Config) error {
 	// that comes or goes is a new look at the grants (UnknownInstallation).
 	installs := NewInstallationStore()
 	orgs := NewAnthropicOrgStore()
-	// The catalog alone; srv.policy is it with the accepted installations and Anthropic organizations.
+	projects := NewGoogleProjectStore()
+	// The catalog alone; srv.policy is it with the accepted installations, Anthropic organizations and Google Cloud projects.
 	var catalog atomic.Pointer[Policy]
 	compose := func() {
-		srv.policy.Store(catalog.Load().WithInstallations(installs.Accepted()).WithAnthropic(orgs.Accepted()))
+		srv.policy.Store(catalog.Load().WithInstallations(installs.Accepted()).WithAnthropic(orgs.Accepted()).WithGoogle(projects.Accepted()))
 	}
 	checker := &InstallationChecker{Dyn: dyn, Log: log, Policy: catalog.Load, Signer: sources.Transit, Client: tokenClient, Now: time.Now}
 	checks := newPending() // installations to check, by name (the elected replica's)
@@ -496,8 +523,8 @@ func Run(ctx context.Context, c Config) error {
 		},
 	})
 
-	// Google Cloud projects (plans/antigravity-harness.md, step 18d1): the elected replica checks each with one token
-	// exchange and writes it. Nothing uses one yet.
+	// Google Cloud projects (plans/antigravity-harness.md, step 18d): as the Anthropic organizations. An accepted one that comes,
+	// goes or changes is a new look at the grants (NoGoogleCloudProject).
 	projectChecker := &GoogleProjectChecker{Dyn: dyn, Log: log, Mint: mint, Client: tokenClient, Now: time.Now}
 	projectChecks := newPending()
 	projectInf := grantFactory.ForResource(v1alpha1.GoogleCloudProjectResource).Informer()
@@ -507,11 +534,31 @@ func Run(ctx context.Context, c Config) error {
 		}
 	}
 	addProject := func(o any) {
-		if u, ok := o.(*unstructured.Unstructured); ok {
-			projectChecks.add(u.GetName())
+		u, ok := o.(*unstructured.Unstructured)
+		if !ok {
+			return
 		}
+		if projects.Upsert(u) {
+			log.Info("google cloud projects changed", "accepted", slices.Sorted(maps.Keys(projects.Accepted())))
+			compose()
+			resyncStatus()
+		}
+		projectChecks.add(u.GetName())
 	}
-	projectInf.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: addProject, UpdateFunc: func(_, o any) { addProject(o) }})
+	projectInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    addProject,
+		UpdateFunc: func(_, o any) { addProject(o) },
+		DeleteFunc: func(o any) {
+			if t, ok := o.(cache.DeletedFinalStateUnknown); ok {
+				o = t.Obj
+			}
+			if u, ok := o.(*unstructured.Unstructured); ok && projects.Delete(u.GetName()) {
+				log.Info("google cloud project removed", "project", u.GetName())
+				compose()
+				resyncStatus()
+			}
+		},
+	})
 
 	// The grants ConfigMap → the secret catalog (swapped in one step; a bad file keeps the previous one).
 	// One load at a time: the ConfigMap's events, the files' and the personal Secrets' each cause one, and the last to
@@ -532,7 +579,7 @@ func Run(ctx context.Context, c Config) error {
 		for _, sec := range p.Secrets {
 			switch {
 			case sec.LinkedOnly:
-				log.Info("anthropic-wif secret: linked organizations only", "secret", sec.Name)
+				log.Info(sec.Kind+" secret: linked organizations only", "secret", sec.Name)
 			case sec.Template:
 				log.Info("github-app secret: organizations' installations only", "secret", sec.Name)
 			}

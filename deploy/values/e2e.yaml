@@ -11,6 +11,8 @@ providers:
 - {host: expired.badssl.com}          # an expired certificate (upstream verification test)
 - {host: api.anthropic.com, tokenEndpoint: true}
 - {host: generativelanguage.googleapis.com}   # Gemini, for the harness antigravity
+- {host: aiplatform.googleapis.com}        # Gemini on an organization's Google Cloud project (Vertex AI)
+- {host: oauth2.googleapis.com, answered: true}   # agy asks for a token there: angband-authz answers
 - {host: repo1.maven.org, cache: true}
 - {host: repo.maven.apache.org, cache: true}
 - {host: repo.scala-sbt.org, cache: true}
@@ -69,6 +71,7 @@ catalog:
       hosts: [api.anthropic.com]
       surfaces: [authorization]
       source: {type: anthropic-wif}   # the endpoint and audience only: each organization's own IDs, linked
+    GOOGLE_FEDERATED: {placeholder: ANGBAND_PH_GOOGLE_FEDERATED, hosts: [aiplatform.googleapis.com], surfaces: [authorization], source: {type: google-wif}}
     GITHUB_APP_RO:
       placeholder: ANGBAND_PH_GITHUB_APP_RO
       hosts: [github.com, api.github.com]

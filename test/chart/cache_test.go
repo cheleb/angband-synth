@@ -43,6 +43,9 @@ func TestCache(t *testing.T) {
 				if dig(o, "spec", "http", 0, "rewrite") != nil {
 					continue // an external backend (TestCacheExternal)
 				}
+				if dig(o, "spec", "http", 0, "directResponse") != nil {
+					continue // answered by angband-authz (TestAnsweredHost)
+				}
 				if strings.HasPrefix(dest, "angband-cache.") {
 					cached = append(cached, h)
 					if p := dig(o, "spec", "http", 0, "route", 0, "destination", "port", "number"); p != float64(8080) {

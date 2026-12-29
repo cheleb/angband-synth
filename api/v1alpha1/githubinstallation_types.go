@@ -65,7 +65,6 @@ type GitHubInstallationSpec struct {
 
 	// The GoogleCloudProject the organization's Gemini access (federated) on the owner's repositories comes from
 	// (plans/antigravity-harness.md, decision 12), by name. None: no such access on them, whoever an admin granted it to.
-	// Read from step 18d2.
 	// +optional
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`

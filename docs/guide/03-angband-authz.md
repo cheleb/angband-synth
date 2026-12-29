@@ -101,11 +101,13 @@ The fields to grep for:
 | `msg` | Fields |
 |-------|--------|
 | `allow` | `agent`, `pod`, `source`, `host`, `method`, `path`, `secrets` |
+| `answer` | the same as `allow`: angband-authz answered `oauth2.googleapis.com/token` itself, with the placeholder ([page 4](04-credential-sources.md#google-cloud-projects)) |
 | `deny` | the same, plus `reason`, `leak`, `detail` |
 | `federated token minted` / `github app token minted` | `secret`, `expires_in_s`, `renew_in_s`, `took_ms`, and for GitHub `owner`, `installation`, `repositories`, `permissions` |
 | `githubinstallation status` / `organization installations changed` / `organization installation removed` | `installation`, `accepted`, `reason`, `message` / `accepted` (the owners) |
 | `anthropic organizations changed` / `anthropic organization removed` | `accepted` (the accepted `AnthropicOrganization`s' names) / `organization` |
 | `anthropicorganization status` / `anthropicorganization check: Anthropic unreachable, keeping it accepted` (warn) | `organization`, `accepted`, `reason`, `message` / `organization`, `err` ([page 4](04-credential-sources.md#more-anthropic-organizations)) |
+| `google token minted` / `google cloud projects changed` / `google cloud project removed` | `secret`, `pool`, `provider`, `expires_in_s`… / `accepted` (their names) / `project` |
 | `googlecloudproject status` / `googlecloudproject check: Google unreachable, keeping it accepted` (warn) | `project`, `accepted`, `reason`, `message` / `project`, `err` ([page 4](04-credential-sources.md#google-cloud-projects)) |
 | `agentgrant loaded` / `agentgrant status` / `agentgrant removed` | `grant`, `generation`, `accepted`, `reason`, `message` |
 | `pod mapped` / `pod removed` | `ip`, `pod`, `agent` |

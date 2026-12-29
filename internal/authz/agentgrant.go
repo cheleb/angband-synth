@@ -68,7 +68,11 @@ const (
 	// ReasonNoAnthropicOrganization: an anthropic-wif secret, for a repository whose organization has no Anthropic
 	// organization (plans/anthropic-organizations.md, decision 4): unlinked, or linked to one that isn't accepted.
 	ReasonNoAnthropicOrganization = "NoAnthropicOrganization"
-	// ReasonNoRepository: an anthropic-wif secret with no IDs of its own, in a grant naming no repository (the shared
+	// ReasonNoGoogleCloudProject: a google-wif secret, for a repository whose organization has no Google Cloud project
+	// (plans/antigravity-harness.md, decision 11): unlinked, or linked to one that isn't accepted. An admin's grant of the
+	// organization's access isn't enough.
+	ReasonNoGoogleCloudProject = "NoGoogleCloudProject"
+	// ReasonNoRepository: an anthropic-wif secret with no IDs of its own (or a google-wif one), in a grant naming no repository (the shared
 	// namespace's): no organization to take an Anthropic organization from (plans/catalog-free-organizations.md,
 	// decision 4).
 	ReasonNoRepository = "NoRepository"
@@ -109,6 +113,9 @@ func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 	if reason, msg := p.noAnthropic(byName, g); msg != "" {
 		return false, reason, msg
 	}
+	if reason, msg := p.noGoogle(byName, g); msg != "" {
+		return false, reason, msg
+	}
 	// A github-app secret reaches the repositories its grant names, never the whole installation by default
 	// (decision 33): only one the catalog marks installation: true may go unscoped.
 	for _, n := range g.Spec.Secrets {
@@ -147,7 +154,7 @@ func CheckGrant(p *Policy, g *AgentGrant) (ok bool, reason, message string) {
 	return true, ReasonValid, "all secrets known, scopes within their ceilings"
 }
 
-// federatedGranted checks the organization's access (any anthropic-wif secret) in a user's namespace: their grant on
+// federatedGranted checks the organization's access (any anthropic-wif or google-wif secret: one grant covers both) in a user's namespace: their grant on
 // the repository's organization, for agents, or for runs if the controller wrote it. The repository is the grant's
 // annotation, which its scopes must agree with. The shared namespace (no user) is the operator's: not checked here.
 func federatedGranted(byName map[string]*Secret, g *AgentGrant) (bool, string) {
@@ -156,7 +163,7 @@ func federatedGranted(byName map[string]*Secret, g *AgentGrant) (bool, string) {
 	}
 	wif := ""
 	for _, n := range g.Spec.Secrets {
-		if byName[n].Kind == "anthropic-wif" {
+		if k := byName[n].Kind; k == "anthropic-wif" || k == googleWIF {
 			wif = n
 			break
 		}
@@ -239,7 +246,7 @@ func Authorize(p *Policy, g *AgentGrant, now time.Time, agent, host string, head
 	}
 	// The scoped secrets get a source narrowed to this agent's repositories, through each one's installation, with a
 	// placeholder per owner; the personal ones get its user's value; the federated ones its repository's organization's
-	// Anthropic organization.
+	// Anthropic organization or Google Cloud project.
 	owner, _, _ := strings.Cut(g.Repo, "/")
 	secrets := make([]*Secret, 0, len(p.Secrets))
 	for _, s := range p.Secrets {
@@ -253,7 +260,11 @@ func Authorize(p *Policy, g *AgentGrant, now time.Time, agent, host string, head
 		}
 		secrets = append(secrets, s.forUser(g.User))
 	}
-	return Decide(headers, host, secrets, granted)
+	d := Decide(headers, host, secrets, granted)
+	if d.Allow && isGoogleTokenHost(host) {
+		return answerGoogleToken(headers, secrets, granted)
+	}
+	return d
 }
 
 // ownOwner is whether owner is the catalog's own installation of this github-app secret.

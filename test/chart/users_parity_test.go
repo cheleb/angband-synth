@@ -175,7 +175,9 @@ func withoutProfiles(data any) any {
 				delete(creds, "gemini")
 				out[k] = creds
 			case "hosts":
-				out[k] = slices.DeleteFunc(slices.Clone(v.([]any)), func(h any) bool { return h == "generativelanguage.googleapis.com" })
+				out[k] = slices.DeleteFunc(slices.Clone(v.([]any)), func(h any) bool {
+					return slices.Contains([]any{"generativelanguage.googleapis.com", "aiplatform.googleapis.com", "oauth2.googleapis.com"}, h)
+				})
 			default:
 				out[k] = v
 			}

@@ -600,6 +600,17 @@ Vertex AI. **Rolling back:** delete the object.
 | 2 | In `~/.config/angband-catalog/orbstack/`: `mv gcp.env gcp_<name>.env` | the file has `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER`, `GCP_POOL`, `GCP_PROVIDER` | to do |
 | 3 | `scripts/render-google-cloud-project.sh <name> \| kubectl --context orbstack apply -f -` | `kubectl --context orbstack get gcproj` says `True`, `Valid`, within seconds | to do |
 
+## AK. Google tokens from the linked project, on OrbStack
+
+[page 4](guide/04-credential-sources.md#google-cloud-projects), step 18d2. No agent asks for one yet. **The order matters:** an angband-authz from
+before this step refuses a whole catalog that has the source `google-wif`, and keeps the previous one. **Rolling back:** the previous catalog first.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Merge the pull request, then its digests; wait for the rollout | the pods of angband-authz run the pinned image | to do |
+| 2 | `git pull`, then the catalog: `scripts/render-grants.sh orbstack \| kubectl --context orbstack apply -f -` | angband-authz logs the catalog as loaded, with one more secret, and `google-wif secret: linked organizations only` | to do |
+| 3 | Link the organization whose repositories may use the project: `kubectl --context orbstack patch ghi <name> --type merge -p '{"spec":{"google":"angband"}}'` | `kubectl --context orbstack get ghi` says it's still `Valid` | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:
