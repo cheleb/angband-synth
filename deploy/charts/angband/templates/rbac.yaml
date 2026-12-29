@@ -18,6 +18,8 @@ rules:
 - {apiGroups: [angband.io], resources: [githubinstallations/status], verbs: [update]}     # it checks them against GitHub
 - {apiGroups: [angband.io], resources: [anthropicorganizations], verbs: [get, list, watch]}   # Anthropic organizations (step 16a)
 - {apiGroups: [angband.io], resources: [anthropicorganizations/status], verbs: [update]}     # it checks them against Anthropic
+- {apiGroups: [angband.io], resources: [googlecloudprojects], verbs: [get, list, watch]}   # Google Cloud projects (step 18d1)
+- {apiGroups: [angband.io], resources: [googlecloudprojects/status], verbs: [update]}     # it checks them against Google
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

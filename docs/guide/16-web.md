@@ -459,7 +459,7 @@ gives it a new volume.
 ### The objects' backup
 
 What is up is in the cluster only: **neither git nor the database has all of it.** The users who joined, the repositories and profiles people
-declared, the GitHub and Anthropic organizations. `scripts/objects.sh` keeps them in a file, as a cluster admin, on the current kube context:
+declared, the GitHub and Anthropic organizations, the Google Cloud projects. `scripts/objects.sh` keeps them in a file, as a cluster admin, on the current kube context:
 
 ```sh
 scripts/objects.sh export angband-objects.json             # a new file each time

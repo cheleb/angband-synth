@@ -145,6 +145,37 @@ spec:
   one of them ([the runbook](09-operations.md#the-clusters-signing-key-rotated)). Each has its own admin, so its own
   admin token.
 
+## Google Cloud projects
+
+An organization's Gemini access is a Google Cloud project whose **workload identity pool trusts this cluster**. angband-authz exchanges its
+ServiceAccount token for a Google access token, as it does with Anthropic, and there is no key to store. **For now angband-authz only checks the
+projects:** no agent gets a token from one until step 18d2 of [plans/antigravity-harness.md](../../plans/antigravity-harness.md).
+
+```yaml
+apiVersion: angband.io/v1alpha1
+kind: GoogleCloudProject
+metadata: {name: acme}                  # a DNS label: GitHub organizations will name it (spec.google)
+spec:
+  projectId: acme-gemini
+  projectNumber: "100000000001"
+  pool: angband                         # its workload identity pool
+  provider: orbstack                    # the pool's provider with this cluster's issuer and public keys
+  location: global                      # where Vertex AI answers (the default)
+```
+
+- **Its organization sets it up first:** a project with billing; a pool, and an OIDC provider with this cluster's issuer, its public keys (uploaded:
+  Google can't reach the cluster) and the default audience; then, for the subject `system:serviceaccount:<egress-ns>:angband-authz`,
+  the roles `roles/aiplatform.user` and `roles/serviceusage.serviceUsageConsumer`. No Google service account is needed.
+- **An operator applies the object:** `scripts/render-google-cloud-project.sh acme | kubectl apply -f -`, from the IDs in
+  `~/.config/angband-catalog/<kube context>/gcp_acme.env`. They aren't secret, but they are private: never in git.
+- **angband-authz checks it** within seconds, and every 10 minutes: one exchange, the token dropped. `kubectl get gcproj` shows `Accepted`:
+  `Valid`; `Refused`, with Google's answer (an unknown pool or provider, or one that doesn't trust this cluster); or `Unreachable`, tried again.
+  An accepted one stays accepted while Google can't be reached. **`Valid` doesn't say the roles are there:** a missing one only shows at the first
+  call to Vertex AI.
+- **Google's token endpoint is fixed,** `https://sts.googleapis.com/v1/token`: no object can send angband-authz's identity elsewhere. The chart's
+  `tokenHosts` passes it through the gateway for angband-authz alone; no profile may name it.
+- **The cluster's keys** go to each project's provider again after a rotation ([the runbook](09-operations.md#the-clusters-signing-key-rotated)).
+
 ## `github-app`: installation tokens
 
 As far as we know, GitHub doesn't accept tokens from another identity provider. A **GitHub App** is the way to short-lived GitHub credentials. Its private key is the one stored secret, never granted to an agent, and in one of two places:

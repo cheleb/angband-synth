@@ -164,6 +164,12 @@ func TestOnboardingOrganizations(t *testing.T) {
 		!strings.Contains(str(v[3].(map[string]any)["expression"]), "object.spec.?anthropic == oldObject.spec.?anthropic") {
 		t.Errorf("the policy on spec.anthropic: %v", v)
 	}
+	// The link to a Google Cloud project (step 18d1): an operator's, whatever else the admin changes.
+	if v := dig(policy, "spec", "validations").([]any); !strings.Contains(str(v[2].(map[string]any)["expression"]), "!has(object.spec.google)") ||
+		!strings.Contains(str(v[3].(map[string]any)["expression"]), "object.spec.?google == oldObject.spec.?google") ||
+		!strings.Contains(str(dig(policy, "spec", "variables").([]any)[0].(map[string]any)["expression"]), "object.spec.?google == oldObject.spec.?google") {
+		t.Errorf("the policy on spec.google: %v", v)
+	}
 	if vs := dig(policy, "spec", "variables").([]any); len(vs) != 1 || strings.Contains(str(vs[0].(map[string]any)["expression"]), "anthropic") {
 		t.Errorf("linkOnly compares everything but spec.anthropic: %v", vs)
 	}
