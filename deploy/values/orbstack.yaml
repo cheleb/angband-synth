@@ -49,7 +49,7 @@ api:
   signup: {enabled: false}            # people ask to join on the web UI, which keeps who is waiting
   repositories: {enabled: true}       # angband repositories; needs GITHUB_APP_CHECK in the catalog (by hand)
   organizations: {enabled: true}      # admins onboard organizations (docs/onboard-organization.md, through angband-api)
-  image: {digest: sha256:875de8c64145a29070e3af61ecf933b80489dee2080b1f6ede05eec5883ed289}   # pinned like the others
+  image: {digest: sha256:c60c1cf01f9ccf47baf7781f349ff92450e45ebc7be416c414df78f3db1ca6bc}   # pinned like the others
 
 # angband-web (phase 8, step 8; docs/guide/16-web.md): the web UI and its PostgreSQL. Its database's password is in the
 # store, at angband/orbstack/web/DATABASE_PASSWORD. Browsers must trust the angband-ca CA.
@@ -64,7 +64,7 @@ web:
 authz:
   image: {pullPolicy: Always, digest: sha256:dd3e1f8ff204f12235ac36324ef31a7e32280b3d6b4270114db1ab1d3b373003}
 reconciler:                              # angband-users
-  image: {digest: sha256:1c5e37ede6458955b3a3563e79c70b7fe909c5115e4b93e4bb3ad54163de04b4}
+  image: {digest: sha256:3c9f9d72d0add743b16fb603095561d797f81d60424a73c62e41f45da9ec2caa}
 cache:
   image: {digest: sha256:da811ceb0b9debc6164373c6ec934e635fe668093fae67780646dfa15b218887}
 
@@ -73,7 +73,7 @@ cache:
 controller:
   allowPersonal: true
   enabled: true
-  image: {pullPolicy: Always, digest: sha256:cb23f77dd98c855704084defe11dda5f841544136c4c3b53f147542a651f1ae5}
+  image: {pullPolicy: Always, digest: sha256:130e1ea209a920ff8dc57058f026e0a997b7815f75916d5ba1edb18b684265ba}
   # What their triggers may use: a profile's "Triggers may use it", on the web UI (Admin → Profiles).
 
 # Metrics and logs to the collector of deploy/monitoring/ (installed with helm: deploy/monitoring/README.md).
