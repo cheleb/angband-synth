@@ -580,12 +580,12 @@ the pull request, after deleting the profile.
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Read [Google's terms](guide/17-antigravity.md#turning-it-on), then merge the pull request; ArgoCD applies the chart | `angband-agents` has the harness `antigravity` | to do |
-| 2 | `git pull`, then the catalog: `scripts/render-grants.sh orbstack \| kubectl --context orbstack apply -f -` | angband-authz logs the catalog as reloaded, with no error | to do |
-| 3 | In `angband-harnesses`: `git pull && make images` | `docker images` lists `angband-agent-antigravity:dev` | to do |
-| 4 | `angband secrets set GEMINI_API_KEY`, or *Settings* on the web UI | `angband secrets` lists it as stored | to do |
-| 5 | The web UI, *Admin*, *Profiles*: `antigravity`, on that harness, with `repo-rw`'s hosts, secrets and variables; *Apply* | the start form with it shows *Credential for gemini* | to do |
-| 6 | Start an agent with it, then `angband exec <agent> -- agy -p "Reply with PONG only"` | `PONG`; the agent's log has `allow` with `GEMINI_API_KEY`, and its variable is the placeholder | to do |
+| 1 | Read [Google's terms](guide/17-antigravity.md#turning-it-on), then merge the pull request; ArgoCD applies the chart | `angband-agents` has the harness `antigravity` | done 2026-12-29: `Synced` and `Healthy` |
+| 2 | `git pull`, then the catalog: `scripts/render-grants.sh orbstack \| kubectl --context orbstack apply -f -` | angband-authz logs the catalog as reloaded, with no error | done 2026-12-29: 9 secrets instead of 8, no error |
+| 3 | In `angband-harnesses`: `git pull && make images` | `docker images` lists `angband-agent-antigravity:dev` | done 2026-12-29 |
+| 4 | `angband secrets set GEMINI_API_KEY`, or *Settings* on the web UI | `angband secrets` lists it as stored | done 2026-12-29: External Secrets synced it, and angband-authz has it for one user |
+| 5 | The web UI, *Admin*, *Profiles*: `antigravity`, on that harness, with `repo-rw`'s hosts, secrets and variables; *Apply* | the start form with it shows *Credential for gemini* | done 2026-12-29, under the name `orca-antigravity`, with `repo-rw`'s hosts and variables but **not its secret**: its agents clone a public repository, and can't push or use `gh` until `GITHUB_APP_RW` is added |
+| 6 | Start an agent with it, then `angband exec <agent> -- agy -p "Reply with PONG only"` | `PONG`; the agent's log has `allow` with `GEMINI_API_KEY`, and its variable is the placeholder | done 2026-12-29: it answered, on `gemini-3.6-flash`; one `allow` with `GEMINI_API_KEY`, the placeholder in the agent, and no key in its files |
 
 ## What the full guide settled
 
