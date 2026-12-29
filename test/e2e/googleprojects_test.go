@@ -157,7 +157,10 @@ func TestGoogleCloudProjectOfRepository(t *testing.T) {
 		_, err := E.dyn.Resource(installationGVR).Patch(ctx, owner, types.MergePatchType, []byte(`{"spec":{"google":`+v+`}}`), metav1.PatchOptions{})
 		return err
 	}
-	t.Cleanup(func() { _ = link(context.Background(), first, "") })
+	t.Cleanup(func() { // a link's change is a new check of the installation: the next test needs it accepted
+		_ = link(context.Background(), first, "")
+		eventually(30*time.Second, 500*time.Millisecond, func() bool { return E.installationAccepted(t, first) == "True/Valid" })
+	})
 	if err := errors.Join(link(bg(t), first, "t163-first"), link(bg(t), "org-b", "t163-second")); err != nil {
 		t.Fatal(err)
 	}
