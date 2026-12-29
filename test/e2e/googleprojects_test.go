@@ -58,7 +58,7 @@ func TestGoogleCloudProjects(t *testing.T) {
 	}
 
 	t.Run("T162a a project whose pool trusts the cluster: Valid; one Google doesn't know: Refused, saying why", func(t *testing.T) {
-		create(t, known, "e2e")
+		create(t, known, "e2e-cluster")
 		create(t, unknown, "nobody")
 		var got, why string
 		if !eventually(30*time.Second, 500*time.Millisecond, func() bool { got, why = accepted(t, known); return got != "" }) || got != "True/Valid" {
@@ -71,7 +71,7 @@ func TestGoogleCloudProjects(t *testing.T) {
 	})
 
 	t.Run("T162b changed to the provider that trusts us, it's checked again: Valid", func(t *testing.T) {
-		if _, err := projects.Patch(bg(t), unknown, types.MergePatchType, []byte(`{"spec":{"provider":"e2e"}}`), metav1.PatchOptions{}); err != nil {
+		if _, err := projects.Patch(bg(t), unknown, types.MergePatchType, []byte(`{"spec":{"provider":"e2e-cluster"}}`), metav1.PatchOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		var got string
@@ -107,7 +107,7 @@ func TestGoogleCloudProjects(t *testing.T) {
 		}
 		u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "GoogleCloudProject",
 			"metadata": map[string]any{"name": "t162-alice"},
-			"spec":     map[string]any{"projectId": "e2e-gemini", "projectNumber": "100000000001", "pool": "angband", "provider": "e2e"}}}
+			"spec":     map[string]any{"projectId": "e2e-gemini", "projectNumber": "100000000001", "pool": "angband", "provider": "e2e-cluster"}}}
 		if _, err := d.Resource(v1alpha1.GoogleCloudProjectResource).Create(bg(t), u, metav1.CreateOptions{}); !apierrors.IsForbidden(err) {
 			_ = projects.Delete(bg(t), "t162-alice", metav1.DeleteOptions{})
 			t.Errorf("Alice makes a GoogleCloudProject: %v, want forbidden", err)
