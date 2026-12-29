@@ -26,7 +26,7 @@ Sources are secondary blogs and Google's install page, which is why 18a comes fi
 - **API key:** since CLI 1.1.13, `GEMINI_API_KEY` works headless, with `"modelProvider": "gemini"` in its settings.
   - Without a key, or without that setting, `agy` falls back to the Google sign-in, which an agent can't do. This is `claude`'s first-run problem again (#261): a wrapper, or settings written at the first run.
   - A key in `GOOGLE_API_KEY` or a `.env` file is ignored.
-- **Vertex AI:** a route exists through Application Default Credentials (`AGY_ADC_AUTH`, or `enableAdc` in the settings), and so does workload identity federation. Whether they work headless is unconfirmed.
+- **Vertex AI** (*settled below, for 18d*)**:** a route exists through Application Default Credentials (`AGY_ADC_AUTH`, or `enableAdc` in the settings), and so does workload identity federation. Whether they work headless is unconfirmed.
 - **Terms:** whether calling `agy` from another tool is acceptable is an open question on Google's forum. Like `allowPersonal`, the chart keeps it off until the operator has read them.
 
 ## What 18a found (2026-12-28, `agy` 1.6.4)
@@ -59,6 +59,24 @@ one more catalog secret, that host routed to the real Google.
 - **18f doesn't fit as it stands.** angband-authz would have to hold the refresh token and refresh it itself, as it mints the App's
   tokens. Not worth planning before 18c, and the terms question comes first.
 
+## What was checked for 18d (2026-12-29)
+
+**The real Google, on OrbStack's identity,** with a new project: angband-authz's ServiceAccount token, exchanged at `sts.googleapis.com`, then
+`gemini-4-hydrogen` on Vertex AI answered.
+
+**`agy` 1.6.4 on its Vertex AI route,** on a network with no way out, a local server in Google's place.
+
+| Question | Answer |
+|----------|--------|
+| **The cluster's issuer** | `https://kubernetes.default.svc.cluster.local` is accepted, with the cluster's public keys uploaded. Google never calls the cluster |
+| **A service account in between** | Not needed: the pool's principal has the roles itself (`aiplatform.user`, and `serviceUsageConsumer` for the `x-goog-user-project` header `agy` sends) |
+| **How `agy` is told** | `AGY_ADC_AUTH=true`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, and Google's usual credentials (a file, or a machine's metadata server) |
+| **What it sends** | `Authorization: Bearer <what its token request got>`, to `aiplatform.googleapis.com/v1/projects/<project>/locations/global/publishers/google/models/…`. With a placeholder as that token, it answered |
+| **Its other calls** | `www.googleapis.com` (who am I) and `businessaicode.googleapis.com` (the list of models). It works with a 404 from the first, and a 403 from the second: it uses its built-in list. **A 404 from the second stops it** (*model … not recognized*) |
+| **Claude on Vertex AI** | It asks at each start whether the project has Claude models. A project that turned them on offers them in `agy`, on the organization's bill |
+| **The location `eu`** | Not settled: it needs another host, which the test didn't have. `global` first |
+| **The cost** | Google's trial credit doesn't cover Gemini (sign-ups since 2026-11-16). A budget only alerts; a **spend cap** pauses the service |
+
 ## Decisions
 
 | # | Topic | Proposal |
@@ -70,6 +88,18 @@ one more catalog secret, that host routed to the real Google.
 | 5 | **The choice per agent and run** | A `gemini` provider in the profiles' boundary, with choices `personal` and `federated` (later `subscription`, decision 6); `--credential gemini=…` on `up`, with no new flag. The web UI's start form already lists providers. A run follows step 15: its labeller's key by default, the organization's access if granted. |
 | 6 | **Google account sign-in** | Wanted, later (18f), as a second personal choice beside the key, like `claude` on a Pro/Max subscription. 18a looks at what `agy` caches after a sign-in, whether it refreshes against `oauth2.googleapis.com`, and whether a long-lived token can be made once on the user's machine (as `claude setup-token` does), then stored and swapped. 18f is dropped if the answer is no, or if the terms forbid it. |
 | 7 | **Orca** | Runs too. Here, the credentials and the profile choice; in `angband-harnesses` (`angband-orca` until its rename), `agy -p` as a stage, and the image `angband-agent-antigravity-orca`. Checked after 18c: a labelled issue starts an Orca run whose stages use `agy` on a personal key. |
+
+### For 18d (2026-12-29)
+
+| # | Topic | Proposal |
+|---|-------|----------|
+| 7 | **What a `GoogleCloudProject` holds** | `projectId`, `projectNumber`, `pool`, `provider`, and `location` (`global` by default). IDs only. The audience of angband-authz's token follows from them. No service account: Vertex AI takes the federated identity directly. |
+| 8 | **`agy` fetches a token itself** | It reads a Google credentials file and asks `oauth2.googleapis.com/token`. angband-authz **answers that request itself, with the placeholder**, only for a grant holding the federated secret; nothing goes to Google. `agy` then sends `Authorization: Bearer <placeholder>`, swapped as for `claude`. |
+| 9 | **The project's ID in the agent** | `agy` puts it in each URL, so the agent has it (`GOOGLE_CLOUD_PROJECT`), written at its start from the repository's organization's link. It isn't a secret. An agent that changes it gains nothing: the token is its organization's, which Google accepts only where that organization's pool has a role. |
+| 10 | **The image** | The credentials file is made when the image is built, with a throwaway key Google has never seen. The wrapper uses it when `AGY_ADC_AUTH` is set, and takes `modelProvider: gemini` out of the settings: left there, `agy` calls the Gemini API instead. |
+| 11 | **The admin's grant** | **The same one as Claude's:** per user and per GitHub organization, for agents, runs or both. It covers what the organization is linked to. So linking a Google project to an organization opens it to everyone already granted there: the link's page and command say so, with their names. |
+| 12 | **The link** | `GitHubInstallation.spec.google`, 0 or 1, next to `anthropic`. None: no federation for Gemini there. |
+| 13 | **Hosts** | `aiplatform.googleapis.com` and `oauth2.googleapis.com` in the grant. `sts.googleapis.com` is angband-authz's alone, never an agent's. |
 
 ## Steps
 
@@ -90,20 +120,25 @@ one more catalog secret, that host routed to the real Google.
       - the chart's switch, off by default.
       - **e2e:** the fake upstream answers like Gemini; an agent's `agy -p` works on a placeholder with no deny, and without the switch it is refused in words.
       - Orca's side follows in `angband-harnesses` (*done 2026-12-29, #12: Orca 0.2.3 has its own backend for `agy`, so its image only names it as Orca's agent*).
-    - **18d, federated** (needs a Google Cloud project; without one, it waits, as 7e did):
-      - `GoogleCloudProject`;
-      - the STS exchange and its cache in angband-authz;
-      - the link from `GitHubInstallation`;
-      - the admin's grant per user per organization.
-      - **e2e:** a fake STS.
-    - **18e, the API, the CLI, the web UI, the docs:**
-      - the object added and linked by an admin, as in 16c and 17e;
-      - guide pages;
-      - `docs/installation.md` part AC on OrbStack.
+    - **18d, federated:** each its own pull request, readers before writers, as steps 16 and 17 did for Anthropic. Decisions 7 to 13 below.
+      - **18d1, the object, checked** (`api/v1alpha1`, `internal/authz`, the chart): `GoogleCloudProject` and its CRD;
+        `GitHubInstallation.spec.google`; the source `google-wif` in the catalog; angband-authz exchanges a token with each object's IDs and writes
+        its `Accepted` condition. Nothing uses a link yet. A script prints an object from private IDs, as for Anthropic. **Wiremap:** `sts.googleapis.com`.
+        - **e2e:** with a fake STS, an object with the right IDs is `Valid`, one with an unknown provider `Refused`, with Google's answer.
+      - **18d2, tokens from the repository's organization** (`internal/authz`): the swap at `aiplatform.googleapis.com`, and the answer to `agy`'s own token
+        request (decision 8). **Wiremap:** `aiplatform.googleapis.com`.
+        - **e2e:** the fake Vertex AI says which project's token it got; an unlinked organization's grant isn't accepted; an agent without the
+          secret gets no answer at `oauth2.googleapis.com`.
+      - **18d3, agents and runs** (`internal/agent`, `internal/api`, `internal/controller`, `angband-harnesses`): the choice `federated` of `gemini`, the
+        project in the agent's environment (decision 9), refusals in words before angband-authz's; `agy`'s wrapper on this route (decision 10).
+        - **e2e:** Alice, granted, starts one; Bob isn't, and is told what to ask for. By hand, the real `agy` in kind against the fakes.
+        - **On OrbStack:** an agent, then a labelled Orca run, on the organization's project.
+    - **18e, the admin's side** (`internal/api`, `cmd/angband`, the web UI): add a `GoogleCloudProject` and link it, as 16c and 17e; guide pages;
+      `docs/installation.md`.
     - **18f, Google sign-in, later:** a `gemini=subscription` choice, if 18a allows it.
 
-**Wiremap:** 18c adds calls to `generativelanguage.googleapis.com`, and 18d calls to `sts.googleapis.com` and
-Vertex AI: new outside nodes and edges, each in its step.
+**Wiremap:** 18c adds calls to `generativelanguage.googleapis.com`, 18d1 to `sts.googleapis.com`, 18d2 to `aiplatform.googleapis.com`:
+new outside nodes and edges, each in its step.
 
 ## Safety, step by step
 
@@ -112,7 +147,9 @@ Vertex AI: new outside nodes and edges, each in its step.
 | 18a | Nothing | A spike in kind, with the user's key only in a kind secret |
 | 18b | New images' names, `claude` as before | See [agent-images.md](agent-images.md): the current images stay usable until `angband-synth` switches |
 | 18c | Nothing until the switch is on and a user stores a key | A key leaking to the agent: placeholders only, as for `CLAUDE_OAUTH`; e2e checks the agent never holds it |
-| 18d | Nothing until an operator adds a project | A project that doesn't trust the cluster: refused by the check, as for Anthropic |
+| 18d1 | Nothing: no link is read | A project that doesn't trust the cluster: refused by the check, as for Anthropic |
+| 18d2 | Nothing until an organization is linked | A token from another organization's project: the project comes from the grant's repository only. The answer to a token request: a placeholder, worth nothing outside the gateway |
+| 18d3 | Nothing until an admin links a project; then everyone already granted there may spend it (decision 11) | An unexpected bill: the grant, the link, and the spend cap on Google's side |
 
 ## Next
 
@@ -126,4 +163,7 @@ provider-typed kind.
 [API-key auth in 1.1.13](https://mindpattern.ai/s/2026-08-16-antigravity-cli-1-1-13-added-direct-gemini-api-key-auth-and-fixed-trajectory-truncati),
 [headless `-p`](https://dev.to/hippo0913/google-antigravity-agy-cli-commands-fork-headless-p-5d99),
 [Vertex AI workbench guide](https://docs.cloud.google.com/vertex-ai/docs/workbench/instances/gemini-cli),
+[Workload Identity Federation with Kubernetes](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-kubernetes),
+[spend caps](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps),
+[the trial credit's limits](https://docs.cloud.google.com/free/docs/free-cloud-features),
 [the terms question](https://discuss.ai.google.dev/t/is-invoking-the-official-antigravity-cli-agy-print-from-a-third-party-developer-tool-an-acceptable-use/175462).
