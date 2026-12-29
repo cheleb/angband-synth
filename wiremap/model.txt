@@ -19,6 +19,7 @@ service angband-egress-gateway {
   call angband-cache
   call api.anthropic.com
   call api.github.com
+  call generativelanguage.googleapis.com
   call github.com
   call repo.maven.apache.org
   call repo.scala-sbt.org
@@ -36,6 +37,7 @@ store angband_web on postgres
 store openbao on openbao outside
 external api.anthropic.com outside
 external api.github.com outside
+external generativelanguage.googleapis.com outside
 external github.com outside
 external repo.maven.apache.org outside
 external repo.scala-sbt.org outside

@@ -1,6 +1,6 @@
 # Agent images in their own repository, `angband-harnesses`
 
-**Status: accepted (2026-12-28); steps 2 to 6 done the same day** (angband-harnesses #9 and #10; #383, live on OrbStack: [installation.md](../docs/installation.md), parts AG and AH). **Step 7 too; next: 18c.** It replaces step 18b of [antigravity-harness.md](antigravity-harness.md).
+**Status: accepted (2026-12-28); steps 2 to 6 done the same day** (angband-harnesses #9 and #10; #383, live on OrbStack: [installation.md](../docs/installation.md), parts AG and AH). **Step 7 too, then 18c (2026-12-29).** It replaces step 18b of [antigravity-harness.md](antigravity-harness.md).
 
 **Goal:** one image per harness, with or without Orca, from one definition of each part. Today the contract, `gh` and `claude` are
 installed twice, here (`images/agent`) and in `angband-orca`, whose `claude` lacks the first-run wrapper (#261).

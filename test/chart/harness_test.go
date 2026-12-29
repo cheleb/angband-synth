@@ -19,7 +19,7 @@ func TestHarnesses(t *testing.T) {
 			cfg = str(dig(o, "data", agent.ConfigKey))
 		case "ConfigMap/angband-profiles":
 			names = str(dig(o, "data", "harnesses"))
-		case "Profile/other":
+		case "Profile/antigravity":
 			harness = str(dig(o, "spec", "harness"))
 		case "Profile/repo-rw":
 			if h := dig(o, "spec", "harness"); h != nil {
@@ -27,8 +27,8 @@ func TestHarnesses(t *testing.T) {
 			}
 		}
 	}
-	if names != "claude,other" || harness != "other" {
-		t.Errorf("the policy's harnesses %q, the profile other's %q", names, harness)
+	if names != "antigravity,claude" || harness != "antigravity" {
+		t.Errorf("the policy's harnesses %q, the profile antigravity's %q", names, harness)
 	}
 	c, err := agent.ParseConfig(cfg)
 	if err != nil {
@@ -38,8 +38,8 @@ func TestHarnesses(t *testing.T) {
 		t.Errorf("format %d, want %d", c.Version, agent.ConfigVersion)
 	}
 	for name, want := range map[string]struct{ provider, image string }{
-		"":      {"anthropic", "angband-e2e-agent:e2e"},
-		"other": {"other", "angband-e2e-agent-other:e2e"},
+		"":            {"anthropic", "angband-e2e-agent:e2e"},
+		"antigravity": {"gemini", "angband-e2e-agent-antigravity:e2e"},
 	} {
 		p := agent.Profile{Harness: name}
 		creds, err := c.CredentialsOf(p)
@@ -58,10 +58,10 @@ func TestHarnesses(t *testing.T) {
 func TestHarnessesRefusedValues(t *testing.T) {
 	for name, c := range map[string]struct{ set, want string }{
 		"no claude":             {"agents.harnesses.claude=null", "claude, the default one, is missing"},
-		"an unknown credential": {"agents.harnesses.other.credentials={nobodys}", "nobodys is not in agents.credentials"},
+		"an unknown credential": {"agents.harnesses.antigravity.credentials={nobodys}", "nobodys is not in agents.credentials"},
 		"not a name":            {"agents.harnesses.Other.image=x", "is not a name"},
 		"a profile's unknown":   {"agents.profiles.mirror.harness=nobodys", "no harness nobodys"},
-		"no image anywhere":     {"agents.harnesses.other.image=null", "harness other has no image"},
+		"no image anywhere":     {"agents.harnesses.antigravity.image=null", "harness antigravity has no image"},
 	} {
 		args := []string{"template", "angband", "../../deploy/charts/angband", "-f", e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", c.set}
 		if out, err := exec.Command("helm", args...).CombinedOutput(); err == nil {

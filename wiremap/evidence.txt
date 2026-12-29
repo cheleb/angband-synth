@@ -39,6 +39,8 @@ service angband-egress-gateway {
   call api.anthropic.com at deploy/values/orbstack.yaml | - {host: api.anthropic.com, tokenEndpoint: true}
   call api.github.com at deploy/charts/angband/templates/routing.yaml | - destination: {host: {{ .host }}, port: {number: 80}}
   call api.github.com at deploy/values/orbstack.yaml | - {host: api.github.com, tokenEndpoint: true}
+  call generativelanguage.googleapis.com at deploy/charts/angband/templates/routing.yaml | - destination: {host: {{ .host }}, port: {number: 80}}
+  call generativelanguage.googleapis.com at deploy/values/orbstack.yaml | - {host: generativelanguage.googleapis.com}
   call github.com at deploy/charts/angband/templates/routing.yaml | - destination: {host: {{ .host }}, port: {number: 80}}
   call github.com at deploy/values/orbstack.yaml | - {host: github.com}
   call repo.maven.apache.org at deploy/charts/angband/templates/routing.yaml | route: [{destination: {host: {{ . }}, port: {number: 443}}}]
@@ -74,6 +76,8 @@ store openbao {
 external api.anthropic.com {
 }
 external api.github.com {
+}
+external generativelanguage.googleapis.com {
 }
 external github.com {
 }

@@ -573,6 +573,20 @@ readers (6a) and the user's own CLI come before the chart that writes it (6b). *
 | 4 | Merge 6c (#392), then its digests (#394) | *Admin*, *Profiles*: `orca` says *claude (the cluster's default)*; the start form has *Credential for anthropic*; the tab *Anthropic* lists the organizations | done 2026-12-28: the pods run the pinned images, and the three pages were checked by the user |
 | 5 | Start an agent from the web UI, and label an issue whose trigger uses `orca` | both work as before | done 2026-12-28: an agent on the default image, `angband-agent-claude:dev`, was up in 9 s, then stopped; a run on `angband-scala` (issue 36) succeeded on `orca`'s image in under 2 minutes, its grant with `CLAUDE_OAUTH` and `api.anthropic.com` |
 
+## AI. Antigravity on your own Gemini key, on OrbStack
+
+[page 17](guide/17-antigravity.md), step 18c. Nothing changes for `claude`'s agents, and nothing can use `agy` until step 5. **Rolling back:** revert
+the pull request, after deleting the profile.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Read [Google's terms](guide/17-antigravity.md#turning-it-on), then merge the pull request; ArgoCD applies the chart | `angband-agents` has the harness `antigravity` | to do |
+| 2 | `git pull`, then the catalog: `scripts/render-grants.sh orbstack \| kubectl --context orbstack apply -f -` | angband-authz logs the catalog as reloaded, with no error | to do |
+| 3 | In `angband-harnesses`: `git pull && make images` | `docker images` lists `angband-agent-antigravity:dev` | to do |
+| 4 | `angband secrets set GEMINI_API_KEY`, or *Settings* on the web UI | `angband secrets` lists it as stored | to do |
+| 5 | The web UI, *Admin*, *Profiles*: `antigravity`, on that harness, with `repo-rw`'s hosts, secrets and variables; *Apply* | the start form with it shows *Credential for gemini* | to do |
+| 6 | Start an agent with it, then `angband exec <agent> -- agy -p "Reply with PONG only"` | `PONG`; the agent's log has `allow` with `GEMINI_API_KEY`, and its variable is the placeholder | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

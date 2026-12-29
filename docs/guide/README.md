@@ -24,8 +24,9 @@ This guide is organized by topic. The chronological log it was built from is [`d
 | 14 | [Users](14-users.md) | A namespace per user, their own credentials and secrets, their own decisions, runs as the labeller |
 | 15 | [The API](15-api.md) | angband-api: GitHub login, its own tokens, every call made in Kubernetes as the user |
 | 16 | [The web UI](16-web.md) | angband-web: signing in and asking to join in a browser, and why it holds no right of its own |
+| 17 | [Antigravity](17-antigravity.md) | `agy` instead of `claude`, on each person's own Gemini key |
 
-**Reading order:** 1 first. Then 2, 3 and 7 for the platform, and 4, 5, 6 and 10 for credentials and agents, 11 for builds, 12 to run `claude` on a subscription, 13 for unattended runs, 14 for several people on one cluster, 15 for clients without a kubeconfig, and 16 for a browser. Read 8 before writing any test.
+**Reading order:** 1 first. Then 2, 3 and 7 for the platform, and 4, 5, 6 and 10 for credentials and agents, 11 for builds, 12 to run `claude` on a subscription, 13 for unattended runs, 14 for several people on one cluster, 15 for clients without a kubeconfig, 16 for a browser, and 17 for `agy`. Read 8 before writing any test.
 
 ## Tested with
 

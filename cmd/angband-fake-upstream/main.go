@@ -1,9 +1,9 @@
-// angband-fake-upstream: GitHub, Anthropic and an echo host for the end-to-end tests (phase 5, stage 1). A test
+// angband-fake-upstream: GitHub, Anthropic, Gemini and an echo host for the end-to-end tests (phase 5, stage 1). A test
 // fixture, never part of a real deployment.
 //
 // It serves HTTPS on :8443 with leaf certificates it issues at start-up from the test CA (FAKE_CA_DIR/tls.crt,
 // tls.key): one for the served names, and an already expired one for FAKE_EXPIRED_HOST (the upstream-verification
-// test). Credentials are test values from FAKE_SECRETS_DIR (pat, api-key, claude-oauth-<who>, triage-token,
+// test). Credentials are test values from FAKE_SECRETS_DIR (pat, api-key, claude-oauth-<who>, gemini-key, triage-token,
 // writer-token-<login>, app-public-key.pem). FAKE_OAUTH_CLIENT_ID is angband-api's OAuth app,
 // FAKE_OAUTH_CALLBACK its callback URL (its client secret is the file oauth-client-secret), and
 // FAKE_GITHUB_IDS gives people's account numbers, login=id,… (what angband-api matches a login on); FAKE_GITHUB_ADMINS,
@@ -37,7 +37,7 @@ import (
 	"github.com/cheleb/angband-synth/internal/fakeupstream"
 )
 
-var served = []string{"api.github.com", "github.com", "api.anthropic.com", "httpbin.org",
+var served = []string{"api.github.com", "github.com", "api.anthropic.com", "generativelanguage.googleapis.com", "httpbin.org",
 	"repo1.maven.org", "repo.maven.apache.org", "repo.scala-sbt.org", "nexus.angband-e2e.test"}
 
 func main() {
@@ -133,7 +133,7 @@ func run(log *slog.Logger) error {
 	cfg := fakeupstream.Config{
 		PAT: read("pat"), AppClientID: os.Getenv("FAKE_APP_CLIENT_ID"), AppPublicKey: appKey,
 		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot, Installations: more, Accounts: accounts,
-		APIKey: read("api-key"), Subscriptions: subscriptions(secrets), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
+		APIKey: read("api-key"), Subscriptions: subscriptions(secrets), GeminiKeys: strings.Fields(read("gemini-key")), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
 		Federations: pairs(os.Getenv("FAKE_FEDERATIONS")), Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
 		MirrorCredential: read("mirror-read"), OAuthClientID: os.Getenv("FAKE_OAUTH_CLIENT_ID"),
 		OAuthSecret: read("oauth-client-secret"), OAuthCallback: os.Getenv("FAKE_OAUTH_CALLBACK"),

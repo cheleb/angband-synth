@@ -1699,3 +1699,12 @@ An agent got one credential of every provider, which is right only while there i
   model up in `agy models`, which answers with no network.
 - **A new field in the agents' configuration costs a format version,** and an update of every CLI: it's read strictly. One
   telemetry host wasn't worth it, so it's in the code.
+
+## 110. The second harness, for real (2026-12-29)
+
+Step 18c ([antigravity-harness.md](../plans/antigravity-harness.md)): `agy` on each person's own Gemini key.
+
+- **It took values only, no program:** a provider, a catalog secret with its own header, a credential, a harness. Step 6 had paid for it.
+- **A made-up test double is best replaced once the real thing exists:** the e2e cluster's `other` is now `antigravity`, on a fake Gemini
+  that refuses anything but the real key in `X-Goog-Api-Key`. It tests the configuration an operator writes.
+- **CI can't have an image with a harness,** so the real `agy` was run by hand in the e2e cluster, against the same fake.

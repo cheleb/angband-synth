@@ -1,4 +1,4 @@
-// Package fakeupstream is the end-to-end tests' stand-in for GitHub, Anthropic and an echo host (phase 5, stage 1).
+// Package fakeupstream is the end-to-end tests' stand-in for GitHub, Anthropic, Gemini and an echo host (phase 5, stage 1).
 // It implements only what the tests call, with the real response shapes, and checks credentials the way the real
 // services do: tokens it issued or was configured with, the GitHub App's JWT against the App's public key, and the
 // federation assertion against the cluster's JWKS. It is a test fixture: never deployed by a real values file.
@@ -47,6 +47,7 @@ type Config struct {
 	Audience         string            // the projected token's aud (default https://api.anthropic.com)
 	JWKS             KeySource         // the cluster's signing keys
 	Now              func() time.Time
+	GeminiKeys       []string // Gemini API keys (GEMINI_API_KEY)
 	// A corporate repository manager (angband-cache's external backend, phase 7f)
 	MirrorCredential string // user:password it requires (Basic); "" = it refuses everything
 }
@@ -143,6 +144,8 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.githubWeb(w, r)
 	case "api.anthropic.com":
 		f.anthropic(w, r)
+	case "generativelanguage.googleapis.com":
+		f.gemini(w, r)
 	case "httpbin.org":
 		echo(w, r)
 	case "repo1.maven.org", "repo.maven.apache.org":

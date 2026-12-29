@@ -169,13 +169,13 @@ func TestPersonalSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := cfg.Personal; p == nil || !reflect.DeepEqual(p.Keys, []string{"CLAUDE_OAUTH", "OTHER_KEY"}) || p.Env != "e2e" || p.Store != "angband-store" || p.Namespace != ns {
+	if p := cfg.Personal; p == nil || !reflect.DeepEqual(p.Keys, []string{"CLAUDE_OAUTH", "GEMINI_API_KEY"}) || p.Env != "e2e" || p.Store != "angband-store" || p.Namespace != ns {
 		t.Errorf("angband-users' personal secrets: %+v", p)
 	}
 	for _, id := range []string{alice, bob} {
 		name := "angband-user-" + id + "-claude-oauth"
 		es := users.ExternalSecrets(&v1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: id}}, cfg)
-		if len(es) != 2 || es[0].GetName() != name || es[0].GetNamespace() != ns || es[1].GetName() != "angband-user-"+id+"-other-key" { // one for each key
+		if len(es) != 2 || es[0].GetName() != name || es[0].GetNamespace() != ns || es[1].GetName() != "angband-user-"+id+"-gemini-api-key" { // one for each key
 			t.Fatalf("%s: %v", name, es)
 		}
 		o := es[0].Object
@@ -239,7 +239,7 @@ func TestPersonalSecretsRefused(t *testing.T) {
 	}{
 		"personal and shared": {[]string{"secretStore.keys={CLAUDE_OAUTH}"}, "is in keys and personalKeys"},
 		"not listed":          {[]string{"secretStore.personalKeys=null"}, "CLAUDE_OAUTH is a personal secret (scope user), but not in secretStore.personalKeys"},
-		"listed, not personal": {[]string{"secretStore.personalKeys={CLAUDE_OAUTH,GITHUB_TOKEN}", "secretStore.keys={ANTHROPIC_API_KEY}"},
+		"listed, not personal": {[]string{"secretStore.personalKeys={CLAUDE_OAUTH,GEMINI_API_KEY,GITHUB_TOKEN}", "secretStore.keys={ANTHROPIC_API_KEY}"},
 			"the catalog's GITHUB_TOKEN is not scope user"},
 		"not a key": {[]string{"secretStore.personalKeys={claude}"}, `"claude" is not a key`},
 	} {

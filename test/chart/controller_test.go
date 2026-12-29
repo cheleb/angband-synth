@@ -89,8 +89,8 @@ func TestControllerOn(t *testing.T) {
 	// The policies' parameters: the trigger profiles, their secrets and images, the deadline. A subscription too: the
 	// e2e values allow it (step 15d).
 	p := kinds["ConfigMap/angband-controller-policy/angband-agents"]
-	for k, want := range map[string]string{"secrets": "ANTHROPIC_FEDERATED,CLAUDE_OAUTH,GITHUB_APP_RW,OTHER_KEY", "profiles": "other,repo-rw",
-		"images": "angband-e2e-agent-other:e2e,angband-e2e-agent:e2e", "deadline": "10m"} {
+	for k, want := range map[string]string{"secrets": "ANTHROPIC_FEDERATED,CLAUDE_OAUTH,GEMINI_API_KEY,GITHUB_APP_RW", "profiles": "antigravity,repo-rw",
+		"images": "angband-e2e-agent-antigravity:e2e,angband-e2e-agent:e2e", "deadline": "10m"} {
 		if got := str(dig(p, "data", k)); got != want {
 			t.Errorf("policy %s = %q, want %q", k, got, want)
 		}
@@ -223,7 +223,7 @@ func TestControllerLabeller(t *testing.T) {
 	// Personal allowed, the subscription joins the policy's secrets.
 	for _, o := range renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "controller.allowPersonal=true") {
 		if dig(o, "metadata", "name") == "angband-controller-policy" {
-			if s := str(dig(o, "data", "secrets")); s != "ANTHROPIC_FEDERATED,CLAUDE_OAUTH,GITHUB_APP_RW,OTHER_KEY" {
+			if s := str(dig(o, "data", "secrets")); s != "ANTHROPIC_FEDERATED,CLAUDE_OAUTH,GEMINI_API_KEY,GITHUB_APP_RW" {
 				t.Errorf("allowPersonal: policy secrets %q", s)
 			}
 		}

@@ -19,15 +19,17 @@ import (
 )
 
 // A profile names its harness (plans/profile-harness.md, T161): an agent and a run get its credentials, and none of
-// another's. deploy/values/e2e.yaml makes up the harness other and its provider; Alice alone has a value for it.
+// another's. deploy/values/e2e.yaml has antigravity next to claude, as an
+// environment adds it (docs/guide/17-antigravity.md); Alice alone has a Gemini key, which the fake checks.
 func TestHarnesses(t *testing.T) {
 	if E.real {
-		t.Skip("stage 1 only: the second harness is made up")
+		t.Skip("stage 1 only: its image is the tests' own, and Gemini is the fake")
 	}
 	c := apiConnect(t)
 	alice, _ := apiUser(t, c, "e2e-alice", aliceID)
 	bob, _ := apiUser(t, c, "e2e-bob", bobID)
 
+	const geminiHost = "generativelanguage.googleapis.com"
 	hosts := func(t *testing.T, ns, name string) []string {
 		t.Helper()
 		u, err := E.dyn.Resource(agentGrantGVR).Namespace(ns).Get(bg(t), name, metav1.GetOptions{})
@@ -41,14 +43,14 @@ func TestHarnesses(t *testing.T) {
 	is := func(t *testing.T, ns, name string, other bool) {
 		t.Helper()
 		s, h := strings.Split(E.grantSecrets(t, ns, name), ","), hosts(t, ns, name)
-		if slices.Contains(s, "OTHER_KEY") != other || slices.Contains(s, "CLAUDE_OAUTH") == other {
+		if slices.Contains(s, "GEMINI_API_KEY") != other || slices.Contains(s, "CLAUDE_OAUTH") == other {
 			t.Errorf("%s's grant holds %v", name, s)
 		}
-		if slices.Contains(h, "httpbin.org") != other || slices.Contains(h, "api.anthropic.com") == other {
+		if slices.Contains(h, geminiHost) != other || slices.Contains(h, "api.anthropic.com") == other {
 			t.Errorf("%s's grant reaches %v", name, h)
 		}
 	}
-	const vars = `echo "other=${OTHER_API_KEY-unset} oauth=${CLAUDE_CODE_OAUTH_TOKEN-unset} auth=${ANTHROPIC_AUTH_TOKEN-unset}"`
+	const vars = `echo "gemini=${GEMINI_API_KEY-unset} oauth=${CLAUDE_CODE_OAUTH_TOKEN-unset} auth=${ANTHROPIC_AUTH_TOKEN-unset}"`
 
 	t.Run("T161a a claude agent has nothing of the other harness's, and its user needs no key for it", func(t *testing.T) {
 		const name = "t161a"
@@ -57,28 +59,28 @@ func TestHarnesses(t *testing.T) {
 			t.Fatalf("Bob's up: %s", r)
 		}
 		is(t, bob.ns, name, false)
-		if got := strings.TrimSpace(E.shIn(t, bob.ns, agent.PodName(name), vars).stdout); got != "other=unset oauth=ANGBAND_PH_CLAUDE_OAUTH auth=unset" {
+		if got := strings.TrimSpace(E.shIn(t, bob.ns, agent.PodName(name), vars).stdout); got != "gemini=unset oauth=ANGBAND_PH_CLAUDE_OAUTH auth=unset" {
 			t.Errorf("its variables: %q", trunc(got, 200))
 		}
-		E.expectDeny(t, E.curlIn(t, bob.ns, agent.PodName(name), "https://httpbin.org/get"), name, "host httpbin.org not allowed")
+		E.expectDeny(t, E.curlIn(t, bob.ns, agent.PodName(name), "https://"+geminiHost+"/v1beta/models"), name, "host "+geminiHost+" not allowed")
 	})
 
 	t.Run("T161b an agent of the other harness has its credential, its image, and nothing of claude's", func(t *testing.T) {
 		const name = "t161b"
 		t.Cleanup(func() { agentDown(t, alice.ns, name) })
-		if r := alice.run(t, "", "up", E.repo, "--name", name, "--profile", "other", "--ttl", "10m"); r.code != 0 {
+		if r := alice.run(t, "", "up", E.repo, "--name", name, "--profile", "antigravity", "--ttl", "10m"); r.code != 0 {
 			t.Fatalf("Alice's up: %s", r)
 		}
 		is(t, alice.ns, name, true)
 		pod := agent.PodName(name)
-		if got := strings.TrimSpace(E.shIn(t, alice.ns, pod, vars).stdout); got != "other=ANGBAND_PH_OTHER_KEY oauth=unset auth=unset" {
+		if got := strings.TrimSpace(E.shIn(t, alice.ns, pod, vars).stdout); got != "gemini=ANGBAND_PH_GEMINI_API_KEY oauth=unset auth=unset" {
 			t.Errorf("its variables: %q", trunc(got, 200))
 		}
 		p, err := E.kc.CoreV1().Pods(alice.ns).Get(bg(t), pod, metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := p.Spec.Containers[0].Image; got != "angband-e2e-agent-other:e2e" {
+		if got := p.Spec.Containers[0].Image; got != "angband-e2e-agent-antigravity:e2e" {
 			t.Errorf("its image: %s, want its harness's", got)
 		}
 		// Telemetry no agent may send is refused in the pod, at once (curl's exit code 7), rather than timing out.
@@ -86,15 +88,19 @@ func TestHarnesses(t *testing.T) {
 			t.Errorf("play.googleapis.com: %q, want refused at once", trunc(r.stdout, 200))
 		}
 		t0 := time.Now()
-		// The echo host would answer with the value: only the code comes back.
-		if r := E.shIn(t, alice.ns, pod, `curl -sS -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $OTHER_API_KEY" https://httpbin.org/get`); r.stdout != "200" {
-			t.Errorf("its provider: %q %s", trunc(r.stdout, 200), trunc(r.stderr, 200))
+		// As agy asks: the key in its own header, a streamed answer. The fake takes Alice's real key and nothing else.
+		ask := func(header string) string {
+			return E.shIn(t, alice.ns, pod, `curl -sS -m 30 -H "`+header+`$GEMINI_API_KEY" -H 'Content-Type: application/json' -d '{"contents":[{"parts":[{"text":"hi"}]}]}' `+
+				`'https://`+geminiHost+`/v1beta/models/gemini-3.6-flash:streamGenerateContent?alt=sse'`).stdout
+		}
+		if got := ask("X-Goog-Api-Key: "); !strings.HasPrefix(got, "data: ") || !strings.Contains(got, "PONG") {
+			t.Errorf("Gemini on the placeholder: %q", trunc(got, 300))
 		}
 		if _, ok := E.waitLog(t, t0, func(l LogLine) bool {
 			s, _ := l["secrets"].([]any)
-			return l.Str("msg") == "allow" && l.Str("agent") == name && l.Str("host") == "httpbin.org" && slices.Contains(s, any("OTHER_KEY"))
+			return l.Str("msg") == "allow" && l.Str("agent") == name && l.Str("host") == geminiHost && slices.Contains(s, any("GEMINI_API_KEY"))
 		}); !ok {
-			t.Error("no allow naming OTHER_KEY for the agent in angband-authz's log")
+			t.Error("no allow naming GEMINI_API_KEY for the agent in angband-authz's log")
 		}
 		E.expectDeny(t, E.curlIn(t, alice.ns, pod, "https://api.anthropic.com/v1/models"), name, "host api.anthropic.com not allowed")
 	})
@@ -104,9 +110,9 @@ func TestHarnesses(t *testing.T) {
 			args []string
 			want string
 		}{
-			"t161c-key":    {[]string{"--profile", "other"}, "store it with angband secrets set OTHER_KEY"},
-			"t161c-other":  {[]string{"--credential", "other=personal"}, "the profile's harness, claude, doesn't use it"},
-			"t161c-claude": {[]string{"--profile", "other", "--anthropic", "personal"}, "the profile's harness, other, doesn't use it"},
+			"t161c-key":    {[]string{"--profile", "antigravity"}, "store it with angband secrets set GEMINI_API_KEY"},
+			"t161c-other":  {[]string{"--credential", "gemini=personal"}, "the profile's harness, claude, doesn't use it"},
+			"t161c-claude": {[]string{"--profile", "antigravity", "--anthropic", "personal"}, "the profile's harness, antigravity, doesn't use it"},
 		} {
 			t.Cleanup(func() { agentDown(t, bob.ns, name) })
 			r := bob.run(t, "", append([]string{"up", E.repo, "--name", name, "--ttl", "5m"}, c.args...)...)
@@ -129,24 +135,24 @@ func TestHarnesses(t *testing.T) {
 		if r := declare("nobodys"); r.code != nethttp.StatusBadRequest || !strings.Contains(r.String(), "no harness") {
 			t.Errorf("one the cluster hasn't: %s", r)
 		}
-		r := declare("other")
+		r := declare("antigravity")
 		p := decode[gen.Profile](t, r)
-		if r.code != nethttp.StatusOK || p.Harness == nil || *p.Harness != "other" || p.Credentials == nil || !slices.Equal(*p.Credentials, []string{"other"}) ||
-			p.Image != "angband-e2e-agent-other:e2e" {
+		if r.code != nethttp.StatusOK || p.Harness == nil || *p.Harness != "antigravity" || p.Credentials == nil || !slices.Equal(*p.Credentials, []string{"gemini"}) ||
+			p.Image != "angband-e2e-agent-antigravity:e2e" {
 			t.Errorf("declared: %s", r)
 		}
 		pv := decode[gen.Providers](t, c.call(t, nethttp.MethodGet, "/providers", tok, nil))
-		if pv.Harnesses == nil || len(*pv.Harnesses) != 2 || (*pv.Harnesses)[1].Name != "other" {
+		if pv.Harnesses == nil || len(*pv.Harnesses) != 2 || (*pv.Harnesses)[0].Name != "antigravity" {
 			t.Errorf("the harnesses to choose from: %+v", pv.Harnesses)
 		}
 	})
 
 	t.Run("T161d a labelled run is on its profile's harness", func(t *testing.T) {
-		for label, other := range map[string]bool{"angband:e2e-me": false, "angband:e2e-other": true} {
+		for label, other := range map[string]bool{"angband:e2e-me": false, "angband:e2e-antigravity": true} {
 			n := E.newIssue(t, "T161d "+label)
 			E.labelIssue(t, aliceWriter, n, label)
 			s := E.waitIssue(t, n, 3*time.Minute, "done", func(s issueState) bool { return slices.Contains(s.labels, "angband:done") })
-			// The command of e2e-other fails unless it has its harness's variable, and none of claude's.
+			// The command of e2e-antigravity fails unless it has its harness's variable, and none of claude's.
 			if !hasComment(s, "succeeded") {
 				t.Errorf("%s: comments %q", label, s.comments)
 			}
