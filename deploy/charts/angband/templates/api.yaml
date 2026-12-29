@@ -46,8 +46,9 @@ rules:
 - {apiGroups: [angband.io], resources: [repositories], verbs: [create, update, delete]}   # those users declare (the policy below)
 {{- end }}
 - {apiGroups: [angband.io], resources: [agentgrants], verbs: [create, update, patch]}   # the users' (decision 33; the policy below)
-- {apiGroups: [angband.io], resources: [githubinstallations], verbs: [list]}   # which owners a grant names in full (step 14b)
+- {apiGroups: [angband.io], resources: [githubinstallations], verbs: [get, list]}   # which owners a grant names in full (step 14b)
 - {apiGroups: [angband.io], resources: [anthropicorganizations], verbs: [list]}   # which an organization may be linked to (step 16c)
+- {apiGroups: [angband.io], resources: [googlecloudprojects], verbs: [get]}   # the one an agent's organization is linked to (step 18d3)
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

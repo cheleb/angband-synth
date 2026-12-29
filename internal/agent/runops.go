@@ -51,6 +51,18 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 	if o.Deadline == 0 {
 		o.Deadline = cfg.RunDeadline()
 	}
+	profile, err := cfg.Profile(o.Profile)
+	if err != nil {
+		return "", err
+	}
+	creds, err := cfg.CredentialsOf(profile)
+	if err != nil {
+		return "", err
+	}
+	project, err := c.googleEnv(ctx, creds, creds.Chosen(o.Credentials), o.Owner)
+	if err != nil {
+		return "", err
+	}
 	gw, err := c.KC.CoreV1().Services(cfg.Gateway.Namespace).Get(ctx, cfg.Gateway.Name, metav1.GetOptions{})
 	if err != nil {
 		return "", fmt.Errorf("the egress gateway's Service (its address goes in the run's hostAliases): %w", err)
@@ -61,7 +73,7 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 	r := RunSpec{
 		Spec: Spec{Name: name, Namespace: c.Namespace, Owner: o.Owner, Repo: o.Repo, Profile: o.Profile,
 			ExpiresAt: time.Now().Add(o.Deadline + GrantMargin), GatewayIP: gw.Spec.ClusterIP, Credentials: o.Credentials,
-			Scoped: o.Scoped},
+			Scoped: o.Scoped, Project: project},
 		Deadline: o.Deadline, TTL: cfg.RunTTL(), Command: o.Command, Labels: o.Labels, Annotations: o.Annotations,
 	}
 	grant, err := RunGrant(cfg, r)

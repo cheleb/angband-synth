@@ -11,6 +11,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
@@ -96,6 +97,25 @@ func TestAnthropicLinks(t *testing.T) {
 	if st, b := grant(); st != 409 || !strings.Contains(b, "org-b is linked to no Anthropic organization") {
 		t.Errorf("a grant on org-b unlinked: %d %s", st, b)
 	}
+	// A Google Cloud project alone is enough (plans/antigravity-harness.md, step 18d3), once it's accepted.
+	google := func(v string) {
+		must[*unstructured.Unstructured](t)(installs.Patch(ctx, "org-b", types.MergePatchType, []byte(`{"spec":{"google":`+v+`}}`), metav1.PatchOptions{}))
+	}
+	google(`"gcp"`)
+	projects := dyn.Resource(v1alpha1.GoogleCloudProjectResource)
+	gcp := must[*unstructured.Unstructured](t)(projects.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "angband.io/v1alpha1", "kind": "GoogleCloudProject", "metadata": map[string]any{"name": "gcp"},
+		"spec": map[string]any{"projectId": "acme-gemini", "projectNumber": "100000000001", "pool": "angband", "provider": "cluster"}}}, metav1.CreateOptions{}))
+	if st, b := grant(); st != 409 || !strings.Contains(b, "Google Cloud project gcp, which isn't ready") {
+		t.Errorf("a grant on org-b, its Google Cloud project not checked: %d %s", st, b)
+	}
+	_ = unstructured.SetNestedSlice(gcp.Object, []any{map[string]any{"type": "Accepted", "status": "True", "reason": "Valid",
+		"message": "ok", "observedGeneration": gcp.GetGeneration(), "lastTransitionTime": "2026-12-29T00:00:00Z"}}, "status", "conditions")
+	must[*unstructured.Unstructured](t)(projects.UpdateStatus(ctx, gcp, metav1.UpdateOptions{}))
+	if st, b := grant(); st != 200 {
+		t.Errorf("a grant on org-b, linked to a Google Cloud project only: %d %s", st, b)
+	}
+	google("null")
 	if st, b := api(alice, "PUT", "/v1/users/"+bobID+"/federated/org-b", `{"agents":false}`); st != 200 {
 		t.Errorf("taking it back: %d %s", st, b)
 	}

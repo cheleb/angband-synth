@@ -138,6 +138,9 @@ one more catalog secret, that host routed to the real Google.
         project in the agent's environment (decision 9), refusals in words before angband-authz's; `agy`'s wrapper on this route (decision 10).
         - **e2e:** Alice, granted, starts one; Bob isn't, and is told what to ask for. By hand, the real `agy` in kind against the fakes.
         - **On OrbStack:** an agent, then a labelled Orca run, on the organization's project.
+        - *As built:* `agy` takes the project from its credentials file, not from `GOOGLE_CLOUD_PROJECT`, so the wrapper writes the agent's own file. The wrapper goes
+          this way when it sees a project and no key: `AGY_ADC_AUTH` stays the image's business. Two more hosts are refused in the pod at once: `agy` waited a
+          minute for them at each start. A grant of the organization's access now also needs only one of the two links.
     - **18e, the admin's side** (`internal/api`, `cmd/angband`, the web UI): add a `GoogleCloudProject` and link it, as 16c and 17e; guide pages;
       `docs/installation.md`.
     - **18f, Google sign-in, later:** a `gemini=subscription` choice, if 18a allows it.

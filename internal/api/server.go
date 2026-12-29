@@ -161,7 +161,7 @@ func (s *Server) actAs(u userdir.User) (*agent.Client, error) {
 	}
 	// The grants are the API's to write (decision 33): what it checked with GitHub, held by its admission policy.
 	return &agent.Client{KC: kc, Dyn: dyn, REST: cfg, Namespace: agent.UserNamespace(u.ID),
-		Grants: s.OwnDyn, GrantLabels: map[string]string{LabelCreatedBy: CreatedByAPI, LabelUser: u.ID}}, nil
+		Links: s.OwnDyn, Grants: s.OwnDyn, GrantLabels: map[string]string{LabelCreatedBy: CreatedByAPI, LabelUser: u.ID}}, nil
 }
 
 // GetInfo is the API's version and how to log in.

@@ -284,10 +284,11 @@ func (s *Server) UpdateUser(ctx context.Context, req gen.UpdateUserRequestObject
 	return gen.UpdateUser200JSONResponse(u), nil
 }
 
-// SetUserFederated grants a user the organization's Claude access in one GitHub organization, for their agents, their
+// SetUserFederated grants a user the organization's access (to Claude and Gemini, whichever it's linked to) in one GitHub organization, for their agents, their
 // runs or both, or takes it back (neither), as the admin asking (plans/several-organizations.md, step 15). An admin
 // may grant themselves: they may already give any trigger the organization's access. Only on an organization with an
-// Anthropic organization (plans/anthropic-organizations.md, decision 8); taking it back, always.
+// Anthropic organization (plans/anthropic-organizations.md, decision 8) or a Google Cloud project
+// (plans/antigravity-harness.md, decision 11); taking it back, always.
 func (s *Server) SetUserFederated(ctx context.Context, req gen.SetUserFederatedRequestObject) (gen.SetUserFederatedResponseObject, error) {
 	ss := sessionOf(ctx)
 	if req.Body == nil {
@@ -317,7 +318,16 @@ func (s *Server) SetUserFederated(ctx context.Context, req gen.SetUserFederatedR
 			return nil, err
 		}
 		if why := in.NoAnthropic(req.Owner); why != "" {
-			return nil, conflict("%s: the organization's access there has no Anthropic organization to come from. Link it first (angband organizations anthropic %s <name>)", why, req.Owner)
+			_, noGoogle, err := ss.agents.GoogleProjectOf(ctx, req.Owner)
+			if err != nil {
+				return nil, err
+			}
+			if noGoogle != "" && noGoogle != why {
+				why += ", and " + noGoogle
+			}
+			if noGoogle != "" {
+				return nil, conflict("%s: the organization's access there has nowhere to come from. Link it first (angband organizations anthropic %s <name>)", why, req.Owner)
+			}
 		}
 		if !slices.Contains(x.Spec.Organizations, owner) {
 			return nil, conflict("%s isn't granted %s: grant it first (angband users organizations %s %s grant)", x.Spec.GitHub, req.Owner, x.Spec.GitHub, req.Owner)

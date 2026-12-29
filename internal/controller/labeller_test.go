@@ -70,6 +70,17 @@ func TestLabellerFederatedGrant(t *testing.T) {
 			t.Errorf("starts %+v", w.runs.starts)
 		}
 	})
+	t.Run("another provider, no grant for runs: her own key, the provider's default", func(t *testing.T) {
+		w := labellerWorld(t, false)
+		w.withoutRuns()
+		w.runs.credentials = agent.Credentials{"gemini": {Default: "personal", Choices: map[string]agent.Credential{
+			"personal": {Secret: "GEMINI_API_KEY"}, "federated": {Secret: "GOOGLE_FEDERATED", ByGrant: true}}}}
+		w.runs.prefs = map[string]map[string]string{aliceNS: {"gemini": "federated"}}
+		w.start("ghp_alice", "angband:me")
+		if len(w.runs.starts) != 1 || w.runs.starts[0].Credentials["gemini"] != "personal" {
+			t.Errorf("starts %+v", w.runs.starts)
+		}
+	})
 	t.Run("no subscription to fall back to: refused", func(t *testing.T) {
 		w := labellerWorld(t, true)
 		w.withoutRuns()

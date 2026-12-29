@@ -96,6 +96,7 @@ agents:
       default: personal
       choices:
         personal: {secret: GEMINI_API_KEY, env: {GEMINI_API_KEY: ANGBAND_PH_GEMINI_API_KEY}, hosts: [generativelanguage.googleapis.com]}
+        federated: {secret: GOOGLE_FEDERATED, env: {CLOUDSDK_AUTH_ACCESS_TOKEN: ANGBAND_PH_GOOGLE_FEDERATED}, hosts: [aiplatform.googleapis.com, oauth2.googleapis.com], byGrant: true}   # the organization's
   harnesses:
     antigravity: {image: "angband-agent-antigravity:dev", credentials: [gemini]}
   # The profiles are declared on the web UI (Admin → Profiles, docs/guide/16-web.md): orca, for Orca

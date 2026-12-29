@@ -223,8 +223,10 @@ angband users                                                            # FEDER
 - **On the `User`**, as `spec.federated`: the organization's login, lower-cased, to what it covers. The chart never
   renders it, so ArgoCD leaves it as it is. The web UI's *Admin*, *Users* does the same
   ([page 16](16-web.md#the-users-for-the-admins)); a user sees their own in `GET /v1/me`.
+- **One grant covers Claude and Gemini (18d3):** whichever the organization is linked to, an Anthropic organization, a Google Cloud project
+  ([page 4](04-credential-sources.md#google-cloud-projects)) or both. So linking a project opens it to everyone already granted there.
 - **Only where it can come from (16c):** on an organization linked to an Anthropic organization (`angband
-  organizations anthropic <org> <name>`, [page 4](04-credential-sources.md#more-anthropic-organizations)), or an
+  organizations anthropic <org> <name>`, [page 4](04-credential-sources.md#more-anthropic-organizations)) or a Google Cloud project, or an
   old catalog's own installation while the catalog has an Anthropic organization of its own (step 17); elsewhere
   `409`, saying so. Taking it back always works.
 - **Only in an organization they are granted** (above; `409` otherwise). A grant from before that rule stays.
@@ -236,7 +238,7 @@ angband users                                                            # FEDER
     organization, for agents: `403`, with what to do (`--anthropic personal`, or ask an admin).
   - **The controller**, for a labeller's run: without the grant for runs, the labeller's subscription instead (then
     `controller.allowPersonal` decides), or refused with what to do in the issue's comment.
-  - **angband-authz**, for any grant in a user's namespace holding an `anthropic-wif` secret: `FederatedNotGranted`
+  - **angband-authz**, for any grant in a user's namespace holding an `anthropic-wif` or `google-wif` secret: `FederatedNotGranted`
     unless that user has the grant on the organization the grant names (its annotation `angband.io/repo`, which its
     scopes must agree with), for agents, or for runs if the controller wrote it. It watches the `User`s: a grant
     taken back stops a running agent's access within seconds. A grant from before 15b names no repository: an

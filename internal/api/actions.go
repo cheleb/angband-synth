@@ -60,9 +60,10 @@ func (s *Server) UpAgent(ctx context.Context, req gen.UpAgentRequestObject) (gen
 		return nil, err
 	}
 	// The organization's access only with an admin's grant on the repository's organization (step 15b), and only
-	// where that organization has an Anthropic organization (plans/anthropic-organizations.md, decision 8).
-	o.Granted = func(prov, choice string) error {
-		if err := mayUseFederated(ss.user, o.Owner, prov, choice); err != nil {
+	// where that organization has an Anthropic organization (plans/anthropic-organizations.md, decision 8). Up itself
+	// checks the link to a Google Cloud project, as it needs the project.
+	o.Granted = func(prov, choice string, pr agent.Provider) error {
+		if err := mayUseFederated(ss.user, o.Owner, prov, choice, pr); err != nil || pr.Choices[choice].Google() {
 			return err
 		}
 		return noAnthropic(ss.agents.Installations, o.Owner, prov, choice)

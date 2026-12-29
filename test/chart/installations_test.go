@@ -81,8 +81,9 @@ func TestWritersReadInstallations(t *testing.T) {
 		kind, name string
 		want       []string
 	}{
-		{"ClusterRole", "angband-api", []string{"githubinstallations:list"}},
+		{"ClusterRole", "angband-api", []string{"githubinstallations:get", "githubinstallations:list", "googlecloudprojects:get"}},
 		{"ClusterRole", "angband-users", []string{"githubinstallations:list", "githubinstallations:watch"}},
+		{"ClusterRole", "angband-controller-users", []string{"githubinstallations:get", "googlecloudprojects:get"}}, // a run's project (18d3)
 		{"Role", "angband-controller", []string{"configmaps/angband-agents/angband-controller-repositories:get"}},
 	} {
 		got := rulesOf(objs, c.kind, c.name)

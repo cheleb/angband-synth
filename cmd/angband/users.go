@@ -107,11 +107,11 @@ func (c *cli) users(ctx context.Context, b backend, pos []string, yes bool) int 
 		if pos[3] == "grant" {
 			done, err = "granted "+pos[2], a.GrantUserOrganization(ctx, u.Id.String(), pos[2])
 		} else {
-			done, err = "no longer granted "+pos[2]+", nor the organization's Claude access there", a.RevokeUserOrganization(ctx, u.Id.String(), pos[2])
+			done, err = "no longer granted "+pos[2]+", nor the organization's access there", a.RevokeUserOrganization(ctx, u.Id.String(), pos[2])
 		}
 	case "federated":
 		cov := federatedCovers[pos[3]]
-		done, err = "the organization's Claude access in "+pos[2]+": "+pos[3], a.SetUserFederated(ctx, u.Id.String(), pos[2], cov[0], cov[1])
+		done, err = "the organization's access in "+pos[2]+": "+pos[3], a.SetUserFederated(ctx, u.Id.String(), pos[2], cov[0], cov[1])
 	}
 	if err != nil {
 		return c.fail(err)
