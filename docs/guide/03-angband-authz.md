@@ -86,7 +86,7 @@ secrets:
 | A secret's value is missing, or its source isn't configured | **Only that secret is unavailable**: requests using it get `credential unavailable for secret X`, everything else works. (At first, one missing value rejected the whole catalog, and after a restart *every* request was denied.) |
 | A minting source fails (Anthropic 401, GitHub 404) | That request is denied, never forwarded (`UAEX`), and the next request retries (T36, T47) |
 | Configuration left as a placeholder (`fdrl_...`, `__WIF_RULE_ID__`) | Treated as "not configured", never sent upstream. IDs are checked as `<prefix><letters and digits>`. |
-| A token URL in the catalog points elsewhere | Refused: token endpoints must be `https` on `api.anthropic.com` or `api.github.com`; more only through the Deployment's `ANGBAND_EXTRA_TOKEN_HOSTS` (T55). |
+| A token URL in the catalog points elsewhere | Refused: token endpoints must be `https` on `api.anthropic.com` or `api.github.com`; more only through the Deployment's `ANGBAND_EXTRA_TOKEN_HOSTS` (T55). Google's is in no catalog: it's fixed in the program. |
 
 **Keep internal details out of what the agent sees.** The 403 body carries a short reason (`angband-authz: credential unavailable for secret X`). The detail (for example `token exchange: HTTP 401 …`) goes to the log only.
 
@@ -106,6 +106,7 @@ The fields to grep for:
 | `githubinstallation status` / `organization installations changed` / `organization installation removed` | `installation`, `accepted`, `reason`, `message` / `accepted` (the owners) |
 | `anthropic organizations changed` / `anthropic organization removed` | `accepted` (the accepted `AnthropicOrganization`s' names) / `organization` |
 | `anthropicorganization status` / `anthropicorganization check: Anthropic unreachable, keeping it accepted` (warn) | `organization`, `accepted`, `reason`, `message` / `organization`, `err` ([page 4](04-credential-sources.md#more-anthropic-organizations)) |
+| `googlecloudproject status` / `googlecloudproject check: Google unreachable, keeping it accepted` (warn) | `project`, `accepted`, `reason`, `message` / `project`, `err` ([page 4](04-credential-sources.md#google-cloud-projects)) |
 | `agentgrant loaded` / `agentgrant status` / `agentgrant removed` | `grant`, `generation`, `accepted`, `reason`, `message` |
 | `pod mapped` / `pod removed` | `ip`, `pod`, `agent` |
 | `status writer: leading` / `not leading` / `another replica leads` | `lease`, `identity`, `leader` |

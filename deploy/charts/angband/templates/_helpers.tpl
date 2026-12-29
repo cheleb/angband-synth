@@ -35,12 +35,18 @@ angband-cache
 {{ toJson $out }}
 {{- end }}
 
-{{/* The hosts the gateway passes through by SNI on 8444: angband-authz's token endpoints, angband-cache's hosts and
-     angband-api's GitHub. */}}
+{{/* The hosts the gateway passes through by SNI on 8444: angband-authz's token endpoints (the providers' and
+     tokenHosts), angband-cache's hosts and angband-api's GitHub. */}}
 {{- define "angband.passthroughHosts" -}}
 {{- $out := list -}}
 {{- $gh := include "angband.apiGitHubHosts" . | fromJsonArray -}}
 {{- range .Values.providers }}{{ if or .tokenEndpoint (eq (include "angband.cacheBackend" .) "angband-cache") (has .host $gh) }}{{ $out = append $out .host }}{{ end }}{{ end -}}
+{{- $providers := list -}}
+{{- range .Values.providers }}{{ $providers = append $providers .host }}{{ end -}}
+{{- range .Values.tokenHosts -}}
+{{- if has . $providers }}{{ fail (printf "tokenHosts: %s is a provider: set its tokenEndpoint instead" .) }}{{ end -}}
+{{- $out = append $out . -}}
+{{- end -}}
 {{ toJson $out }}
 {{- end }}
 

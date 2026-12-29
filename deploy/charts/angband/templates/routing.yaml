@@ -55,6 +55,27 @@ spec:
     route: [{destination: {host: {{ . }}, port: {number: 443}}}]
   {{- end }}
 {{- end }}
+{{- range .Values.tokenHosts }}
+---
+# {{ . }}: angband-authz's token traffic only (tokenHosts), through the pass-through listener.
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: {{ include "angband.hostName" . }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  hosts: [{{ . }}]
+  exportTo: ["."]
+  location: MESH_EXTERNAL
+  resolution: DNS
+  ports:
+  - {number: 443, name: tls, protocol: TLS}
+  {{- if $.Values.testUpstreams.enabled }}
+  endpoints:                     # TEST ONLY: the fake upstream (testUpstreams)
+  - address: {{ required "testUpstreams.address" $.Values.testUpstreams.address }}
+  {{- end }}
+{{- end }}
 {{- $apiGitHub := include "angband.apiGitHubHosts" . | fromJsonArray }}
 {{- $providerHosts := list }}
 {{- range .Values.providers }}{{ $providerHosts = append $providerHosts .host }}{{ end }}

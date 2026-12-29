@@ -47,7 +47,8 @@ func testFake(t *testing.T, gitRoot string) *Fake {
 		APIKey: "sk-ant-api03-fakekey", Subscriptions: map[string]string{"sk-ant-oat01-fakeoauth": "alice", "sk-ant-oat01-bob": "bob"}, FederationRuleID: "fdrl_fake0001", OrganizationID: "org-fake",
 		Federations: map[string]string{"fdrl_fake0002": "org-fake-2"},
 		Issuer:      "https://kubernetes.default.svc.cluster.local", Subject: "system:serviceaccount:angband-egress:angband-authz",
-		JWKS: StaticKeys{"k1": &clusterKey.PublicKey},
+		GoogleProviders: []string{googleProvider},
+		JWKS:            StaticKeys{"k1": &clusterKey.PublicKey},
 	})
 }
 

@@ -201,7 +201,8 @@ spec:
 # yet, labelled as the API's, named after its owner, signed by github-app-<env>_<owner>; then set its installation,
 # and nothing else; and delete one of the API's. An operator's own (no label), and the catalog's, are neither's. On any
 # of them, the API's or an operator's, its link to an Anthropic organization (spec.anthropic,
-# plans/anthropic-organizations.md, step 16c), alone: angband-api checks that the one it links to is ready.
+# plans/anthropic-organizations.md, step 16c), alone: angband-api checks that the one it links to is ready. Its link to
+# a Google Cloud project (spec.google) is an operator's, until angband-api has it (plans/antigravity-harness.md, 18e).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -221,6 +222,7 @@ spec:
       request.operation == 'UPDATE' &&
       object.spec.owner == oldObject.spec.owner && object.spec.clientId == oldObject.spec.clientId &&
       object.spec.?installationId == oldObject.spec.?installationId && object.spec.signer == oldObject.spec.signer &&
+      object.spec.?google == oldObject.spec.?google &&
       object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
       object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
   validations:
@@ -230,13 +232,13 @@ spec:
     message: "the created-by label is angband-api"
   - expression: >-
       request.operation != 'CREATE' ||
-      !has(object.spec.installationId) && !has(object.spec.anthropic) &&
+      !has(object.spec.installationId) && !has(object.spec.anthropic) && !has(object.spec.google) &&
       object.spec.signer.transit.key == '{{ printf "github-app-%s_" .Values.secretStore.env }}' + object.metadata.name
-    message: "a new organization has no installation nor Anthropic organization yet, and its key is github-app-{{ .Values.secretStore.env }}_<owner>"
+    message: "a new organization has no installation, nor Anthropic organization, nor Google Cloud project yet, and its key is github-app-{{ .Values.secretStore.env }}_<owner>"
   - expression: >-
       request.operation != 'UPDATE' || variables.linkOnly ||
       object.spec.clientId == oldObject.spec.clientId && object.spec.signer == oldObject.spec.signer &&
-      object.spec.?anthropic == oldObject.spec.?anthropic &&
+      object.spec.?anthropic == oldObject.spec.?anthropic && object.spec.?google == oldObject.spec.?google &&
       object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
       object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
     message: "only its installation, or its Anthropic organization, may change: one at a time"
