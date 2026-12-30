@@ -51,12 +51,13 @@ Beside it: *Organizations*, *AI providers* and *Profiles* ([the plan](../../plan
 - **Let back in** makes a suspended user active again; **Approve** does the same for one who signed up with
   `angband signup` and waits. They log in again.
 - **Not your own state:** another admin changes it.
-- **Organizations** (active and suspended users): those they work in, granted from the ones Angband knows, and taken back
+- **Works in** (active and suspended users): their organizations, granted from the ones Angband knows, and taken back
   (asked first), as `angband users organizations` does ([page 14](14-users.md#the-organizations-a-user-works-in-by-grant)).
   **Required:** without one, they start no agent and declare no repository there. Grant it once someone is approved.
-- **The organization's Claude access** (active and suspended users): granted in one of those organizations, for their agents,
-  their runs or both, and taken back, as `angband users federated` does ([page 14](14-users.md#the-organizations-claude-access-by-grant)).
+- **Whose Claude and Gemini access they use there:** their own subscription or key, or the organization's, for their agents,
+  their runs or both. ***Change*** sets it, as `angband users federated` does ([page 14](14-users.md#the-organizations-claude-access-by-grant)).
   An admin may grant themselves.
+- **Each organization's name leads to its page,** which has the same rows, by person.
 - **angband-api decides,** at each call, as the admin: the page doesn't check who is one, it only hides itself from
   others. A user who calls it anyway is refused by Kubernetes.
 
@@ -95,7 +96,9 @@ phases as a repository:
 ### The organizations, for the admins
 
 *Admin*, **Organizations** (step 14e, with `api.organizations.enabled`) shows the GitHub organizations Angband works in,
-each with its state (`ready`, `installing`, `checking`, `refused` and why), and onboarding another, with GitHub's App
+a line each: its state (`ready`, `installing`, `checking`, `refused` and why) and its links. Its name leads to **its own page,
+`organizations/<org>`**: its state, where its Claude and Gemini access comes from, and *Who works here*, each with whose access they use
+(*Let someone in*, *Change*, *Take back*). The list also has onboarding another, with GitHub's App
 manifest flow ([onboard-organization.md](../onboard-organization.md#through-angband-api)). The App's key goes from
 GitHub to angband-api to the store: neither the browser nor the web UI holds it.
 
@@ -105,13 +108,13 @@ GitHub to angband-api to the store: neither the browser nor the web UI holds it.
   GitHub (`form-action https://github.com`), where every other page's says `form-action 'none'`.
 - **GitHub sends the browser back to `organizations/<org>`,** a page of the app: once with a code, which the page
   gives to the web UI, then to angband-api, before going on to the App's installation; once more with the
-  installation's ID. The page then shows the state until angband-authz has checked it. The session's cookie is
+  installation's ID. The page then shows the state until angband-authz has checked it, and is the organization's page from there on. The session's cookie is
   `SameSite=Strict`, so GitHub's redirect itself carries none; the page's own calls, from Angband's origin, do.
 - ***Remove*** (asked first), for one onboarded here: its agents and runs lose GitHub at once. Its key stays in the
   store, and the App on GitHub: the operator's (`scripts/store.sh delete-app-key`). The catalog's organization and
   one applied by hand are listed, not changed here.
 - ***Claude, the organization's access*** (step 16c): where each one's `federated` comes from: the Anthropic
-  organization it's linked to (with its state), or none. *Its Anthropic organization* offers the ready ones and
+  organization it's linked to (with its state), or none. *Change* offers the ready ones and
   *none*; **Link** (or **Unlink**) writes it through angband-api. An old catalog's own installation (one with an
   installation of its own, before step 17) has no link: *the catalog's, as said above*, until an operator makes it
   an object ([catalog-free-organizations.md](../../plans/catalog-free-organizations.md)).

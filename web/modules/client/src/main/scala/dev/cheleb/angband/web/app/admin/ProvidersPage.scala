@@ -6,7 +6,7 @@ import dev.cheleb.angband.web.Pages
 /**
  * Where the organizations' own Claude and Gemini access comes from, for the
  * admins: the Anthropic organizations and the Google Cloud projects. A GitHub
- * organization is linked to one on `OrganizationsPage`.
+ * organization is linked to one on `OrganizationPage`.
  */
 object ProvidersPage:
 

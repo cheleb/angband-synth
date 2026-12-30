@@ -42,7 +42,11 @@ export default defineConfig({
   server: {
     // And where GitHub sends the browser back.
     // ws: the terminal's WebSocket.
-    proxy: { "/api": { target: "http://localhost:8080", ws: true }, "/login/callback": "http://localhost:8080" },
+    proxy: {
+      "/api": { target: "http://localhost:8080", ws: true },
+      "/login/callback": "http://localhost:8080",
+      "/onboard": "http://localhost:8080", // the server's own page, with its own policy
+    },
   },
   build: {
     sourcemap: true,

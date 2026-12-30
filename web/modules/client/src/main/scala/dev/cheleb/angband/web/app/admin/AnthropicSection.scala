@@ -12,10 +12,10 @@ import zio.*
 /**
  * Where Claude's access comes from, for the admins: the Anthropic organizations
  * (step 17e), each with its check, by angband-authz, and the GitHub
- * organizations linked to it (on `OrganizationsPage`); one added here and
- * linked by none may be removed. Adding one needs its IDs, from its Anthropic
- * Console, where its admins have set up a federation rule that trusts this
- * cluster: without it, it's only refused.
+ * organizations linked to it (on `OrganizationPage`); one added here and linked
+ * by none may be removed. Adding one needs its IDs, from its Anthropic Console,
+ * where its admins have set up a federation rule that trusts this cluster:
+ * without it, it's only refused.
  */
 object AnthropicSection:
 
@@ -64,7 +64,8 @@ object AnthropicSection:
       a.detail.map(d => p(cls := "request-when", d)),
       p(
         cls := "request-when",
-        if a.linkedBy.isEmpty then "Linked by no GitHub organization." else s"Linked by ${a.linkedBy.mkString(", ")}."
+        if a.linkedBy.isEmpty then "Linked by no GitHub organization."
+        else span("Linked by ", OrganizationsPage.named(a.linkedBy), ".")
       ),
       ActionButton.errorText(error.signal),
       Option.when(a.managed && a.linkedBy.isEmpty)(

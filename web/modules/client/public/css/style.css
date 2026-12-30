@@ -1546,28 +1546,96 @@ body:has(.agents-page) header.app-header a {
   margin: 0;
 }
 
-/* What a user is granted: their organizations, and the organization's Claude access there. */
-.user-federated {
-  margin-top: 1.5rem;
+/* An organization's page: its state, its links, its people. */
+.admin-card {
+  margin-top: 1rem;
+  padding: 1.25rem;
+  border: 1px solid #3b3634;
+  border-radius: 0.5rem;
+  background: #171312;
 }
 
-.user-federated h3 {
+.organizations-page .admin-card h2 {
+  margin: 0 0 0.75rem;
+}
+
+.organizations-page > div > p > a,
+.admin-card .agent-head > a {
+  color: #ffb06a;
+}
+
+.organization-link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  align-items: center;
+  margin-top: 0.5rem;
+}
+
+.organization-link p {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
+/* Someone in an organization: a row of the person's, and of the organization's. */
+.user-item .grants {
+  margin-top: 1.25rem;
+}
+
+.grants h3 {
   margin: 0 0 0.5rem;
   font-size: 1rem;
 }
 
-.user-federated ul {
-  display: grid;
-  gap: 0.5rem;
+.requests-page .grants ul {
+  gap: 0;
   margin: 0 0 0.75rem;
 }
 
-.user-federated li {
+.requests-page .grants li {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 1rem;
+  gap: 0.25rem 0.75rem;
   align-items: center;
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem 0;
+  border: 0;
+  border-bottom: 1px solid #3b3634;
+  border-radius: 0;
+}
+
+.grant-name {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex: 1 1 10rem;
+}
+
+.grant-access {
+  flex: 1 1 14rem;
+  color: #a9a7a2;
+  font-size: 0.875rem;
+}
+
+.grant-boxes {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+/* A list's buttons are small; what they open takes the whole line. */
+:is(.grant, .organization-link) > :is(.asking, .opening) {
+  margin: 0;
+}
+
+:is(.grant, .organization-link) > :is(.asking, .opening):has(.request-actions) {
+  flex: 1 0 100%;
+}
+
+:is(.grant, .organization-link) > :is(.asking, .opening) > .scene-button {
+  height: auto;
+  min-height: 34px;
+  padding: 0 0.75rem;
+  font-size: 12px;
 }
 
 /* The admins' profiles (step 12c). */

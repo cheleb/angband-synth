@@ -656,15 +656,16 @@ final class FakeAngbandApi private (
     .serverLogic(_ => (owner, choice) => state.modify(_.linkGoogle(owner, choice.name)))
 
   /**
-   * GitHub's page that makes an App from a manifest: it sends the browser back
-   * to the manifest's `redirect_url`, with the code and the state.
+   * GitHub's page that makes an App from a manifest: its button sends the
+   * browser back to the manifest's `redirect_url`, with the code and the state.
+   * A page, as GitHub's, not a redirect: the policy of the page that posts here
+   * would block that.
    */
   private val manifestForm = endpoint.post
     .in("organizations" / path[String]("owner") / "settings" / "apps" / "new")
     .in(query[String]("state"))
     .in(formBody[Map[String, String]])
-    .out(statusCode(StatusCode.Found))
-    .out(header[String](HeaderNames.Location))
+    .out(htmlBodyUtf8)
     .errorOut(stringBody)
     .serverLogic[Task]((owner, onboarding, form) =>
       ZIO.succeed(
@@ -673,6 +674,10 @@ final class FakeAngbandApi private (
           .flatMap(_.fromJson[zio.json.ast.Json.Obj].toOption)
           .flatMap(_.get("redirect_url").flatMap(_.asString))
           .map(back => s"$back${if back.contains('?') then '&' else '?'}code=c-$owner&state=$onboarding")
+          .map(_.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;"))
+          .map(to =>
+            s"""<!DOCTYPE html><title>Not GitHub</title><h1>Not GitHub: a new App</h1><p><a href="$to">Create it</a>"""
+          )
           .toRight("Invalid GitHub App configuration")
       )
     )
@@ -1113,7 +1118,9 @@ object FakeAngbandApi:
               managed = true,
               "installing",
               app = Some(s"Iv23.$slug"),
-              installUrl = Some(s"$self/apps/$slug/installations/new")
+              installUrl = Some(s"$self/apps/$slug/installations/new"),
+              anthropic = Some(AnthropicLink(state = "none")),
+              google = Some(GoogleLink(state = "none"))
             )
             (
               Right(o),

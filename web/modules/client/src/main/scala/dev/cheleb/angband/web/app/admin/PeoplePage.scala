@@ -96,13 +96,13 @@ object PeoplePage:
             )
           case _ => emptyNode
       ,
-      Option.when(member.state != "pending")(organizations(member, known, load)),
-      Option.when(member.state != "pending")(federated(member, load))
+      Option.when(member.state != "pending")(organizations(member, known, load))
     )
 
   /**
-   * The GitHub organizations they work in: taking one back, and granting one of
-   * those Angband works in (plans/granted-organizations.md).
+   * The GitHub organizations they work in, each with what the organization's
+   * Claude and Gemini access covers there, and granting one of those Angband
+   * works in (plans/granted-organizations.md).
    */
   private def organizations(
     member: Member,
@@ -111,33 +111,18 @@ object PeoplePage:
   ): HtmlElement =
     val error  = Var(Option.empty[String])
     val chosen = Var("")
-    val left   = known.map(_.filterNot(o => member.organizations.contains(o.toLowerCase)))
+    val left   = known.map(_.filterNot(member.worksIn))
     def grant  = chosen.now() match
       case ""    => ZIO.succeed(error.set(Some("Which organization?")))
       case owner => UserEndpoint.grant((member.id, owner)) *> load
     div(
-      cls := "user-federated",
-      h3("Organizations"),
-      if member.organizations.isEmpty then p(cls := "request-when", "None yet: grant those they work in.")
+      cls := "grants",
+      h3("Works in"),
+      if member.organizations.isEmpty then
+        p(cls := "request-when", "No organization yet: they start nothing until one is granted.")
       else
         ul(
-          member.organizations.map(o =>
-            li(
-              strong(o),
-              " ",
-              Forms.asking("Take back", error.writer)(
-                p(
-                  strong(member.github),
-                  s" no longer works in $o, and loses the organization's Claude and Gemini access there at once."
-                )
-              )(
-                ActionButton(UserEndpoint.revoke((member.id, o)) *> load, error.writer)(
-                  cls := "scene-button",
-                  s"Take back $o"
-                )
-              )
-            )
-          )
+          member.organizations.map(o => Grants.row(member, o, load)(a(href := s"/${Pages.organizations}/$o", o)))
         )
       ,
       child.maybe <-- left.map(all =>
@@ -147,65 +132,6 @@ object PeoplePage:
           )(ActionButton(grant, error.writer)(cls := "scene-button", s"Grant ${member.github}"))
         )
       ),
-      ActionButton.errorText(error.signal)
-    )
-
-  /**
-   * The organization's Claude and Gemini access (one grant for both, each only
-   * where it's linked), in the organizations they are granted: what each grant
-   * covers, taking one back, and granting one (step 15). Without a grant, the
-   * user's agents and runs there use their own subscription.
-   */
-  private def federated(member: Member, load: RIO[BackendClient, Unit]): HtmlElement =
-    val error                                    = Var(Option.empty[String])
-    val owner                                    = Var(member.organizations.headOption.getOrElse(""))
-    val agents                                   = Var(true)
-    val runs                                     = Var(false)
-    def set(org: String, a: Boolean, r: Boolean) =
-      UserEndpoint.federated((member.id, org, FederatedChange(a, r))) *> load
-    def grant =
-      if agents.now() || runs.now() then set(owner.now(), agents.now(), runs.now())
-      else ZIO.succeed(error.set(Some("Their agents, the runs their labels start, or both?")))
-    div(
-      cls := "user-federated",
-      h3("The organization's Claude and Gemini access"),
-      if member.federated.isEmpty then
-        p(cls := "request-when", "None: their agents and runs use their own subscription or key.")
-      else
-        ul(
-          member.federated.map(f =>
-            li(
-              span(
-                strong(f.owner),
-                ": ",
-                List(Option.when(f.agents)("agents"), Option.when(f.runs)("runs")).flatten.mkString(" and ")
-              ),
-              ActionButton(set(f.owner, false, false), error.writer)(
-                cls        := "scene-button secondary",
-                aria.label := s"Take back ${member.github}'s access in ${f.owner}",
-                "Take back"
-              )
-            )
-          )
-        )
-      ,
-      if member.organizations.isEmpty then
-        p(cls := "request-when", "It's granted in an organization they work in: grant that first.")
-      else
-        Forms.asking("Grant it in an organization", error.writer)(
-          Forms.field("GitHub organization", Forms.choice(member.organizations.map(o => o -> o), owner)),
-          label(
-            cls := "repository-field profile-check",
-            input(typ := "checkbox", checked <-- agents.signal, onInput.mapToChecked --> agents.writer),
-            span("Their agents")
-          ),
-          label(
-            cls := "repository-field profile-check",
-            input(typ := "checkbox", checked <-- runs.signal, onInput.mapToChecked --> runs.writer),
-            span("The runs their labels start")
-          )
-        )(ActionButton(grant, error.writer)(cls := "scene-button", s"Grant ${member.github}"))
-      ,
       ActionButton.errorText(error.signal)
     )
 
