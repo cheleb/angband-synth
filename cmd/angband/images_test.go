@@ -65,7 +65,7 @@ func TestImages(t *testing.T) {
 		out, err string
 	}{
 		{"images", 0, "docker.io/library/claude:dev", "not in the list: ghcr.io/acme/orca:1, the image of orca"},
-		{"images add both:dev", 0, "docker.io/library/both:dev: ready, with antigravity, claude", "a pod is reading"},
+		{"images add both:dev", 0, "docker.io/library/both:dev: ready, with antigravity, claude", "looking for the harnesses"},
 		{"images remove both:dev --yes", 0, "docker.io/library/both:dev: removed", ""},
 		{"images remove both:dev", 1, "", "nothing changed"}, // no answer to the question
 		{"images add bad:dev", 1, "docker.io/library/bad:dev: refused (its image has no harness)", ""},

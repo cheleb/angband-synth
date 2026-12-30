@@ -874,7 +874,7 @@ paths:
       summary: Add an image agents may run (an admin's)
       description: |
         By its name, as `docker pull` takes it; it's kept by its full name (`angband-agent-claude:dev` is
-        `docker.io/library/angband-agent-claude:dev`). Angband starts a pod on it, with no secret and no network, to read
+        `docker.io/library/angband-agent-claude:dev`). Angband looks inside it, giving it no secret and no network, to read
         which version of the agent image contract it follows and which harnesses it has: `inspecting`, then `ready`, or
         `refused` with why in `detail`. `400` (`invalid`) for a name that isn't one, or a registry the configuration
         doesn't allow; `409` (`conflict`) for one that is there already.

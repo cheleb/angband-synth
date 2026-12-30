@@ -96,7 +96,7 @@ func findImage(ctx context.Context, a api, image string) (gen.AgentImage, error)
 
 // waitImage waits for the end of an inspection, which pulls the image first.
 func (c *cli) waitImage(ctx context.Context, a api, i gen.AgentImage) int {
-	fmt.Fprintf(c.stderr, "%s: a pod is reading which harnesses it has…\n", i.Image)
+	fmt.Fprintf(c.stderr, "%s: looking for the harnesses it has…\n", i.Image)
 	for deadline := time.Now().Add(12 * time.Minute); i.State == gen.AgentImageStateInspecting && time.Now().Before(deadline); {
 		select {
 		case <-ctx.Done():
