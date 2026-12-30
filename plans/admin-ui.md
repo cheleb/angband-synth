@@ -1,6 +1,6 @@
 # Admin UI: an overview, and one page per organization
 
-**Status: accepted (2026-12-30).** After step 18, before OpenCode (step 19).
+**Status: accepted; steps A (#424), B (#426) and C built (2026-12-30), checked on OrbStack in [installation.md](../docs/installation.md), part AO.** After step 18, before OpenCode (step 19).
 
 **Goal:** an admin sees at once what needs them, and sets up an organization on one page. Today there are six tabs, one per kind of object: linking an organization is on *Organizations*, granting it is on *Users*, and nothing says what waits.
 
