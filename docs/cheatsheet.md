@@ -90,6 +90,7 @@ minted` with the new `key` fingerprint in angband-authz's log → delete the old
 | The first organization's `GitHubInstallation` (from `github-app.env`, the catalog's Transit key), linked | `scripts/render-installation.sh --first --anthropic <name> orbstack <Owner> \| kubectl apply -f -` |
 | An Anthropic organization (from `wif_<name>.env`) | `scripts/render-anthropic-organization.sh <name> \| kubectl apply -f -` |
 | An Anthropic organization, as an admin (its rule trusting this cluster) | `angband organizations anthropic add <name> --organization-id … --federation-rule fdrl_…`; `remove <name>` once unlinked |
+| An image agents may run, as an admin | `angband images add <image>`; `angband images` lists them; `inspect <image>` after its tag moved; `remove <image>` once no profile names it |
 | A Google Cloud project, as an admin (its pool trusting this cluster) | `angband organizations google add <name> --project-id … --project-number … --pool … --provider …`; `remove <name>` once unlinked |
 | … an organization's Gemini access from it, or from none | `angband organizations google <org> <name>`, `… <org> none` |
 | A new repository for agents (the App's installation; nothing in Angband) | [onboard-new-repo.md](onboard-new-repo.md) |

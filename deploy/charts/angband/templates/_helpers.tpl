@@ -242,6 +242,59 @@ is both personal and shared. A JSON list.
 {{- $image | default .root.Values.agents.image -}}
 {{- end }}
 
+{{/*
+An image by its full name, as Kubernetes reads it: internal/agent.FullImage, which test/chart compares with it.
+*/}}
+{{- define "angband.fullImage" -}}
+{{- $digest := "" -}}
+{{- $name := . -}}
+{{- if contains "@" . }}{{ $name = splitList "@" . | first }}{{ $digest = splitList "@" . | rest | join "@" }}{{ end -}}
+{{- $parts := splitList "/" $name -}}
+{{- $host := first $parts -}}
+{{- if or (eq (len $parts) 1) (not (or (contains "." $host) (contains ":" $host) (eq $host "localhost"))) }}{{ $host = "docker.io" }}{{ else }}{{ $parts = rest $parts }}{{ end -}}
+{{- if eq $host "index.docker.io" }}{{ $host = "docker.io" }}{{ end -}}
+{{- if and (eq $host "docker.io") (eq (len $parts) 1) }}{{ $parts = prepend $parts "library" }}{{ end -}}
+{{- $full := printf "%s/%s" $host (join "/" $parts) -}}
+{{- if and (not $digest) (not (contains ":" (last $parts))) }}{{ $full = printf "%s:latest" $full }}{{ end -}}
+{{- if $digest }}{{ $full = printf "%s@%s" $full $digest }}{{ end -}}
+{{- $full -}}
+{{- end }}
+
+{{/* An AgentImage's name, from its image's full name: internal/agent.ImageObjectName. */}}
+{{- define "angband.agentImageName" -}}
+{{- $last := splitList "@" . | first | splitList "/" | last | lower -}}
+{{- printf "%s-%s" (regexReplaceAll "[^a-z0-9]+" $last "-" | trunc 50 | trimAll "-") (sha256sum . | trunc 8) -}}
+{{- end }}
+
+{{/* agents.images.registries, checked: a registry, or a path in one; no scheme, no tag, no / at the end. */}}
+{{- define "angband.imageRegistries" -}}
+{{- $out := list -}}
+{{- range ((.Values.agents.images | default dict).registries | default list) -}}
+{{- if not (regexMatch "^(localhost|[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*)(:[0-9]{1,5})?(/[a-z0-9]+(([.]|_|__|-+)[a-z0-9]+)*)*$" .) }}{{ fail (printf "agents.images.registries: %q: want a registry, or a path in one, such as ghcr.io/acme" .) }}{{ end -}}
+{{- if not (regexMatch "^(localhost$|localhost/|[^/]*[.:])" .) }}{{ fail (printf "agents.images.registries: %q names no registry: Docker Hub's are docker.io/<account>, and local images docker.io/library/<name>" .) }}{{ end -}}
+{{- $out = append $out . -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end }}
+
+{{/* The images the configuration names, by their full names: the agents', the harnesses' and the profiles'. */}}
+{{- define "angband.agentImages" -}}
+{{- $all := list .Values.agents.image -}}
+{{- range $_, $h := .Values.agents.harnesses }}{{ $all = append $all (($h | default dict).image | default "") }}{{ end -}}
+{{- range $_, $p := .Values.agents.profiles }}{{ $all = append $all ($p.image | default "") }}{{ end -}}
+{{- $registries := include "angband.imageRegistries" . | fromJsonArray -}}
+{{- $out := list -}}
+{{- range $all | compact -}}
+{{- $full := include "angband.fullImage" . -}}
+{{- $repo := splitList "@" $full | first | regexFind "^[^/]+(/[^:/]+)*" -}}
+{{- $ok := not $registries -}}
+{{- range $registries }}{{ if or (eq $repo .) (hasPrefix (printf "%s/" .) $repo) }}{{ $ok = true }}{{ end }}{{ end -}}
+{{- if not $ok }}{{ fail (printf "the image %s, which the values name, is from none of agents.images.registries (%s)" $full (join ", " $registries)) }}{{ end -}}
+{{- $out = append $out $full -}}
+{{- end -}}
+{{- $out | uniq | sortAlpha | toJson -}}
+{{- end }}
+
 {{/* The API server, as a NetworkPolicy's peers: cluster.apiServer.ip and ips, each an address or a range. */}}
 {{- define "angband.apiServerPeers" -}}
 {{- $a := .Values.cluster.apiServer -}}

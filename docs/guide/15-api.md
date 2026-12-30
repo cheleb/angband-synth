@@ -279,6 +279,7 @@ With `api.organizations.enabled`, an admin adds a GitHub organization through Gi
 | `PUT /v1/organizations/{owner}/anthropic` `{name?}` | its link to an Anthropic organization (step 16c), on any object, onboarded here or by hand: only to one that is `ready`, `{}` for none. An old catalog's own installation (`409`) is made an object first (step 17). `GET /v1/organizations` says each one's `anthropic`: `none`, or the linked one's state (`missing` when it's gone); an old catalog's own has none, and a `detail` |
 | `GET /v1/anthropic-organizations` | the `AnthropicOrganization`s, by name and state: never their IDs |
 | `PUT /v1/organizations/{owner}/google` `{name?}` | its link to a Google Cloud project (step 18e): the same rules |
+| `GET`, `POST /v1/agent-images`, `DELETE /v1/agent-images/{name}`, `POST /v1/agent-images/{name}/inspect` | the images agents may run ([page 10](10-agent-images.md#the-images-agents-may-run)): anyone lists them, with their harnesses and profiles; an admin adds one, removes one added here that no profile names, has one inspected again |
 | `GET`, `POST /v1/google-cloud-projects`, `DELETE /v1/google-cloud-projects/{name}` | the `GoogleCloudProject`s: listed as above; added with their IDs; removed, if added here and linked by none |
 
 **What anyone may read** is `GET /v1/owners`: the names of the organizations that are ready and granted to them, to choose a repository's

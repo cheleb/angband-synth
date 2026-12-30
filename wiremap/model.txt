@@ -32,6 +32,7 @@ service angband-web on scala {
   call angband-api
   write angband_web
 }
+job angband-image-inspection
 job angband-run {
   call angband-egress-gateway
 }
@@ -74,6 +75,9 @@ group angband-egress {
   member angband-cache
   member angband-egress-gateway
   member angband-users
+}
+group angband-images {
+  member angband-image-inspection
 }
 group angband-u-04514825-751c-41dc-a831-3b199576fa1e {
   member angband-agent

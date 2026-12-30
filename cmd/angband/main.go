@@ -91,6 +91,9 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
                       may use it at once, and asks  --yes
   organizations google add <name>  add one, its workload identity pool trusting this cluster  --project-id
                       --project-number --pool --provider; also remove <name> --yes (one added here)
+  images              the images agents may run: their harnesses, and the profiles that name each
+  images add <image>  add one (an admin's): Angband inspects it for its harnesses; also inspect <image> (again), and
+                      remove <image> --yes (one added here, that no profile names)
   secrets             your personal secrets (such as your Claude subscription) and when you stored them
   secrets set <name>  store yours, from a prompt or a pipe; also delete <name>
   repositories        the declared repositories: their labelled issues start runs
@@ -228,6 +231,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fs.StringVar(&projectNew.ProjectNumber, "project-number", "", "google add: the project's number")
 		fs.StringVar(&projectNew.Pool, "pool", "", "google add: its workload identity pool's ID")
 		fs.StringVar(&projectNew.Provider, "provider", "", "google add: the pool's provider's ID, the one that trusts this cluster")
+	case "images":
+		fs.BoolVar(&yes, "yes", false, "remove: don't ask for confirmation")
 	case "repositories":
 		fs.BoolVar(&yes, "yes", false, "remove: don't ask for confirmation")
 		fs.StringVar(&profile, "profile", "", "trigger: what its runs' grants hold")
@@ -254,14 +259,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	want := map[string][2]int{"up": {1, 1}, "open": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2},
-		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 4}, "secrets": {0, 2}, "repositories": {0, 3}, "organizations": {0, 3}, "logout": {0, 0}}
+		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 4}, "secrets": {0, 2}, "repositories": {0, 3}, "organizations": {0, 3}, "images": {0, 2}, "logout": {0, 0}}
 	n, ok := want[cmd]
 	if !ok {
 		fmt.Fprintf(stderr, "angband: unknown command %q\n\n%s", cmd, usage)
 		return 2
 	}
 	if len(pos) < n[0] || len(pos) > n[1] || (cmd == "exec") != (len(tail) > 0) && cmd != "repositories" || (cmd == "cache" && !cacheArgs(pos, all)) || (cmd == "users" && !usersArgs(pos)) ||
-		(cmd == "secrets" && !secretsArgs(pos)) || (cmd == "organizations" && !organizationsArgs(pos)) || (cmd == "repositories" && !repositoriesArgs(pos, tail)) {
+		(cmd == "secrets" && !secretsArgs(pos)) || (cmd == "organizations" && !organizationsArgs(pos)) || (cmd == "images" && !imagesArgs(pos)) || (cmd == "repositories" && !repositoriesArgs(pos, tail)) {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
@@ -317,6 +322,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return c.secrets(ctx, b, pos)
 	case "organizations":
 		return c.organizations(ctx, b, pos, name, anthNew, projectNew, yes)
+	case "images":
+		return c.images(ctx, b, pos, yes)
 	case "repositories":
 		return c.repositories(ctx, b, pos, tail, profile, runAs, yes)
 	case "exec":

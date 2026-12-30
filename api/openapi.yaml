@@ -853,6 +853,83 @@ paths:
         '204': {description: Removed.}
         default: {$ref: '#/components/responses/Problem'}
 
+  /agent-images:
+    get:
+      tags: [catalog]
+      operationId: listAgentImages
+      summary: The images agents may run, and the harnesses each one has
+      description: |
+        Those Angband's configuration names, and those an admin added (`managed`). `unlisted` are the images profiles name
+        that aren't among them.
+      responses:
+        '200':
+          description: The images, by name.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentImageList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [catalog]
+      operationId: addAgentImage
+      summary: Add an image agents may run (an admin's)
+      description: |
+        By its name, as `docker pull` takes it; it's kept by its full name (`angband-agent-claude:dev` is
+        `docker.io/library/angband-agent-claude:dev`). Angband starts a pod on it, with no secret and no network, to read
+        which version of the agent image contract it follows and which harnesses it has: `inspecting`, then `ready`, or
+        `refused` with why in `detail`. `400` (`invalid`) for a name that isn't one, or a registry the configuration
+        doesn't allow; `409` (`conflict`) for one that is there already.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentImageNew'}
+      responses:
+        '201':
+          description: Added, being inspected.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentImage'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /agent-images/{name}:
+    parameters:
+    - name: name
+      in: path
+      required: true
+      description: The image's `name` in the list, not the image.
+      schema: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+    delete:
+      tags: [catalog]
+      operationId: removeAgentImage
+      summary: Remove an image added here, that no profile names (an admin's)
+      description: |
+        Agents that run it go on. `404` (`not_found`) for one that isn't there; `409` (`conflict`) for the configuration's
+        (changed there), or one a profile names (the answer says which).
+      responses:
+        '204': {description: Removed.}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /agent-images/{name}/inspect:
+    parameters:
+    - name: name
+      in: path
+      required: true
+      description: The image's `name` in the list, not the image.
+      schema: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+    post:
+      tags: [catalog]
+      operationId: inspectAgentImage
+      summary: Inspect an image again (an admin's)
+      description: |
+        A tag may name another image since. Any of them, the configuration's too; it's `inspecting` until that's done.
+      responses:
+        '200':
+          description: Being inspected.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentImage'}
+        default: {$ref: '#/components/responses/Problem'}
+
   /profiles:
     get:
       tags: [catalog]
@@ -1593,6 +1670,59 @@ components:
           type: string
           enum: [none, ready, checking, refused, missing]
         detail: {type: string, description: "Why it isn't ready."}
+
+    AgentImage:
+      type: object
+      required: [name, image, managed, state, profiles]
+      properties:
+        name: {type: string, description: "What the paths here take.", example: angband-agent-claude-dev-cb2dd4f2}
+        image: {type: string, description: "Its full name.", example: "docker.io/library/angband-agent-claude:dev"}
+        managed: {type: boolean, description: "Added through this API, which may remove it; else the configuration's, or an operator's."}
+        state:
+          description: "`ready`: agents can run it. `inspecting`: Angband is reading what it has. `refused`: `detail` says why."
+          type: string
+          enum: [ready, inspecting, refused]
+        detail: {type: string}
+        contract: {type: integer, description: "The version of the agent image contract it follows.", example: 2}
+        harnesses:
+          type: array
+          description: The harnesses it has, as its last inspection found them.
+          items: {type: string}
+          example: [claude]
+        digest: {type: string, description: "What its name meant when it was inspected.", example: "sha256:9b2f…"}
+        inspectedAt: {type: string, format: date-time}
+        profiles:
+          type: array
+          description: The profiles whose agents run it.
+          items: {type: string}
+
+    AgentImageNew:
+      type: object
+      additionalProperties: false
+      required: [image]
+      properties:
+        image: {type: string, minLength: 1, maxLength: 512, example: "ghcr.io/acme/angband-agent-claude:v1"}
+
+    AgentImageList:
+      type: object
+      required: [images, unlisted]
+      properties:
+        images:
+          type: array
+          items: {$ref: '#/components/schemas/AgentImage'}
+        unlisted:
+          type: array
+          description: The images profiles name that aren't in `images`.
+          items: {$ref: '#/components/schemas/UnlistedImage'}
+
+    UnlistedImage:
+      type: object
+      required: [image, profiles]
+      properties:
+        image: {type: string, description: "Its full name."}
+        profiles:
+          type: array
+          items: {type: string}
 
     GoogleCloudProject:
       type: object

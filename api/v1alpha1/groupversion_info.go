@@ -32,11 +32,15 @@ var AnthropicOrganizationResource = GroupVersion.WithResource("anthropicorganiza
 // GoogleCloudProjectResource is the (cluster-scoped) GoogleCloudProject resource.
 var GoogleCloudProjectResource = GroupVersion.WithResource("googlecloudprojects")
 
+// AgentImageResource is the (cluster-scoped) AgentImage resource.
+var AgentImageResource = GroupVersion.WithResource("agentimages")
+
 // AddToScheme registers the types with a scheme.
 func AddToScheme(s *runtime.Scheme) error {
 	s.AddKnownTypes(GroupVersion, &AgentGrant{}, &AgentGrantList{}, &User{}, &UserList{},
 		&Repository{}, &RepositoryList{}, &Profile{}, &ProfileList{}, &GitHubInstallation{}, &GitHubInstallationList{},
-		&AnthropicOrganization{}, &AnthropicOrganizationList{}, &GoogleCloudProject{}, &GoogleCloudProjectList{})
+		&AnthropicOrganization{}, &AnthropicOrganizationList{}, &GoogleCloudProject{}, &GoogleCloudProjectList{},
+		&AgentImage{}, &AgentImageList{})
 	metav1AddToGroupVersion(s)
 	return nil
 }

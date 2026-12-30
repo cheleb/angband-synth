@@ -6,6 +6,7 @@ namespaces:
   api: angband-api            # angband-api, alone (api.enabled)
   ingress: angband-ingress    # the ingress gateway in front of it (api.enabled)
   web: angband-web            # the web UI and its database, alone (web.enabled)
+  images: angband-images      # the inspections of agent images, alone: nothing to reach, nothing to read
   userSecrets: angband-user-secrets   # the users' personal secrets, no pod (secretStore.personalKeys)
   create: true                # Namespace objects (never deleted by ArgoCD: Delete=false,Prune=false)
 
@@ -325,6 +326,12 @@ telemetry:
 agents:
   image: ""                             # required to start agents: the claude harness's; no agent image is published yet
   imagePullPolicy: IfNotPresent
+  # The images agents may run (docs/guide/10-agent-images.md): those named here, in harnesses and in profiles, and those an
+  # admin adds (angband images add). Angband inspects each for its harnesses. registries: where any of them may come from,
+  # each entry a registry or a path in one (ghcr.io/acme allows ghcr.io/acme/agent, not ghcr.io/acme-evil/agent); none:
+  # anywhere. Images built on the node are docker.io/library/<name>: name each, or all of Docker Hub's own are allowed too.
+  images:
+    registries: []
   forge: https://github.com             # repositories are cloned from <forge>/<owner>/<repo>
   git: {name: angband-agent, email: angband-agent@users.noreply.github.com}
   workspace: {size: 1Gi, storageClass: ""}   # the clone and HOME; "" = the cluster's default class

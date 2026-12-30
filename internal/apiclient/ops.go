@@ -576,6 +576,29 @@ func (c *Client) RemoveGoogleCloudProject(ctx context.Context, name string) erro
 	return c.call(ctx, http.MethodDelete, "/google-cloud-projects/"+url.PathEscape(name), nil, nil, nil)
 }
 
+// AgentImages are the images agents may run.
+func (c *Client) AgentImages(ctx context.Context) (gen.AgentImageList, error) {
+	var l gen.AgentImageList
+	return l, c.call(ctx, http.MethodGet, "/agent-images", nil, nil, &l)
+}
+
+// AddAgentImage adds one; angband-users inspects it (an admin's).
+func (c *Client) AddAgentImage(ctx context.Context, image string) (gen.AgentImage, error) {
+	var out gen.AgentImage
+	return out, c.call(ctx, http.MethodPost, "/agent-images", nil, gen.AgentImageNew{Image: image}, &out)
+}
+
+// InspectAgentImage has one inspected again, by its name in the list (an admin's).
+func (c *Client) InspectAgentImage(ctx context.Context, name string) (gen.AgentImage, error) {
+	var out gen.AgentImage
+	return out, c.call(ctx, http.MethodPost, "/agent-images/"+url.PathEscape(name)+"/inspect", nil, nil, &out)
+}
+
+// RemoveAgentImage removes one added through the API, that no profile names.
+func (c *Client) RemoveAgentImage(ctx context.Context, name string) error {
+	return c.call(ctx, http.MethodDelete, "/agent-images/"+url.PathEscape(name), nil, nil, nil)
+}
+
 // RemoveOrganization stops working in an organization onboarded through the API.
 func (c *Client) RemoveOrganization(ctx context.Context, owner string) error {
 	return c.call(ctx, http.MethodDelete, "/organizations/"+url.PathEscape(owner), nil, nil, nil)

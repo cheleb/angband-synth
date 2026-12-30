@@ -75,6 +75,8 @@ rules:
 - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [get, list, watch, create, update, patch, delete]}
 - {apiGroups: [angband.io], resources: [githubinstallations], verbs: [get, list, watch]}   # which owners the controller's grant names in full (step 14b)
 - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: {{ toJson $roles }}, verbs: [bind]}
+- {apiGroups: [angband.io], resources: [agentimages], verbs: [get, list, watch]}   # it inspects them (images.yaml)
+- {apiGroups: [angband.io], resources: [agentimages/status], verbs: [update]}
 {{- if $api }}
 # Whom angband-api may act as: this one ClusterRole. escalate, because angband-users may not impersonate anyone itself;
 # the policy {{ $r.name }}-impersonation says what it may write there.
@@ -322,6 +324,10 @@ spec:
         env:
         - {name: ANGBAND_USERS_CONFIG, value: /etc/angband-users/config.yaml}
         - {name: ANGBAND_USERS_NAMESPACE, value: {{ $egress }}}
+        # The agent images it inspects (images.yaml). Not in its configuration either, for the same reason as below.
+        - {name: ANGBAND_IMAGES_NAMESPACE, value: {{ .Values.namespaces.images }}}
+        - {name: ANGBAND_IMAGES_PULL_POLICY, value: {{ .Values.agents.imagePullPolicy }}}
+        - {name: ANGBAND_IMAGES_REGISTRIES, value: {{ include "angband.imageRegistries" . | fromJsonArray | join "," | quote }}}
         {{- if $c.enabled }}
         # Whose access to the Repositories it writes. Not in its configuration: an older image would refuse the field.
         - {name: ANGBAND_CONTROLLER, value: {{ $c.name }}}

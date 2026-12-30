@@ -126,7 +126,8 @@ spec:
     namespace: {{ .Values.namespaces.agents }}
     parameterNotFoundAction: Deny
 ---
-# Everyone may read the profiles (decision 32): they name secrets, hosts and an image, as GET /v1/profiles does. angband-api
+# Everyone may read the profiles (decision 32): they name secrets, hosts and an image, as GET /v1/profiles does; and the
+# images agents may run. angband-api
 # reads them as the user it acts for; nobody but a cluster admin writes them yet.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -134,7 +135,7 @@ metadata:
   name: angband-profiles-readers
   labels: {{- $labels | nindent 4 }}
 rules:
-- {apiGroups: [angband.io], resources: [profiles], verbs: [get, list, watch]}
+- {apiGroups: [angband.io], resources: [profiles, agentimages], verbs: [get, list, watch]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

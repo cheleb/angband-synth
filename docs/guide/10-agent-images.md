@@ -69,6 +69,47 @@ it with `angband down`.
 targets `broken-*`), each breaking one rule: no contract file, version 99, and a `curl` that trusts a CA of its own.
 Each must fail on exactly its rule. T166 does the same for the harnesses, with an image that has another harness, one that has two, and one on version 1.
 
+## The images agents may run
+
+A list, kept in the cluster as `AgentImage` objects ([the plan](../../plans/agent-image-list.md)). Angband looks inside each image for its harnesses:
+
+```
+angband images                                          # the list, and the images profiles name that aren't in it
+angband images add ghcr.io/acme/angband-agent-claude:v1 # an admin's: inspected, then "ready, with claude", or refused and why
+angband images inspect <image>                          # again: a tag may name another image since
+angband images remove <image>                           # one added this way, that no profile names
+```
+
+- **Those the values name** (`agents.image`, `agents.harnesses`, the chart's profiles) are listed by the chart, and changed there.
+- **An image is kept by its full name,** as Kubernetes reads it: `angband-agent-claude:dev` is `docker.io/library/angband-agent-claude:dev`.
+- **Refused, saying why:** it can't be pulled; it declares no contract, or a version Angband doesn't support; it is on version 1, which names no harness; it
+  has none; it has no `sh`.
+- **The digest** is the one inspected (`kubectl get agentimages -o yaml`). What a tag names later isn't followed: inspect it again. An agent's start still
+  checks its own image.
+
+**For now the list refuses nothing to agents:** a profile still takes any image. That comes with the plan's step B.
+
+**Where images may come from** is a chart value, so the admins who fill the list can't widen it:
+
+```yaml
+agents:
+  images:
+    registries: [ghcr.io/acme, docker.io/library/angband-agent-claude]   # none: anywhere
+```
+
+An entry allows itself and what is under it, by whole path parts: `ghcr.io/acme` allows `ghcr.io/acme/agent`, not `ghcr.io/acme-evil/agent`. Images built on the
+node are Docker Hub's by name, so name each: `docker.io/library` alone allows all of Docker Hub's official images. An admission policy checks it, for
+`kubectl` too, and the chart doesn't render when its own images are elsewhere.
+
+**The inspection** is a pod on the image, started by angband-users and deleted once done, within 10 minutes:
+
+- **Nobody has vouched for the image yet, so the pod gets nothing:** a namespace of its own (`angband-images`), no secret, no Kubernetes token, no volume, no
+  network. An admission policy says so, and lets angband-users alone start a pod there.
+- **Its result is in the pod's status** (its termination message), so nobody has the right to read logs or run commands there. The image wrote it, so Angband
+  takes only what has the right shape.
+- **An image can lie** about what it has. It then fails at an agent's start, or runs a program of its own, as any image can. The list says where an image comes from,
+  not that it's safe.
+
 ## Choosing images per cluster
 
 Which images agents may run is the cluster's choice, in the chart's values (a profile's `image`,
