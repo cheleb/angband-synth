@@ -62,7 +62,8 @@ object GoogleSection:
       a.detail.map(d => p(cls := "request-when", d)),
       p(
         cls := "request-when",
-        if a.linkedBy.isEmpty then "Linked by no GitHub organization." else s"Linked by ${a.linkedBy.mkString(", ")}."
+        if a.linkedBy.isEmpty then "Linked by no GitHub organization."
+        else span("Linked by ", OrganizationsPage.named(a.linkedBy), ".")
       ),
       ActionButton.errorText(error.signal),
       Option.when(a.managed && a.linkedBy.isEmpty)(

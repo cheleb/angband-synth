@@ -59,7 +59,7 @@ object Router:
               admin.OrganizationsPage()
             },
             path(Pages.organizations / segment) { owner =>
-              admin.OrganizationsPage.one(owner)
+              admin.OrganizationPage(owner)
             },
             (path(Pages.aiProviders) | path(Pages.anthropic) | path(Pages.google)) {
               admin.ProvidersPage()

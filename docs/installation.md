@@ -655,6 +655,8 @@ IDs tries the rest. **Rolling back:** `angband organizations google metabookmark
 | # | Step | Check | State |
 |---|------|-------|-------|
 | 1 | Step A: merge its pull request, then its digest | *Admin* has *People*, *Organizations*, *AI providers* and *Profiles*; *AI providers* shows `cheleb` and `angband`, both `ready`; the old addresses `/requests` and `/google` open *People* and *AI providers* | to do |
+| 2 | Step B: merge its pull request, then its digest | *Organizations* is a line for each; `metabookmarks`'s page shows Gemini from `angband` and you under *Who works here*, with the organization's agents and runs | to do |
+| 3 | On a page where it costs nothing: *Change* what you use in one organization, then back | the row follows; *People* says the same | to do |
 
 ## What the full guide settled
 

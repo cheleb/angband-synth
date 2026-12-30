@@ -22,14 +22,21 @@ object Forms:
 
   /**
    * A form that stays closed, behind a button of that name, until asked for.
+   * `said`: its name aloud, when several are alike.
    */
-  def opening(name: String)(form: => HtmlElement): HtmlElement =
+  def opening(name: String, said: String = "")(form: => HtmlElement): HtmlElement =
     val open = Var(false)
     div(
       cls := "opening",
       child <-- open.signal.map {
         case false =>
-          button(typ := "button", cls := "scene-button secondary", name, onClick.mapTo(true) --> open.writer)
+          button(
+            typ        := "button",
+            cls        := "scene-button secondary",
+            aria.label := Option(said).filter(_.nonEmpty).getOrElse(name),
+            name,
+            onClick.mapTo(true) --> open.writer
+          )
         case true =>
           div(
             form,
