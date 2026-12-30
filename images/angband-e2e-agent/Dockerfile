@@ -2,7 +2,7 @@
 #   e2e       the base + the tests' network probes: nc, dig, nslookup, openssl.
 #   broken-*  e2e with one contract rule broken: the negative controls of `angband check` (T88, stage 1).
 # Stage 2 puts the same probes on the claude image instead: make e2e-real gives BASE.
-ARG BASE=ghcr.io/cheleb/angband-agent-base:main@sha256:457e58ee3a114f5b2fd92ab61c5b5d6488a694245de823c425a8aec72e836b87
+ARG BASE=ghcr.io/cheleb/angband-agent-base:main@sha256:1746033e91fcc6f1b47c00af83f7990cbabbbe2f2dde6db3baccc7b96e4af549
 
 FROM ${BASE} AS e2e
 USER root
