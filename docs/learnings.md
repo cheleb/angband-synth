@@ -1748,3 +1748,11 @@ Step 18f, a personal Google sign-in for `agy`, dropped ([why](../plans/antigravi
 
 - **Read the terms again when the technical obstacle goes.** 18d2 made the sign-in look feasible; by then Google's terms had a clause on its OAuth
   tokens in other services. The same reading settled in our favour what had been an open question: starting `agy -p` from another program.
+
+## 115. An admin UI by task, not by object (2026-12-30)
+
+[The plan](../plans/admin-ui.md): a page per organization and an overview, in place of a tab per kind of object.
+
+- **A path that leaves the site needs trying in the dev setup too.** Onboarding through GitHub had never worked there: Vite didn't proxy `/onboard`, and
+  the page's `form-action` policy blocked the stand-in's redirect. No test had said so. The stand-in now shows a page with a button, as GitHub does.
+- **What needs an admin is logic, not display.** Worked out in shared code, it has unit tests, and the page only draws it.
