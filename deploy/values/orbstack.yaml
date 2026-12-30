@@ -66,7 +66,7 @@ authz:
 reconciler:                              # angband-users
   image: {digest: sha256:937e9a80f1e44a498941afa0b1f38f77467cc2c185daf22ff27351d7ee47ebc4}
 cache:
-  image: {digest: sha256:da811ceb0b9debc6164373c6ec934e635fe668093fae67780646dfa15b218887}
+  image: {digest: sha256:9cbbf357815960f47f5a00e62d7932796dae8c9317441978739c1b138a606db2}
 
 # angband-controller (phase 7d): a label on an issue starts a run. Which repositories, and their triggers, aren't here:
 # people onboard them on the web UI (docs/guide/16-web.md, "Your repositories"), or with angband repositories.

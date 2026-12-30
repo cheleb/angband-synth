@@ -618,11 +618,11 @@ before this step refuses a whole catalog that has the source `google-wif`, and k
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Merge the pull request, then its digests | the pods of angband-api and angband-controller run the pinned images | to do |
-| 2 | In `angband-harnesses`: merge its pull request, `git pull`, `make images` | `make -k -j3 smoke-images` passes | to do |
-| 3 | `angband users federated <you> metabookmarks both` | `angband users` shows `metabookmarks(agents,runs)` | to do |
-| 4 | `angband up metabookmarks/<repo> --profile <one on antigravity> --credential gemini=federated`, then `angband exec <agent> -- agy -p "Reply with PONG only"` | an answer; angband-authz's log has `answer` for `oauth2.googleapis.com`, then `allow` for `aiplatform.googleapis.com` | to do |
-| 5 | A labelled Orca run there, with a trigger whose `runAs` is `federated` | its pull request; the same two lines in the log | to do |
+| 1 | Merge the pull request, then its digests | the pods of angband-api and angband-controller run the pinned images | done 2026-12-29: #409, then #411; both pods ran the pinned images within 30 seconds of the digests' merge |
+| 2 | In `angband-harnesses`: merge its pull request, `git pull`, `make images` | `make -k -j3 smoke-images` passes | done 2026-12-29: angband-harnesses #13 |
+| 3 | `angband users federated <you> metabookmarks both` | `angband users` shows `metabookmarks(agents,runs)` | done 2026-12-30 |
+| 4 | `angband up metabookmarks/<repo> --profile <one on antigravity> --credential gemini=federated`, then `angband exec <agent> -- agy -p "Reply with PONG only"` | an answer; angband-authz's log has `answer` for `oauth2.googleapis.com`, then `allow` for `aiplatform.googleapis.com` | done 2026-12-30: the agent `testapp` answered, on `agy`'s own default model (`gemini-4-carbon` in the log), its token request answered by angband-authz |
+| 5 | A labelled Orca run there, with a trigger whose `runAs` is `federated` | its pull request; the same two lines in the log | done 2026-12-30: the run took 3 minutes 46, on Orca's `gemini-4-hydrogen`; the run opened metabookmarks/testapp#4 |
 
 ## AM. A Google Cloud project added and linked by an admin, on OrbStack
 

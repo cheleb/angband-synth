@@ -1,6 +1,6 @@
 # Antigravity, a second harness
 
-**Status: accepted; 18a, the spike (2026-12-28: go), the image, and 18c, personal keys (2026-12-29, live on OrbStack: [installation.md](../docs/installation.md), part AI), and Orca on `agy` (the same day), done.** Step 18. It replaces 7c ([phase-7-next.md](phase-7-next.md), Gemini CLI, postponed
+**Status: accepted; 18a, the spike (2026-12-28: go), the image, and 18c, personal keys (2026-12-29, live on OrbStack: [installation.md](../docs/installation.md), part AI), Orca on `agy` (the same day), and 18d, an organization's Google Cloud project (2026-12-30, live on OrbStack: parts AJ to AL), done.** Step 18. It replaces 7c ([phase-7-next.md](phase-7-next.md), Gemini CLI, postponed
 on 2026-12-10): the Antigravity CLI (`agy`) is Google's successor to the Gemini CLI. OpenCode comes after it, and the
 two together say what to generalize.
 
@@ -134,7 +134,7 @@ one more catalog secret, that host routed to the real Google.
           secret gets no answer at `oauth2.googleapis.com`.
         - *As built:* `oauth2.googleapis.com` is a provider marked `answered`: agents reach the gateway there, which has no route to Google. Any
           request but `POST /token`, or from a grant without the secret, is refused.
-      - **18d3, agents and runs** (`internal/agent`, `internal/api`, `internal/controller`, `angband-harnesses`): the choice `federated` of `gemini`, the
+      - **18d3, agents and runs** (*done 2026-12-30*; `internal/agent`, `internal/api`, `internal/controller`, `angband-harnesses`): the choice `federated` of `gemini`, the
         project in the agent's environment (decision 9), refusals in words before angband-authz's; `agy`'s wrapper on this route (decision 10).
         - **e2e:** Alice, granted, starts one; Bob isn't, and is told what to ask for. By hand, the real `agy` in kind against the fakes.
         - **On OrbStack:** an agent, then a labelled Orca run, on the organization's project.
