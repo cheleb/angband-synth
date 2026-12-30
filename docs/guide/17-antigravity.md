@@ -15,8 +15,9 @@ reverse ([page 6](06-agents.md)). Someone who only uses `claude` needs no Gemini
 
 ## Turning it on
 
-It's off in the chart. **Read Google's terms first:** whether another program may start `agy`, as a triggered run does, is an
-[open question on Google's forum](https://discuss.ai.google.dev/t/is-invoking-the-official-antigravity-cli-agy-print-from-a-third-party-developer-tool-an-acceptable-use/175462).
+It's off in the chart. **Read Google's [terms](https://antigravity.google/terms) first.** On 2026-12-30, they and the
+[FAQ](https://antigravity.google/docs/faq) permitted running the unmodified CLI headless (`agy -p`) and calling it from another harness, which is
+what a triggered run does. They forbade using it as a raw model proxy, and sharing one person's access among several.
 `controller.allowPersonal` doesn't cover it: that switch is about Claude subscriptions.
 
 In the environment's values:
@@ -101,6 +102,8 @@ is the same as with `claude` ([page 13](13-triggers.md)), and the run spends the
 - **Orca warns that it can't fully stop `agy` from writing in a read-only step** (planning, reviews): `agy` has no way to remove a tool. What
   holds the agent is still Angband's grant and network.
 
-## What isn't there yet
+## What isn't there
 
-- **A Google account's sign-in** (step 18f).
+- **A Google account's sign-in,** so a Google AI subscription can't be used here. Google's terms forbid using its tokens in other services, and a
+  sign-in made inside the agent would leave the real token there ([why](../../plans/antigravity-harness.md#why-18f-is-dropped-2026-12-30)).
+  Use a key, or your organization's project.

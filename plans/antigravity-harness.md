@@ -1,6 +1,6 @@
 # Antigravity, a second harness
 
-**Status: accepted; 18a, the spike (2026-12-28: go), the image, and 18c, personal keys (2026-12-29, live on OrbStack: [installation.md](../docs/installation.md), part AI), Orca on `agy` (the same day), 18d, an organization's Google Cloud project (2026-12-30, live on OrbStack: parts AJ to AL), and 18e, the admin's side (the same day, parts AM and AN), done.** Step 18. It replaces 7c ([phase-7-next.md](phase-7-next.md), Gemini CLI, postponed
+**Status: accepted; 18a, the spike (2026-12-28: go), the image, and 18c, personal keys (2026-12-29, live on OrbStack: [installation.md](../docs/installation.md), part AI), Orca on `agy` (the same day), 18d, an organization's Google Cloud project (2026-12-30, live on OrbStack: parts AJ to AL), and 18e, the admin's side (the same day, parts AM and AN), done; 18f, Google sign-in, dropped (2026-12-30).** Step 18. It replaces 7c ([phase-7-next.md](phase-7-next.md), Gemini CLI, postponed
 on 2026-12-10): the Antigravity CLI (`agy`) is Google's successor to the Gemini CLI. OpenCode comes after it, and the
 two together say what to generalize.
 
@@ -27,7 +27,7 @@ Sources are secondary blogs and Google's install page, which is why 18a comes fi
   - Without a key, or without that setting, `agy` falls back to the Google sign-in, which an agent can't do. This is `claude`'s first-run problem again (#261): a wrapper, or settings written at the first run.
   - A key in `GOOGLE_API_KEY` or a `.env` file is ignored.
 - **Vertex AI** (*settled below, for 18d*)**:** a route exists through Application Default Credentials (`AGY_ADC_AUTH`, or `enableAdc` in the settings), and so does workload identity federation. Whether they work headless is unconfirmed.
-- **Terms:** whether calling `agy` from another tool is acceptable is an open question on Google's forum. Like `allowPersonal`, the chart keeps it off until the operator has read them.
+- **Terms** (*settled 2026-12-30, [below](#why-18f-is-dropped-2026-12-30)*)**:** whether calling `agy` from another tool is acceptable is an open question on Google's forum. Like `allowPersonal`, the chart keeps it off until the operator has read them.
 
 ## What 18a found (2026-12-28, `agy` 1.6.4)
 
@@ -57,7 +57,23 @@ one more catalog secret, that host routed to the real Google.
   tier's refusal is long, and doesn't say that another model would work.
 - **18b** also needs the settings file in the wrapper, and the telemetry host's alias in agents' pods.
 - **18f doesn't fit as it stands.** angband-authz would have to hold the refresh token and refresh it itself, as it mints the App's
-  tokens. Not worth planning before 18c, and the terms question comes first.
+  tokens. Not worth planning before 18c, and the terms question comes first. *Dropped since:* the next section.
+
+## Why 18f is dropped (2026-12-30)
+
+Read again after 18d, with Google's [terms](https://antigravity.google/terms), [FAQ](https://antigravity.google/docs/faq) and
+[sign-in page](https://antigravity.google/docs/install/?tab=cli) as they were that day (none shows a date).
+
+| Way | Why not |
+|-----|---------|
+| **angband-authz holds the sign-in's refresh token,** as it answers `agy`'s token request since 18d2 | It looks feasible now, but section 6(a) of the terms forbids using Antigravity's OAuth tokens "directly within third-party software, tools, or services outside the official Antigravity runtime". We read angband-authz as such a service; Google hasn't said so. The user's access could be suspended |
+| **The user signs in inside the agent,** with `agy login --no-browser` | The real token would sit in the agent, which Angband exists to avoid. A labelled run starts in a fresh pod, so it would have no sign-in |
+| **A long-lived token, made once,** as `claude setup-token` does | Google documents none. [Asked for in October](https://github.com/google-antigravity/antigravity-cli/issues/1194), with no written answer from Google |
+
+**Instead:** a personal key (18c), or the organization's project (18d). **What would reopen it:** a long-lived token that Google's terms let us store and swap.
+
+**The other terms question has its answer:** the FAQ permits running the unmodified CLI headless (`agy -p`), and the terms permit calling it from
+another harness. Not permitted: `agy` as a raw model proxy, or one person's access shared among several.
 
 ## What was checked for 18d (2026-12-29)
 
@@ -85,8 +101,8 @@ one more catalog secret, that host routed to the real Google.
 | 2 | **The organization's access** | Vertex AI through Google Cloud workload identity federation: angband-authz trades its service account token at `sts.googleapis.com` for a Google access token, as it does with Anthropic, and caches one per organization. On the organization's side: a Google Cloud project with billing, and a workload identity pool provider that trusts the cluster's issuer and subject. |
 | 3 | **Its object** | A new cluster-scoped kind, `GoogleCloudProject`: its project, location, pool and provider, IDs only, checked by angband-authz like an `AnthropicOrganization`. `GitHubInstallation.spec` gains `google:`, linked by an admin like `anthropic:`. One provider-typed kind for both waits for OpenCode. |
 | 4 | **The image** | *Amended 2026-12-28 ([agent-images.md](agent-images.md)):* **an image of its own,** `angband-agent-antigravity`, in the repository `angband-harnesses`, with a wrapper that writes its settings (`modelProvider`) before the first run. *(It was to go in the same image as `claude`.)* |
-| 5 | **The choice per agent and run** | A `gemini` provider in the profiles' boundary, with choices `personal` and `federated` (later `subscription`, decision 6); `--credential gemini=…` on `up`, with no new flag. The web UI's start form already lists providers. A run follows step 15: its labeller's key by default, the organization's access if granted. |
-| 6 | **Google account sign-in** | Wanted, later (18f), as a second personal choice beside the key, like `claude` on a Pro/Max subscription. 18a looks at what `agy` caches after a sign-in, whether it refreshes against `oauth2.googleapis.com`, and whether a long-lived token can be made once on the user's machine (as `claude setup-token` does), then stored and swapped. 18f is dropped if the answer is no, or if the terms forbid it. |
+| 5 | **The choice per agent and run** | A `gemini` provider in the profiles' boundary, with choices `personal` and `federated`; `--credential gemini=…` on `up`, with no new flag. The web UI's start form already lists providers. A run follows step 15: its labeller's key by default, the organization's access if granted. |
+| 6 | **Google account sign-in** | *Dropped 2026-12-30 ([why](#why-18f-is-dropped-2026-12-30)).* Wanted, later (18f), as a second personal choice beside the key, like `claude` on a Pro/Max subscription. 18a looks at what `agy` caches after a sign-in, whether it refreshes against `oauth2.googleapis.com`, and whether a long-lived token can be made once on the user's machine (as `claude setup-token` does), then stored and swapped. 18f is dropped if the answer is no, or if the terms forbid it. |
 | 7 | **Orca** | Runs too. Here, the credentials and the profile choice; in `angband-harnesses` (`angband-orca` until its rename), `agy -p` as a stage, and the image `angband-agent-antigravity-orca`. Checked after 18c: a labelled issue starts an Orca run whose stages use `agy` on a personal key. |
 
 ### For 18d (2026-12-29)
@@ -146,7 +162,7 @@ one more catalog secret, that host routed to the real Google.
       - **18e1, the API and the CLI:** `/google-cloud-projects`, `/organizations/{owner}/google`, `angband organizations google`; the admission
         policies. Linking names who is already granted the organization's access, and asks (decision 11). **e2e:** T165.
       - **18e2, the web UI:** the same on the *Organizations* page and one for the projects.
-    - **18f, Google sign-in, later:** a `gemini=subscription` choice, if 18a allows it.
+    - **18f, Google sign-in: dropped** (2026-12-30, [why](#why-18f-is-dropped-2026-12-30)). It was to be a `gemini=subscription` choice.
 
 **Wiremap:** 18c adds calls to `generativelanguage.googleapis.com`, 18d1 to `sts.googleapis.com`, 18d2 to `aiplatform.googleapis.com`:
 new outside nodes and edges, each in its step.
@@ -177,4 +193,6 @@ provider-typed kind.
 [Workload Identity Federation with Kubernetes](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-kubernetes),
 [spend caps](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps),
 [the trial credit's limits](https://docs.cloud.google.com/free/docs/free-cloud-features),
-[the terms question](https://discuss.ai.google.dev/t/is-invoking-the-official-antigravity-cli-agy-print-from-a-third-party-developer-tool-an-acceptable-use/175462).
+[the terms question](https://discuss.ai.google.dev/t/is-invoking-the-official-antigravity-cli-agy-print-from-a-third-party-developer-tool-an-acceptable-use/175462),
+[Antigravity's terms](https://antigravity.google/terms),
+[its FAQ](https://antigravity.google/docs/faq).

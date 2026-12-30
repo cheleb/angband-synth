@@ -1741,3 +1741,10 @@ Step 18d3: `gemini=federated`, for agents and runs.
 - **A rule written for one provider hides in the words "the organization's access".** Granting it needed an Anthropic link, so an organization with only a Google
   Cloud project could not have been used by anyone.
 - **In zsh, `"$i:e2e"` isn't `$i` then `:e2e`:** `:e` is a modifier. Images built that way got another name, and the tests ran the old ones. `${i}`.
+
+## 114. A sign-in we could build, and won't (2026-12-30)
+
+Step 18f, a personal Google sign-in for `agy`, dropped ([why](../plans/antigravity-harness.md#why-18f-is-dropped-2026-12-30)).
+
+- **Read the terms again when the technical obstacle goes.** 18d2 made the sign-in look feasible; by then Google's terms had a clause on its OAuth
+  tokens in other services. The same reading settled in our favour what had been an open question: starting `agy -p` from another program.
