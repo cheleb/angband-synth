@@ -3,7 +3,7 @@ module github.com/cheleb/angband-synth
 go 1.27.5
 
 require (
-	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261230105944-371bba2ad004
+	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261230143104-767be8a4b57b
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/go-logr/logr v1.4.4
 	github.com/google/uuid v1.6.0
