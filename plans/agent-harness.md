@@ -1,6 +1,6 @@
 # An agent knows its harness
 
-**Status: accepted; step A done (#434, 2026-12-30), live on OrbStack, and step B built (angband-harnesses#15), checked there in [installation.md](../docs/installation.md), part AP.** Before OpenCode (step 19).
+**Status: accepted; steps A (#434) and B (angband-harnesses#15, #439) done and live on OrbStack (2026-12-30), step C built, checked there in [installation.md](../docs/installation.md), part AP.** Before OpenCode (step 19).
 
 **Goal:** Angband knows which harness an agent runs, and opens that one. Today the harness is read from the profile at the start, used for the image and the credentials, then forgotten: the web UI offers *Open claude* on an agent that runs Antigravity.
 

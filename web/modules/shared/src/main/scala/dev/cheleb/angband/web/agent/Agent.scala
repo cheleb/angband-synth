@@ -7,7 +7,8 @@ import java.time.OffsetDateTime
 
 /**
  * One of the user's agents, as the pages show it. The states are angband-api's
- * words (`api/openapi.yaml`), kept as text: it may add some.
+ * words (`api/openapi.yaml`), kept as text: it may add some. `harness` is the
+ * coding agent it runs, absent when nothing recorded it as it started.
  */
 final case class Agent(
   name: String,
@@ -15,7 +16,8 @@ final case class Agent(
   state: String,
   detail: Option[String],
   grant: Grant,
-  workspace: Workspace
+  workspace: Workspace,
+  harness: Option[String] = None
 ) derives JsonCodec,
       Schema:
 

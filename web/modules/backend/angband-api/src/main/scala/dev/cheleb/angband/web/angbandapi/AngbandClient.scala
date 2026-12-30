@@ -414,8 +414,11 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
         ZIO.fromCompletionStage(ws.sendBinary(java.nio.ByteBuffer.wrap(frame.toArray), true)).unit
 
   private def execAddress(agent: String, request: ExecRequest): java.net.URI =
+    val what = request.what match
+      case ExecWhat.Harness        => List("harness" -> "true")
+      case ExecWhat.Command(words) => words.map("command" -> _)
     val params =
-      request.command.map("command" -> _) ++
+      what ++
         List("tty" -> request.tty.toString, "stdin" -> request.stdin.toString) ++
         request.cols.map("cols" -> _.toString) ++ request.rows.map("rows" -> _.toString)
     val http = config.baseUrl.addPath("v1", "agents", agent, "exec").addParams(params*)
@@ -497,6 +500,7 @@ object AngbandClientLive:
           case 401 => ("unauthenticated", "Your session with angband-api is over")
           case 403 => ("forbidden", "angband-api refused the terminal")
           case 404 => ("not_found", "No agent of that name")
+          case 409 => ("conflict", "angband-api refused the terminal: the agent isn't as it was")
           case _   => ("unavailable", s"angband-api refused the terminal ($status)")
         ApiFailure.Refused(Problem(title, status, code))
       case other => ApiFailure.NoAnswer(other)

@@ -611,7 +611,8 @@ final case class GitHubAccount(github: String, githubId: Long) derives JsonCodec
 final case class AgentList(agents: List[Agent]) derives JsonCodec, Schema
 
 /**
- * The states stay text, here and below.
+ * The states stay text, here and below. `harness`, an agent's or a run's, is
+ * absent when nothing recorded it as it started.
  */
 final case class Agent(
   name: String,
@@ -619,7 +620,8 @@ final case class Agent(
   state: String,
   detail: Option[String],
   grant: Grant,
-  workspace: Workspace
+  workspace: Workspace,
+  harness: Option[String] = None
 ) derives JsonCodec,
       Schema
 
@@ -690,7 +692,8 @@ final case class Run(
   durationSeconds: Option[Int] = None,
   exitCode: Option[Int] = None,
   reason: Option[String] = None,
-  trigger: Option[RunTrigger] = None
+  trigger: Option[RunTrigger] = None,
+  harness: Option[String] = None
 ) derives JsonCodec,
       Schema
 

@@ -184,9 +184,12 @@ The form says what each profile may use and reach. It does what `angband up` doe
 
 ### A terminal in it
 
-*Open claude* and *Open a shell*, on the agent's page, open a terminal in a tab of its own (`/terminal/<agent>`): the
-command runs in the agent's clone, as `angband exec` does.
+*Open claude* (or *Open antigravity*: the harness this agent runs) and *Open a shell*, on the agent's page, open a
+terminal in a tab of its own (`/terminal/<agent>`), in the agent's clone, as `angband open` and `angband exec` do.
 
+- **Only its own harness is offered.** Angband records it as the agent starts, and the lists of agents and runs show it.
+  An agent from before that has only *Open a shell*, and its page says why: stop it, keeping its workspace, and start it
+  again. The program comes from the agent's image ([page 10](10-agent-images.md)).
 - **Closing the tab ends the command,** as closing a terminal does: the page asks first while it runs. A lost connection,
   a new version of the web UI, or signing out (within 5 seconds) ends it too. Nothing keeps it going without you.
 - **The page speaks `angband.exec.v1`** ([`api/exec.md`](../../api/exec.md)) to the web UI, which opens it on angband-api
@@ -216,7 +219,7 @@ command line alike:
 
 ## Your runs
 
-**Runs** lists yours, the newest first: state, repository, the issue whose label started it, when, and for how long. A run's
+**Runs** lists yours, the newest first: state, repository, harness, the issue whose label started it, when, and for how long. A run's
 page adds **what it writes, live**, then *complete*.
 
 - **Only yours are there:** those of the labels you put on: since step 15d every run is its labeller's

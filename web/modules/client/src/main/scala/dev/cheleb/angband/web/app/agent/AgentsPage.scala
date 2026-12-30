@@ -57,6 +57,7 @@ object AgentsPage:
       p(
         cls := "agent-facts",
         child <-- agent.map(a => UserPages.repository(a.repository)),
+        child.maybe <-- agent.map(_.harness.map(h => span(s" · $h"))),
         " · ",
         child <-- agent.map(AgentParts.grant)
       ),

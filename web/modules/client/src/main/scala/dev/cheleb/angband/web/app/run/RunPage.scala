@@ -71,6 +71,7 @@ object RunPage:
       cls := "agent-sheet",
       UserPages.field("State", span(RunParts.state(run), run.reason.map(r => s" $r"))),
       UserPages.field("Repository", UserPages.repository(run.repository)),
+      run.harness.map(h => UserPages.field("Harness", span(h))),
       RunParts.issue(run).map(UserPages.field("Started by", _)),
       UserPages.field("Started", span(RunParts.when(run))),
       Option.when(run.durationSeconds.nonEmpty)(

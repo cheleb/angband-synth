@@ -14,11 +14,11 @@ import zio.*
  */
 object AgentActions:
 
-  def apply(name: String, extended: Expiry => Unit): HtmlElement =
+  def apply(name: String, harness: Signal[Option[String]], extended: Expiry => Unit): HtmlElement =
     val error = Var(Option.empty[String])
     sectionTag(
       cls := "agent-actions",
-      terminals(name),
+      terminals(name, harness),
       extend(name, extended, error),
       stop(name, error),
       ActionButton.errorText(error.signal)
@@ -28,16 +28,21 @@ object AgentActions:
    * In a tab of its own: closing it ends the command, as closing a terminal
    * does.
    */
-  private def terminals(name: String): HtmlElement =
-    def open(command: String, text: String) =
+  private def terminals(name: String, harness: Signal[Option[String]]): HtmlElement =
+    def open(what: String, text: String) =
       a(
         cls    := "scene-button",
-        href   := s"/${Pages.terminal}/$name?command=$command",
+        href   := s"/${Pages.terminal}/$name?$what",
         target := "_blank",
         rel    := "noopener",
         text
       )
-    div(cls := "agent-terminals", open("claude", "Open claude"), open("bash", "Open a shell"))
+    div(
+      cls := "agent-terminals",
+      // The one it runs, and no other: none when nothing recorded it.
+      child.maybe <-- harness.map(_.map(h => open(s"harness=$h", s"Open $h"))),
+      open("command=bash", "Open a shell")
+    )
 
   private def extend(name: String, extended: Expiry => Unit, error: Var[Option[String]]): HtmlElement =
     val lasting = Var(Durations.usual)

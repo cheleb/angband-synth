@@ -10,6 +10,7 @@ import sttp.tapir.server.ziohttp.ZioHttpInterpreter
 import sttp.tapir.ztapir.ZioServerSentEvents
 import zio.*
 import zio.http.{Handler, Method, Request, Response, Routes, Server, WebSocketChannel, WebSocketConfig, WebSocketFrame}
+import zio.http.ChannelEvent
 import zio.http.ChannelEvent.Read
 import zio.http.handler
 import zio.http.string
@@ -372,7 +373,10 @@ final class FakeAngbandApi private (
                if s.agentOf(user, name).isRight then s
                else
                  s.copy(agents =
-                   s.agents.updated(user.id, s.agentsOf(user) :+ agentOf(name, wanted.repository, "starting"))
+                   s.agents.updated(
+                     user.id,
+                     s.agentsOf(user) :+ agentOf(name, wanted.repository, "starting", harness = s.harnessOf(wanted))
+                   )
                  )
              )
       yield ZStream.succeed(say(s"grant $name: until $until")) ++
@@ -380,7 +384,7 @@ final class FakeAngbandApi private (
           change(_.copy(grant = Grant("accepted", None, Some(until))))
             .as(say(s"agent $name: created (pod agent-$name-0)"))
         ) ++
-        next(ZIO.succeed(say(s"agent $name: image follows contract version 1"))) ++
+        next(ZIO.succeed(say(s"agent $name: image follows contract version 2"))) ++
         next(ZIO.succeed(say(s"agent $name up: ${wanted.repository} at 1a2b3c4 A first commit"))) ++
         next(
           change(_.copy(state = "ready")) *> state.get.map(s =>
@@ -781,20 +785,29 @@ final class FakeAngbandApi private (
   private def opening(name: String, request: Request): ZIO[Any, Response, Response] =
     val token             = request.rawHeader("authorization").map(_.stripPrefix("Bearer "))
     val query             = request.queryParameters
+    val harness           = query.getAll("harness").headOption.contains("true")
     val offered           = request.rawHeader("sec-websocket-protocol").exists(_.split(',').map(_.trim).contains(Exec.protocol))
     def size(key: String) = query.getAll(key).headOption.flatMap(_.toIntOption).getOrElse(80)
     for
-      s <- state.get
-      _ <- ZIO
-             .fromEither(
-               token.toRight(problem(401, "unauthenticated", "log in")).flatMap(s.who).flatMap(s.agentOf(_, name))
-             )
-             .mapError(p => Response.text(p.toJson).status(zio.http.Status.fromInt(p.status)))
+      s     <- state.get
+      agent <- ZIO
+                 .fromEither(
+                   token
+                     .toRight(problem(401, "unauthenticated", "log in"))
+                     .flatMap(s.who)
+                     .flatMap(s.agentOf(_, name))
+                     .filterOrElse(
+                       a => !harness || a.harness.isDefined,
+                       problem(409, "conflict", s"agent $name has no harness")
+                     )
+                 )
+                 .mapError(p => Response.text(p.toJson).status(zio.http.Status.fromInt(p.status)))
       _      <- ZIO.fail(Response.badRequest(s"not ${Exec.protocol}")).unless(offered)
       sizeOf <- Ref.make((size("cols"), size("rows")))
       answer <- Handler
                   .webSocket(ch =>
-                    if query.getAll("command").headOption.contains("flood") then flood(ch) else shell(ch, sizeOf)
+                    if query.getAll("command").headOption.contains("flood") then flood(ch)
+                    else shell(ch, sizeOf, agent.harness.filter(_ => harness))
                   )
                   .withConfig(WebSocketConfig.default.subProtocol(Some(Exec.protocol)))
                   .toResponse
@@ -804,7 +817,7 @@ final class FakeAngbandApi private (
     val frame = Exec.Channel.stdout +: Chunk.fill(65535)('x'.toByte)
     (ch.send(Read(WebSocketFrame.Binary(frame))) *> state.update(s => s.copy(flooded = s.flooded + 1))).forever
 
-  private def shell(ch: WebSocketChannel, sizeOf: Ref[(Int, Int)]): Task[Unit] =
+  private def shell(ch: WebSocketChannel, sizeOf: Ref[(Int, Int)], harness: Option[String]): Task[Unit] =
     def bytes(channel: Byte, text: String) = Read(
       WebSocketFrame.Binary(channel +: Chunk.fromArray(text.getBytes(UTF_8)))
     )
@@ -818,6 +831,8 @@ final class FakeAngbandApi private (
         case other                                  => say(s"you said: $other\r\n")
     Ref.make("").flatMap { pending =>
       ch.receiveAll {
+        case ChannelEvent.UserEventTriggered(ChannelEvent.UserEvent.HandshakeComplete) =>
+          ZIO.foreachDiscard(harness)(h => say(s"this is $h\r\n"))
         case Read(WebSocketFrame.Binary(frame)) if frame.headOption.contains(Exec.Channel.resize) =>
           ZIO.foreachDiscard(String(frame.drop(1).toArray, UTF_8).fromJson[Size].toOption)(s =>
             sizeOf.set((s.cols, s.rows))
@@ -1333,8 +1348,12 @@ object FakeAngbandApi:
      * A credential asked for that the profile's harness doesn't use.
      */
     def foreign(wanted: AgentStart): Option[String] =
-      val used = profiles.find(_.name == wanted.profile.getOrElse("repo-rw")).flatMap(_.credentials)
+      val used = profileOf(wanted).flatMap(_.credentials)
       wanted.credentials.getOrElse(Map.empty).keys.find(p => used.exists(!_.contains(p)))
+
+    def harnessOf(wanted: AgentStart): Option[String] = profileOf(wanted).flatMap(_.harness)
+
+    private def profileOf(wanted: AgentStart) = profiles.find(_.name == wanted.profile.getOrElse("repo-rw"))
 
     def personalSecretOf(user: User, name: String): PersonalSecret =
       PersonalSecret(name, secrets.get((user.id, name)).map(_._2))
@@ -1562,9 +1581,10 @@ object FakeAngbandApi:
     name: String,
     repository: String,
     state: String = "ready",
-    expiresAt: Option[OffsetDateTime] = None
+    expiresAt: Option[OffsetDateTime] = None,
+    harness: Option[String] = Some("claude")
   ): Agent =
-    Agent(name, repository, state, None, Grant("accepted", None, expiresAt), Workspace("ready"))
+    Agent(name, repository, state, None, Grant("accepted", None, expiresAt), Workspace("ready"), harness)
 
   private def make(self: UIO[String], callback: String): UIO[FakeAngbandApi] =
     Hub
@@ -1644,14 +1664,14 @@ private def repositorySamples(fake: FakeAngbandApi): UIO[Unit] =
 private def runSamples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
   val issue                                                    = Some(RunTrigger("angband:implement", 42))
   def run(name: String, state: String, ago: Long, lasted: Int) =
-    Run(name, "angband/orca", state, Some(now.minusMinutes(ago)), Some(lasted))
+    Run(name, "angband/orca", state, Some(now.minusMinutes(ago)), Some(lasted), harness = Some("claude"))
   fake.runs(
     FakeAngbandApi.alice,
     run("orca-9q4zd", "succeeded", 1500, 754).copy(exitCode = Some(0), trigger = issue),
     run("orca-m2c8v", "failed", 90, 31).copy(exitCode = Some(1)),
     run("orca-h5t0s", "deadlineExceeded", 80, 3600).copy(reason = Some(FakeAngbandApi.gone)),
     run("orca-x7k2p", "running", 2, 120).copy(trigger = issue),
-    Run("silmaril-b3w6n", "angband/silmaril", "pending")
+    Run("silmaril-b3w6n", "angband/silmaril", "pending", harness = Some("other"))
   ) *>
     fake.organizationRuns(
       run("palantir-58c2k", "succeeded", 300, 412).copy(exitCode = Some(0), trigger = issue),
@@ -1671,8 +1691,10 @@ private def agentSamples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
   fake.agents(
     alice,
     orca,
-    agentOf("silmaril", "angband/silmaril", "starting").copy(detail = Some("pulling its image")),
-    agentOf("palantir", "angband/palantir", expiresAt = Some(now.minusMinutes(20))),
+    agentOf("silmaril", "angband/silmaril", "starting", harness = Some("other"))
+      .copy(detail = Some("pulling its image")),
+    // From before Angband recorded harnesses.
+    agentOf("palantir", "angband/palantir", expiresAt = Some(now.minusMinutes(20)), harness = None),
     agentOf("grond", "angband/grond", "failing").copy(
       detail = Some("its image doesn't exist"),
       grant = Grant("refused", Some("angband/grond isn't one of the GitHub App's repositories"), None)

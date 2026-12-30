@@ -379,7 +379,9 @@ object HttpApiSpec extends ZIOSpecDefault:
         dan    <- dans.get("/api/agents")
         nobody <- browser.flatMap(_.get("/api/agents"))
       yield assertTrue(
-        hers.map(a => (a.name, a.repository, a.state)) == List(("orca", "angband/orca", "ready")),
+        hers.map(a => (a.name, a.repository, a.state, a.harness)) == List(
+          ("orca", "angband/orca", "ready", Some("claude"))
+        ),
         one == hers.head,
         his.body == "[]",
         peek.status == 404,
@@ -707,7 +709,13 @@ object HttpApiSpec extends ZIOSpecDefault:
     }
   ) @@ TestAspect.sequential @@ TestAspect.timeout(60.seconds)
 
-  private val aRun = Run("orca-x7k2p", "angband/orca", "running", trigger = Some(RunTrigger("angband:implement", 42)))
+  private val aRun = Run(
+    "orca-x7k2p",
+    "angband/orca",
+    "running",
+    trigger = Some(RunTrigger("angband:implement", 42)),
+    harness = Some("claude")
+  )
 
   /**
    * An output as a page ends up with it, and its end.
@@ -738,6 +746,7 @@ object HttpApiSpec extends ZIOSpecDefault:
       yield assertTrue(
         hers == List(one),
         one.trigger.map(_.issue).contains(42),
+        one.harness.contains("claude"),
         his.body == "[]",
         peek.forall(_.status == 404),
         nobody.forall(_.status == 401)

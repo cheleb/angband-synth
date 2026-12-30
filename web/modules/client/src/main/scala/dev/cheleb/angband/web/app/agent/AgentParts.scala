@@ -24,6 +24,12 @@ object AgentParts:
       case _          => "bad"
 
   /**
+   * On the agent's page: why there's nothing to open, when there isn't.
+   */
+  def harness(agent: Agent): HtmlElement =
+    span(agent.harness.getOrElse("Not recorded: it started before Angband recorded it"))
+
+  /**
    * An expired grant is still `accepted`: the date says it.
    */
   def grant(agent: Agent): HtmlElement =

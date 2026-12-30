@@ -42,7 +42,9 @@ object AgentPage:
       children <-- found.signal
         .map(_.isDefined)
         .distinct
-        .map(if _ then List(AgentActions(name, extended(found, _)), Decisions(name)) else Nil)
+        .map(if _ then
+          List(AgentActions(name, found.signal.map(_.flatMap(_.harness)), extended(found, _)), Decisions(name))
+        else Nil)
     )
 
   private def extended(found: Var[Option[Agent]], to: Expiry): Unit =
@@ -53,6 +55,7 @@ object AgentPage:
       cls := "agent-sheet",
       UserPages.field("State", span(AgentParts.state(agent), agent.detail.map(d => s" $d"))),
       UserPages.field("Repository", UserPages.repository(agent.repository)),
+      UserPages.field("Harness", AgentParts.harness(agent)),
       UserPages.field("Grant", AgentParts.grant(agent)),
       UserPages.field("Workspace", span(agent.workspace.state.capitalize))
     )
