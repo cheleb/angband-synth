@@ -176,7 +176,8 @@ spec:
   An accepted one stays accepted while Google can't be reached. **`Valid` doesn't say the roles are there:** a missing one only shows at the first
   call to Vertex AI.
 - **An admin links it** to a GitHub organization (18e): `angband organizations google <org> acme` (or `none`). **Everyone already granted the
-  organization's access there may use the project at once,** at its expense: the CLI names them, and asks first (`--yes` doesn't). An operator can
+  organization's access there may use the project at once,** at its expense: the CLI names them, and asks first (`--yes` doesn't); the web UI's
+  *Organizations* names them too, and its *Google* tab adds and removes projects. An operator can
   still use `kubectl patch ghi <name> --type merge -p '{"spec":{"google":"acme"}}'`.
 - **The link protects the project: no link, no Google access, whoever holds a grant.** In the catalog, `GOOGLE_FEDERATED` has the source
   `{type: google-wif}`, with no setting and no fallback. angband-authz takes the project from the grant's repository (`angband.io/repo`), and

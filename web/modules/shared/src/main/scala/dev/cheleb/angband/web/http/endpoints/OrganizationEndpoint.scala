@@ -18,6 +18,7 @@ object OrganizationEndpoint extends BaseEndpoint:
   // A path of their own, as angband-api's: under organizations/, a literal anthropic/ beside organizations/{owner}
   // takes zio-http's routing down the literal branch, which never comes back to {owner} (docs/learnings.md, 100).
   private val anthropics = baseEndpoint.tag("organizations").in("anthropic-organizations")
+  private val googles    = baseEndpoint.tag("organizations").in("google-cloud-projects")
 
   val list: PublicEndpoint[Unit, Throwable, List[GitHubOrganization], Any] = organizations
     .name("organizations")
@@ -61,7 +62,7 @@ object OrganizationEndpoint extends BaseEndpoint:
     .in(
       jsonBody[AnthropicChoice].validate(
         Validator.custom(
-          c => ValidationResult.validWhen(c.name.forall(GitHubOrganization.anthropicName.matches)),
+          c => ValidationResult.validWhen(c.name.forall(GitHubOrganization.linkName.matches)),
           Some("an Anthropic organization's name, or none")
         )
       )
@@ -85,6 +86,47 @@ object OrganizationEndpoint extends BaseEndpoint:
 
   val removeAnthropic: PublicEndpoint[String, Throwable, Unit, Any] = anthropics
     .name("remove an Anthropic organization")
+    .delete
+    .in(path[String]("name"))
+    .description("Remove one added here, that no organization links (an admin's)")
+
+  val googleProjects: PublicEndpoint[Unit, Throwable, List[GoogleProject], Any] = googles
+    .name("google cloud projects")
+    .get
+    .out(jsonBody[List[GoogleProject]])
+    .description("The Google Cloud projects an organization may be linked to, by name (an admin's)")
+
+  val google: PublicEndpoint[(String, GoogleChoice), Throwable, GitHubOrganization, Any] = organizations
+    .name("link an organization to a Google Cloud project")
+    .put
+    .in(path[String]("owner") / "google")
+    .in(
+      jsonBody[GoogleChoice].validate(
+        Validator.custom(
+          c => ValidationResult.validWhen(c.name.forall(GitHubOrganization.linkName.matches)),
+          Some("a Google Cloud project's name, or none")
+        )
+      )
+    )
+    .out(jsonBody[GitHubOrganization])
+    .description("Where its Gemini access comes from: a Google Cloud project that is ready, or none (an admin's)")
+
+  val addGoogle: PublicEndpoint[GoogleNew, Throwable, GoogleProject, Any] = googles
+    .name("add a Google Cloud project")
+    .post
+    .in(
+      jsonBody[GoogleNew].validate(
+        Validator.custom(
+          p => GoogleNew.problem(p).fold(ValidationResult.Valid)(why => ValidationResult.Invalid(why)),
+          Some("its name and IDs")
+        )
+      )
+    )
+    .out(jsonBody[GoogleProject])
+    .description("Add one whose workload identity pool trusts this cluster; angband-authz checks it (an admin's)")
+
+  val removeGoogle: PublicEndpoint[String, Throwable, Unit, Any] = googles
+    .name("remove a Google Cloud project")
     .delete
     .in(path[String]("name"))
     .description("Remove one added here, that no organization links (an admin's)")

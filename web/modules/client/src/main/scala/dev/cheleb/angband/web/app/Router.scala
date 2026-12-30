@@ -66,6 +66,9 @@ object Router:
             },
             path(Pages.anthropic) {
               admin.AnthropicPage()
+            },
+            path(Pages.google) {
+              admin.GooglePage()
             }
           ),
           noneMatched {

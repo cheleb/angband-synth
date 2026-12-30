@@ -103,5 +103,4 @@ is the same as with `claude` ([page 13](13-triggers.md)), and the run spends the
 
 ## What isn't there yet
 
-- **Google Cloud projects in the web UI** (step 18e2): an admin adds and links one with the CLI until then
-  ([page 4](04-credential-sources.md)). And a Google account's sign-in (18f).
+- **A Google account's sign-in** (step 18f).

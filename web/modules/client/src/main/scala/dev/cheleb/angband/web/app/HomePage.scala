@@ -61,7 +61,8 @@ object HomePage:
       Face("Organizations", "hologram-globe") -> Pages.organizations,
       Face("Users", "network-sphere")         -> Pages.users,
       Face("Profiles", "chip")                -> Pages.agentProfiles,
-      Face("Anthropic", "atom")               -> Pages.anthropic
+      Face("Anthropic", "atom")               -> Pages.anthropic,
+      Face("Google", "neuron")                -> Pages.google
     )
   )
 

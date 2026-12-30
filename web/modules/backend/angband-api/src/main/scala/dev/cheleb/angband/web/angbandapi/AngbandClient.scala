@@ -134,6 +134,10 @@ trait AngbandClient:
   def anthropicOrganizations(token: String): IO[ApiFailure, List[AnthropicOrganization]]
   def addAnthropicOrganization(token: String, add: AnthropicOrganizationNew): IO[ApiFailure, AnthropicOrganization]
   def removeAnthropicOrganization(token: String, name: String): IO[ApiFailure, Unit]
+  def setOrganizationGoogle(token: String, owner: String, name: Option[String]): IO[ApiFailure, Organization]
+  def googleCloudProjects(token: String): IO[ApiFailure, List[GoogleCloudProject]]
+  def addGoogleCloudProject(token: String, add: GoogleCloudProjectNew): IO[ApiFailure, GoogleCloudProject]
+  def removeGoogleCloudProject(token: String, name: String): IO[ApiFailure, Unit]
 
   /**
    * A command in an agent (api/exec.md), until the scope closes: then
@@ -290,6 +294,25 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   override def removeAnthropicOrganization(token: String, name: String): IO[ApiFailure, Unit] =
     secured(AngbandApi.removeAnthropicOrganization, token, name)
+
+  override def setOrganizationGoogle(
+    token: String,
+    owner: String,
+    name: Option[String]
+  ): IO[ApiFailure, Organization] =
+    secured(AngbandApi.setOrganizationGoogle, token, (owner, OrganizationGoogle(name)))
+
+  override def googleCloudProjects(token: String): IO[ApiFailure, List[GoogleCloudProject]] =
+    secured(AngbandApi.googleCloudProjects, token, ()).map(_.googleCloudProjects)
+
+  override def addGoogleCloudProject(
+    token: String,
+    add: GoogleCloudProjectNew
+  ): IO[ApiFailure, GoogleCloudProject] =
+    secured(AngbandApi.addGoogleCloudProject, token, add)
+
+  override def removeGoogleCloudProject(token: String, name: String): IO[ApiFailure, Unit] =
+    secured(AngbandApi.removeGoogleCloudProject, token, name)
 
   override def startAgent(token: String, name: String, start: AgentStart): ZStream[Any, ApiFailure, String] =
     eventsIn(stream(AngbandApi.followStart, token, (name, start), Some(AngbandClientLive.patience)))

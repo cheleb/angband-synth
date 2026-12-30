@@ -17,6 +17,7 @@ object AdminNav:
         Pages.agentProfiles -> "Profiles",
         Pages.organizations -> "Organizations",
         Pages.anthropic     -> "Anthropic",
+        Pages.google        -> "Google",
         Pages.requests      -> "Who asks to join"
       ).map((page, name) => a(href := s"/$page", name, if page == current then aria.current := "page" else emptyMod))
     )

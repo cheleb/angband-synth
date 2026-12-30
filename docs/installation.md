@@ -637,6 +637,17 @@ IDs tries the rest. **Rolling back:** `angband organizations google metabookmark
 | 4 | `angband organizations google remove angband-2` | refused: `linked by metabookmarks: unlink it first` | to do |
 | 5 | `angband organizations google metabookmarks angband`, then `angband organizations google remove angband-2` | linked to `angband` again; `angband-2: removed` | to do |
 
+## AN. The same on the web UI, on OrbStack
+
+[page 16](guide/16-web.md), step 18e2, after part AM.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Merge the pull request, then its digest | the pod of angband-web runs the pinned image; *Admin* has a *Google* tab, with `angband`, `ready`, linked by `metabookmarks` | to do |
+| 2 | *Google*: add `angband-2`, with the IDs in `gcp_angband.env` | `angband-2: ready` | to do |
+| 3 | *Organizations*, `metabookmarks`: choose `angband-2`, then *Link* | it names you as already granted, before the button; then `angband-2 (ready)` | to do |
+| 4 | Link `metabookmarks` to `angband` again; *Google*: remove `angband-2` | `angband (ready)`; `angband-2` is gone | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

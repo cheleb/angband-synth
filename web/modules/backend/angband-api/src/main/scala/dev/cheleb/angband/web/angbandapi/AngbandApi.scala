@@ -48,8 +48,8 @@ object AngbandApi:
     secured.patch.in("users" / path[UUID]("user")).in(jsonBody[UserUpdate]).out(jsonBody[User])
 
   /**
-   * The organization's Claude access for a user in one GitHub organization
-   * (step 15): agents, runs, both, or neither (taken back).
+   * The organization's Claude and Gemini access for a user in one GitHub
+   * organization (step 15): agents, runs, both, or neither (taken back).
    */
   val setUserFederated: Endpoint[String, (UUID, String, FederatedChange), Problem, User, Any] =
     secured.put
@@ -62,7 +62,7 @@ object AngbandApi:
 
   /**
    * A GitHub organization a user may work in (plans/granted-organizations.md).
-   * Taken back, their Claude access there goes with it.
+   * Taken back, their Claude and Gemini access there goes with it.
    */
   val grantUserOrganization: Endpoint[String, (UUID, String), Problem, User, Any] =
     secured.put.in(userOrganization).out(jsonBody[User])
@@ -281,6 +281,22 @@ object AngbandApi:
   val removeAnthropicOrganization: Endpoint[String, String, Problem, Unit, Any] =
     secured.delete.in("anthropic-organizations" / path[String]("name")).out(statusCode(StatusCode.NoContent))
 
+  val setOrganizationGoogle: Endpoint[String, (String, OrganizationGoogle), Problem, Organization, Any] =
+    secured.put.in(organization / "google").in(jsonBody[OrganizationGoogle]).out(jsonBody[Organization])
+
+  val googleCloudProjects: Endpoint[String, Unit, Problem, GoogleCloudProjectList, Any] =
+    secured.get.in("google-cloud-projects").out(jsonBody[GoogleCloudProjectList])
+
+  val addGoogleCloudProject: Endpoint[String, GoogleCloudProjectNew, Problem, GoogleCloudProject, Any] =
+    secured.post
+      .in("google-cloud-projects")
+      .in(jsonBody[GoogleCloudProjectNew])
+      .out(statusCode(StatusCode.Created))
+      .out(jsonBody[GoogleCloudProject])
+
+  val removeGoogleCloudProject: Endpoint[String, String, Problem, Unit, Any] =
+    secured.delete.in("google-cloud-projects" / path[String]("name")).out(statusCode(StatusCode.NoContent))
+
   val all: List[AnyEndpoint] = List(
     exec,
     info,
@@ -327,7 +343,11 @@ object AngbandApi:
     setOrganizationAnthropic,
     anthropicOrganizations,
     addAnthropicOrganization,
-    removeAnthropicOrganization
+    removeAnthropicOrganization,
+    setOrganizationGoogle,
+    googleCloudProjects,
+    addGoogleCloudProject,
+    removeGoogleCloudProject
   )
 
 /**
@@ -399,8 +419,8 @@ final case class User(
       Schema
 
 /**
- * The organization's Claude access an admin granted a user in one GitHub
- * organization (its login, lower-cased).
+ * The organization's Claude and Gemini access an admin granted a user in one
+ * GitHub organization (its login, lower-cased).
  */
 final case class FederatedGrant(owner: String, agents: Boolean, runs: Boolean) derives JsonCodec, Schema
 
@@ -421,7 +441,8 @@ final case class Organization(
   app: Option[String] = None,
   installationId: Option[String] = None,
   installUrl: Option[String] = None,
-  anthropic: Option[AnthropicLink] = None
+  anthropic: Option[AnthropicLink] = None,
+  google: Option[GoogleLink] = None
 ) derives JsonCodec,
       Schema
 
@@ -469,6 +490,46 @@ final case class AnthropicOrganizationList(anthropicOrganizations: List[Anthropi
  * The Anthropic organization to link to; `None` (left out): none.
  */
 final case class OrganizationAnthropic(name: Option[String]) derives JsonCodec, Schema
+
+/**
+ * Where an organization's Gemini access comes from (step 18e): as
+ * `AnthropicLink`.
+ */
+final case class GoogleLink(name: Option[String] = None, state: String, detail: Option[String] = None)
+    derives JsonCodec,
+      Schema
+
+/**
+ * A Google Cloud project, by Angband's name for it: as `AnthropicOrganization`.
+ */
+final case class GoogleCloudProject(
+  name: String,
+  state: String,
+  managed: Boolean = false,
+  linkedBy: List[String] = Nil,
+  detail: Option[String] = None
+) derives JsonCodec,
+      Schema
+
+/**
+ * A Google Cloud project an admin adds: its name, Angband's, and its IDs. Never
+ * read back.
+ */
+final case class GoogleCloudProjectNew(
+  name: String,
+  projectId: String,
+  projectNumber: String,
+  pool: String,
+  provider: String
+) derives JsonCodec,
+      Schema
+
+final case class GoogleCloudProjectList(googleCloudProjects: List[GoogleCloudProject]) derives JsonCodec, Schema
+
+/**
+ * The Google Cloud project to link to; `None` (left out): none.
+ */
+final case class OrganizationGoogle(name: Option[String]) derives JsonCodec, Schema
 
 /**
  * The organizations a repository's owner may be, for any user. `others`: one it

@@ -33,13 +33,13 @@ object UserEndpoint extends BaseEndpoint:
     .description("Approve a user, suspend one, or let one back in (an admin's)")
 
   val federated: PublicEndpoint[(UUID, String, FederatedChange), Throwable, Member, Any] = users
-    .name("grant the organization's Claude access")
+    .name("grant the organization's Claude and Gemini access")
     .put
     .in(path[UUID]("id") / "federated" / path[String]("owner"))
     .in(jsonBody[FederatedChange])
     .out(jsonBody[Member])
     .description(
-      "What the organization's Claude access covers for a user in one GitHub organization: agents, runs, both or neither (an admin's)"
+      "What the organization's Claude and Gemini access covers for a user in one GitHub organization: agents, runs, both or neither (an admin's)"
     )
 
   private val organization = path[UUID]("id") / "organizations" / path[String]("owner")
@@ -57,5 +57,5 @@ object UserEndpoint extends BaseEndpoint:
     .in(organization)
     .out(jsonBody[Member])
     .description(
-      "Take a GitHub organization back from a user, with the organization's Claude access there (an admin's)"
+      "Take a GitHub organization back from a user, with the organization's Claude and Gemini access there (an admin's)"
     )

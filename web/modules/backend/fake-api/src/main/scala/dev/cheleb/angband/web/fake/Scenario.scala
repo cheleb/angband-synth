@@ -20,15 +20,16 @@ enum Scenario:
 
   /**
    * A little of everything: the GitHub page's accounts, four agents and five
-   * runs of Alice's, two organizations, two Anthropic organizations (one ready,
-   * one refused), two repositories.
+   * runs of Alice's, two organizations, two Anthropic organizations and two
+   * Google Cloud projects (one ready, one refused), two repositories.
    */
   case Default
 
   /**
    * The default, and lists long enough to scroll: twelve agents of Alice's and
    * three of Bob's, forty more runs, a thousand lines of output, four
-   * organizations, three Anthropic organizations, pending sign-ups.
+   * organizations, three Anthropic organizations, three Google Cloud projects,
+   * pending sign-ups.
    */
   case Busy
 
@@ -38,7 +39,9 @@ enum Scenario:
     import FakeAngbandApi.*
     this match
       case Empty =>
-        fake.change(_.copy(users = List(userOf(alice, UserState.active)), organizations = Nil, anthropic = Nil))
+        fake.change(
+          _.copy(users = List(userOf(alice, UserState.active)), organizations = Nil, anthropic = Nil, google = Nil)
+        )
       case Default =>
         // Alice has a choice of organizations, Bob has one, whoever joins has none.
         val users = defaultUsers.map(u => if u.github == alice.github then workingIn(u, "angband", "org-b") else u)
@@ -117,7 +120,8 @@ private def busy(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
           "ready",
           app = Some("Iv23.angband-lantern-works"),
           installationId = Some("5151"),
-          anthropic = Some(AnthropicLink(Some("acme"), "ready"))
+          anthropic = Some(AnthropicLink(Some("acme"), "ready")),
+          google = Some(GoogleLink(Some("gemini-dev"), "ready"))
         ),
         Organization(
           "compass-co",
@@ -125,10 +129,12 @@ private def busy(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
           "ready",
           app = Some("Iv23.angband-compass-co"),
           installationId = Some("5252"),
-          anthropic = Some(AnthropicLink(Some("other"), "refused", Some("Refused: Anthropic refused the exchange")))
+          anthropic = Some(AnthropicLink(Some("other"), "refused", Some("Refused: Anthropic refused the exchange"))),
+          google = Some(GoogleLink(state = "none"))
         )
       ),
-      anthropic = s.anthropic :+ AnthropicOrganization("globex", "checking", managed = true)
+      anthropic = s.anthropic :+ AnthropicOrganization("globex", "checking", managed = true),
+      google = s.google :+ GoogleCloudProject("globex-gemini", "checking", managed = true)
     )
   ) *>
     ZIO.foreachDiscard(names.take(5))(n => fake.declare(Some(alice), s"angband/$n", trigger)) *>
