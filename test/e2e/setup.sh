@@ -42,7 +42,7 @@ ISSUER=$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)
 step "images"
 TAG=e2e
 BROKEN="angband-e2e-agent-broken-contract:$TAG angband-e2e-agent-broken-version:$TAG angband-e2e-agent-broken-trust:$TAG"
-HARNESSES="angband-e2e-agent-harness-antigravity:$TAG angband-e2e-agent-harness-both:$TAG"   # version 2 of the contract (T166)
+HARNESSES="angband-e2e-agent-harness-antigravity:$TAG angband-e2e-agent-harness-both:$TAG angband-e2e-agent-version-1:$TAG"   # T166
 if [[ ${E2E_PREBUILT:-} == 1 ]]; then
   # CI builds the images before this script, with a build cache kept between runs (.github/workflows/ci.yml).
   docker image inspect angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-web:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG $BROKEN $HARNESSES >/dev/null
@@ -61,14 +61,14 @@ else
   wait $b1 && wait $b2 && wait $b3 && wait $b4 && wait $b5 && wait $b7 && wait $b8
   # The broken agents (angband check's negative controls): small layers on the e2e target, built after it.
   for b in contract version trust; do docker build -q --target "broken-$b" -t "angband-e2e-agent-broken-$b:$TAG" images/angband-e2e-agent >/dev/null; done
-  for h in antigravity both; do docker build -q --target "harness-$h" -t "angband-e2e-agent-harness-$h:$TAG" images/angband-e2e-agent >/dev/null; done
+  for h in harness-antigravity harness-both version-1; do docker build -q --target "$h" -t "angband-e2e-agent-$h:$TAG" images/angband-e2e-agent >/dev/null; done
 fi
 # A JDK (TestJavaTrust: Java's trust of the gateway), pinned by its multi-arch digest; Renovate bumps it.
 JDK=eclipse-temurin:21-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbccb6aa7966d569656d0
 # Built FROM it, not tagged: a pulled multi-arch image keeps its index, and kind load then looks for every platform's
 # layers ("content digest … not found", CI's Docker); a build holds this machine's platform only.
 docker image inspect angband-e2e-jdk:$TAG >/dev/null 2>&1 || echo "FROM $JDK" | docker build -q -t angband-e2e-jdk:$TAG - >/dev/null
-docker tag angband-e2e-agent:$TAG angband-e2e-agent-antigravity:$TAG   # the harness antigravity's (T161)
+docker tag angband-e2e-agent-harness-antigravity:$TAG angband-e2e-agent-antigravity:$TAG   # the harness antigravity's (T161)
 kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-web:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG angband-e2e-agent-antigravity:$TAG $BROKEN $HARNESSES angband-e2e-jdk:$TAG
 
 step "made-up credentials ($CREDS)"

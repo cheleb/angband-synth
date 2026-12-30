@@ -233,7 +233,7 @@ func TestImageHarnesses(t *testing.T) {
 
 	t.Run("T166d a version 1 image starts, and an agent with no record has no harness to open", func(t *testing.T) {
 		const name = "t166d"
-		if r := up(t, name, "repo-rw"); r.code != 0 || !strings.Contains(r.stdout, "contract version 1") {
+		if r := up(t, name, "version-1"); r.code != 0 || !strings.Contains(r.stdout, "contract version 1") {
 			t.Fatalf("up: %s", r)
 		}
 		// The tests' image has no program named claude.

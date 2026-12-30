@@ -665,8 +665,10 @@ IDs tries the rest. **Rolling back:** `angband organizations google metabookmark
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Step A: merge its pull request, then its digests; `git pull` and install the CLI again | the pods of angband-api and angband-controller run the pinned images; `angband status` has a *HARNESS* column, `-` for agents started before | to do |
-| 2 | Start an agent on `claude`, with today's image (version 1) | `angband status` shows `claude`, and `angband open <agent>` opens it | to do |
+| 1 | Step A: merge its pull request, then its digests; `git pull` and install the CLI again | the pods of angband-api and angband-controller run the pinned images; `angband status` has a *HARNESS* column, `-` for agents started before | done 2026-12-30: #434, then #435 and #438; the pods run the pinned images; opening an agent from before is refused, and says why |
+| 2 | Start an agent on `claude`, with today's image (version 1) | `angband status` shows `claude`, and `angband open <agent>` opens it | done 2026-12-30: `angband-scala`, on the image `angband-agent-claude-orca` |
+| 3 | Step B: merge its pull request in angband-harnesses; there, `git pull && make images` | `docker run --rm angband-agent-antigravity-orca:dev ls /usr/share/angband/harnesses` says `antigravity` | to do |
+| 4 | Start an agent on each harness again (`down`, then `up`) | `up` says *contract version 2*; `angband open` opens `claude` in one, `agy` in the other; `angband check` passes its `harness` line | to do |
 
 ## What the full guide settled
 
