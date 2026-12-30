@@ -13,6 +13,7 @@ object AdminNav:
       cls        := "admin-nav",
       aria.label := "Admin",
       List(
+        Pages.admin         -> "Overview",
         Pages.users         -> "People",
         Pages.organizations -> "Organizations",
         Pages.aiProviders   -> "AI providers",

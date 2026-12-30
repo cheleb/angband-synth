@@ -40,10 +40,19 @@ until that person puts it up, with their own rights and no more (T136b). Look at
 
 A refusal stays: asking again doesn't change it. `angband users add <handle>` is the way round it.
 
+### The overview, for the admins
+
+*Admin*, in the header of an admin, leads to **Overview** (`/admin`): what needs them, each line leading to where it's dealt with. Beside it:
+*People*, *Organizations*, *AI providers* and *Profiles* ([the plan](../../plans/admin-ui.md)).
+
+- **It lists** those who ask to join (on the web UI, or with `angband signup`), the organizations and AI providers that aren't `ready`, a link to one
+  that is gone, and the profiles saved but not applied. A refused provider is said once, with the organizations linked to it.
+- **Each list is read apart:** one that can't be read is named, and the others still show. *All is well* needs every one of them.
+- **It's read once,** when the page opens: reload it to look again.
+
 ### The users, for the admins
 
-*Admin*, in the header of an admin, leads to **People**: those who ask to join, if any, then everyone who has a `User`, with their state.
-Beside it: *Organizations*, *AI providers* and *Profiles* ([the plan](../../plans/admin-ui.md)).
+*Admin*, **People**: those who ask to join, if any, then everyone who has a `User`, with their state.
 
 - **Suspend** (asked first) refuses someone from their next call, in the web UI and on the command line alike, as
   `angband users suspend` does ([page 14](14-users.md#signing-up)); their session here ends. **Their agents keep running:**

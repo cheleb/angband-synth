@@ -49,6 +49,9 @@ object Router:
             path(Pages.settings) {
               personal.SettingsPage()
             },
+            path(Pages.admin) {
+              admin.OverviewPage()
+            },
             (path(Pages.users) | path(Pages.requests)) {
               admin.PeoplePage()
             },

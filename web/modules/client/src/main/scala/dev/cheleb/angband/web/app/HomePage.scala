@@ -58,10 +58,11 @@ object HomePage:
   private val admins = Group(
     Face("Admin", "panel-node-orange"),
     List(
-      Face("Organizations", "hologram-globe") -> Pages.organizations,
-      Face("People", "network-sphere")        -> Pages.users,
-      Face("AI providers", "atom")            -> Pages.aiProviders,
-      Face("Profiles", "chip")                -> Pages.agentProfiles
+      Face("Overview", "panels-analysis-orange") -> Pages.admin,
+      Face("Organizations", "hologram-globe")    -> Pages.organizations,
+      Face("People", "network-sphere")           -> Pages.users,
+      Face("AI providers", "atom")               -> Pages.aiProviders,
+      Face("Profiles", "chip")                   -> Pages.agentProfiles
     )
   )
 

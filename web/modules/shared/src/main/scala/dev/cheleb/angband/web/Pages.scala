@@ -9,6 +9,11 @@ object Pages:
   val profile  = "profile"
 
   /**
+   * The admins': what needs them.
+   */
+  val admin = "admin"
+
+  /**
    * The admins': everyone, those who ask to join first. `requests` was the
    * latter's own page: its address still leads there (plans/admin-ui.md).
    */
@@ -81,6 +86,7 @@ object Pages:
       organizationRuns,
       repositories,
       settings,
+      admin,
       users,
       agentProfiles,
       organizations,
