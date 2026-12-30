@@ -13,11 +13,9 @@ object AdminNav:
       cls        := "admin-nav",
       aria.label := "Admin",
       List(
-        Pages.users         -> "Users",
-        Pages.agentProfiles -> "Profiles",
+        Pages.users         -> "People",
         Pages.organizations -> "Organizations",
-        Pages.anthropic     -> "Anthropic",
-        Pages.google        -> "Google",
-        Pages.requests      -> "Who asks to join"
+        Pages.aiProviders   -> "AI providers",
+        Pages.agentProfiles -> "Profiles"
       ).map((page, name) => a(href := s"/$page", name, if page == current then aria.current := "page" else emptyMod))
     )

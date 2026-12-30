@@ -994,6 +994,10 @@ body:has(.home-page) header.app-header {
 }
 
 /* The admins' page: who asks to join. No scene here, it's a list to read. */
+html:has(.requests-page) {
+  background: #0d0b0c;
+}
+
 body:has(.requests-page) {
   background: #0d0b0c;
   color: #e9e6e1;
@@ -1010,6 +1014,7 @@ body:has(.requests-page) header.app-header a {
 
 .requests-page {
   --u: 0.55px; /* for the scenes' buttons and fields */
+  padding-bottom: 2rem;
 }
 
 .requests-page h1 {
@@ -1050,6 +1055,23 @@ body:has(.requests-page) header.app-header a {
 
 .organizations-page ul {
   margin-top: 0.75rem;
+}
+
+.opening {
+  margin-top: 1rem;
+}
+
+.join-requests h2 {
+  margin: 0 0 0.75rem;
+  font: 600 1.15rem system-ui, sans-serif;
+}
+
+.join-requests ul:not(:empty) {
+  margin-bottom: 1.5rem;
+}
+
+.join-requests li h2 {
+  margin: 0;
 }
 
 .organization-add {

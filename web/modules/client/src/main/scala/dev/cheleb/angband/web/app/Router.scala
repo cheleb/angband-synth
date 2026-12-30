@@ -49,11 +49,8 @@ object Router:
             path(Pages.settings) {
               personal.SettingsPage()
             },
-            path(Pages.requests) {
-              admin.RequestsPage()
-            },
-            path(Pages.users) {
-              admin.UsersPage()
+            (path(Pages.users) | path(Pages.requests)) {
+              admin.PeoplePage()
             },
             path(Pages.agentProfiles) {
               admin.ProfilesPage()
@@ -64,11 +61,8 @@ object Router:
             path(Pages.organizations / segment) { owner =>
               admin.OrganizationsPage.one(owner)
             },
-            path(Pages.anthropic) {
-              admin.AnthropicPage()
-            },
-            path(Pages.google) {
-              admin.GooglePage()
+            (path(Pages.aiProviders) | path(Pages.anthropic) | path(Pages.google)) {
+              admin.ProvidersPage()
             }
           ),
           noneMatched {

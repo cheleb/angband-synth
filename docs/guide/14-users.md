@@ -165,7 +165,7 @@ know. Adding a user twice changes nothing.
 
 `angband users suspend <handle>` refuses someone from their next call; `approve` lets them back in. Their agents keep
 running meanwhile: stop them separately if they must stop too. Someone suspended can't sign up again. The web UI's
-*Admin*, *Users* does the same ([page 16](16-web.md#the-users-for-the-admins)).
+*Admin*, *People* does the same ([page 16](16-web.md#the-users-for-the-admins)).
 
 **Who may do what is Kubernetes' to enforce**, not the API's: the API acts as the admin, whose right comes from the
 ClusterRole `angband-api-admins`, and an admission policy (`angband-api-signup`) holds each side:
@@ -203,7 +203,7 @@ angband users                                                    # ORGANIZATIONS
 - **Taken back, a running agent keeps its grant until it expires,** as when access is lost on GitHub: it can't be extended.
   To stop it now, `angband down`, or suspend them and stop it.
 - **On the `User`**, as `spec.organizations`: logins, lower-cased. The chart never renders it, so ArgoCD leaves it as it is.
-  The web UI's *Admin*, *Users* does the same ([page 16](16-web.md#the-users-for-the-admins)); a user sees theirs in `GET /v1/me`.
+  The web UI's *Admin*, *People* does the same ([page 16](16-web.md#the-users-for-the-admins)); a user sees theirs in `GET /v1/me`.
 - **An organization Angband knows** (`409` otherwise), ready or not. Not for a pending user: approve them first. An admin
   may grant themselves.
 - **Taking it back takes the organization's Claude access there too,** which stops a running agent's use of it within seconds.
@@ -221,7 +221,7 @@ angband users                                                            # FEDER
 ```
 
 - **On the `User`**, as `spec.federated`: the organization's login, lower-cased, to what it covers. The chart never
-  renders it, so ArgoCD leaves it as it is. The web UI's *Admin*, *Users* does the same
+  renders it, so ArgoCD leaves it as it is. The web UI's *Admin*, *People* does the same
   ([page 16](16-web.md#the-users-for-the-admins)); a user sees their own in `GET /v1/me`.
 - **One grant covers Claude and Gemini (18d3):** whichever the organization is linked to, an Anthropic organization, a Google Cloud project
   ([page 4](04-credential-sources.md#google-cloud-projects)) or both. So linking a project opens it to everyone already granted there.

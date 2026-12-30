@@ -59,10 +59,9 @@ object HomePage:
     Face("Admin", "panel-node-orange"),
     List(
       Face("Organizations", "hologram-globe") -> Pages.organizations,
-      Face("Users", "network-sphere")         -> Pages.users,
-      Face("Profiles", "chip")                -> Pages.agentProfiles,
-      Face("Anthropic", "atom")               -> Pages.anthropic,
-      Face("Google", "neuron")                -> Pages.google
+      Face("People", "network-sphere")        -> Pages.users,
+      Face("AI providers", "atom")            -> Pages.aiProviders,
+      Face("Profiles", "chip")                -> Pages.agentProfiles
     )
   )
 

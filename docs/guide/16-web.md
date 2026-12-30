@@ -34,7 +34,7 @@ until that person puts it up, with their own rights and no more (T136b). Look at
 
 1. Someone logs in with GitHub and says why they want in. That is a line in the database: **no `User` yet**, nothing in the
    cluster.
-2. An admin (`api.admins`) sees them under *Admin*, *Who asks to join*, and approves, or refuses with a reason.
+2. An admin (`api.admins`) sees them under *Admin*, *People*, on top, and approves, or refuses with a reason.
 3. Approving goes through angband-api **as that admin**: Kubernetes decides whether they may. The `User` is made,
    `active`, and the person logs in once more.
 
@@ -42,7 +42,8 @@ A refusal stays: asking again doesn't change it. `angband users add <handle>` is
 
 ### The users, for the admins
 
-*Admin*, in the header of an admin, leads to **Users**: everyone who has a `User`, with their state.
+*Admin*, in the header of an admin, leads to **People**: those who ask to join, if any, then everyone who has a `User`, with their state.
+Beside it: *Organizations*, *AI providers* and *Profiles* ([the plan](../../plans/admin-ui.md)).
 
 - **Suspend** (asked first) refuses someone from their next call, in the web UI and on the command line alike, as
   `angband users suspend` does ([page 14](14-users.md#signing-up)); their session here ends. **Their agents keep running:**
@@ -114,11 +115,11 @@ GitHub to angband-api to the store: neither the browser nor the web UI holds it.
   *none*; **Link** (or **Unlink**) writes it through angband-api. An old catalog's own installation (one with an
   installation of its own, before step 17) has no link: *the catalog's, as said above*, until an operator makes it
   an object ([catalog-free-organizations.md](../../plans/catalog-free-organizations.md)).
-- **The *Anthropic* tab** (`/anthropic`, step 17e; *Harness* until 2026-12-28), beside *Organizations*: each Anthropic organization's state and the GitHub organizations linked to it,
+- **The *AI providers* tab** (`/ai-providers`), beside *Organizations*, first has the Anthropic organizations (step 17e): each Anthropic organization's state and the GitHub organizations linked to it,
   and *Add an Anthropic organization*, with its IDs. *Remove* is for one added here and linked by none
   ([page 4](04-credential-sources.md#more-anthropic-organizations)).
-- ***Gemini, the organization's access*** (step 18e): the same, with a Google Cloud project, and **the *Google* tab** (`/google`) for
-  the projects: *Add a Google Cloud project*, with its IDs ([page 4](04-credential-sources.md)).
+- ***Gemini, the organization's access*** (step 18e): the same, with a Google Cloud project, and *AI providers* has
+  the projects, below: *Add a Google Cloud project*, with its IDs ([page 4](04-credential-sources.md)).
 - **Making either link names who may use it at once:** everyone already granted the organization's access there, since one grant covers
   Claude and Gemini. The *Link* button only appears once their names are known.
 - **angband-api decides,** as for users: only its admins, an organization it doesn't know yet, a code used once.

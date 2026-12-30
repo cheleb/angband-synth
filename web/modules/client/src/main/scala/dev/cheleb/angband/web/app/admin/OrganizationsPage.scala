@@ -16,8 +16,8 @@ import scala.scalajs.js.URIUtils.encodeURIComponent
  * The GitHub organizations Angband works in, for the admins (step 14e):
  * onboarding one through GitHub's App manifest flow, removing one onboarded
  * here, and linking any to an Anthropic organization (step 16c,
- * `AnthropicPage`) and to a Google Cloud project (step 18e, `GooglePage`).
- * angband-api decides who may, at each call.
+ * `AnthropicSection`) and to a Google Cloud project (step 18e,
+ * `GoogleSection`). angband-api decides who may, at each call.
  */
 object OrganizationsPage:
 
@@ -202,7 +202,7 @@ object OrganizationsPage:
             div(
               p(
                 cls := "request-when",
-                if who.isEmpty then s"Nobody is granted ${o.owner}'s access yet: that's in Users."
+                if who.isEmpty then s"Nobody is granted ${o.owner}'s access yet: that's in People."
                 else s"Already granted ${o.owner}'s access, so able to use $c at once: ${who.mkString(", ")}."
               ),
               ActionButton(put(Some(c)), error)(cls := "scene-button", s"Link ${o.owner} to $c")

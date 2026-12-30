@@ -21,6 +21,27 @@ object Forms:
     )
 
   /**
+   * A form that stays closed, behind a button of that name, until asked for.
+   */
+  def opening(name: String)(form: => HtmlElement): HtmlElement =
+    val open = Var(false)
+    div(
+      cls := "opening",
+      child <-- open.signal.map {
+        case false =>
+          button(typ := "button", cls := "scene-button secondary", name, onClick.mapTo(true) --> open.writer)
+        case true =>
+          div(
+            form,
+            div(
+              cls := "request-actions",
+              button(typ := "button", cls := "scene-button secondary", "Close", onClick.mapTo(false) --> open.writer)
+            )
+          )
+      }
+    )
+
+  /**
    * A button that asks first, in the page: `question`, then what can be
    * answered, and *Cancel*.
    */
