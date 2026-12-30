@@ -4,7 +4,7 @@
 #   harness-* e2e with another made-up harness, alone or beside claude (T161, T166, stage 1).
 #   version-1 e2e on the contract's first version, which names no harness (T166, stage 1).
 # Stage 2 puts the same probes on the claude image instead: make e2e-real gives BASE.
-ARG BASE=ghcr.io/cheleb/angband-agent-base:main@sha256:1746033e91fcc6f1b47c00af83f7990cbabbbe2f2dde6db3baccc7b96e4af549
+ARG BASE=ghcr.io/cheleb/angband-agent-base:main@sha256:c76eb3cd1a1d5b20106bff8889d141b3ac5dcd5e952cd9aebe6b573f9d91a8ec
 
 FROM ${BASE} AS e2e
 USER root
