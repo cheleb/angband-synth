@@ -24,6 +24,9 @@ import (
 // (then close-stdin), the terminal's sizes with TTY, output and error as they come.
 func (c *Client) Exec(ctx context.Context, name string, o agent.ExecOptions) (int, error) {
 	q := url.Values{"command": o.Command}
+	if o.Harness {
+		q = url.Values{"harness": {"true"}}
+	}
 	if o.TTY {
 		q.Set("tty", "true")
 	}

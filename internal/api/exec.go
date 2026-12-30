@@ -28,7 +28,15 @@ const (
 // clone, as the user, relayed between the WebSocket and Kubernetes' exec.
 func (s *Server) ExecInAgent(ctx context.Context, req gen.ExecInAgentRequestObject) (gen.ExecInAgentResponseObject, error) {
 	p := req.Params
-	if len(p.Command) == 0 || p.Command[0] == "" {
+	var command []string
+	if p.Command != nil {
+		command = *p.Command
+	}
+	harness := p.Harness != nil && *p.Harness
+	switch {
+	case harness && len(command) > 0:
+		return nil, invalid("command or harness, not both")
+	case !harness && (len(command) == 0 || command[0] == ""):
 		return nil, invalid("command: at least one, not empty")
 	}
 	for name, v := range map[string]*int{"cols": p.Cols, "rows": p.Rows} {
@@ -50,7 +58,10 @@ func (s *Server) ExecInAgent(ctx context.Context, req gen.ExecInAgentRequestObje
 	if st.Pod != "Ready" {
 		return nil, &Problem{Status: http.StatusConflict, Code: gen.Conflict, Detail: "agent " + req.Agent + " is not ready: " + st.Pod}
 	}
-	e := execSession{s: s, ctx: ctx, name: req.Agent, command: p.Command,
+	if harness && st.Harness == "" {
+		return nil, &Problem{Status: http.StatusConflict, Code: gen.Conflict, Detail: agent.NoHarness(req.Agent).Error()}
+	}
+	e := execSession{s: s, ctx: ctx, name: req.Agent, command: command, harness: harness,
 		tty: p.Tty != nil && *p.Tty, stdin: p.Stdin != nil && *p.Stdin}
 	if e.tty && p.Cols != nil && p.Rows != nil {
 		e.size = &remotecommand.TerminalSize{Width: uint16(*p.Cols), Height: uint16(*p.Rows)}
@@ -63,6 +74,7 @@ type execSession struct {
 	ctx        context.Context
 	name       string
 	command    []string
+	harness    bool // the agent's, in place of command
 	tty, stdin bool
 	size       *remotecommand.TerminalSize
 }
@@ -90,7 +102,7 @@ func (e execSession) VisitExecInAgentResponse(w http.ResponseWriter) error {
 		_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, text), time.Now().Add(time.Second))
 	}
 
-	o := agent.ExecOptions{Command: e.command, TTY: e.tty,
+	o := agent.ExecOptions{Command: e.command, Harness: e.harness, TTY: e.tty,
 		Stdout: frameWriter{execproto.Stdout, send}, Stderr: frameWriter{execproto.Stderr, send}}
 	var pw *io.PipeWriter
 	if e.stdin {

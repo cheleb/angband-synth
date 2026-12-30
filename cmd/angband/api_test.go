@@ -75,7 +75,7 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	})
 	mux.HandleFunc("GET /v1/runs", auth(func(w http.ResponseWriter, r *http.Request) {
 		name := map[string]string{"": "orca-mine1", "organization": "orca-ours1"}[r.URL.Query().Get("owner")]
-		_ = json.NewEncoder(w).Encode(gen.RunList{Runs: []gen.Run{{Name: name, Repository: "o/orca", State: gen.RunStateSucceeded}}})
+		_ = json.NewEncoder(w).Encode(gen.RunList{Runs: []gen.Run{{Name: name, Harness: new("claude"), Repository: "o/orca", State: gen.RunStateSucceeded}}})
 	}))
 	mux.HandleFunc("GET /v1/runs/{run}/output", auth(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, r.PathValue("run")+" "+r.URL.RawQuery+"\n")
@@ -154,7 +154,7 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	mux.HandleFunc("PUT /v1/users/{id}/organizations/{owner}", change)
 	mux.HandleFunc("DELETE /v1/users/{id}/organizations/{owner}", change)
 	mux.HandleFunc("GET /v1/agents", auth(func(w http.ResponseWriter, r *http.Request) {
-		a := gen.Agent{Name: "orca", Repository: "cheleb/angband-orca", State: gen.AgentStateReady, Grant: gen.Grant{State: gen.GrantStateAccepted}}
+		a := gen.Agent{Name: "orca", Harness: new("antigravity"), Repository: "cheleb/angband-orca", State: gen.AgentStateReady, Grant: gen.Grant{State: gen.GrantStateAccepted}}
 		a.Workspace.State = gen.AgentWorkspaceStateReady
 		_ = json.NewEncoder(w).Encode(gen.AgentList{Agents: []gen.Agent{a}})
 	}))
@@ -199,7 +199,7 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 			in = append(in, b[1:]...)
 		}
 		_ = conn.WriteMessage(websocket.BinaryMessage, append([]byte{execproto.Stdout}, in...))
-		_ = conn.WriteMessage(websocket.BinaryMessage, append([]byte{execproto.Stderr}, strings.Join(r.URL.Query()["command"], " ")...))
+		_ = conn.WriteMessage(websocket.BinaryMessage, append([]byte{execproto.Stderr}, r.URL.Query().Get("harness")+strings.Join(r.URL.Query()["command"], " ")...))
 		b, _ := json.Marshal(execproto.ExitFrame{Code: new(7)})
 		_ = conn.WriteMessage(websocket.BinaryMessage, append([]byte{execproto.Exit}, b...))
 		_, _, _ = conn.ReadMessage()
@@ -246,7 +246,7 @@ func TestLoginThenTheAPI(t *testing.T) {
 
 	// Logged in: user commands go through the API, saying so.
 	code, out, errs = runCLI(t, "", "status")
-	if code != 0 || !strings.Contains(out, "orca") || !strings.Contains(out, "Ready") || !strings.Contains(out, "Accepted") || !strings.Contains(out, "Bound") {
+	if code != 0 || !strings.Contains(out, "orca") || !strings.Contains(out, "antigravity") || !strings.Contains(out, "Ready") || !strings.Contains(out, "Accepted") || !strings.Contains(out, "Bound") {
 		t.Errorf("status: exit %d %q %q", code, out, errs)
 	}
 	code, out, errs = runCLI(t, "", "up", "cheleb/angband-orca")
@@ -260,6 +260,10 @@ func TestLoginThenTheAPI(t *testing.T) {
 	code, out, errs = runCLI(t, "hello\n", "exec", "orca", "--", "cat", "-n")
 	if code != 7 || out != "hello\n" || errs != "cat -n" {
 		t.Errorf("exec: exit %d %q %q", code, out, errs)
+	}
+	code, out, errs = runCLI(t, "", "open", "orca")
+	if code != 7 || out != "" || errs != "true" {
+		t.Errorf("open asks for the harness, and no command: exit %d %q %q", code, out, errs)
 	}
 	if code, _, errs := runCLI(t, "", "exec", "kraken", "--", "id"); code != 1 || !strings.Contains(errs, "no agent kraken") {
 		t.Errorf("exec in no agent: exit %d %q", code, errs)

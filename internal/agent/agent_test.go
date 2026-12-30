@@ -198,6 +198,9 @@ func TestStatefulSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if a := sts.Annotations; a[AnnotationHarness] != "claude" || a[AnnotationRepo] == "" {
+		t.Errorf("annotations %v: want its repository and its harness", a)
+	}
 	pod := sts.Spec.Template
 	ev, err := policy.NewEvaluator(policy.DefaultChecks(), nil)
 	if err != nil {

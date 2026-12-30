@@ -13,6 +13,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/api/gen"
@@ -162,6 +163,93 @@ func TestHarnesses(t *testing.T) {
 			}
 			var j batchv1.Job = jobs[0]
 			is(t, alice.ns, j.Name, other)
+		}
+	})
+}
+
+// An image names its harnesses (plans/agent-harness.md, T166): the profile's is checked against them before anything is
+// cloned, written on the agent, and opened by the program the image links to it, whatever that program's name.
+func TestImageHarnesses(t *testing.T) {
+	if E.real {
+		t.Skip("stage 1 only: the images are built for kind")
+	}
+	c := apiConnect(t)
+	alice, _ := apiUser(t, c, "e2e-alice", aliceID)
+	up := func(t *testing.T, name, profile string, more ...string) cliResult {
+		t.Helper()
+		t.Cleanup(func() { agentDown(t, alice.ns, name) })
+		return alice.run(t, "", append([]string{"up", E.repo, "--name", name, "--profile", profile, "--ttl", "10m"}, more...)...)
+	}
+	in := " in /workspace/" + E.repo[strings.Index(E.repo, "/")+1:]
+
+	t.Run("T166a two profiles share an image with two harnesses: each agent runs, shows and opens its own", func(t *testing.T) {
+		for _, x := range []struct{ harness, program string }{{"claude", "e2e-claude"}, {"antigravity", "e2e-agy"}} {
+			name := "t166a-" + x.harness
+			if r := up(t, name, "both-"+x.harness); r.code != 0 || !strings.Contains(r.stdout, "contract version 2") {
+				t.Fatalf("up: %s", r)
+			}
+			if r := alice.run(t, "", "open", name); r.code != 0 || strings.TrimSpace(r.stdout) != x.program+in {
+				t.Errorf("open: %s, want %s%s", r, x.program, in)
+			}
+			if r := alice.run(t, "", "status", name); !regexpLine(r.stdout, `^`+name+`\s+`+E.repo+`\s+`+x.harness+`\s+Ready\s`) {
+				t.Errorf("status: %s", r)
+			}
+			if r := alice.run(t, "", "check", name); r.code != 0 || !regexpLine(r.stdout, `^harness\s+pass\s+`+x.harness) {
+				t.Errorf("check: %s", r)
+			}
+		}
+	})
+
+	t.Run("T166b an image without the profile's harness: refused, nothing cloned, and check says which rule", func(t *testing.T) {
+		const name, why = "t166b", "has antigravity, not claude"
+		if r := up(t, name, "harness-missing"); r.code != 1 || !strings.Contains(r.stderr, why) {
+			t.Fatalf("up: %s", r)
+		}
+		if r := E.shIn(t, alice.ns, agent.PodName(name), "ls /workspace"); strings.Contains(r.stdout, strings.TrimPrefix(in, " in /workspace/")) {
+			t.Errorf("cloned anyway: %q", r.stdout)
+		}
+		r := alice.run(t, "", "check", name)
+		if f := failRows(r.stdout); r.code != 1 || len(f) != 1 || !regexpLine(r.stdout, `^harness\s+FAIL\s+`+why) {
+			t.Errorf("check: %s", r)
+		}
+	})
+
+	t.Run("T166c the same for a run: exit 125, its command never ran", func(t *testing.T) {
+		ac := &agent.Client{KC: E.kc, Dyn: E.dyn, REST: E.cfg, Namespace: E.ns}
+		cmd := []string{"sh", "-c", "echo the-command-ran"}
+		name := E.startRun(t, ac, agent.RunOptions{Profile: "harness-missing", Command: cmd})
+		st := waitRun(t, ac, name, 3*time.Minute)
+		var out strings.Builder
+		_ = ac.Output(bg(t), name, false, &out)
+		if st.ExitCode == nil || *st.ExitCode != agent.ExitWrapper || !strings.Contains(st.Reason, "has antigravity, not claude") || strings.Contains(out.String(), "the-command-ran") {
+			t.Errorf("exit %v, reason %q, output %q", st.ExitCode, st.Reason, trunc(out.String(), 300))
+		}
+		// The control: the same command, on the image that has it.
+		st = waitRun(t, ac, E.startRun(t, ac, agent.RunOptions{Profile: "both-claude", Command: cmd}), 3*time.Minute)
+		if st.State != "Succeeded" || st.Harness != "claude" {
+			t.Errorf("on an image with claude: %+v", st)
+		}
+	})
+
+	t.Run("T166d a version 1 image starts, and an agent with no record has no harness to open", func(t *testing.T) {
+		const name = "t166d"
+		if r := up(t, name, "repo-rw"); r.code != 0 || !strings.Contains(r.stdout, "contract version 1") {
+			t.Fatalf("up: %s", r)
+		}
+		// The tests' image has no program named claude.
+		if r := alice.run(t, "", "open", name); r.code != 127 || !strings.Contains(r.stderr, "doesn't say how to start claude") {
+			t.Errorf("open, on an image that doesn't say: %s", r)
+		}
+		patch := []byte(`{"metadata":{"annotations":{"` + agent.AnnotationHarness + `":null}}}`)
+		if _, err := E.kc.AppsV1().StatefulSets(alice.ns).Patch(bg(t), agent.StatefulSetName(name), types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if r := alice.run(t, "", "open", name); r.code != 1 || !strings.Contains(r.stderr, "before Angband recorded harnesses") {
+			t.Errorf("open, with no record: %s", r)
+		}
+		a := decode[gen.Agent](t, c.call(t, nethttp.MethodGet, "/agents/"+name, c.token(t, "e2e-alice", aliceID), nil))
+		if a.Name != name || a.Harness != nil {
+			t.Errorf("the API: %+v, want no harness", a)
 		}
 	})
 }

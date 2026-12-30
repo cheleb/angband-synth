@@ -21,6 +21,9 @@ var failingReasons = []string{"CrashLoopBackOff", "ImagePullBackOff", "ErrImageP
 // AgentOf is an agent's state (agent.Status) as the API says it.
 func AgentOf(st agent.Status) gen.Agent {
 	a := gen.Agent{Name: st.Name, Repository: st.Repo}
+	if st.Harness != "" {
+		a.Harness = ptr(st.Harness)
+	}
 	switch reason, _, _ := strings.Cut(st.Pod, ":"); {
 	case st.Pod == "Ready":
 		a.State = gen.AgentStateReady
@@ -63,6 +66,9 @@ func AgentOf(st agent.Status) gen.Agent {
 // RunOf is a run's state (agent.RunStatus) as the API says it.
 func RunOf(r agent.RunStatus) gen.Run {
 	out := gen.Run{Name: r.Name, Repository: r.Repo}
+	if r.Harness != "" {
+		out.Harness = ptr(r.Harness)
+	}
 	switch r.State {
 	case "Running":
 		out.State = gen.RunStateRunning

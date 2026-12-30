@@ -78,14 +78,15 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
 | Command | Does |
 |---------|------|
 | `up <owner/repo> [--ttl 8h] [--profile repo-rw] [--name N]` | create the grant from the profile (by default an App token scoped to the repo, plus the user's own Claude subscription, `personal`, since step 15d; `--anthropic federated` for the organization's, by an admin's grant), wait for `Accepted`, create the StatefulSet, make it the grant's owner, clone the repo. Rerunning it resumes a start that stopped half-way and changes nothing else |
+| `open <agent>` | start its harness (`claude`, `agy`, …) in the clone, by the program its image names ([page 10](10-agent-images.md#declaring-it)) |
 | `exec <agent> [-T] -- <cmd…>` | run a command in the clone; a terminal when stdin is one (`claude` interactive), the command's exit code returned. Without a terminal (`-T`, or output redirected), stdin is passed on only when piped or redirected: `claude -p "…"` from a terminal no longer waits for input that never comes |
 | `extend <agent> [--ttl 8h]` | push `expiresAt` to now + ttl |
-| `status [<agent>]` | every agent in the namespace (or one): repository, pod, grant, expiry, workspace |
+| `status [<agent>]` | every agent in the namespace (or one): repository, harness, pod, grant, expiry, workspace |
 | `check <agent>` | the agent's image against the agent image contract, one line per rule ([page 10](10-agent-images.md)) |
 | `logs <agent> [--since 10m] [-f] [--json]` | angband-authz's records for that agent only, from every replica |
 | `cache stats \| ls [prefix] \| rm <prefix>\|--all` | angband-cache: its hosts and counts, what it holds, wiping a prefix. Needs the Role `angband-cache-admin` ([page 11](11-artifact-cache.md#browsing-and-wiping)) |
 | `down <agent> [--keep-workspace] [--yes]` | delete the StatefulSet: the pod, the grant (owner reference) and the volume (retention policy) go with it. It asks first. Given a run's name, it stops the run (below) |
-| `runs [<run>]` | the runs in the namespace (or one): repository, state, start, duration, exit code, and the wrapper's reason when it failed before the command |
+| `runs [<run>]` | the runs in the namespace (or one): repository, harness, state, start, duration, exit code, and the wrapper's reason when it failed before the command |
 | `output <run> [-f]` | the run's output (its pod's log); `-f` follows it to the end |
 
 - **Which way: the API, logged in; the kubeconfig for admins.** After `angband login` ([page 15](15-api.md#the-cli-through-the-api)), every user command goes through angband-api, as the GitHub account you logged in with, in your own namespace; no kubeconfig is needed. Without a login, a user command is refused and points at `angband login`. The kubeconfig's way is an admin's, asked for with `--kubeconfig`, `--context` or `-n` (break-glass), and always taken by `cache`: `--kubeconfig`, else `$KUBECONFIG`, else `~/.kube/config`; the current context or `--context`; the namespace `-n`, else the context's, else `angband-agents`. `up`, `extend` and `down` say where the change goes before making it: `angband-api <url>, as <github>`, or the context and namespace.
@@ -153,7 +154,7 @@ pod spec as a long-lived agent (one definition in `internal/agent`), with these 
 
 **The wrapper** runs before the command, with its arguments, never script text:
 
-1. **the contract:** the image's version must be one this Angband supports;
+1. **the contract:** the image's version must be one this Angband supports, and from version 2 the image must have the profile's harness;
 2. **the clone**, into `/workspace/<repo>`, in the main container (angband-authz maps Running pods only: an init
    container couldn't use the grant). A clone that fails on the connection itself is tried again each second for up
    to 30 s: a new pod's network may not be ready at its first instant ([page 13](13-triggers.md#a-new-pods-network));
