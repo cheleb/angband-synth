@@ -1100,14 +1100,19 @@ paths:
       parameters:
       - name: command
         in: query
-        required: true
-        description: The command and its arguments, one parameter each, in order.
+        description: The command and its arguments, one parameter each, in order. Required, unless `harness` is true.
         schema:
           type: array
           minItems: 1
           items: {type: string}
         style: form
         explode: true
+      - name: harness
+        in: query
+        description: |
+          Run the agent's harness (its `harness`), by the program its image names for it, in place of `command`. `409`
+          (`conflict`) when the agent has none recorded.
+        schema: {type: boolean, default: false}
       - name: tty
         in: query
         description: A terminal (`claude` interactive). Standard error then comes on standard output.
@@ -1929,6 +1934,7 @@ components:
       properties:
         name: {$ref: '#/components/schemas/Name'}
         repository: {$ref: '#/components/schemas/Repository'}
+        harness: {type: string, description: "The coding agent it runs, as recorded when it started. Absent for one started before Angband recorded it, or when angband-api is too old to say.", example: claude}
         state:
           description: |
             `starting` until it is ready; `ready`; `failing` when it can't start or keeps stopping (see `detail`);
@@ -2070,6 +2076,7 @@ components:
       properties:
         name: {$ref: '#/components/schemas/Name'}
         repository: {$ref: '#/components/schemas/Repository'}
+        harness: {type: string, description: "The coding agent it runs, as recorded when it started. Absent for one started before Angband recorded it, or when angband-api is too old to say.", example: claude}
         state:
           description: |
             `pending`; `running`; `ending` (its command is done, the run not yet); `succeeded`; `failed`;

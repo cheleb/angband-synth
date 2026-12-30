@@ -56,7 +56,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestUsage(t *testing.T) {
-	for _, args := range [][]string{{}, {"nope"}, {"up"}, {"up", "a/b", "c/d"}, {"exec", "a"}, {"down"}, {"extend", "a", "b"},
+	for _, args := range [][]string{{}, {"nope"}, {"up"}, {"up", "a/b", "c/d"}, {"exec", "a"}, {"open"}, {"open", "a", "--", "x"}, {"down"}, {"extend", "a", "b"},
 		{"cache"}, {"cache", "nope"}, {"cache", "rm"}, {"cache", "stats", "x"}, {"cache", "rm", "x", "--all"}, {"cache", "ls", "--all"}, {"cache", "a", "b", "c"}} {
 		if code, _, errs := runCLI(t, "", args...); code != 2 || !strings.Contains(errs, "usage") {
 			t.Errorf("%v: exit %d %q, want 2 and the usage", args, code, errs)

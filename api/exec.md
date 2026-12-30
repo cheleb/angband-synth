@@ -18,6 +18,7 @@ Sec-WebSocket-Protocol: angband.exec.v1
 
 - The command runs in the agent's clone of its repository (the workspace if there is no clone yet), as `angband
   exec` does today.
+- `harness=true` in place of `command` runs the agent's harness, by the program its image names for it.
 - Anything wrong before the command starts (no such agent, a bad parameter, an expired token) is an HTTP error with a
   problem (`application/problem+json`), not an upgrade.
 - The server answers with the same subprotocol. A server that answers with none, or another, doesn't speak this

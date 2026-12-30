@@ -90,7 +90,7 @@ func (r RunSpec) check(c *Config) (Profile, error) {
 		}
 	}
 	for k := range r.Annotations {
-		if k == AnnotationRepo || slices.Contains(argoMarkers, k) {
+		if k == AnnotationRepo || k == AnnotationHarness || slices.Contains(argoMarkers, k) {
 			return Profile{}, fmt.Errorf("run %s: annotation %s is not the caller's", r.Name, k)
 		}
 	}
@@ -119,8 +119,8 @@ func RunGrant(c *Config, r RunSpec) (*v1alpha1.AgentGrant, error) {
 }
 
 // wrapper runs before the command, in the run's container: the contract, then the clone, then exec. Its arguments,
-// never script text: $0 the contract file, $1 the supported versions, $2 the clone URL, $3 the directory, then the
-// command. (An init container can't clone: angband-authz maps Running pods only.)
+// never script text: $0 the contract file, $1 the supported versions, $2 the clone URL, $3 the directory, $4 the
+// harnesses' directory, $5 the profile's harness, then the command. (An init container can't clone: angband-authz maps Running pods only.)
 //
 // A new pod's network may not be ready at its first instant (OrbStack refused a run's first connection "after 0 ms",
 // in 7d's step 7), and Kubernetes has no portable signal for it. So the wrapper waits for the network, not for a
@@ -130,6 +130,11 @@ func RunGrant(c *Config, r RunSpec) (*v1alpha1.AgentGrant, error) {
 const wrapper = `fail() { echo "angband: $*" >&2; printf 'angband: %s' "$*" 2>/dev/null >/dev/termination-log; exit 125; }
 v=$(head -n 1 "$0" 2>/dev/null | tr -d ' \r')
 case " $1 " in *" $v "*) ;; *) fail "the image's agent image contract (${v:-none}, $0) is not one this run supports ($1)" ;; esac
+if [ "$v" -ge 2 ] && ! { [ -f "$4/$5" ] && [ -x "$4/$5" ]; }; then
+  has=
+  for f in "$4"/*; do if [ -f "$f" ] && [ -x "$f" ]; then has="$has${has:+, }${f##*/}"; fi; done
+  fail "the image has ${has:-no harness}, not $5"
+fi
 mkdir -p "$HOME" || fail "no HOME ($HOME)"
 net='failed to connect|could not connect|couldn.t connect|connection refused|could not resolve host|connection timed out'
 w=${ANGBAND_NETWORK_WAIT:-30}; t=0; e=/tmp/angband-clone.err
@@ -143,7 +148,7 @@ until git clone -q "$2" "` + WorkspaceDir + `/$3" 2>"$e"; do
 done
 [ $t -gt 0 ] && echo "angband: the network was ready after ${t}s" >&2
 cd "` + WorkspaceDir + `/$3" || fail "no clone"
-shift 3
+shift 5
 exec "$@"`
 
 // Job is the run: one pod, never restarted, killed at its deadline, deleted TTL after it finishes. Its workspace is
@@ -165,7 +170,8 @@ func Job(c *Config, r RunSpec) (*batchv1.Job, error) {
 	for i, v := range versions {
 		vs[i] = strconv.Itoa(v)
 	}
-	command := append([]string{"sh", "-c", wrapper, ContractFile, strings.Join(vs, " "), CloneURL(c, r.Spec), r.Repo}, r.Command...)
+	command := append([]string{"sh", "-c", wrapper, ContractFile, strings.Join(vs, " "), CloneURL(c, r.Spec), r.Repo,
+		HarnessDir, p.harnessName()}, r.Command...)
 	pod := podSpec(c, p, r.Spec, command)
 	pod.RestartPolicy = corev1.RestartPolicyNever
 	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "workspace",
@@ -174,6 +180,7 @@ func Job(c *Config, r RunSpec) (*batchv1.Job, error) {
 	annotations := map[string]string{}
 	maps.Copy(annotations, r.Annotations)
 	annotations[AnnotationRepo] = r.Owner + "/" + r.Repo
+	annotations[AnnotationHarness] = p.harnessName()
 	return &batchv1.Job{
 		TypeMeta: metav1.TypeMeta{APIVersion: "batch/v1", Kind: "Job"},
 		ObjectMeta: metav1.ObjectMeta{Name: r.Name, Namespace: r.Namespace, Labels: labels,

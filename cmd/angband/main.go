@@ -4,6 +4,7 @@
 //	angband signup [--api URL] [--ca FILE] [--address HOST:PORT]
 //	angband logout
 //	angband up <owner/repo> [--name N] [--profile P] [--ttl 8h]
+//	angband open <agent>
 //	angband exec <agent> [-T] -- <command…>
 //	angband extend <agent> [--ttl 8h]
 //	angband status [<agent>]
@@ -29,6 +30,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -64,6 +66,7 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   logout              forget the login
   up <owner/repo>     start an agent for the repository (or resume a start)   --name --profile --ttl
                       --anthropic federated|personal (or --credential provider=choice, repeatable)
+  open <agent>        start its harness (claude, or the one its profile names) in a terminal
   exec <agent> -- …   run a command in the agent, in its clone               -T (no terminal)
   extend <agent>      push the agent's grant expiry to now + ttl             --ttl
   status [<agent>]    the agents in the namespace, or one
@@ -250,7 +253,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return 2
 	}
-	want := map[string][2]int{"up": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2},
+	want := map[string][2]int{"up": {1, 1}, "open": {1, 1}, "exec": {1, 1}, "extend": {1, 1}, "status": {0, 1}, "check": {1, 1}, "logs": {1, 1}, "down": {1, 1}, "cache": {1, 2},
 		"runs": {0, 1}, "output": {1, 1}, "login": {0, 0}, "signup": {0, 0}, "users": {0, 4}, "secrets": {0, 2}, "repositories": {0, 3}, "organizations": {0, 3}, "logout": {0, 0}}
 	n, ok := want[cmd]
 	if !ok {
@@ -317,7 +320,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "repositories":
 		return c.repositories(ctx, b, pos, tail, profile, runAs, yes)
 	case "exec":
-		return c.exec(ctx, b, pos[0], tail, noTTY)
+		return c.exec(ctx, b, pos[0], agent.ExecOptions{Command: tail}, noTTY)
+	case "open":
+		return c.exec(ctx, b, pos[0], agent.ExecOptions{Harness: true}, false)
 	case "extend":
 		c.target(b)
 		at, err := b.Extend(ctx, pos[0], *ttl)
@@ -336,7 +341,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return c.fail(err)
 		}
 		w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "AGENT\tREPOSITORY\tPOD\tGRANT\tEXPIRES\tWORKSPACE")
+		fmt.Fprintln(w, "AGENT\tREPOSITORY\tHARNESS\tPOD\tGRANT\tEXPIRES\tWORKSPACE")
 		for _, s := range l {
 			exp := "-"
 			if !s.ExpiresAt.IsZero() {
@@ -345,7 +350,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 					exp = "expired"
 				}
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, s.Repo, s.Pod, s.Grant, exp, s.Workspace)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, s.Repo, cmp.Or(s.Harness, "-"), s.Pod, s.Grant, exp, s.Workspace)
 		}
 		_ = w.Flush()
 		return 0
@@ -395,7 +400,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return c.fail(err)
 		}
 		w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "RUN\tREPOSITORY\tSTATE\tSTARTED\tDURATION\tEXIT")
+		fmt.Fprintln(w, "RUN\tREPOSITORY\tHARNESS\tSTATE\tSTARTED\tDURATION\tEXIT")
 		for _, r := range l {
 			started, exit := "-", "-"
 			if !r.Started.IsZero() {
@@ -407,7 +412,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 					exit += " (" + r.Reason + ")"
 				}
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.Repo, r.State, started, r.Duration, exit)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.Repo, cmp.Or(r.Harness, "-"), r.State, started, r.Duration, exit)
 		}
 		_ = w.Flush()
 		return 0
@@ -508,11 +513,11 @@ func (c *cli) fail(err error) int {
 	return 1
 }
 
-// exec runs the command in the agent; a terminal when stdin and stdout are one (claude interactive), unless -T.
+// exec runs the command, or the agent's harness, in the agent; a terminal when stdin and stdout are one (claude interactive), unless -T.
 // Without a terminal, stdin goes to the command only when it isn't a terminal itself (piped or redirected): a terminal
 // never ends its input, so a command reading it (claude -p waits for piped input) would wait for nothing.
-func (c *cli) exec(ctx context.Context, ac backend, name string, cmd []string, noTTY bool) int {
-	o := agent.ExecOptions{Command: cmd, Stdin: c.stdin, Stdout: c.stdout, Stderr: c.stderr}
+func (c *cli) exec(ctx context.Context, ac backend, name string, o agent.ExecOptions, noTTY bool) int {
+	o.Stdin, o.Stdout, o.Stderr = c.stdin, c.stdout, c.stderr
 	in, isFile := c.stdin.(*os.File)
 	out, outFile := c.stdout.(*os.File)
 	if !noTTY && isFile && outFile && term.IsTerminal(int(in.Fd())) && term.IsTerminal(int(out.Fd())) {

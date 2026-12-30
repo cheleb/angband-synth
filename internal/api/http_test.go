@@ -245,6 +245,7 @@ func TestUnknownAndInvalid(t *testing.T) {
 		{method: "POST", path: "/v1/agents/orca/extend", body: `{"ttlSeconds":10}`},
 		{method: "GET", path: "/v1/agents/orca/exec?command=sh"},
 		{method: "GET", path: "/v1/agents/orca/exec", header: ws},
+		{method: "GET", path: "/v1/agents/orca/exec?harness=true&command=sh", header: ws},
 		{method: "GET", path: "/v1/agents/orca/exec?command=sh&tty=true&cols=0&rows=40", header: ws},
 		{method: "GET", path: "/v1/agents/orca/exec?command=sh", header: ws},
 		{method: "GET", path: "/v1/agents/orca/decisions?since=yesterday"},

@@ -20,7 +20,7 @@ const (
 )
 
 // ContractVersions are the contract versions this package supports.
-var ContractVersions = []int{1}
+var ContractVersions = []int{1, 2}
 
 // Result is one rule of the contract, checked in a running agent.
 type Result struct {
@@ -106,7 +106,16 @@ func (c *Client) Check(ctx context.Context, name string) ([]Result, error) {
 	if code != 0 || perr != nil {
 		return nil, fmt.Errorf("agent %s: the contract's probes didn't run (exit %d, %v): %s", name, code, perr, trunc(strings.TrimSpace(errb.String()), 300))
 	}
-	return append([]Result{first}, results...), nil
+	head := []Result{first}
+	if first.OK {
+		v, _ := strconv.Atoi(first.Detail[len("version "):])
+		if r, ok, err := c.checkHarness(ctx, name, v); err != nil {
+			return nil, err
+		} else if ok {
+			head = append(head, r)
+		}
+	}
+	return append(head, results...), nil
 }
 
 // parseProbes reads the probes' output: one "PASS|FAIL <tab> rule <tab> detail" line per rule.

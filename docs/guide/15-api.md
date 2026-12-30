@@ -178,7 +178,9 @@ is `504 timeout`. Each keeps the CLI's own sentence as its `detail`.
 `GET /v1/agents/{name}/exec?command=…` is `angband exec`, as a WebSocket of the subprotocol `angband.exec.v1`
 ([`api/exec.md`](../../api/exec.md)): binary frames whose first byte is the channel (input, output, error, the
 terminal's size, the exit code). The API relays them to Kubernetes' exec, as the user. Anything wrong before the
-command starts (no such agent, an agent not ready, a bad parameter) is still a plain HTTP problem. With a terminal
+command starts (no such agent, an agent not ready, a bad parameter) is still a plain HTTP problem. `?harness=true` in place of
+`command` is `angband open`: the agent's harness, by the program its image names ([page 10](10-agent-images.md#declaring-it)); `409 conflict` when the
+agent has none recorded. With a terminal
 (`tty=true`), the end of input is a hang-up, as when a terminal closes. A size applies beside the command, so it isn't
 there when the command starts.
 

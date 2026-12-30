@@ -231,7 +231,7 @@ func cliChecks(t, top *testing.T, op user, repo, other string) {
 		}
 		r := op.run(t, "", "status")
 		for _, a := range []string{repo, other} {
-			if !regexpLine(r.stdout, `^`+a+`\s+`+owner+`/`+a+`\s+Ready\s+Accepted\s`) {
+			if !regexpLine(r.stdout, `^`+a+`\s+`+owner+`/`+a+`\s+claude\s+Ready\s+Accepted\s`) {
 				t.Fatalf("status of %s: %s", a, r)
 			}
 		}
