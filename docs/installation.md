@@ -631,11 +631,11 @@ IDs tries the rest. **Rolling back:** `angband organizations google metabookmark
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Merge the pull request, then its digests; `git pull` and install the CLI again | the pods of angband-api and angband-authz run the pinned images; `angband organizations google` lists `angband`, `ready`, linked by `metabookmarks` | to do |
-| 2 | `. ~/.config/angband-catalog/orbstack/gcp_angband.env`, then `angband organizations google add angband-2 --project-id "$GCP_PROJECT_ID" --project-number "$GCP_PROJECT_NUMBER" --pool "$GCP_POOL" --provider "$GCP_PROVIDER"` | `angband-2: ready`; the list shows it as managed, and no ID | to do |
-| 3 | `angband organizations google metabookmarks angband-2` | it names you as already granted, and asks; then `angband organizations` shows `angband-2 (ready)` | to do |
-| 4 | `angband organizations google remove angband-2` | refused: `linked by metabookmarks: unlink it first` | to do |
-| 5 | `angband organizations google metabookmarks angband`, then `angband organizations google remove angband-2` | linked to `angband` again; `angband-2: removed` | to do |
+| 1 | Merge the pull request, then its digests; `git pull` and install the CLI again | the pods of angband-api and angband-authz run the pinned images; `angband organizations google` lists `angband`, `ready`, linked by `metabookmarks` | done 2026-12-30: #415, then #416; the pods run the pinned images; the CLI installed again. Its list was not tried: the web UI's was |
+| 2 | `. ~/.config/angband-catalog/orbstack/gcp_angband.env`, then `angband organizations google add angband-2 --project-id "$GCP_PROJECT_ID" --project-number "$GCP_PROJECT_NUMBER" --pool "$GCP_POOL" --provider "$GCP_PROVIDER"` | `angband-2: ready`; the list shows it as managed, and no ID | done 2026-12-30 on the web UI (part AN); not tried with the CLI |
+| 3 | `angband organizations google metabookmarks angband-2` | it names you as already granted, and asks; then `angband organizations` shows `angband-2 (ready)` | done 2026-12-30 on the web UI (part AN); not tried with the CLI |
+| 4 | `angband organizations google remove angband-2` | refused: `linked by metabookmarks: unlink it first` | done 2026-12-30, with the CLI: refused (409) |
+| 5 | `angband organizations google metabookmarks angband`, then `angband organizations google remove angband-2` | linked to `angband` again; `angband-2: removed` | done 2026-12-30: linked back on the web UI, removed with the CLI; `metabookmarks` is on `angband`, the only project left, and every grant is valid |
 
 ## AN. The same on the web UI, on OrbStack
 
@@ -643,10 +643,10 @@ IDs tries the rest. **Rolling back:** `angband organizations google metabookmark
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Merge the pull request, then its digest | the pod of angband-web runs the pinned image; *Admin* has a *Google* tab, with `angband`, `ready`, linked by `metabookmarks` | to do |
-| 2 | *Google*: add `angband-2`, with the IDs in `gcp_angband.env` | `angband-2: ready` | to do |
-| 3 | *Organizations*, `metabookmarks`: choose `angband-2`, then *Link* | it names you as already granted, before the button; then `angband-2 (ready)` | to do |
-| 4 | Link `metabookmarks` to `angband` again; *Google*: remove `angband-2` | `angband (ready)`; `angband-2` is gone | to do |
+| 1 | Merge the pull request, then its digest | the pod of angband-web runs the pinned image; *Admin* has a *Google* tab, with `angband`, `ready`, linked by `metabookmarks` | done 2026-12-30: #417, then #418; the pod runs the pinned image |
+| 2 | *Google*: add `angband-2`, with the IDs in `gcp_angband.env` | `angband-2: ready` | done 2026-12-30: accepted by angband-authz at once |
+| 3 | *Organizations*, `metabookmarks`: choose `angband-2`, then *Link* | it names you as already granted, before the button; then `angband-2 (ready)` | done 2026-12-30 |
+| 4 | Link `metabookmarks` to `angband` again; *Google*: remove `angband-2` | `angband (ready)`; `angband-2` is gone | done 2026-12-30: linked back on the web UI; `angband-2` removed with the CLI (part AM), not on the page |
 
 ## What the full guide settled
 
