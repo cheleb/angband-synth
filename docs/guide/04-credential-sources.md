@@ -166,13 +166,18 @@ spec:
 - **Its organization sets it up first:** a project with billing; a pool, and an OIDC provider with this cluster's issuer, its public keys (uploaded:
   Google can't reach the cluster) and the default audience; then, for the subject `system:serviceaccount:<egress-ns>:angband-authz`,
   the roles `roles/aiplatform.user` and `roles/serviceusage.serviceUsageConsumer`. No Google service account is needed.
-- **An operator applies the object:** `scripts/render-google-cloud-project.sh acme | kubectl apply -f -`, from the IDs in
+- **An admin adds it** (18e): `angband organizations google add acme --project-id … --project-number … --pool … --provider …`. The CLI waits for
+  the check; the IDs are written to the cluster and never listed. `angband organizations google` lists the projects, and `remove acme` takes away one
+  added there, once no organization is linked to it. An admin can't change one, nor choose another `location`: those are an operator's.
+- **Or an operator applies the object:** `scripts/render-google-cloud-project.sh acme | kubectl apply -f -`, from the IDs in
   `~/.config/angband-catalog/<kube context>/gcp_acme.env`. They aren't secret, but they are private: never in git.
 - **angband-authz checks it** within seconds, and every 10 minutes: one exchange, the token dropped. `kubectl get gcproj` shows `Accepted`:
   `Valid`; `Refused`, with Google's answer (an unknown pool or provider, or one that doesn't trust this cluster); or `Unreachable`, tried again.
   An accepted one stays accepted while Google can't be reached. **`Valid` doesn't say the roles are there:** a missing one only shows at the first
   call to Vertex AI.
-- **An operator links it** to a GitHub organization: `kubectl patch ghi <name> --type merge -p '{"spec":{"google":"acme"}}'`.
+- **An admin links it** to a GitHub organization (18e): `angband organizations google <org> acme` (or `none`). **Everyone already granted the
+  organization's access there may use the project at once,** at its expense: the CLI names them, and asks first (`--yes` doesn't). An operator can
+  still use `kubectl patch ghi <name> --type merge -p '{"spec":{"google":"acme"}}'`.
 - **The link protects the project: no link, no Google access, whoever holds a grant.** In the catalog, `GOOGLE_FEDERATED` has the source
   `{type: google-wif}`, with no setting and no fallback. angband-authz takes the project from the grant's repository (`angband.io/repo`), and
   a grant whose organization isn't linked to an accepted project isn't accepted at all (`NoGoogleCloudProject`; `NoRepository` when it names

@@ -243,7 +243,7 @@ func (p *Policy) googleOf(owner string) (cfg GoogleConfig, why string) {
 		return cfg, fmt.Sprintf("Angband has no accepted installation on %s, so no Google Cloud project there", owner)
 	case in.Google == "":
 		return cfg, fmt.Sprintf("%s is linked to no Google Cloud project, so no Google access there, whoever holds a grant "+
-			"(an operator links it: kubectl patch ghi <its installation> --type merge -p '{\"spec\":{\"google\":\"<name>\"}}')", owner)
+			"(an admin links it: angband organizations google %s <name>)", owner, owner)
 	}
 	cfg, ok = p.google[in.Google]
 	if !ok {

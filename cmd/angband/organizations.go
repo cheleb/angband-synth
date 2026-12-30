@@ -16,10 +16,10 @@ import (
 
 // organizationsArgs checks angband organizations' arguments: none (the list), add or remove and an organization,
 // anthropic alone (the Anthropic organizations), anthropic add or remove and a name (step 17e), or anthropic, an
-// organization and a name or none.
+// organization and a name or none; google, the same (step 18e).
 func organizationsArgs(pos []string) bool {
 	return len(pos) == 0 || len(pos) == 2 && (pos[0] == "add" || pos[0] == "remove") ||
-		len(pos) == 1 && pos[0] == "anthropic" || len(pos) == 3 && pos[0] == "anthropic"
+		(len(pos) == 1 || len(pos) == 3) && (pos[0] == "anthropic" || pos[0] == "google")
 }
 
 // anthropicVerb says whether angband organizations anthropic adds or removes one, not links an organization: an
@@ -41,22 +41,24 @@ func anthropicOf(l *gen.AnthropicLink) string {
 
 // organizations lists the GitHub organizations Angband works in, onboards one, or removes one onboarded here: an
 // admin's, through angband-api (plans/several-organizations.md, step 14e).
-func (c *cli) organizations(ctx context.Context, b backend, pos []string, appName string, anth gen.AnthropicOrganizationNew, yes bool) int {
+func (c *cli) organizations(ctx context.Context, b backend, pos []string, appName string, anth gen.AnthropicOrganizationNew, project gen.GoogleCloudProjectNew, yes bool) int {
 	a, ok := b.(api)
 	if !ok {
 		return c.fail(errors.New("angband organizations goes through angband-api (angband login); with a kubeconfig: kubectl get githubinstallations"))
 	}
 	switch {
+	case len(pos) > 0 && pos[0] == "google":
+		return c.google(ctx, b, a, pos, project, yes)
 	case len(pos) == 0:
 		l, err := a.Organizations(ctx)
 		if err != nil {
 			return c.fail(err)
 		}
 		w := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "ORGANIZATION\tSTATE\tMANAGED\tAPP\tINSTALLATION\tANTHROPIC\tDETAIL")
+		fmt.Fprintln(w, "ORGANIZATION\tSTATE\tMANAGED\tAPP\tINSTALLATION\tANTHROPIC\tGOOGLE\tDETAIL")
 		for _, o := range l {
-			fmt.Fprintf(w, "%s\t%s\t%v\t%s\t%s\t%s\t%s\n", o.Owner, o.State, o.Managed, deref(o.App, "-"), deref(o.InstallationId, "-"),
-				anthropicOf(o.Anthropic), deref(o.Detail, ""))
+			fmt.Fprintf(w, "%s\t%s\t%v\t%s\t%s\t%s\t%s\t%s\n", o.Owner, o.State, o.Managed, deref(o.App, "-"), deref(o.InstallationId, "-"),
+				anthropicOf(o.Anthropic), googleOf(o.Google), deref(o.Detail, ""))
 		}
 		_ = w.Flush()
 		return 0

@@ -84,7 +84,7 @@ func TestGoogleCloudProjects(t *testing.T) {
 		}
 	})
 
-	t.Run("T162c the API's admins can't link one, nor make one; an operator links any", func(t *testing.T) {
+	t.Run("T162c the API's admins can't create an organization already linked to one; an operator links any", func(t *testing.T) {
 		const owner = "t162-link"
 		E.deleteInstallation(t, owner)
 		t.Cleanup(func() { E.deleteInstallation(t, owner) })
@@ -106,16 +106,6 @@ func TestGoogleCloudProjects(t *testing.T) {
 			t.Fatalf("Alice creates one unlinked: %v", err)
 		}
 		link := []byte(`{"spec":{"google":"` + known + `"}}`)
-		if _, err := d.Resource(installationGVR).Patch(bg(t), owner, types.MergePatchType, link, metav1.PatchOptions{}); !apierrors.IsInvalid(err) {
-			t.Errorf("Alice links it: %v, want refused by the policy", err)
-		}
-		u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "GoogleCloudProject",
-			"metadata": map[string]any{"name": "t162-alice"},
-			"spec":     map[string]any{"projectId": "e2e-gemini", "projectNumber": "100000000001", "pool": "angband", "provider": "e2e-cluster"}}}
-		if _, err := d.Resource(v1alpha1.GoogleCloudProjectResource).Create(bg(t), u, metav1.CreateOptions{}); !apierrors.IsForbidden(err) {
-			_ = projects.Delete(bg(t), "t162-alice", metav1.DeleteOptions{})
-			t.Errorf("Alice makes a GoogleCloudProject: %v, want forbidden", err)
-		}
 		if _, err := E.dyn.Resource(installationGVR).Patch(bg(t), owner, types.MergePatchType, link, metav1.PatchOptions{}); err != nil {
 			t.Errorf("an operator links it: %v", err)
 		}
@@ -187,7 +177,7 @@ func TestGoogleCloudProjectOfRepository(t *testing.T) {
 		var r cliResult
 		if !eventually(30*time.Second, 2*time.Second, func() bool {
 			r = alice.run(t, "", "up", a.repo, "--name", name, "--ttl", "10m")
-			return r.code == 0 || !strings.Contains(r.String(), "GitHub couldn't be asked")
+			return r.code == 0 || !strings.Contains(r.String(), "GitHub couldn't be asked") && !strings.Contains(r.String(), "UnknownInstallation")
 		}) || r.code != 0 {
 			t.Fatalf("up %s: %s", a.repo, r)
 		}
@@ -272,7 +262,7 @@ func TestGoogleCloudProjectOfRepository(t *testing.T) {
 		var r cliResult
 		eventually(30*time.Second, 2*time.Second, func() bool {
 			r = u.run(t, "", append([]string{"up", repo, "--name", name, "--profile", "antigravity", "--ttl", "10m", "--credential", "gemini=federated"}, args...)...)
-			return r.code == 0 || !strings.Contains(r.String(), "GitHub couldn't be asked")
+			return r.code == 0 || !strings.Contains(r.String(), "GitHub couldn't be asked") && !strings.Contains(r.String(), "UnknownInstallation")
 		})
 		return r
 	}
@@ -331,6 +321,125 @@ func TestGoogleCloudProjectOfRepository(t *testing.T) {
 			if _, err := E.kc.AppsV1().StatefulSets(ns).Get(bg(t), agent.StatefulSetName(name), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 				t.Errorf("%s: an agent started anyway: %v", name, err)
 			}
+		}
+	})
+}
+
+// Step 18e (plans/antigravity-harness.md): an admin adds a Google Cloud project through the API (the CLI) and links an
+// organization to it, told first who may use it at once; Bob can't. The admission policy holds the admins to that,
+// whatever their client (T165).
+func TestGoogleCloudProjectsThroughTheAPI(t *testing.T) {
+	if E.real {
+		t.Skip("stage 1 only: it needs the fake's provider and org-b")
+	}
+	c := apiConnect(t)
+	alice, _ := apiUser(t, c, "e2e-alice", aliceID)
+	bob, _ := apiUser(t, c, "e2e-bob", bobID)
+	const added, byHand = "t165-added", "t165-by-hand"
+	projects := E.dyn.Resource(v1alpha1.GoogleCloudProjectResource)
+	object := func(name string, labels map[string]any, spec map[string]any) *unstructured.Unstructured {
+		s := map[string]any{"projectId": "e2e-gemini", "projectNumber": "100000000001", "pool": "angband", "provider": "e2e-cluster"}
+		for k, v := range spec {
+			s[k] = v
+		}
+		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "angband.io/v1alpha1", "kind": "GoogleCloudProject",
+			"metadata": map[string]any{"name": name, "labels": labels}, "spec": s}}
+	}
+	patch := func(d dynamic.Interface, p string) error {
+		_, err := d.Resource(installationGVR).Patch(context.Background(), "org-b", types.MergePatchType, []byte(p), metav1.PatchOptions{})
+		return err
+	}
+	forget := func() {
+		_ = patch(E.dyn, `{"spec":{"google":null}}`)
+		for _, n := range []string{added, byHand, "t165-bob", "t165-elsewhere", "t165-unlabelled"} {
+			_ = projects.Delete(context.Background(), n, metav1.DeleteOptions{})
+		}
+	}
+	forget()
+	E.installation(t, "org-b", "Iv1.e2eorgb", "4343", "github-app-e2e_org-b")
+	t.Cleanup(func() {
+		forget()
+		eventually(30*time.Second, 500*time.Millisecond, func() bool { return E.installationAccepted(t, "org-b") == "True/Valid" })
+	})
+	link := func(t *testing.T) string {
+		t.Helper()
+		u, err := E.dyn.Resource(installationGVR).Get(bg(t), "org-b", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, _, _ := unstructured.NestedString(u.Object, "spec", "google")
+		return l
+	}
+	if _, err := projects.Create(bg(t), object(byHand, nil, nil), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := rest.CopyConfig(E.cfg)
+	cfg.Impersonate = rest.ImpersonationConfig{UserName: "angband:user:" + aliceID, Groups: []string{"system:authenticated"}}
+	asAlice, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(provider string) []string {
+		return []string{"--project-id", "e2e-gemini", "--project-number", "100000000001", "--pool", "angband", "--provider", provider}
+	}
+
+	t.Run("T165a Alice adds a project: ready, labelled as the API's, its IDs never listed; Bob can't", func(t *testing.T) {
+		if r := bob.run(t, "", append([]string{"organizations", "google", "add", "t165-bob"}, ids("e2e-cluster")...)...); r.code == 0 || !strings.Contains(r.stderr, "only an Angband admin") {
+			t.Errorf("Bob adds: %s", r)
+		}
+		r := alice.run(t, "", append([]string{"organizations", "google", "add", added}, ids("e2e-cluster")...)...)
+		if r.code != 0 || !strings.Contains(r.stdout, added+": ready") {
+			t.Fatalf("added: %s", r)
+		}
+		u, err := projects.Get(bg(t), added, metav1.GetOptions{})
+		if err != nil || u.GetLabels()["angband.io/created-by"] != "angband-api" || u.GetAnnotations()["angband.io/onboarded-by"] != aliceID {
+			t.Errorf("the object: %v %v", err, u)
+		}
+		if r := alice.run(t, "", "organizations", "google"); r.code != 0 || !strings.Contains(r.stdout, added) || strings.Contains(r.stdout, "e2e-gemini") || strings.Contains(r.stdout, "100000000001") {
+			t.Errorf("the list, names only: %s", r)
+		}
+	})
+
+	t.Run("T165b she links org-b to it, and is told who may use it; linked, it can't be removed; unlinked, it can", func(t *testing.T) {
+		if r := bob.run(t, "", "organizations", "google", "org-b", added, "--yes"); r.code == 0 || link(t) != "" {
+			t.Errorf("Bob links: %s, linked %q", r, link(t))
+		}
+		r := alice.run(t, "", "organizations", "google", "org-b", added, "--yes")
+		if r.code != 0 || link(t) != added || !strings.Contains(r.stderr, "org-b's access") {
+			t.Fatalf("linked: %s, linked %q", r, link(t))
+		}
+		if r := alice.run(t, "", "organizations"); r.code != 0 || !strings.Contains(r.stdout, added+" (ready)") {
+			t.Errorf("the organizations: %s", r)
+		}
+		if r := alice.run(t, "", "organizations", "google", "remove", added, "--yes"); r.code == 0 || !strings.Contains(r.stderr, "linked by org-b: unlink it first") {
+			t.Errorf("removed while linked: %s", r)
+		}
+		if r := alice.run(t, "", "organizations", "google", "remove", byHand, "--yes"); r.code == 0 || !strings.Contains(r.stderr, "wasn't added here") {
+			t.Errorf("one by hand removed: %s", r)
+		}
+		if r := alice.run(t, "", "organizations", "google", "org-b", "none"); r.code != 0 || link(t) != "" {
+			t.Fatalf("unlinked: %s, linked %q", r, link(t))
+		}
+		if r := alice.run(t, "", "organizations", "google", "remove", added, "--yes"); r.code != 0 {
+			t.Errorf("removed: %s", r)
+		}
+		if _, err := projects.Get(bg(t), added, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Errorf("still there: %v", err)
+		}
+	})
+
+	t.Run("T165c the policy: an admin's client changes a link alone, adds no other location, no unlabelled project, removes none by hand", func(t *testing.T) {
+		if err := patch(asAlice, `{"spec":{"google":"`+byHand+`","installationId":"1"}}`); !apierrors.IsInvalid(err) {
+			t.Errorf("Alice links org-b and changes its installation: %v, want refused by the policy", err)
+		}
+		mine := map[string]any{"angband.io/created-by": "angband-api"}
+		for _, u := range []*unstructured.Unstructured{object("t165-elsewhere", mine, map[string]any{"location": "europe-west1"}), object("t165-unlabelled", nil, nil)} {
+			if _, err := asAlice.Resource(v1alpha1.GoogleCloudProjectResource).Create(bg(t), u, metav1.CreateOptions{}); !apierrors.IsInvalid(err) {
+				t.Errorf("Alice adds %s: %v, want refused by the policy", u.GetName(), err)
+			}
+		}
+		if err := asAlice.Resource(v1alpha1.GoogleCloudProjectResource).Delete(bg(t), byHand, metav1.DeleteOptions{}); !apierrors.IsInvalid(err) {
+			t.Errorf("Alice deletes one by hand: %v, want refused by the policy", err)
 		}
 	})
 }
