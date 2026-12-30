@@ -35,14 +35,19 @@ object FakeContractSpec extends ZIOSpecDefault:
   /**
    * The contract's operations the web UI doesn't call: the command line's
    * login, signing up (the web UI's own registrations do), turning a sign-up
-   * down, and checking an agent.
+   * down, checking an agent, and, until step 18e2
+   * (plans/antigravity-harness.md), the Google Cloud projects.
    */
   private val unused = Set(
     "POST /login/device",
     "POST /login/device/token",
     "POST /signup",
     "DELETE /users/{}",
-    "GET /agents/{}/check"
+    "GET /agents/{}/check",
+    "GET /google-cloud-projects",
+    "POST /google-cloud-projects",
+    "DELETE /google-cloud-projects/{}",
+    "PUT /organizations/{}/google"
   )
 
   private val json    = Some("application/json")

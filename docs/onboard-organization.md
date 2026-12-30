@@ -365,6 +365,8 @@ operator:
 `angband organizations anthropic <Other> <name>` (`angband organizations anthropic` lists them), or the web UI's
 *Organizations*; `none` unlinks it ([guide 4](guide/04-credential-sources.md#more-anthropic-organizations)).
 
+**Its Google Cloud project** (step 18e), for the organization's Gemini access: the same, with `angband organizations google <Other> <name>`.
+
 **What it needs, once:**
 - the store's policy for angband-api: `scripts/store.sh setup --env <env> --egress-namespace angband-egress` again
   (from 14e it may **create** a Transit key, `import` on a name that doesn't exist yet, and nothing else: not a new

@@ -142,7 +142,10 @@ one more catalog secret, that host routed to the real Google.
           this way when it sees a project and no key: `AGY_ADC_AUTH` stays the image's business. Two more hosts are refused in the pod at once: `agy` waited a
           minute for them at each start. A grant of the organization's access now also needs only one of the two links.
     - **18e, the admin's side** (`internal/api`, `cmd/angband`, the web UI): add a `GoogleCloudProject` and link it, as 16c and 17e; guide pages;
-      `docs/installation.md`.
+      `docs/installation.md`. Two pull requests:
+      - **18e1, the API and the CLI:** `/google-cloud-projects`, `/organizations/{owner}/google`, `angband organizations google`; the admission
+        policies. Linking names who is already granted the organization's access, and asks (decision 11). **e2e:** T165.
+      - **18e2, the web UI:** the same on the *Organizations* page and one for the projects.
     - **18f, Google sign-in, later:** a `gemini=subscription` choice, if 18a allows it.
 
 **Wiremap:** 18c adds calls to `generativelanguage.googleapis.com`, 18d1 to `sts.googleapis.com`, 18d2 to `aiplatform.googleapis.com`:

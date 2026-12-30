@@ -35,7 +35,7 @@ func TestAnthropicLinks(t *testing.T) {
 		Rules: []rbacv1.PolicyRule{
 			{APIGroups: []string{"angband.io"}, Resources: []string{"githubinstallations"}, Verbs: []string{"get", "create", "patch", "delete"}},
 			{APIGroups: []string{"angband.io"}, Resources: []string{"users"}, Verbs: []string{"get", "list", "create", "patch", "delete"}},
-			{APIGroups: []string{"angband.io"}, Resources: []string{"anthropicorganizations"}, Verbs: []string{"get", "create", "delete"}},
+			{APIGroups: []string{"angband.io"}, Resources: []string{"anthropicorganizations", "googlecloudprojects"}, Verbs: []string{"get", "create", "delete"}},
 		}}, metav1.CreateOptions{}))
 	must[*rbacv1.ClusterRoleBinding](t)(kc.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "admins"},
 		Subjects: []rbacv1.Subject{{Kind: "User", Name: "angband:user:" + aliceID, APIGroup: rbacv1.GroupName}},
@@ -116,6 +116,7 @@ func TestAnthropicLinks(t *testing.T) {
 		t.Errorf("a grant on org-b, linked to a Google Cloud project only: %d %s", st, b)
 	}
 	google("null")
+	googleAdmin(t, api, alice, bob, dyn)
 	if st, b := api(alice, "PUT", "/v1/users/"+bobID+"/federated/org-b", `{"agents":false}`); st != 200 {
 		t.Errorf("taking it back: %d %s", st, b)
 	}
@@ -243,4 +244,69 @@ func TestAnthropicLinks(t *testing.T) {
 	if _, err := orgs.Get(ctx, "beta", metav1.GetOptions{}); err == nil {
 		t.Error("beta still there")
 	}
+}
+
+// Step 18e (plans/antigravity-harness.md): an admin adds Google Cloud projects and links organizations to them, as with
+// Anthropic organizations. In: org-b, unlinked, and gcp, an operator's, accepted. The admission policy's part is T165's.
+func googleAdmin(t *testing.T, api func(tok, method, path, body string) (int, string), alice, bob string, dyn dynamic.Interface) {
+	t.Helper()
+	ctx := context.Background()
+	projects, installs := dyn.Resource(v1alpha1.GoogleCloudProjectResource), dyn.Resource(v1alpha1.GitHubInstallationResource)
+	stored := func() string {
+		g, _, _ := unstructured.NestedString(must[*unstructured.Unstructured](t)(installs.Get(ctx, "org-b", metav1.GetOptions{})).Object, "spec", "google")
+		return g
+	}
+	beta := `{"name":"gcp-b","projectId":"beta-gemini","projectNumber":"100000000002","pool":"angband","provider":"cluster"}`
+	const all, link = "/v1/google-cloud-projects", "/v1/organizations/org-b/google"
+	try := func(what, tok, method, path, body string, want int, says string) {
+		t.Helper()
+		if st, b := api(tok, method, path, body); st != want || !strings.Contains(b, says) {
+			t.Errorf("%s: %d %s, want %d %q", what, st, b, want, says)
+		}
+	}
+	try("Bob lists them", bob, "GET", all, "", 403, "only an Angband admin")
+	try("Bob adds one", bob, "POST", all, beta, 403, "only an Angband admin")
+	try("a name taken", alice, "POST", all, strings.Replace(beta, "gcp-b", "gcp", 1), 409, "knows a Google Cloud project gcp already")
+	try("not a name", alice, "POST", all, strings.Replace(beta, "gcp-b", "Gcp", 1), 400, "name")
+	try("not a project", alice, "POST", all, strings.Replace(beta, "beta-gemini", "Beta", 1), 400, "projectId")
+	try("not a number", alice, "POST", all, strings.Replace(beta, "100000000002", "one", 1), 400, "projectNumber")
+	try("not a pool", alice, "POST", all, strings.Replace(beta, `"angband"`, `"a/b"`, 1), 400, "pool")
+	try("not a provider", alice, "POST", all, strings.Replace(beta, `"cluster"`, `""`, 1), 400, "provider")
+	try("added", alice, "POST", all, beta, 201, `{"linkedBy":[],"managed":true,"name":"gcp-b","state":"checking"}`)
+	u := must[*unstructured.Unstructured](t)(projects.Get(ctx, "gcp-b", metav1.GetOptions{}))
+	if n, _, _ := unstructured.NestedString(u.Object, "spec", "projectNumber"); n != "100000000002" ||
+		u.GetLabels()[createdByLabel] != "angband-api" || u.GetAnnotations()[onboardedByAnno] != aliceID {
+		t.Errorf("the project written: %v", u.Object)
+	}
+
+	try("Bob links", bob, "PUT", link, `{"name":"gcp"}`, 403, "only an Angband admin")
+	try("to one not checked", alice, "PUT", link, `{"name":"gcp-b"}`, 409, "gcp-b isn't ready (checking)")
+	try("to an unknown one", alice, "PUT", link, `{"name":"nope"}`, 409, "no Google Cloud project nope")
+	try("not a project's name", alice, "PUT", link, `{"name":"G"}`, 400, "name")
+	try("an unknown organization", alice, "PUT", "/v1/organizations/org-z/google", `{"name":"gcp"}`, 404, "doesn't know org-z")
+	try("the catalog's own", alice, "PUT", "/v1/organizations/ORG/google", `{"name":"gcp"}`, 409, "the catalog's own installation")
+	if stored() != "" {
+		t.Fatalf("a refused link written: %q", stored())
+	}
+	_ = unstructured.SetNestedSlice(u.Object, []any{map[string]any{"type": "Accepted", "status": "True", "reason": "Valid",
+		"message": "ok", "observedGeneration": u.GetGeneration(), "lastTransitionTime": "2026-12-30T00:00:00Z"}}, "status", "conditions")
+	must[*unstructured.Unstructured](t)(projects.UpdateStatus(ctx, u, metav1.UpdateOptions{}))
+	try("linked", alice, "PUT", link, `{"name":"gcp-b"}`, 200, `"google":{"name":"gcp-b","state":"ready"}`)
+	if stored() != "gcp-b" {
+		t.Errorf("stored: %q", stored())
+	}
+	try("the organizations", alice, "GET", "/v1/organizations", "", 200, `"google":{"name":"gcp-b","state":"ready"}`)
+	try("the projects", alice, "GET", all, "", 200, `{"linkedBy":["org-b"],"managed":true,"name":"gcp-b","state":"ready"}`)
+	if _, b := api(alice, "GET", all, ""); strings.Contains(b, "beta-gemini") || strings.Contains(b, "100000000002") {
+		t.Errorf("their IDs are listed: %s", b)
+	}
+	try("removed while linked", alice, "DELETE", all+"/gcp-b", "", 409, "gcp-b is linked by org-b: unlink it first")
+	try("unlinked", alice, "PUT", link, `{}`, 200, `"google":{"state":"none"}`)
+	if stored() != "" {
+		t.Errorf("unlinked, still stored: %q", stored())
+	}
+	try("Bob removes", bob, "DELETE", all+"/gcp-b", "", 403, "only an Angband admin")
+	try("an operator's", alice, "DELETE", all+"/gcp", "", 409, "gcp wasn't added here")
+	try("one Angband lacks", alice, "DELETE", all+"/nope", "", 404, "no Google Cloud project nope")
+	try("removed", alice, "DELETE", all+"/gcp-b", "", 204, "")
 }

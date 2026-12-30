@@ -28,7 +28,7 @@ func usersArgs(pos []string) bool {
 // federatedCovers is what angband users federated may grant: agents, runs, both, or none (taken back).
 var federatedCovers = map[string][2]bool{"agents": {true, false}, "runs": {false, true}, "both": {true, true}, "none": {false, false}}
 
-// federatedText is a user's grants of the organization's Claude access, for the list: org(agents,runs), or -.
+// federatedText is a user's grants of the organization's Claude and Gemini access, for the list: org(agents,runs), or -.
 func federatedText(l []gen.FederatedGrant) string {
 	if len(l) == 0 {
 		return "-"
@@ -57,7 +57,7 @@ func organizationsText(l []string) string {
 
 // users lists the users, adds one by their GitHub handle, or approves, suspends or rejects one, or grants one a
 // GitHub organization to work in, or the
-// organization's Claude access in a GitHub organization: an admin's, through angband-api, which refuses anyone else.
+// organization's Claude and Gemini access in a GitHub organization: an admin's, through angband-api, which refuses anyone else.
 // With a kubeconfig, they're `kubectl get users`.
 func (c *cli) users(ctx context.Context, b backend, pos []string, yes bool) int {
 	a, ok := b.(api)

@@ -624,6 +624,19 @@ before this step refuses a whole catalog that has the source `google-wif`, and k
 | 4 | `angband up metabookmarks/<repo> --profile <one on antigravity> --credential gemini=federated`, then `angband exec <agent> -- agy -p "Reply with PONG only"` | an answer; angband-authz's log has `answer` for `oauth2.googleapis.com`, then `allow` for `aiplatform.googleapis.com` | to do |
 | 5 | A labelled Orca run there, with a trigger whose `runAs` is `federated` | its pull request; the same two lines in the log | to do |
 
+## AM. A Google Cloud project added and linked by an admin, on OrbStack
+
+[page 4](guide/04-credential-sources.md), step 18e1: the CLI, in place of `kubectl`. The project of part AJ stays an operator's; a second object with the same
+IDs tries the rest. **Rolling back:** `angband organizations google metabookmarks angband`, the link there is now.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Merge the pull request, then its digests; `git pull` and install the CLI again | the pods of angband-api and angband-authz run the pinned images; `angband organizations google` lists `angband`, `ready`, linked by `metabookmarks` | to do |
+| 2 | `. ~/.config/angband-catalog/orbstack/gcp_angband.env`, then `angband organizations google add angband-2 --project-id "$GCP_PROJECT_ID" --project-number "$GCP_PROJECT_NUMBER" --pool "$GCP_POOL" --provider "$GCP_PROVIDER"` | `angband-2: ready`; the list shows it as managed, and no ID | to do |
+| 3 | `angband organizations google metabookmarks angband-2` | it names you as already granted, and asks; then `angband organizations` shows `angband-2 (ready)` | to do |
+| 4 | `angband organizations google remove angband-2` | refused: `linked by metabookmarks: unlink it first` | to do |
+| 5 | `angband organizations google metabookmarks angband`, then `angband organizations google remove angband-2` | linked to `angband` again; `angband-2: removed` | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

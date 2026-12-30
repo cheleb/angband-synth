@@ -84,6 +84,10 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   organizations anthropic [<org> <name>|none]  the Anthropic organizations, or link one's Claude access to one
   organizations anthropic add <name>  add one, its federation rule trusting this cluster  --organization-id
                       --federation-rule (also --workspace --service-account); also remove <name> --yes (one added here)
+  organizations google [<org> <name>|none]  the Google Cloud projects, or link one's Gemini access to one: it says who
+                      may use it at once, and asks  --yes
+  organizations google add <name>  add one, its workload identity pool trusting this cluster  --project-id
+                      --project-number --pool --provider; also remove <name> --yes (one added here)
   secrets             your personal secrets (such as your Claude subscription) and when you stored them
   secrets set <name>  store yours, from a prompt or a pipe; also delete <name>
   repositories        the declared repositories: their labelled issues start runs
@@ -194,6 +198,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		runAs                 string
 		organization          bool
 		anthNew               gen.AnthropicOrganizationNew
+		projectNew            gen.GoogleCloudProjectNew
 	)
 	switch cmd {
 	case "login", "signup":
@@ -210,12 +215,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "users":
 		fs.BoolVar(&yes, "yes", false, "suspend: don't ask for confirmation")
 	case "organizations":
-		fs.BoolVar(&yes, "yes", false, "remove: don't ask for confirmation")
+		fs.BoolVar(&yes, "yes", false, "remove, google: don't ask for confirmation")
 		fs.StringVar(&name, "app-name", "", "add: the App's name on GitHub (default angband-<org>)")
 		fs.StringVar(&anthNew.OrganizationId, "organization-id", "", "anthropic add: the organization's ID, in its Anthropic Console")
 		fs.StringVar(&anthNew.FederationRuleId, "federation-rule", "", "anthropic add: its federation rule's ID (fdrl_…), the one that trusts this cluster")
 		fs.Func("workspace", "anthropic add: a workspace's ID (wrkspc_…), optional", func(v string) error { anthNew.WorkspaceId = &v; return nil })
 		fs.Func("service-account", "anthropic add: a service account's ID (svac_…), optional", func(v string) error { anthNew.ServiceAccountId = &v; return nil })
+		fs.StringVar(&projectNew.ProjectId, "project-id", "", "google add: the project's ID")
+		fs.StringVar(&projectNew.ProjectNumber, "project-number", "", "google add: the project's number")
+		fs.StringVar(&projectNew.Pool, "pool", "", "google add: its workload identity pool's ID")
+		fs.StringVar(&projectNew.Provider, "provider", "", "google add: the pool's provider's ID, the one that trusts this cluster")
 	case "repositories":
 		fs.BoolVar(&yes, "yes", false, "remove: don't ask for confirmation")
 		fs.StringVar(&profile, "profile", "", "trigger: what its runs' grants hold")
@@ -304,7 +313,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "secrets":
 		return c.secrets(ctx, b, pos)
 	case "organizations":
-		return c.organizations(ctx, b, pos, name, anthNew, yes)
+		return c.organizations(ctx, b, pos, name, anthNew, projectNew, yes)
 	case "repositories":
 		return c.repositories(ctx, b, pos, tail, profile, runAs, yes)
 	case "exec":

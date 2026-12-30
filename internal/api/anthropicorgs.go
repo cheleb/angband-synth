@@ -34,16 +34,17 @@ func anthropicAsAdmin(ctx context.Context) dynamic.ResourceInterface {
 	return sessionOf(ctx).agents.Dyn.Resource(v1alpha1.AnthropicOrganizationResource)
 }
 
-// links are the organizations linked to each Anthropic organization, by its name: their owners, sorted.
-func (s *Server) links(ctx context.Context) (map[string][]string, error) {
+// links are the organizations linked to each Anthropic organization, or Google Cloud project (what of gives), by its
+// name: their owners, sorted.
+func (s *Server) links(ctx context.Context, of func(v1alpha1.GitHubInstallationSpec) string) (map[string][]string, error) {
 	_, objs, err := s.known(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string][]string{}
 	for _, o := range objs {
-		if o.Spec.Anthropic != "" {
-			out[o.Spec.Anthropic] = append(out[o.Spec.Anthropic], o.Spec.Owner)
+		if to := of(o.Spec); to != "" {
+			out[to] = append(out[to], o.Spec.Owner)
 		}
 	}
 	for _, l := range out {
@@ -51,6 +52,8 @@ func (s *Server) links(ctx context.Context) (map[string][]string, error) {
 	}
 	return out, nil
 }
+
+func anthropicLink(s v1alpha1.GitHubInstallationSpec) string { return s.Anthropic }
 
 // AddAnthropicOrganization writes an AnthropicOrganization with these IDs; angband-authz checks it.
 func (s *Server) AddAnthropicOrganization(ctx context.Context, req gen.AddAnthropicOrganizationRequestObject) (gen.AddAnthropicOrganizationResponseObject, error) {
@@ -109,7 +112,7 @@ func (s *Server) RemoveAnthropicOrganization(ctx context.Context, req gen.Remove
 	if u.GetLabels()[createdByLabel] != "angband-api" {
 		return nil, conflict("%s wasn't added here: an operator removes it by hand", req.Name)
 	}
-	links, err := s.links(ctx)
+	links, err := s.links(ctx, anthropicLink)
 	if err != nil {
 		return nil, err
 	}

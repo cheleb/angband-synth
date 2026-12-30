@@ -542,6 +542,34 @@ func (c *Client) RemoveAnthropicOrganization(ctx context.Context, name string) e
 	return c.call(ctx, http.MethodDelete, "/anthropic-organizations/"+url.PathEscape(name), nil, nil, nil)
 }
 
+// SetOrganizationGoogle links an organization to a Google Cloud project, or to none ("").
+func (c *Client) SetOrganizationGoogle(ctx context.Context, owner, name string) (gen.Organization, error) {
+	var out gen.Organization
+	body := gen.OrganizationGoogle{}
+	if name != "" {
+		body.Name = &name
+	}
+	return out, c.call(ctx, http.MethodPut, "/organizations/"+url.PathEscape(owner)+"/google", nil, body, &out)
+}
+
+// GoogleCloudProjects are those an organization may be linked to (an admin's).
+func (c *Client) GoogleCloudProjects(ctx context.Context) ([]gen.GoogleCloudProject, error) {
+	var l gen.GoogleCloudProjectList
+	err := c.call(ctx, http.MethodGet, "/google-cloud-projects", nil, nil, &l)
+	return l.GoogleCloudProjects, err
+}
+
+// AddGoogleCloudProject adds one, with its IDs; angband-authz checks it (an admin's).
+func (c *Client) AddGoogleCloudProject(ctx context.Context, p gen.GoogleCloudProjectNew) (gen.GoogleCloudProject, error) {
+	var out gen.GoogleCloudProject
+	return out, c.call(ctx, http.MethodPost, "/google-cloud-projects", nil, p, &out)
+}
+
+// RemoveGoogleCloudProject removes one added through the API, that no organization links.
+func (c *Client) RemoveGoogleCloudProject(ctx context.Context, name string) error {
+	return c.call(ctx, http.MethodDelete, "/google-cloud-projects/"+url.PathEscape(name), nil, nil, nil)
+}
+
 // RemoveOrganization stops working in an organization onboarded through the API.
 func (c *Client) RemoveOrganization(ctx context.Context, owner string) error {
 	return c.call(ctx, http.MethodDelete, "/organizations/"+url.PathEscape(owner), nil, nil, nil)
