@@ -1767,3 +1767,12 @@ Step 18f, a personal Google sign-in for `agy`, dropped ([why](../plans/antigravi
   is written nowhere in Angband.
 - **Read a new version before anything writes it.** The CLI, the API and the controller took both versions of the contract a step before an image had the new one.
 - **A browser can't read why a WebSocket was refused,** and neither can Java's client. The web UI's server looks at the record first, to have a reason to give.
+
+## 117. A page one has left can still hold its connections (2026-12-30)
+
+After three agents' pages opened by address, the fourth page never loaded.
+
+- **Chrome keeps a page whole for the Back button, its live streams open too.** Over HTTP/1.1 a browser has six connections to a host, and an agent's page has two
+  streams. They now close when the page is left (`pagehide`), and open again if it comes back (`pageshow`).
+- **Production hid it:** the gateway speaks HTTP/2, where streams share one connection. Only the development setup hung.
+- **It turned up in a browser script that opened several pages in a row,** not in a test of any one of them.
