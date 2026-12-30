@@ -232,6 +232,11 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 		return err
 	}
 	c.say("agent %s: image follows contract version %d", o.Name, v)
+	if r, ok, err := c.checkHarness(ctx, o.Name, v); err != nil {
+		return err
+	} else if ok && !r.OK {
+		return refuse(Refused, "agent %s: its image %s: name another image or harness in its profile, and `angband down %s` to remove it", o.Name, r.Detail, o.Name)
+	}
 	// 5. The clone, once (the workspace persists). The URL and the directory are arguments, not script text. An empty
 	// repository clones too (an agent may push its first commit), with no commit to show.
 	script := `cd ` + WorkspaceDir + ` && { [ -d "$2/.git" ] || git clone -q "$1" "$2"; } && ` +
@@ -415,6 +420,8 @@ type Status struct {
 	Grant      string // Accepted, or why not
 	ExpiresAt  time.Time
 	Workspace  string // the volume's phase
+	// Harness is the coding agent it runs, as recorded at its start; empty for an agent from before the record.
+	Harness string
 	// Secrets and Hosts are the grant's: what the agent may use and reach.
 	Secrets, Hosts []string
 }
@@ -432,7 +439,7 @@ func (c *Client) List(ctx context.Context, name string) ([]Status, error) {
 	var out []Status
 	for _, s := range sets.Items {
 		n := s.Labels[LabelAgent]
-		st := Status{Name: n, Repo: s.Annotations[AnnotationRepo], Pod: "missing", Grant: "missing", Workspace: "missing"}
+		st := Status{Name: n, Repo: s.Annotations[AnnotationRepo], Harness: s.Annotations[AnnotationHarness], Pod: "missing", Grant: "missing", Workspace: "missing"}
 		if p, err := c.KC.CoreV1().Pods(c.Namespace).Get(ctx, PodName(n), metav1.GetOptions{}); err == nil {
 			st.Pod = podState(p)
 			if slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool { return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue }) {
@@ -496,6 +503,7 @@ func (c *Client) Down(ctx context.Context, name string, keepWorkspace bool) erro
 // ExecOptions is a command to run in the agent.
 type ExecOptions struct {
 	Command        []string
+	Harness        bool // the agent's harness, as recorded at its start, in place of Command
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	TTY            bool
@@ -506,10 +514,17 @@ type ExecOptions struct {
 // Exec runs a command in the agent, in its clone (falling back to the workspace), and returns its exit code.
 func (c *Client) Exec(ctx context.Context, name string, o ExecOptions) (int, error) {
 	cmd := o.Command
-	if !o.NoWorkdir {
+	if o.Harness || !o.NoWorkdir {
 		set, err := c.KC.AppsV1().StatefulSets(c.Namespace).Get(ctx, StatefulSetName(name), metav1.GetOptions{})
 		if err != nil {
 			return 0, fmt.Errorf("agent %s: %w", name, err)
+		}
+		if o.Harness {
+			h := set.Annotations[AnnotationHarness]
+			if h == "" {
+				return 0, NoHarness(name)
+			}
+			cmd = []string{"sh", "-c", openHarness, HarnessDir, h}
 		}
 		_, repo, _ := strings.Cut(set.Annotations[AnnotationRepo], "/")
 		cmd = append([]string{"sh", "-c", `cd "` + WorkspaceDir + `/$0" 2>/dev/null || cd ` + WorkspaceDir + `; exec "$@"`, repo}, cmd...)

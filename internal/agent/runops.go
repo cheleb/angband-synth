@@ -117,6 +117,7 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 // RunStatus is one run's state.
 type RunStatus struct {
 	Name, Repo string
+	Harness    string // the coding agent it runs; empty for a run from before the record
 	State      string // Pending, Running, Ending (the pod is done, the Job not yet), Succeeded, Failed, or DeadlineExceeded
 	Started    time.Time
 	Duration   time.Duration
@@ -139,7 +140,7 @@ func (c *Client) Runs(ctx context.Context, name string) ([]RunStatus, error) {
 	slices.SortFunc(jobs.Items, func(a, b batchv1.Job) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
 	var out []RunStatus
 	for _, j := range jobs.Items {
-		st := RunStatus{Name: j.Name, Repo: j.Annotations[AnnotationRepo], State: "Pending", Labels: j.Labels, Annotations: j.Annotations}
+		st := RunStatus{Name: j.Name, Repo: j.Annotations[AnnotationRepo], Harness: j.Annotations[AnnotationHarness], State: "Pending", Labels: j.Labels, Annotations: j.Annotations}
 		if j.Status.StartTime != nil {
 			st.Started = j.Status.StartTime.Time
 			end := time.Now()

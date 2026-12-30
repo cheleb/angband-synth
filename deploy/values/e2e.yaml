@@ -149,6 +149,14 @@ agents:
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
     broken-trust: {image: "angband-e2e-agent-broken-trust:e2e", secrets: [GITHUB_APP_RW], hosts: [github.com, api.github.com],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
+    # TEST ONLY: version 2 of the image contract (T166). Two profiles share the image with both harnesses; the third wants
+    # claude of an image that has antigravity alone.
+    both-claude: {image: "angband-e2e-agent-harness-both:e2e", secrets: [GITHUB_APP_RW], hosts: [github.com, api.github.com],
+      repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
+    both-antigravity: {harness: antigravity, image: "angband-e2e-agent-harness-both:e2e", secrets: [GITHUB_APP_RW], hosts: [github.com, api.github.com],
+      repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
+    harness-missing: {image: "angband-e2e-agent-harness-antigravity:e2e", secrets: [GITHUB_APP_RW], hosts: [github.com, api.github.com],
+      repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
     antigravity: {harness: antigravity, secrets: [GITHUB_APP_RW], hosts: [github.com, api.github.com],
       repoScoped: [GITHUB_APP_RW], env: {GITHUB_TOKEN: ANGBAND_PH_GITHUB_APP_RW, GH_TOKEN: ANGBAND_PH_GITHUB_APP_RW}}
     # TEST ONLY: repo-rw plus the fake corporate mirror and its injected read account (the external backend).

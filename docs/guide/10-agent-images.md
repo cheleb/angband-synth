@@ -3,11 +3,12 @@
 Any image can run as an Angband agent if it follows the **agent image contract**. The contract is what the agent's pod
 (`internal/agent`) asks of its image. [Ours](#our-images) follow it. So can any other, without Angband knowing what's inside it.
 
-## The contract, version 1
+## The contract, version 2
 
 | Rule | Why | Checked by `angband check` as |
 |---|---|---|
 | **It declares the version** in `/usr/share/angband/contract` (the number alone), plus the OCI label `io.angband.contract` | `up` reads the file before cloning, and refuses an image without it or with a version it doesn't support; a run's wrapper does the same, and exits 125 without cloning ([page 6](06-agents.md#runs)) | `contract` |
+| **It names its harnesses** (from version 2): one entry each in `/usr/share/angband/harnesses/`, the harness's name, linked to its program | `up` refuses an image without its profile's harness, before cloning, and a run's wrapper does the same (exit 125). `angband open` and the web UI run that entry, so Angband knows no program's name | `harness` |
 | **It runs as UID and GID 10001** (non-root) | The pod's security context sets them (PSA `restricted`), and files the image needs must be readable by that user | `user` |
 | **`sh`, `mkdir`, `sleep` and `git` are present** | The pod's command is `sh -c 'mkdir …; trap "exit 0" TERM; sleep infinity & wait'`, which **replaces the image's entrypoint**; `up` clones with `git` | `tools` |
 | **It needs nothing writable outside `/workspace` and `/tmp`** | The root filesystem is read-only. `HOME` is `/workspace/home`, on the workspace volume | `writable` |
@@ -16,7 +17,7 @@ Any image can run as an Angband agent if it follows the **agent image contract**
 
 **What a run's wrapper uses** ([page 6](06-agents.md#runs)): a POSIX `sh` with `head`, `tr`, `grep` and `mkdir`, and `git`. Every image built on Debian or Alpine has them; an image without them can still be a long-lived agent, but not a run.
 
-**Not in the contract:** the base distribution, the architecture, the harnesses (`claude` and others) and their
+**Not in the contract:** the base distribution, the architecture, a harness's
 settings, and any tool beyond `git`. A harness's own settings (`DISABLE_AUTOUPDATER` for `claude`, for example) belong
 in the image that carries it: the pod sets none.
 
@@ -31,11 +32,24 @@ has **no system CA bundle at all**, so a client that ignores the variables fails
 In the image's Dockerfile:
 
 ```dockerfile
-RUN mkdir -p /usr/share/angband && echo 1 > /usr/share/angband/contract
-LABEL io.angband.contract="1"
+RUN mkdir -p /usr/share/angband/harnesses && echo 2 > /usr/share/angband/contract && \
+    ln -s /usr/local/bin/agy /usr/share/angband/harnesses/antigravity
+LABEL io.angband.contract="2" io.angband.harness.antigravity="agy"
 ```
 
 Not under `/etc/angband`: the pod mounts the CA over that whole directory, which would hide the file.
+
+**The harnesses.** An entry has the name profiles use (`agents.harnesses` in the chart), and is a program, or a link to one. The labels
+say the same, for people and registries: Angband reads the files, as Kubernetes doesn't show a pod its image's labels.
+
+- **No harness** is valid for a base, but no agent starts on it: every profile wants a harness, `claude` when it names none.
+- **Several** are allowed: each recipe adds its entry, so one goes on top of another, and two profiles can share the image. An agent still
+  has one, its profile's: that one alone gets credentials and hosts.
+- **On the agent,** the harness is recorded as the annotation `angband.io/harness`, at its start, and `angband status` shows it. Changing the profile
+  later doesn't change it. An agent from before the record has none, and `angband open` says so.
+
+**Version 1** is the same without the harnesses. Such an image still starts, unchecked. `angband open` then tries a program with the
+harness's name, which is right for `claude`.
 
 ## Checking an image
 
@@ -48,12 +62,12 @@ angband check <agent>
 
 `check` prints one line per rule (`pass` or `FAIL`, and why) and exits 1 if any rule fails. It needs no rights beyond
 the CLI's Roles: the probes are a shell script sent through `exec`, using `sh` and the image's own tools. If `up` refuses
-the image (no contract, or an unsupported version), the agent stays, uncloned, so that `check` can show the rest; remove
+the image (no contract, an unsupported version, or another harness), the agent stays, uncloned, so that `check` can show the rest; remove
 it with `angband down`.
 
 **The negative controls.** The end-to-end tests (T88) build three broken variants of our base (`images/angband-e2e-agent`,
 targets `broken-*`), each breaking one rule: no contract file, version 99, and a `curl` that trusts a CA of its own.
-Each must fail on exactly its rule.
+Each must fail on exactly its rule. T166 does the same for the harnesses, with two more (`harness-*`): one harness, and two.
 
 ## Choosing images per cluster
 

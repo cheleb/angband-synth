@@ -9,7 +9,7 @@ variable "PROGRAMS" {
   default = ""
 }
 group "default" {
-  targets = ["authz", "cache", "controller", "users", "api", "fake-upstream", "agent", "agent-broken"]
+  targets = ["authz", "cache", "controller", "users", "api", "fake-upstream", "agent", "agent-broken", "agent-harness"]
 }
 
 # Two jobs write the same scopes: a write that fails is no reason to fail the build.
@@ -90,5 +90,15 @@ target "agent-broken" {
   context    = "images/angband-e2e-agent"
   target     = "broken-${which}"
   tags       = ["angband-e2e-agent-broken-${which}:e2e"]
+  cache-from = cache("agent").from
+}
+
+# Version 2 of the image contract, with one made-up harness and two (T166).
+target "agent-harness" {
+  name       = "agent-harness-${which}"
+  matrix     = { which = ["antigravity", "both"] }
+  context    = "images/angband-e2e-agent"
+  target     = "harness-${which}"
+  tags       = ["angband-e2e-agent-harness-${which}:e2e"]
   cache-from = cache("agent").from
 }

@@ -14,7 +14,7 @@ import (
 func TestRoundTrip(t *testing.T) {
 	exp := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 	for _, st := range []agent.Status{
-		{Name: "orca", Repo: "cheleb/angband-orca", Pod: "Ready", Grant: "Accepted", ExpiresAt: exp, Workspace: "Bound",
+		{Name: "orca", Repo: "cheleb/angband-orca", Harness: "antigravity", Pod: "Ready", Grant: "Accepted", ExpiresAt: exp, Workspace: "Bound",
 			Secrets: []string{"GITHUB_APP_RW"}, Hosts: []string{"api.github.com"}},
 		{Name: "orca", Repo: "cheleb/angband-orca", Pod: "missing", Grant: "missing", Workspace: "missing"},
 		{Name: "orca", Repo: "cheleb/angband-orca", Pod: "ImagePullBackOff: back-off pulling", Grant: "pending", Workspace: "Pending",
@@ -29,7 +29,7 @@ func TestRoundTrip(t *testing.T) {
 	code := int32(3)
 	for _, r := range []agent.RunStatus{
 		{Name: "orca-x1", Repo: "cheleb/angband-orca", State: "Pending"},
-		{Name: "orca-x1", Repo: "cheleb/angband-orca", State: "Failed", Started: exp, Duration: 90 * time.Second, ExitCode: &code, Reason: "NoContract"},
+		{Name: "orca-x1", Repo: "cheleb/angband-orca", Harness: "claude", State: "Failed", Started: exp, Duration: 90 * time.Second, ExitCode: &code, Reason: "NoContract"},
 		{Name: "orca-x1", Repo: "cheleb/angband-orca", State: "Succeeded", Started: exp, Duration: time.Second, ExitCode: new(int32(0)),
 			Labels: map[string]string{"angband.io/issue": "42"}, Annotations: map[string]string{"angband.io/trigger": "angband:orca"}},
 	} {

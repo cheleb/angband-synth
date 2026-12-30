@@ -267,7 +267,7 @@ func StatefulSet(c *Config, s Spec) (*appsv1.StatefulSet, error) {
 	return &appsv1.StatefulSet{
 		TypeMeta: metav1.TypeMeta{APIVersion: "apps/v1", Kind: "StatefulSet"},
 		ObjectMeta: metav1.ObjectMeta{Name: StatefulSetName(s.Name), Namespace: s.Namespace, Labels: labels,
-			Annotations: map[string]string{AnnotationRepo: s.Owner + "/" + s.Repo}},
+			Annotations: map[string]string{AnnotationRepo: s.Owner + "/" + s.Repo, AnnotationHarness: p.harnessName()}},
 		Spec: appsv1.StatefulSetSpec{
 			Replicas:    ptr.To[int32](1),
 			ServiceName: "angband-agents",

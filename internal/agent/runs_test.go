@@ -85,9 +85,12 @@ func TestJob(t *testing.T) {
 		}
 	}
 	cmd := pod.Spec.Containers[0].Command
-	if cmd[0] != "sh" || cmd[4] != "1" || cmd[5] != "https://github.com/AngbandSpike/angband-spike" || cmd[6] != "angband-spike" ||
-		!slices.Equal(cmd[7:], []string{"make", "test"}) {
-		t.Errorf("command %q: the wrapper, then the contract versions, the clone URL, the directory and the command", cmd)
+	if cmd[0] != "sh" || cmd[4] != "1 2" || cmd[5] != "https://github.com/AngbandSpike/angband-spike" || cmd[6] != "angband-spike" ||
+		cmd[7] != HarnessDir || cmd[8] != "claude" || !slices.Equal(cmd[9:], []string{"make", "test"}) {
+		t.Errorf("command %q: the wrapper, then the contract versions, the clone URL, the directory, the harness and the command", cmd)
+	}
+	if j.Annotations[AnnotationHarness] != "claude" {
+		t.Errorf("annotations %v: want its harness", j.Annotations)
 	}
 	g, err := RunGrant(c, runSpec())
 	if err != nil {
@@ -181,12 +184,13 @@ func TestWrapper(t *testing.T) {
 	if err := os.WriteFile(contract, []byte("1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var env []string // extra environment for the next runs
+	harnesses := filepath.Join(dir, "harnesses") // the image's; the profile wants "other"
+	var env []string                             // extra environment for the next runs
 	run := func(t *testing.T, contractFile, versions string, command ...string) (int, string) {
 		t.Helper()
 		ws := t.TempDir()
 		script := strings.ReplaceAll(wrapper, WorkspaceDir, ws)
-		args := append([]string{"-c", script, contractFile, versions, repo, "repo"}, command...)
+		args := append([]string{"-c", script, contractFile, versions, repo, "repo", harnesses, "other"}, command...)
 		cmd := exec.Command("sh", args...)
 		cmd.Env = append(append(os.Environ(), "HOME="+filepath.Join(ws, "home")), env...)
 		out, err := cmd.CombinedOutput()
@@ -212,6 +216,23 @@ func TestWrapper(t *testing.T) {
 	}
 	if code, _ := run(t, contract, "1 2", "true"); code != 0 {
 		t.Errorf("a supported version among several: exit %d", code)
+	}
+	// From version 2, the image has the profile's harness, or nothing is cloned. Version 1, above, doesn't say.
+	contract2 := filepath.Join(dir, "contract2")
+	if err := os.WriteFile(contract2, []byte("2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := run(t, contract2, "1 2", "true"); code != ExitWrapper || !strings.Contains(out, "angband: the image has no harness, not other") {
+		t.Errorf("an image with no harness: exit %d, %q", code, out)
+	}
+	entry(t, harnesses, "claude", 0o755)
+	entry(t, harnesses, "other", 0o644) // not a program
+	if code, out := run(t, contract2, "1 2", "true"); code != ExitWrapper || !strings.Contains(out, "angband: the image has claude, not other") {
+		t.Errorf("an image with another harness: exit %d, %q", code, out)
+	}
+	entry(t, harnesses, "other", 0o755)
+	if code, out := run(t, contract2, "1 2", "echo", "ran"); code != 0 || out != "ran\n" {
+		t.Errorf("an image with both: exit %d, %q", code, out)
 	}
 	// The network wait (7d's step 7: a new pod's network not ready at its first instant). A failure that isn't the
 	// connection's is reported at once, with git's own line; a connection that fails is tried again each second.

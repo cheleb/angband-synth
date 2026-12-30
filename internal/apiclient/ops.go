@@ -390,6 +390,9 @@ func (c *Client) Decisions(ctx context.Context, name string, since time.Time, fo
 // StatusOf is an agent as internal/agent says it: the words the CLI has always printed.
 func StatusOf(a gen.Agent) agent.Status {
 	st := agent.Status{Name: a.Name, Repo: a.Repository}
+	if a.Harness != nil {
+		st.Harness = *a.Harness
+	}
 	detail := func(fallback string) string {
 		if a.Detail != nil && *a.Detail != "" {
 			return *a.Detail
@@ -447,6 +450,9 @@ func RunStatusOf(r gen.Run) agent.RunStatus {
 	out := agent.RunStatus{Name: r.Name, Repo: r.Repository, State: runStates[r.State]}
 	if out.State == "" {
 		out.State = string(r.State)
+	}
+	if r.Harness != nil {
+		out.Harness = *r.Harness
 	}
 	if r.StartedAt != nil {
 		out.Started = *r.StartedAt

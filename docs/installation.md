@@ -659,6 +659,15 @@ IDs tries the rest. **Rolling back:** `angband organizations google metabookmark
 | 3 | On a page where it costs nothing: *Change* what you use in one organization, then back | the row follows; *People* says the same | done 2026-12-30 on `worldofscala`: changed, then put back 41 seconds later; the access is what it was before |
 | 4 | Step C: merge its pull request, then its digest | *Admin* opens *Overview*: *All is well*, with the counts, or lines that each lead to the right page | done 2026-12-30: #429, then #431; the pod runs the pinned image |
 
+## AP. An agent knows its harness, on OrbStack
+
+[The plan](../plans/agent-harness.md), [page 10](guide/10-agent-images.md). **Rolling back:** revert the digests; an agent's record is then ignored.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Step A: merge its pull request, then its digests; `git pull` and install the CLI again | the pods of angband-api and angband-controller run the pinned images; `angband status` has a *HARNESS* column, `-` for agents started before | to do |
+| 2 | Start an agent on `claude`, with today's image (version 1) | `angband status` shows `claude`, and `angband open <agent>` opens it | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

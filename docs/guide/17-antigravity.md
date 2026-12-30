@@ -51,7 +51,8 @@ profile on the harness `antigravity`, on the web UI (*Admin*, *Profiles*) or in 
 ```sh
 angband secrets set GEMINI_API_KEY       # paste it: it isn't shown. A key: https://aistudio.google.com/apikey
 angband up <owner/repo> --profile antigravity
-angband exec <agent> -- agy              # or: agy -p "<the task>"
+angband open <agent>                     # agy, in a terminal
+angband exec <agent> -- agy -p "<the task>"
 ```
 
 - **The first interactive start** shows Google's terms, and asks whether Google may use your interactions (unticked). The answer is
