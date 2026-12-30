@@ -669,7 +669,7 @@ IDs tries the rest. **Rolling back:** `angband organizations google metabookmark
 | 2 | Start an agent on `claude`, with today's image (version 1) | `angband status` shows `claude`, and `angband open <agent>` opens it | done 2026-12-30: `angband-scala`, on the image `angband-agent-claude-orca` |
 | 3 | Step B: merge its pull request in angband-harnesses; there, `git pull && make images` | `docker run --rm angband-agent-antigravity-orca:dev ls /usr/share/angband/harnesses` says `antigravity` | done 2026-12-30: angband-harnesses#15 and #439; every image of ours is on version 2 |
 | 4 | Start an agent on each harness again (`down`, then `up`) | `up` says *contract version 2*; `angband open` opens `claude` in one, `agy` in the other; `angband check` passes its `harness` line | done 2026-12-30: `angband-scala` on `claude`, `testapp` and `angband-spike` on `antigravity`, each on version 2 with its record; the harness opened in the first two |
-| 5 | Step C: merge its pull request, then its digest; log in to the web UI again | *Agents* shows each one's harness; *Open antigravity* opens `agy` in `testapp`, *Open claude* opens `claude` in `angband-scala`, and neither offers the other | to do |
+| 5 | Step C: merge its pull request, then its digest; log in to the web UI again | *Agents* shows each one's harness; *Open antigravity* opens `agy` in `testapp`, *Open claude* opens `claude` in `angband-scala`, and neither offers the other | done 2026-12-30: #441, then #442; the pod runs the pinned image, and both harnesses opened from their agent's page |
 
 ## What the full guide settled
 
