@@ -62,11 +62,11 @@ web:
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
 # updates it here; merging it rolls the image out. An empty digest means the tag (master), and a restart by hand.
 authz:
-  image: {pullPolicy: Always, digest: sha256:3288b8c6396f75cb6fea0f193b7a35f959f9fcbe480d9b929e15d74082c501d8}
+  image: {pullPolicy: Always, digest: sha256:0b55aec22adfcde1e0ffe700a007bdad514f70b25f1f54b98b178a2305dfe22b}
 reconciler:                              # angband-users
   image: {digest: sha256:358a21f9d62e3aff5fb1ef9208d30c6327627312b4e5674746caa95fe8747589}
 cache:
-  image: {digest: sha256:fe24087ba79e966736565014d4e4f7968925af19069b70308a3e4013592273b8}
+  image: {digest: sha256:7187ca4f457d1c68d7abd2386e7aea0d6992f7435a59c85493740a2fdbe86e89}
 
 # angband-controller (phase 7d): a label on an issue starts a run. Which repositories, and their triggers, aren't here:
 # people onboard them on the web UI (docs/guide/16-web.md, "Your repositories"), or with angband repositories.
