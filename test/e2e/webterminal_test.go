@@ -11,7 +11,10 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/execproto"
 )
 
@@ -183,6 +186,65 @@ func TestWebTerminal(t *testing.T) {
 		}
 		if d := time.Since(start); d > 10*time.Second {
 			t.Errorf("closed after %s", d)
+		}
+	})
+}
+
+// The web UI opens the harness an agent runs, whatever its program's name, and shows which one (plans/agent-harness.md,
+// step C).
+func TestWebHarness(t *testing.T) {
+	if E.real {
+		t.Skip("stage 1 only: the images are built for kind")
+	}
+	c := apiConnect(t)
+	owner, _ := apiUser(t, c, "e2e-alice", aliceID)
+	const name = "t167"
+	t.Cleanup(func() { agentDown(t, owner.ns, name) })
+	if r := owner.run(t, "", "up", E.repo, "--name", name, "--profile", "both-antigravity", "--ttl", "10m"); r.code != 0 {
+		t.Fatalf("up as Alice: %s", r)
+	}
+	alice := newBrowser(t, c)
+	alice.login(t, "e2e-alice", "")
+	harness := url.Values{"harness": {"true"}, "cols": {"100"}, "rows": {"30"}}
+	open := func(t *testing.T) termRead {
+		t.Helper()
+		conn, code := alice.terminal(t, c, name, webOrigin, harness)
+		if conn == nil {
+			t.Fatalf("Alice's terminal: %d", code)
+		}
+		return readUntil(t, conn, time.Minute, func(string) bool { return false })
+	}
+	recorded := func(t *testing.T) string {
+		t.Helper()
+		var a struct{ Harness string }
+		r := alice.call(t, nethttp.MethodGet, "/api/agents/"+name, "")
+		if err := json.Unmarshal([]byte(r.body), &a); r.code != nethttp.StatusOK || err != nil {
+			t.Fatalf("the agent: %s, %v", r, err)
+		}
+		return a.Harness
+	}
+
+	t.Run("T167a an agent on antigravity: the page is told so, and opens its program", func(t *testing.T) {
+		if h := recorded(t); h != "antigravity" {
+			t.Errorf("the harness: %q", h)
+		}
+		if r := open(t); !strings.Contains(r.out, "e2e-agy in /workspace/") || r.exit == nil || r.exit.Code == nil || *r.exit.Code != 0 {
+			t.Errorf("opened: %q, exit %+v", r.out, r.exit)
+		}
+	})
+
+	t.Run("T167b with no record: none to offer, and the terminal says why", func(t *testing.T) {
+		patch := []byte(`{"metadata":{"annotations":{"` + agent.AnnotationHarness + `":null}}}`)
+		if _, err := E.kc.AppsV1().StatefulSets(owner.ns).Patch(bg(t), agent.StatefulSetName(name), types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if h := recorded(t); h != "" {
+			t.Errorf("the harness: %q", h)
+		}
+		r := open(t)
+		if r.exit == nil || r.exit.Problem == nil || r.exit.Problem.Status != nethttp.StatusConflict ||
+			!strings.Contains(r.exit.Problem.Title, "before Angband recorded harnesses") {
+			t.Errorf("opened: %q, exit %+v", r.out, r.exit)
 		}
 	})
 }

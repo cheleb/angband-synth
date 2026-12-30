@@ -153,6 +153,36 @@ object TerminalSpec extends ZIOSpecDefault:
         )
       )
     },
+    test("its harness: the one the agent runs, and a reason when none is recorded") {
+      val harness = (agent: String) => s"/api/agents/$agent/terminal?harness=true&cols=100&rows=30"
+      ZIO.scoped(
+        for
+          _ <- fake.flatMap(
+                 _.agents(
+                   FakeAngbandApi.alice,
+                   FakeAngbandApi.agentOf("orca", "angband/orca", harness = Some("other")),
+                   FakeAngbandApi.agentOf("old", "angband/orca", harness = None)
+                 )
+               )
+          (_, key) <- signedIn(FakeAngbandApi.alice)
+          p        <- port
+          page     <- open(p, harness("orca"), Some(key)).flatMap(
+                    ZIO.fromEither(_).mapError(s => RuntimeException(s"refused: $s"))
+                  )
+          (said, _, _) <- page.until(_.contains("this is"))
+          old          <- open(p, harness("old"), Some(key)).flatMap(
+                   ZIO.fromEither(_).mapError(s => RuntimeException(s"refused: $s"))
+                 )
+          (_, exit, closed) <- old.toEnd
+          both              <- open(p, harness("orca") + "&command=bash", Some(key))
+        yield assertTrue(
+          said.contains("this is other"),
+          exit.exists(e => e.contains("conflict") && e.contains("before Angband recorded harnesses")),
+          closed.map(_.status).contains(1000),
+          both == Left(400)
+        )
+      )
+    },
     test("another site's page, no session, or no subprotocol: refused before the upgrade") {
       ZIO.scoped(
         for

@@ -17,7 +17,8 @@ enum RunOwner(val path: String):
 
 /**
  * A run, as the pages show it. `state` is angband-api's word
- * (`api/openapi.yaml`), kept as text: it may add some.
+ * (`api/openapi.yaml`), kept as text: it may add some. `harness` is the coding
+ * agent its image runs, absent when nothing recorded it as it started.
  */
 final case class Run(
   name: String,
@@ -27,7 +28,8 @@ final case class Run(
   durationSeconds: Option[Int] = None,
   exitCode: Option[Int] = None,
   reason: Option[String] = None,
-  trigger: Option[RunTrigger] = None
+  trigger: Option[RunTrigger] = None,
+  harness: Option[String] = None
 ) derives JsonCodec,
       Schema:
   /**

@@ -50,9 +50,17 @@ object Exec:
   private final case class ExitProblem(problem: Problem) derives JsonEncoder
 
 /**
- * The command, and the terminal it runs in.
+ * What runs: the agent's harness, by the program its image names for it, or a
+ * command.
  */
-final case class ExecRequest(command: List[String], tty: Boolean, stdin: Boolean, cols: Option[Int], rows: Option[Int])
+enum ExecWhat:
+  case Harness
+  case Command(words: List[String])
+
+/**
+ * What runs, and the terminal it runs in.
+ */
+final case class ExecRequest(what: ExecWhat, tty: Boolean, stdin: Boolean, cols: Option[Int], rows: Option[Int])
 
 enum ExecEvent:
   /**

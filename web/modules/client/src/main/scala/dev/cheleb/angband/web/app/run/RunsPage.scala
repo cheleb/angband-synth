@@ -64,6 +64,7 @@ object RunsPage:
       p(
         cls := "agent-facts",
         child <-- run.map(r => UserPages.repository(r.repository)),
+        child.maybe <-- run.map(_.harness.map(h => span(s" · $h"))),
         child.maybe <-- run.map(r => RunParts.issue(r).map(span(" · ", _))),
         child.text <-- run.map(r =>
           (RunParts.when(r) :: List(RunParts.lasted(r)).filter(_.nonEmpty)).mkString(" · ", " · ", "")

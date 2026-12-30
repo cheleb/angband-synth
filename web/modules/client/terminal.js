@@ -17,10 +17,12 @@ const PROTOCOL = "angband.exec.v1";
 const MOST = 16384;
 
 const name = decodeURIComponent(location.pathname.split("/")[2] || "");
-const command = new URLSearchParams(location.search).get("command") === "claude" ? "claude" : "bash";
+// The agent's harness, or a shell. Its name is for the title only: angband-api knows which one the agent runs.
+const harness = new URLSearchParams(location.search).get("harness");
+const what = harness === null ? "bash" : /^[a-z0-9-]{1,63}$/.test(harness) ? harness : "its harness";
 const state = document.getElementById("state");
-document.title = `${command} in ${name}`;
-document.getElementById("what").textContent = `${command} in ${name}`;
+document.title = `${what} in ${name}`;
+document.getElementById("what").textContent = `${what} in ${name}`;
 document.getElementById("back").href = `/agents/${encodeURIComponent(name)}`;
 
 const term = new Terminal({ cursorBlink: true, scrollback: 5000 });
@@ -37,7 +39,7 @@ let ended = false;
 const say = (text) => (state.textContent = text);
 
 const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-const query = new URLSearchParams({ command, cols: term.cols, rows: term.rows });
+const query = new URLSearchParams({ ...(harness === null ? { command: "bash" } : { harness: "true" }), cols: term.cols, rows: term.rows });
 const ws = new WebSocket(`${scheme}//${location.host}/api/agents/${encodeURIComponent(name)}/terminal?${query}`, PROTOCOL);
 ws.binaryType = "arraybuffer";
 say("Opening…");

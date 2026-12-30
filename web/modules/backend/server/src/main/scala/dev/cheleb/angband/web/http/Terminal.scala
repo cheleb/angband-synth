@@ -11,9 +11,9 @@ import zio.http.ChannelEvent.Read
 import java.nio.charset.StandardCharsets.UTF_8
 
 /**
- * A command in an agent, in the browser (plan, step 10c): the page speaks
- * `angband.exec.v1` (api/exec.md) to us, and we open it on angband-api with the
- * user's token, then pass the frames on, both ways.
+ * A command in an agent, or its harness, in the browser (plan, step 10c): the
+ * page speaks `angband.exec.v1` (api/exec.md) to us, and we open it on
+ * angband-api with the user's token, then pass the frames on, both ways.
  *
  * Its own page, `/terminal/<agent>`, gets a policy of its own: xterm.js writes
  * `<style>` elements.
@@ -71,7 +71,7 @@ object Terminal:
              .fail(refused(Status.BadRequest, s"A terminal is a WebSocket speaking ${Exec.protocol}"))
              .unless(isUpgrade(request) && offered(request))
       wanted <- ZIO.fromEither(execRequest(request)).mapError(refused(Status.BadRequest, _))
-      _      <- ZIO.logInfo(s"terminal $name: ${wanted.command.head}, opened by ${user.id}")
+      _      <- ZIO.logInfo(s"terminal $name: ${said(wanted.what)}, opened by ${user.id}")
       answer <- Handler
                   .webSocket(relay(_, angband, sessions, key, user, name, wanted))
                   // Its close frames come to us: zio-http's answer to one would be a second, after ours.
@@ -98,39 +98,60 @@ object Terminal:
       ZIO
         .scoped(
           // The agent first: the opening of a WebSocket that is refused loses the problem.
-          (angband.agent(token, name) *> angband.exec(token, name, wanted)).either.flatMap {
-            case Left(failure) =>
-              ZIO.logInfo(s"terminal $name: refused, ${failure.getMessage}") *>
-                send(ch, Exec.exitWith(problemOf(failure))) *> close(1000, None)
-            case Right(session) =>
-              val fromAgent = session.events.runForeach {
-                case ExecEvent.Frame(bytes)           => send(ch, bytes)
-                case ExecEvent.Closed(1000, _)        => close(1000, None)
-                case ExecEvent.Closed(status, reason) =>
-                  ZIO.logWarning(s"terminal $name: angband-api closed with $status $reason") *>
-                    close(1011, Some("angband-api ended the session"))
-                case ExecEvent.Broken(reason) =>
-                  ZIO.logWarning(s"terminal $name: ${reason.getMessage}") *>
-                    close(1011, Some("The connection to angband-api broke"))
-              }
-              val fromPage = ch.receiveAll {
-                case Read(WebSocketFrame.Binary(bytes)) if bytes.nonEmpty && Exec.fromClient(bytes(0)) =>
-                  session.send(bytes)
-                case Read(WebSocketFrame.Binary(_) | WebSocketFrame.Text(_)) =>
-                  close(1002, Some(s"That isn't ${Exec.protocol}"))
-                case Read(WebSocketFrame.Close(_, _)) => close(1000, None) *> ch.shutdown
-                case _                                => ZIO.unit
-              }
-              val signedOut = LiveEvents.isOver(sessions, key) *> close(1008, Some("Signed out"))
-              val pinging   = (ZIO.sleep(pings) *> ch.send(Read(WebSocketFrame.Ping))).forever
-              fromAgent.raceFirst(fromPage).raceFirst(signedOut).raceFirst(pinging)
-          }
+          angband
+            .agent(token, name)
+            .filterOrFail(agent => wanted.what != ExecWhat.Harness || agent.harness.isDefined)(unrecorded)
+            .zipRight(angband.exec(token, name, wanted))
+            .either
+            .flatMap {
+              case Left(failure) =>
+                ZIO.logInfo(s"terminal $name: refused, ${failure.getMessage}") *>
+                  send(ch, Exec.exitWith(problemOf(failure))) *> close(1000, None)
+              case Right(session) =>
+                val fromAgent = session.events.runForeach {
+                  case ExecEvent.Frame(bytes)           => send(ch, bytes)
+                  case ExecEvent.Closed(1000, _)        => close(1000, None)
+                  case ExecEvent.Closed(status, reason) =>
+                    ZIO.logWarning(s"terminal $name: angband-api closed with $status $reason") *>
+                      close(1011, Some("angband-api ended the session"))
+                  case ExecEvent.Broken(reason) =>
+                    ZIO.logWarning(s"terminal $name: ${reason.getMessage}") *>
+                      close(1011, Some("The connection to angband-api broke"))
+                }
+                val fromPage = ch.receiveAll {
+                  case Read(WebSocketFrame.Binary(bytes)) if bytes.nonEmpty && Exec.fromClient(bytes(0)) =>
+                    session.send(bytes)
+                  case Read(WebSocketFrame.Binary(_) | WebSocketFrame.Text(_)) =>
+                    close(1002, Some(s"That isn't ${Exec.protocol}"))
+                  case Read(WebSocketFrame.Close(_, _)) => close(1000, None) *> ch.shutdown
+                  case _                                => ZIO.unit
+                }
+                val signedOut = LiveEvents.isOver(sessions, key) *> close(1008, Some("Signed out"))
+                val pinging   = (ZIO.sleep(pings) *> ch.send(Read(WebSocketFrame.Ping))).forever
+                fromAgent.raceFirst(fromPage).raceFirst(signedOut).raceFirst(pinging)
+            }
         )
         .ensuring(ZIO.logInfo(s"terminal $name: closed") *> ch.shutdown)
     }
 
   private def send(ch: WebSocketChannel, bytes: Chunk[Byte]): Task[Unit] =
     ch.send(Read(WebSocketFrame.Binary(bytes)))
+
+  /**
+   * angband-api refuses it too, but its reason would be lost.
+   */
+  private val unrecorded: ApiFailure = ApiFailure.Refused(
+    Problem(
+      "This agent started before Angband recorded harnesses: start it again, or open a shell",
+      409,
+      "conflict"
+    )
+  )
+
+  private def said(what: ExecWhat): String =
+    what match
+      case ExecWhat.Harness        => "its harness"
+      case ExecWhat.Command(words) => words.head
 
   private def problemOf(failure: ApiFailure): Problem =
     failure match
@@ -149,16 +170,24 @@ object Terminal:
   private def execRequest(request: Request): Either[String, ExecRequest] =
     val query                                          = request.queryParameters
     val command                                        = query.getAll("command").toList
+    val harness                                        = query.getAll("harness").headOption.contains("true")
     def size(key: String): Either[String, Option[Int]] =
       query.getAll(key).headOption match
         case None        => Right(None)
         case Some(value) =>
           value.toIntOption.filter(n => n >= 1 && n <= 10000).map(Some(_)).toRight(s"$key: a number from 1 to 10000")
     for
-      _    <- Either.cond(command.nonEmpty && command.forall(_.nonEmpty), (), "command: the command to run")
+      what <-
+        if harness then Either.cond(command.isEmpty, ExecWhat.Harness, "harness or command, not both")
+        else
+          Either.cond(
+            command.nonEmpty && command.forall(_.nonEmpty),
+            ExecWhat.Command(command),
+            "command: the command to run, or harness=true"
+          )
       cols <- size("cols")
       rows <- size("rows")
-    yield ExecRequest(command, tty = true, stdin = true, cols, rows)
+    yield ExecRequest(what, tty = true, stdin = true, cols, rows)
 
   private def refused(status: Status, why: String): Response = Response.text(why).status(status)
 

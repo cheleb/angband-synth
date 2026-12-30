@@ -1756,3 +1756,14 @@ Step 18f, a personal Google sign-in for `agy`, dropped ([why](../plans/antigravi
 - **A path that leaves the site needs trying in the dev setup too.** Onboarding through GitHub had never worked there: Vite didn't proxy `/onboard`, and
   the page's `form-action` policy blocked the stand-in's redirect. No test had said so. The stand-in now shows a page with a button, as GitHub does.
 - **What needs an admin is logic, not display.** Worked out in shared code, it has unit tests, and the page only draws it.
+
+## 116. An agent knows its harness (2026-12-30)
+
+[The plan](../plans/agent-harness.md): the profile says which harness is wanted, the image says which it has, the agent keeps the answer.
+
+- **A fact used once and dropped gets guessed again later.** The start knew the harness, for the image and the credentials; the web UI, not told, offered
+  *Open claude* on every agent.
+- **Let the image say how to start its program, in a file.** Kubernetes shows a pod nothing of its image's labels. With a link per harness, the name `agy`
+  is written nowhere in Angband.
+- **Read a new version before anything writes it.** The CLI, the API and the controller took both versions of the contract a step before an image had the new one.
+- **A browser can't read why a WebSocket was refused,** and neither can Java's client. The web UI's server looks at the record first, to have a reason to give.
