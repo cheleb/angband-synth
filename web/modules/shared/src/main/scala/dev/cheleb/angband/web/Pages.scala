@@ -49,6 +49,11 @@ object Pages:
   val anthropic = "anthropic"
 
   /**
+   * The admins': the Google Cloud projects, where Gemini's access comes from.
+   */
+  val google = "google"
+
+  /**
    * `onboard/<owner>`: the page that posts Angband's App manifest to GitHub.
    * Not one of the pages above: a document of its own, whose policy lets a form
    * go to GitHub.
@@ -79,7 +84,8 @@ object Pages:
       users,
       agentProfiles,
       organizations,
-      anthropic
+      anthropic,
+      google
     )
 
   /**

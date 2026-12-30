@@ -4,7 +4,7 @@ import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.Pages
 import dev.cheleb.angband.web.admin.*
 import dev.cheleb.angband.web.app.{ActionButton, Forms, Session, UserPages}
-import dev.cheleb.angband.web.http.endpoints.OrganizationEndpoint
+import dev.cheleb.angband.web.http.endpoints.{OrganizationEndpoint, UserEndpoint}
 import dev.cheleb.ziotapir.*
 import dev.cheleb.ziotapir.laminar.*
 import org.scalajs.dom
@@ -15,8 +15,9 @@ import scala.scalajs.js.URIUtils.encodeURIComponent
 /**
  * The GitHub organizations Angband works in, for the admins (step 14e):
  * onboarding one through GitHub's App manifest flow, removing one onboarded
- * here, and linking any to an Anthropic organization (step 16c), which are
- * `AnthropicPage`'s. angband-api decides who may, at each call.
+ * here, and linking any to an Anthropic organization (step 16c,
+ * `AnthropicPage`) and to a Google Cloud project (step 18e, `GooglePage`).
+ * angband-api decides who may, at each call.
  */
 object OrganizationsPage:
 
@@ -44,11 +45,14 @@ object OrganizationsPage:
     )
 
   private def list(): HtmlElement =
-    val found     = Var(Option.empty[List[GitHubOrganization]])
-    val anthropic = Var(List.empty[AnthropicOrganization])
-    val error     = Var(Option.empty[String])
-    val load      = OrganizationEndpoint.list(()).map(all => found.set(Some(all)))
-    val choices   = OrganizationEndpoint.anthropicOrganizations(()).map(anthropic.set)
+    val found   = Var(Option.empty[List[GitHubOrganization]])
+    val to      = Var(LinkedTo())
+    val error   = Var(Option.empty[String])
+    val load    = OrganizationEndpoint.list(()).map(all => found.set(Some(all)))
+    val choices =
+      OrganizationEndpoint.anthropicOrganizations(()).map(l => to.update(_.copy(anthropic = l))) *>
+        OrganizationEndpoint.googleProjects(()).map(l => to.update(_.copy(google = l))) *>
+        UserEndpoint.list(()).map(l => to.update(_.copy(users = Some(l))))
     div(
       onMountCallback(_ =>
         (load *> choices).catchAll(failure => ZIO.succeed(error.set(Some(ActionButton.messageOf(failure))))).run
@@ -62,14 +66,14 @@ object OrganizationsPage:
       ul(
         children <-- found.signal
           .map(_.getOrElse(Nil))
-          .split(_.owner)((_, _, o) => li(child <-- o.map(item(_, anthropic.signal, load))))
+          .split(_.owner)((_, _, o) => li(child <-- o.map(item(_, to.signal, load))))
       ),
       add()
     )
 
   private def item(
     o: GitHubOrganization,
-    anthropic: Signal[List[AnthropicOrganization]],
+    to: Signal[LinkedTo],
     load: RIO[BackendClient, Unit]
   ): HtmlElement =
     val error = Var(Option.empty[String])
@@ -87,7 +91,8 @@ object OrganizationsPage:
         List(o.app.map(a => s"App $a"), o.installationId.map(i => s"installation $i")).flatten.mkString(", ")
       ),
       o.installUrl.map(u => p(UserPages.outside(u, "Install its App on GitHub"), ", then GitHub sends you back here.")),
-      claude(o, anthropic, load, error.writer),
+      claude(o, to, load, error.writer),
+      gemini(o, to, load, error.writer),
       ActionButton.errorText(error.signal),
       Option.when(o.managed)(
         Forms.asking("Remove", error.writer)(
@@ -114,47 +119,94 @@ object OrganizationsPage:
    */
   private def claude(
     o: GitHubOrganization,
-    anthropic: Signal[List[AnthropicOrganization]],
+    all: Signal[LinkedTo],
     load: RIO[BackendClient, Unit],
     error: Observer[Option[String]]
   ): HtmlElement =
     o.anthropic.fold(
       div(
-        cls := "organization-anthropic",
+        cls := "organization-link",
         p(cls := "request-when", "Claude, the organization's access: ", strong("the catalog's, as said above"))
       )
-    )(link => linked(o, link, anthropic, load, error))
+    ) { l =>
+      val text = "none: only people's own subscriptions here"
+      linked(o, "Claude", "Its Anthropic organization", Link(l.name, l.state, l.detail), text)(
+        all.map(_.anthropic.filter(_.state == "ready").map(_.name)),
+        all.map(_.granted(o.owner)),
+        to => OrganizationEndpoint.anthropic((o.owner, AnthropicChoice(to))) *> load,
+        error
+      )
+    }
 
-  private def linked(
+  /**
+   * Where its Gemini access comes from: the same, with a Google Cloud project
+   * (step 18e).
+   */
+  private def gemini(
     o: GitHubOrganization,
-    link: AnthropicLink,
-    anthropic: Signal[List[AnthropicOrganization]],
+    all: Signal[LinkedTo],
     load: RIO[BackendClient, Unit],
+    error: Observer[Option[String]]
+  ): Option[HtmlElement] =
+    o.google.map(l =>
+      linked(
+        o,
+        "Gemini",
+        "Its Google Cloud project",
+        Link(l.name, l.state, l.detail),
+        "none: only people's own keys here"
+      )(
+        all.map(_.google.filter(_.state == "ready").map(_.name)),
+        all.map(_.granted(o.owner)),
+        to => OrganizationEndpoint.google((o.owner, GoogleChoice(to))) *> load,
+        error
+      )
+    )
+
+  /** What an organization may be linked to, and the users: None until known. */
+  final private case class LinkedTo(
+    anthropic: List[AnthropicOrganization] = Nil,
+    google: List[GoogleProject] = Nil,
+    users: Option[List[Member]] = None
+  ):
+    def granted(owner: String): Option[List[String]] = users.map(Federated.grantedIn(owner, _))
+
+  final private case class Link(name: Option[String], state: String, detail: Option[String])
+
+  /**
+   * One link. Making one gives access at once to everyone already granted the
+   * organization's, so it names them, and offers no button until it can.
+   */
+  private def linked(o: GitHubOrganization, what: String, label: String, link: Link, none: String)(
+    ready: Signal[List[String]],
+    granted: Signal[Option[List[String]]],
+    put: Option[String] => RIO[BackendClient, Unit],
     error: Observer[Option[String]]
   ): HtmlElement =
     val current = link.name.getOrElse("")
     val chosen  = Var(current)
-    val text    = link.state match
-      case "none" => "none: only people's own subscriptions here"
-      case state  => s"${link.name.getOrElse("")} ($state)" + link.detail.fold("")(d => s": $d")
+    val text    =
+      if link.state == "none" then none
+      else s"$current (${link.state})" + link.detail.fold("")(d => s": $d")
     div(
-      cls := "organization-anthropic",
-      p(cls := "request-when", "Claude, the organization's access: ", strong(text)),
+      cls := "organization-link",
+      p(cls := "request-when", s"$what, the organization's access: ", strong(text)),
       div(
-        child <-- anthropic.map { all =>
-          val ready = all.filter(_.state == "ready").map(a => a.name -> a.name)
-          Forms.field(
-            "Its Anthropic organization",
-            Forms.choice(("" -> "none") :: ready, chosen)
-          )
-        },
-        child <-- chosen.signal.map { c =>
-          if c == current then emptyNode
-          else
-            ActionButton(
-              OrganizationEndpoint.anthropic((o.owner, AnthropicChoice(Option(c).filter(_.nonEmpty)))) *> load,
-              error
-            )(cls := "scene-button", if c.isEmpty then s"Unlink ${o.owner}" else s"Link ${o.owner} to $c")
+        child <-- ready.map(all => Forms.field(label, Forms.choice(("" -> "none") :: all.map(n => n -> n), chosen))),
+        child <-- chosen.signal.combineWith(granted).map {
+          case (c, _) if c == current => emptyNode
+          case ("", _)                =>
+            ActionButton(put(None), error)(cls := "scene-button", s"Unlink ${o.owner} from $current")
+          case (c, None)      => p(cls := "request-when", s"Asking who may use $c")
+          case (c, Some(who)) =>
+            div(
+              p(
+                cls := "request-when",
+                if who.isEmpty then s"Nobody is granted ${o.owner}'s access yet: that's in Users."
+                else s"Already granted ${o.owner}'s access, so able to use $c at once: ${who.mkString(", ")}."
+              ),
+              ActionButton(put(Some(c)), error)(cls := "scene-button", s"Link ${o.owner} to $c")
+            )
         }
       )
     )

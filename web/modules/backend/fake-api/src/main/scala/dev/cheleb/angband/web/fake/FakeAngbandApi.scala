@@ -310,7 +310,7 @@ final class FakeAngbandApi private (
 
   /**
    * As angband-api: an admin's, on an organization Angband knows; taken back,
-   * the Claude access there goes with it.
+   * the Claude and Gemini access there goes with it.
    */
   private def organizationOf(id: java.util.UUID, owner: String, grant: Boolean) = state.modify { s =>
     val o = owner.toLowerCase
@@ -636,6 +636,26 @@ final class FakeAngbandApi private (
     .serverLogic(_ => (owner, choice) => state.modify(_.linkOrganization(owner, choice.name)))
 
   /**
+   * Google Cloud projects (step 18e): the same, with gemini-dev and gemini-old;
+   * refused when its provider is `refused`.
+   */
+  private val googleCloudProjects = AngbandApi.googleCloudProjects
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogicSuccess(_ => _ => state.get.map(s => GoogleCloudProjectList(s.googleListed)))
+
+  private val addGoogleCloudProject = AngbandApi.addGoogleCloudProject
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => add => state.modify(_.addGoogle(add)))
+
+  private val removeGoogleCloudProject = AngbandApi.removeGoogleCloudProject
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => name => state.modify(_.removeGoogle(name)))
+
+  private val setOrganizationGoogle = AngbandApi.setOrganizationGoogle
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => (owner, choice) => state.modify(_.linkGoogle(owner, choice.name)))
+
+  /**
    * GitHub's page that makes an App from a manifest: it sends the browser back
    * to the manifest's `redirect_url`, with the code and the state.
    */
@@ -864,7 +884,11 @@ final class FakeAngbandApi private (
       anthropicOrganizations,
       setOrganizationAnthropic,
       addAnthropicOrganization,
-      removeAnthropicOrganization
+      removeAnthropicOrganization,
+      googleCloudProjects,
+      setOrganizationGoogle,
+      addGoogleCloudProject,
+      removeGoogleCloudProject
     )
 
   /**
@@ -961,7 +985,8 @@ object FakeAngbandApi:
       "ready",
       app = Some("Iv1.angband"),
       installationId = Some("4242"),
-      anthropic = Some(AnthropicLink(state = "none"))
+      anthropic = Some(AnthropicLink(state = "none")),
+      google = Some(GoogleLink(state = "none"))
     ),
     Organization(
       "org-b",
@@ -969,7 +994,8 @@ object FakeAngbandApi:
       "ready",
       app = Some("Iv1.orgb"),
       installationId = Some("4343"),
-      anthropic = Some(AnthropicLink(state = "none"))
+      anthropic = Some(AnthropicLink(state = "none")),
+      google = Some(GoogleLink(state = "none"))
     )
   )
 
@@ -996,6 +1022,11 @@ object FakeAngbandApi:
   val knownAnthropic = List(
     AnthropicOrganization("acme", "ready"),
     AnthropicOrganization("other", "refused", detail = Some("Refused: Anthropic refused the exchange"))
+  )
+
+  val knownGoogle = List(
+    GoogleCloudProject("gemini-dev", "ready"),
+    GoogleCloudProject("gemini-old", "refused", detail = Some("Refused: Google refused the exchange: invalid_target"))
   )
 
   val alice = Account("alice", 90001, "an admin")
@@ -1032,6 +1063,7 @@ object FakeAngbandApi:
     profiles: List[Profile] = configured,
     organizations: List[Organization] = knownOrganizations,
     anthropic: List[AnthropicOrganization] = knownAnthropic,
+    google: List[GoogleCloudProject] = knownGoogle,
     onboardings: Map[String, OrganizationStart] = Map.empty,
     setupUrls: Map[String, String] = Map.empty,
     scenario: Scenario = Scenario.Default
@@ -1170,6 +1202,52 @@ object FakeAngbandApi:
         case Some(a) if a.linkedBy.nonEmpty =>
           (Left(problem(409, "conflict", s"$name is linked by ${a.linkedBy.mkString(", ")}: unlink it first")), this)
         case Some(_) => (Right(()), copy(anthropic = anthropic.filterNot(_.name == name)))
+
+    def linkGoogle(owner: String, name: Option[String]): (Either[Problem, Organization], State) =
+      (known(owner), name.map(n => googleListed.find(_.name == n))) match
+        case (None, _)                        => (Left(problem(404, "not_found", s"Angband doesn't know $owner")), this)
+        case (Some(o), _) if o.google.isEmpty =>
+          (Left(problem(409, "conflict", s"$owner is the catalog's own installation")), this)
+        case (_, Some(None)) =>
+          (Left(problem(409, "conflict", s"Angband knows no Google Cloud project ${name.get}")), this)
+        case (_, Some(Some(p))) if p.state != "ready" =>
+          (Left(problem(409, "conflict", s"the Google Cloud project ${p.name} isn't ready (${p.state})")), this)
+        case (Some(o), _) =>
+          val linked = o.copy(google = Some(name.fold(GoogleLink(state = "none"))(n => GoogleLink(Some(n), "ready"))))
+          (Right(linked), copy(organizations = organizations.map(x => if x.owner == o.owner then linked else x)))
+
+    /** The Google Cloud projects, with the organizations linked to each. */
+    def googleListed: List[GoogleCloudProject] =
+      google.map(p => p.copy(linkedBy = organizations.filter(_.google.flatMap(_.name).contains(p.name)).map(_.owner)))
+
+    def addGoogle(add: GoogleCloudProjectNew): (Either[Problem, GoogleCloudProject], State) =
+      if google.exists(_.name == add.name) then
+        (
+          Left(
+            problem(409, "conflict", s"Angband knows a Google Cloud project ${add.name} already: choose another name")
+          ),
+          this
+        )
+      else
+        val checked =
+          if add.provider == "refused" then
+            GoogleCloudProject(
+              add.name,
+              "refused",
+              managed = true,
+              detail = Some("Refused: Google refused the exchange: invalid_target")
+            )
+          else GoogleCloudProject(add.name, "ready", managed = true)
+        (Right(GoogleCloudProject(add.name, "checking", managed = true)), copy(google = google :+ checked))
+
+    def removeGoogle(name: String): (Either[Problem, Unit], State) =
+      googleListed.find(_.name == name) match
+        case None                  => (Left(problem(404, "not_found", s"Angband knows no Google Cloud project $name")), this)
+        case Some(p) if !p.managed =>
+          (Left(problem(409, "conflict", s"$name wasn't added here: an operator removes it by hand")), this)
+        case Some(p) if p.linkedBy.nonEmpty =>
+          (Left(problem(409, "conflict", s"$name is linked by ${p.linkedBy.mkString(", ")}: unlink it first")), this)
+        case Some(_) => (Right(()), copy(google = google.filterNot(_.name == name)))
 
     def removeOrganization(owner: String): (Either[Problem, Unit], State) =
       managed(owner) match

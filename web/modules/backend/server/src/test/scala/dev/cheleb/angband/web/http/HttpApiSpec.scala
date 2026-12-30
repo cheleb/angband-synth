@@ -10,6 +10,9 @@ import dev.cheleb.angband.web.admin.{
   GitHubCode,
   GitHubInstallation,
   GitHubOrganization,
+  GoogleChoice,
+  GoogleNew,
+  GoogleProject,
   Member,
   MemberChange
 }
@@ -1504,6 +1507,62 @@ object HttpApiSpec extends ZIOSpecDefault:
         removed.status == 200 || removed.status == 204,
         after.body.fromJson[List[AnthropicOrganization]].exists(_.map(_.name) == List("acme", "other"))
       )
+    },
+    test(
+      "an admin adds a Google Cloud project, links an organization to it when it's ready, and removes it (step 18e)"
+    ) {
+      val beta = GoogleNew("beta", "beta-gemini", "100000000002", "angband", "cluster")
+      for
+        alices   <- signedIn(alice)
+        bobs     <- signedIn(bob)
+        bobLists <- bobs.get("/api/google-cloud-projects")
+        bobAdds  <- bobs.post("/api/google-cloud-projects", beta.toJson)
+        badId    <- alices.post("/api/google-cloud-projects", beta.copy(projectNumber = "one").toJson)
+        taken    <- alices.post("/api/google-cloud-projects", beta.copy(name = "gemini-old").toJson)
+        added    <- alices.post("/api/google-cloud-projects", beta.toJson)
+        bobLinks <- bobs.put("/api/organizations/org-b/google", GoogleChoice(Some("beta")).toJson)
+        refused  <- alices.put("/api/organizations/org-b/google", GoogleChoice(Some("gemini-old")).toJson)
+        own      <- alices.put("/api/organizations/angband-e2e/google", GoogleChoice(Some("beta")).toJson)
+        badName  <- alices.put("/api/organizations/org-b/google", GoogleChoice(Some("Beta")).toJson)
+        made     <- alices.put("/api/organizations/org-b/google", GoogleChoice(Some("beta")).toJson)
+        listed   <- alices.get("/api/google-cloud-projects")
+        linked   <- alices.delete("/api/google-cloud-projects/beta")
+        operator <- alices.delete("/api/google-cloud-projects/gemini-old")
+        unlinked <- alices.put("/api/organizations/org-b/google", GoogleChoice(None).toJson)
+        bobGone  <- bobs.delete("/api/google-cloud-projects/beta")
+        removed  <- alices.delete("/api/google-cloud-projects/beta")
+        after    <- alices.get("/api/google-cloud-projects")
+      yield assertTrue(
+        List(bobLists, bobAdds, bobLinks, bobGone).forall(_.status == 403),
+        List(badId, badName).forall(_.status == 400),
+        List(taken, refused, own, linked, operator).forall(_.status == 409),
+        added.body.fromJson[GoogleProject].exists(p => p.state == "checking" && p.managed),
+        refused.body.contains("isn't ready"),
+        made.body
+          .fromJson[GitHubOrganization]
+          .exists(o =>
+            o.google.exists(l => l.name.contains("beta") && l.state == "ready") && o.anthropic.exists(_.state == "none")
+          ),
+        listed.body
+          .fromJson[List[GoogleProject]]
+          .exists(_.exists(p => p.name == "beta" && p.state == "ready" && p.linkedBy == List("org-b"))),
+        !listed.body.contains("beta-gemini"),
+        linked.body.contains("unlink it first"),
+        unlinked.body.fromJson[GitHubOrganization].exists(_.google.exists(_.state == "none")),
+        removed.status == 200 || removed.status == 204,
+        after.body.fromJson[List[GoogleProject]].exists(_.map(_.name) == List("gemini-dev", "gemini-old"))
+      )
+    },
+    test("whom a link gives access at once: the active users granted the organization's access there") {
+      def member(github: String, state: String, federated: Federated*) =
+        Member(java.util.UUID.randomUUID, github, 1, state, you = false, federated.toList, Nil)
+      val all = List(
+        member("alice", "active", Federated("Org-B", agents = true, runs = true), Federated("angband", true, false)),
+        member("bob", "active", Federated("org-b", agents = false, runs = true)),
+        member("carol", "suspended", Federated("org-b", agents = true, runs = true)),
+        member("dan", "active")
+      )
+      assertTrue(Federated.grantedIn("org-b", all) == List("alice (agents and runs)", "bob (runs)"))
     }
   )
 

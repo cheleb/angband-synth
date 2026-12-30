@@ -117,6 +117,10 @@ GitHub to angband-api to the store: neither the browser nor the web UI holds it.
 - **The *Anthropic* tab** (`/anthropic`, step 17e; *Harness* until 2026-12-28), beside *Organizations*: each Anthropic organization's state and the GitHub organizations linked to it,
   and *Add an Anthropic organization*, with its IDs. *Remove* is for one added here and linked by none
   ([page 4](04-credential-sources.md#more-anthropic-organizations)).
+- ***Gemini, the organization's access*** (step 18e): the same, with a Google Cloud project, and **the *Google* tab** (`/google`) for
+  the projects: *Add a Google Cloud project*, with its IDs ([page 4](04-credential-sources.md)).
+- **Making either link names who may use it at once:** everyone already granted the organization's access there, since one grant covers
+  Claude and Gemini. The *Link* button only appears once their names are known.
 - **angband-api decides,** as for users: only its admins, an organization it doesn't know yet, a code used once.
 
 With the web UI on, `angband signup` isn't needed. **Switch it off** (`api.signup.enabled: false`): angband-api then loses

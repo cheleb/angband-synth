@@ -24,8 +24,8 @@ final case class Member(
       Schema
 
 /**
- * The organization's Claude access an admin granted a user in one GitHub
- * organization: for their agents, the runs their labels start, or both.
+ * The organization's Claude and Gemini access an admin granted a user in one
+ * GitHub organization: for their agents, the runs their labels start, or both.
  */
 final case class Federated(owner: String, agents: Boolean, runs: Boolean) derives JsonCodec, Schema
 
@@ -35,6 +35,18 @@ final case class Federated(owner: String, agents: Boolean, runs: Boolean) derive
 final case class FederatedChange(agents: Boolean, runs: Boolean) derives JsonCodec, Schema
 
 object Federated:
+  /**
+   * The active users granted the organization's access in `owner`, each with
+   * what for: whom linking it to a Google Cloud project, or to an Anthropic
+   * organization, gives access at once.
+   */
+  def grantedIn(owner: String, members: List[Member]): List[String] =
+    for
+      m   <- members if m.state == "active"
+      g   <- m.federated if g.owner.equalsIgnoreCase(owner)
+      what = List(Option.when(g.agents)("agents"), Option.when(g.runs)("runs")).flatten if what.nonEmpty
+    yield s"${m.github} (${what.mkString(" and ")})"
+
   /**
    * A GitHub organization's login, as angband-api takes it.
    */

@@ -9,7 +9,8 @@ import zio.json.JsonCodec
  * kept as text. `managed`: onboarded through Angband, which may remove it; the
  * old catalog's own installation and those applied by hand stay an operator's.
  * `installUrl`: where to install its App, until it's installed. `anthropic`:
- * where its Claude access (`federated`) comes from (step 16c).
+ * where its Claude access (`federated`) comes from (step 16c); `google`: its
+ * Gemini access (step 18e).
  */
 final case class GitHubOrganization(
   owner: String,
@@ -19,7 +20,8 @@ final case class GitHubOrganization(
   app: Option[String],
   installationId: Option[String],
   installUrl: Option[String],
-  anthropic: Option[AnthropicLink] = None
+  anthropic: Option[AnthropicLink] = None,
+  google: Option[GoogleLink] = None
 ) derives JsonCodec,
       Schema
 
@@ -66,7 +68,7 @@ object AnthropicNew:
 
   /** What's wrong with it, as angband-api would say; None when nothing. */
   def problem(a: AnthropicNew): Option[String] =
-    if !GitHubOrganization.anthropicName.matches(a.name) then
+    if !GitHubOrganization.linkName.matches(a.name) then
       Some("a name: lower-case letters, digits and -, as a DNS label")
     else if !organizationId.matches(a.organizationId) then Some("the organization's ID, from its Anthropic Console")
     else if !federationRule.matches(a.federationRuleId) then Some("its federation rule's ID, fdrl_…")
@@ -79,6 +81,53 @@ object AnthropicNew:
  * The Anthropic organization an admin links an organization to; none unlinks.
  */
 final case class AnthropicChoice(name: Option[String]) derives JsonCodec, Schema
+
+/**
+ * An organization's link to a Google Cloud project: as `AnthropicLink`.
+ */
+final case class GoogleLink(name: Option[String], state: String, detail: Option[String]) derives JsonCodec, Schema
+
+/**
+ * A Google Cloud project an organization may be linked to (step 18e): Angband's
+ * name for it, never its IDs. `ready`: its workload identity pool trusts this
+ * cluster. `managed` and `linkedBy`: as `AnthropicOrganization`'s.
+ */
+final case class GoogleProject(
+  name: String,
+  state: String,
+  detail: Option[String],
+  managed: Boolean = false,
+  linkedBy: List[String] = Nil
+) derives JsonCodec,
+      Schema
+
+/**
+ * A Google Cloud project an admin adds: Angband's name for it, and its IDs,
+ * from the Google Cloud console. Sent once, never shown again.
+ */
+final case class GoogleNew(name: String, projectId: String, projectNumber: String, pool: String, provider: String)
+    derives JsonCodec,
+      Schema
+
+object GoogleNew:
+  val projectId     = "^[a-z][a-z0-9-]{4,28}[a-z0-9]$".r
+  val projectNumber = "^[0-9]{6,20}$".r
+  val pool          = "^[a-z0-9-]{4,32}$".r
+
+  /** What's wrong with it, as angband-api would say; None when nothing. */
+  def problem(p: GoogleNew): Option[String] =
+    if !GitHubOrganization.linkName.matches(p.name) then
+      Some("a name: lower-case letters, digits and -, as a DNS label")
+    else if !projectId.matches(p.projectId) then Some("the project's ID")
+    else if !projectNumber.matches(p.projectNumber) then Some("the project's number, digits only")
+    else if !pool.matches(p.pool) then Some("its workload identity pool's ID")
+    else if !pool.matches(p.provider) then Some("the pool's provider's ID")
+    else None
+
+/**
+ * The Google Cloud project an admin links an organization to; none unlinks.
+ */
+final case class GoogleChoice(name: Option[String]) derives JsonCodec, Schema
 
 /**
  * GitHub's one-time code for the App, and the state it came back with.
@@ -104,6 +153,7 @@ object GitHubOrganization:
   val appNameMax = 34
 
   /**
-   * An Anthropic organization's name: a DNS label, as angband-api takes it.
+   * Angband's name for an Anthropic organization or a Google Cloud project: a
+   * DNS label, as angband-api takes it.
    */
-  val anthropicName = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$".r
+  val linkName = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$".r

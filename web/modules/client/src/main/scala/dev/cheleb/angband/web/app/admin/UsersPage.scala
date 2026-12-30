@@ -11,9 +11,9 @@ import zio.*
 
 /**
  * Angband's users, for the admins: suspend one, let one back in, grant one the
- * GitHub organizations they work in, and the organization's Claude access
- * there. angband-api decides who may, at each call: hiding the page from others
- * is a courtesy.
+ * GitHub organizations they work in, and the organization's Claude and Gemini
+ * access there. angband-api decides who may, at each call: hiding the page from
+ * others is a courtesy.
  */
 object UsersPage:
 
@@ -126,7 +126,7 @@ object UsersPage:
               Forms.asking("Take back", error.writer)(
                 p(
                   strong(member.github),
-                  s" no longer works in $o, and loses the organization's Claude access there at once."
+                  s" no longer works in $o, and loses the organization's Claude and Gemini access there at once."
                 )
               )(
                 ActionButton(UserEndpoint.revoke((member.id, o)) *> load, error.writer)(
@@ -149,10 +149,10 @@ object UsersPage:
     )
 
   /**
-   * The organization's Claude access, in the organizations they are granted:
-   * what each grant covers, taking one back, and granting one (step 15).
-   * Without a grant, the user's agents and runs there use their own
-   * subscription.
+   * The organization's Claude and Gemini access (one grant for both, each only
+   * where it's linked), in the organizations they are granted: what each grant
+   * covers, taking one back, and granting one (step 15). Without a grant, the
+   * user's agents and runs there use their own subscription.
    */
   private def federated(member: Member, load: RIO[BackendClient, Unit]): HtmlElement =
     val error                                    = Var(Option.empty[String])
@@ -166,9 +166,9 @@ object UsersPage:
       else ZIO.succeed(error.set(Some("Their agents, the runs their labels start, or both?")))
     div(
       cls := "user-federated",
-      h3("The organization's Claude access"),
+      h3("The organization's Claude and Gemini access"),
       if member.federated.isEmpty then
-        p(cls := "request-when", "None: their agents and runs use their own subscription.")
+        p(cls := "request-when", "None: their agents and runs use their own subscription or key.")
       else
         ul(
           member.federated.map(f =>
