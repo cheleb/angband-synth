@@ -618,11 +618,24 @@ before this step refuses a whole catalog that has the source `google-wif`, and k
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Merge the pull request, then its digests | the pods of angband-api and angband-controller run the pinned images | to do |
-| 2 | In `angband-harnesses`: merge its pull request, `git pull`, `make images` | `make -k -j3 smoke-images` passes | to do |
-| 3 | `angband users federated <you> metabookmarks both` | `angband users` shows `metabookmarks(agents,runs)` | to do |
-| 4 | `angband up metabookmarks/<repo> --profile <one on antigravity> --credential gemini=federated`, then `angband exec <agent> -- agy -p "Reply with PONG only"` | an answer; angband-authz's log has `answer` for `oauth2.googleapis.com`, then `allow` for `aiplatform.googleapis.com` | to do |
-| 5 | A labelled Orca run there, with a trigger whose `runAs` is `federated` | its pull request; the same two lines in the log | to do |
+| 1 | Merge the pull request, then its digests | the pods of angband-api and angband-controller run the pinned images | done 2026-12-29: #409, then #411; both pods ran the pinned images within 30 seconds of the digests' merge |
+| 2 | In `angband-harnesses`: merge its pull request, `git pull`, `make images` | `make -k -j3 smoke-images` passes | done 2026-12-29: angband-harnesses #13 |
+| 3 | `angband users federated <you> metabookmarks both` | `angband users` shows `metabookmarks(agents,runs)` | done 2026-12-30 |
+| 4 | `angband up metabookmarks/<repo> --profile <one on antigravity> --credential gemini=federated`, then `angband exec <agent> -- agy -p "Reply with PONG only"` | an answer; angband-authz's log has `answer` for `oauth2.googleapis.com`, then `allow` for `aiplatform.googleapis.com` | done 2026-12-30: the agent `testapp` answered, on `agy`'s own default model (`gemini-4-carbon` in the log), its token request answered by angband-authz |
+| 5 | A labelled Orca run there, with a trigger whose `runAs` is `federated` | its pull request; the same two lines in the log | done 2026-12-30: the run took 3 minutes 46, on Orca's `gemini-4-hydrogen`; the run opened metabookmarks/testapp#4 |
+
+## AM. A Google Cloud project added and linked by an admin, on OrbStack
+
+[page 4](guide/04-credential-sources.md), step 18e1: the CLI, in place of `kubectl`. The project of part AJ stays an operator's; a second object with the same
+IDs tries the rest. **Rolling back:** `angband organizations google metabookmarks angband`, the link there is now.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Merge the pull request, then its digests; `git pull` and install the CLI again | the pods of angband-api and angband-authz run the pinned images; `angband organizations google` lists `angband`, `ready`, linked by `metabookmarks` | to do |
+| 2 | `. ~/.config/angband-catalog/orbstack/gcp_angband.env`, then `angband organizations google add angband-2 --project-id "$GCP_PROJECT_ID" --project-number "$GCP_PROJECT_NUMBER" --pool "$GCP_POOL" --provider "$GCP_PROVIDER"` | `angband-2: ready`; the list shows it as managed, and no ID | to do |
+| 3 | `angband organizations google metabookmarks angband-2` | it names you as already granted, and asks; then `angband organizations` shows `angband-2 (ready)` | to do |
+| 4 | `angband organizations google remove angband-2` | refused: `linked by metabookmarks: unlink it first` | to do |
+| 5 | `angband organizations google metabookmarks angband`, then `angband organizations google remove angband-2` | linked to `angband` again; `angband-2: removed` | to do |
 
 ## What the full guide settled
 

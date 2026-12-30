@@ -48,7 +48,7 @@ rules:
 - {apiGroups: [angband.io], resources: [agentgrants], verbs: [create, update, patch]}   # the users' (decision 33; the policy below)
 - {apiGroups: [angband.io], resources: [githubinstallations], verbs: [get, list]}   # which owners a grant names in full (step 14b)
 - {apiGroups: [angband.io], resources: [anthropicorganizations], verbs: [list]}   # which an organization may be linked to (step 16c)
-- {apiGroups: [angband.io], resources: [googlecloudprojects], verbs: [get]}   # the one an agent's organization is linked to (step 18d3)
+- {apiGroups: [angband.io], resources: [googlecloudprojects], verbs: [get, list]}   # the one an agent's organization is linked to (step 18d3); which it may be linked to (18e)
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -76,6 +76,7 @@ rules:
 {{- if $orgs }}
 - {apiGroups: [angband.io], resources: [githubinstallations], verbs: [get, create, patch, delete]}   # those it onboards (step 14e; the policy below)
 - {apiGroups: [angband.io], resources: [anthropicorganizations], verbs: [get, create, delete]}       # those it adds (step 17e; the policy below)
+- {apiGroups: [angband.io], resources: [googlecloudprojects], verbs: [get, create, delete]}          # those it adds (step 18e; the policy below)
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -201,9 +202,9 @@ spec:
 # What an admin, through angband-api, may do to GitHubInstallation objects (step 14e): create one with no installation
 # yet, labelled as the API's, named after its owner, signed by github-app-<env>_<owner>; then set its installation,
 # and nothing else; and delete one of the API's. An operator's own (no label), and the catalog's, are neither's. On any
-# of them, the API's or an operator's, its link to an Anthropic organization (spec.anthropic,
-# plans/anthropic-organizations.md, step 16c), alone: angband-api checks that the one it links to is ready. Its link to
-# a Google Cloud project (spec.google) is an operator's, until angband-api has it (plans/antigravity-harness.md, 18e).
+# of them, the API's or an operator's, its links alone, to an Anthropic organization (spec.anthropic,
+# plans/anthropic-organizations.md, step 16c) and to a Google Cloud project (spec.google, plans/antigravity-harness.md,
+# step 18e): angband-api checks that the one it links to is ready.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -217,18 +218,17 @@ spec:
   matchConditions:
   - {name: through-the-api, expression: "request.userInfo.username == '{{ $sa }}' || request.userInfo.username.startsWith('angband:user:')"}
   variables:
-  # An update of its link to an Anthropic organization, and of nothing else.
+  # An update of its links, to an Anthropic organization or a Google Cloud project, and of nothing else.
   - name: linkOnly
     expression: >-
       request.operation == 'UPDATE' &&
       object.spec.owner == oldObject.spec.owner && object.spec.clientId == oldObject.spec.clientId &&
       object.spec.?installationId == oldObject.spec.?installationId && object.spec.signer == oldObject.spec.signer &&
-      object.spec.?google == oldObject.spec.?google &&
       object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
       object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
   validations:
   - expression: "request.operation == 'CREATE' || variables.linkOnly || oldObject.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api'"
-    message: "only an organization onboarded through {{ $a.name }} (or any one's Anthropic organization, alone)"
+    message: "only an organization onboarded through {{ $a.name }} (or any one's links, alone)"
   - expression: "request.operation == 'DELETE' || variables.linkOnly || object.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api'"
     message: "the created-by label is angband-api"
   - expression: >-
@@ -242,7 +242,7 @@ spec:
       object.spec.?anthropic == oldObject.spec.?anthropic && object.spec.?google == oldObject.spec.?google &&
       object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
       object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
-    message: "only its installation, or its Anthropic organization, may change: one at a time"
+    message: "only its installation, or its links, may change: one at a time"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -289,6 +289,40 @@ metadata:
   labels: {{- $labels | nindent 4 }}
 spec:
   policyName: {{ $a.name }}-anthropic-organizations
+  validationActions: [Deny]
+---
+# The same for GoogleCloudProject objects (plans/antigravity-harness.md, step 18e): added with its IDs only (another
+# location is an operator's), removed, never changed.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $a.name }}-google-cloud-projects
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [angband.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [googlecloudprojects]}
+  matchConditions:
+  - {name: through-the-api, expression: "request.userInfo.username == '{{ $sa }}' || request.userInfo.username.startsWith('angband:user:')"}
+  validations:
+  - expression: "request.operation != 'UPDATE'"
+    message: "a Google Cloud project isn't changed through {{ $a.name }}: remove it and add it again"
+  - expression: "request.operation != 'DELETE' || oldObject.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api'"
+    message: "only a Google Cloud project added through {{ $a.name }}"
+  - expression: >-
+      request.operation != 'CREATE' ||
+      object.metadata.?labels[?'angband.io/created-by'].orValue('') == 'angband-api' &&
+      object.spec.?location.orValue('global') == 'global'
+    message: "a new Google Cloud project is labelled angband-api, with its IDs only (another location is an operator's)"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $a.name }}-google-cloud-projects
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: {{ $a.name }}-google-cloud-projects
   validationActions: [Deny]
 {{- end }}
 {{- if $repos }}

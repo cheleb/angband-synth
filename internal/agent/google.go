@@ -84,7 +84,7 @@ func (c *Client) CheckGoogle(ctx context.Context, owner, prov, choice string, pr
 	if err != nil || why == "" {
 		return p, err
 	}
-	return p, refuse(Refused, "%s=%s is the organization's access, and %s: %sask an admin to link it", prov, choice, why, pr.own(prov))
+	return p, refuse(Refused, "%s=%s is the organization's access, and %s: %sask an admin to link it (angband organizations google %s <name>)", prov, choice, why, pr.own(prov), owner)
 }
 
 // own says how to use a credential of one's own instead of the organization's; "" when the provider has none.

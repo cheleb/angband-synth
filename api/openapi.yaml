@@ -273,7 +273,7 @@ paths:
     put:
       tags: [users]
       operationId: setUserFederated
-      summary: Grant a user the organization's Claude access in a GitHub organization, or take it back (an admin's)
+      summary: Grant a user the organization's Claude and Gemini access in a GitHub organization, or take it back (an admin's)
       description: |
         What `federated` covers for this user on the repositories of `owner`: their agents, the runs their labels
         start, or both (plans/several-organizations.md, step 15). Neither takes the grant back. Without one, their
@@ -326,7 +326,7 @@ paths:
       operationId: revokeUserOrganization
       summary: Take a GitHub organization back from a user (an admin's)
       description: |
-        With it goes the organization's Claude access there (`federated`), which stops a running agent's use of it
+        With it goes the organization's Claude and Gemini access there (`federated`), which stops a running agent's use of it
         within seconds. Not granted, nothing changes.
       responses:
         '200':
@@ -765,6 +765,87 @@ paths:
       tags: [organizations]
       operationId: removeAnthropicOrganization
       summary: Remove an Anthropic organization added here, that no organization links (an admin's)
+      description: |
+        `404` (`not_found`) for one Angband doesn't know; `409` (`conflict`) for one an operator added (changed by hand
+        only), or one an organization links (unlink it first: the answer names them).
+      responses:
+        '204': {description: Removed.}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /organizations/{owner}/google:
+    parameters:
+    - {$ref: '#/components/parameters/OrganizationOwner'}
+    put:
+      tags: [organizations]
+      operationId: setOrganizationGoogle
+      summary: Link an organization to a Google Cloud project, or to none (an admin's, `{}` for none)
+      description: |
+        Its repositories' agents and runs with the organization's Gemini access (`federated`) use that project, which pays
+        for them (plans/antigravity-harness.md); with none, they have no such access there. **Everyone already granted the
+        organization's access there may use it at once** (a user's `federated`, the same grant as Claude's). Any
+        organization, onboarded here or added by hand. Only to a project that is `ready`. `404` (`not_found`) for an
+        organization Angband doesn't know; `409` (`conflict`) for a project that isn't ready, or an old catalog's own
+        installation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OrganizationGoogle'}
+      responses:
+        '200':
+          description: The organization, linked.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organization'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /google-cloud-projects:
+    get:
+      tags: [organizations]
+      operationId: listGoogleCloudProjects
+      summary: The Google Cloud projects an organization may be linked to, and whether each is ready (an admin's)
+      description: |
+        Added here (`managed`), or by an operator. Their names, states and which organizations link each; never their IDs.
+      responses:
+        '200':
+          description: The Google Cloud projects, by name.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GoogleCloudProjectList'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [organizations]
+      operationId: addGoogleCloudProject
+      summary: Add a Google Cloud project (an admin's)
+      description: |
+        Its name, Angband's (a DNS label), and its IDs: its own admins have set up a workload identity pool that trusts
+        this cluster (docs/guide/04-credential-sources.md), without which it is only refused. angband-authz checks it within
+        seconds: `checking`, then `ready`, or `refused` with Google's answer. Its IDs are written to the cluster, never
+        returned; an agent is told its organization's project's. `409` (`conflict`) for a name taken.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GoogleCloudProjectNew'}
+      responses:
+        '201':
+          description: Added, being checked.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GoogleCloudProject'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /google-cloud-projects/{name}:
+    parameters:
+    - name: name
+      in: path
+      required: true
+      description: The Google Cloud project's name, Angband's.
+      schema: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+    delete:
+      tags: [organizations]
+      operationId: removeGoogleCloudProject
+      summary: Remove a Google Cloud project added here, that no organization links (an admin's)
       description: |
         `404` (`not_found`) for one Angband doesn't know; `409` (`conflict`) for one an operator added (changed by hand
         only), or one an organization links (unlink it first: the answer names them).
@@ -1279,7 +1360,7 @@ components:
         createdAt: {type: string, format: date-time}
         federated:
           type: array
-          description: The organization's Claude access an admin granted them, by GitHub organization (step 15).
+          description: The organization's Claude and Gemini access an admin granted them, by GitHub organization (step 15).
           items: {$ref: '#/components/schemas/FederatedGrant'}
         organizations:
           type: array
@@ -1312,7 +1393,7 @@ components:
 
     FederatedChange:
       description: |
-        What the organization's Claude access covers for a user in one GitHub organization, replacing what it covered:
+        What the organization's access, to Claude and to Gemini where each is linked, covers for a user in one GitHub organization, replacing what it covered:
         one left out is `false`, and neither takes the grant back.
       type: object
       additionalProperties: false
@@ -1436,6 +1517,7 @@ components:
         installationId: {type: string, description: "The App's installation on it."}
         installUrl: {type: string, description: "Where to install its App, while it isn't installed (managed ones only)."}
         anthropic: {$ref: '#/components/schemas/AnthropicLink'}
+        google: {$ref: '#/components/schemas/GoogleLink'}
 
     AnthropicLink:
       description: |
@@ -1492,6 +1574,63 @@ components:
         name:
           type: string
           description: "An Anthropic organization's name; absent for none."
+          pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+
+    GoogleLink:
+      description: |
+        Where an organization's Gemini access (`federated`) comes from. `none`: no link, so no such access there.
+        Linked (`name`): the Google Cloud project's state, `missing` when there is none of that name.
+      type: object
+      required: [state]
+      properties:
+        name: {type: string, description: "The linked Google Cloud project, Angband's name for it."}
+        state:
+          type: string
+          enum: [none, ready, checking, refused, missing]
+        detail: {type: string, description: "Why it isn't ready."}
+
+    GoogleCloudProject:
+      type: object
+      required: [name, state, managed, linkedBy]
+      properties:
+        name: {type: string, example: acme}
+        managed: {type: boolean, description: "Added through this API, which may remove it; else an operator's."}
+        linkedBy:
+          type: array
+          description: The organizations linked to it, by login.
+          items: {type: string}
+        state:
+          description: "`ready`: its pool trusts this cluster (Google exchanged a token). `checking`: being checked. `refused`: `detail` says why."
+          type: string
+          enum: [ready, checking, refused]
+        detail: {type: string}
+
+    GoogleCloudProjectNew:
+      type: object
+      additionalProperties: false
+      required: [name, projectId, projectNumber, pool, provider]
+      properties:
+        name: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$', example: acme}
+        projectId: {type: string, pattern: '^[a-z][a-z0-9-]{4,28}[a-z0-9]$', description: "The project's ID, which pays for the calls."}
+        projectNumber: {type: string, pattern: '^[0-9]{6,20}$', description: "The project's number."}
+        pool: {type: string, pattern: '^[a-z0-9-]{4,32}$', description: "Its workload identity pool."}
+        provider: {type: string, pattern: '^[a-z0-9-]{4,32}$', description: "The pool's provider that trusts this cluster."}
+
+    GoogleCloudProjectList:
+      type: object
+      required: [googleCloudProjects]
+      properties:
+        googleCloudProjects:
+          type: array
+          items: {$ref: '#/components/schemas/GoogleCloudProject'}
+
+    OrganizationGoogle:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: "A Google Cloud project's name; absent for none."
           pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
 
     OwnerList:
@@ -1608,7 +1747,7 @@ components:
         federated:
           type: array
           description: |
-            The organization's Claude access an admin granted them, by GitHub organization (step 15). Where they have
+            The organization's Claude and Gemini access an admin granted them, by GitHub organization (step 15). Where they have
             none, their agents and runs use their own subscription.
           items: {$ref: '#/components/schemas/FederatedGrant'}
         organizations:

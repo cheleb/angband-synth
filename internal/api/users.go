@@ -154,7 +154,7 @@ func organizationsOf(l []string) []string {
 	return append([]string{}, slices.Sorted(slices.Values(l))...)
 }
 
-// federatedOf is a user's grants of the organization's Claude access, by organization.
+// federatedOf is a user's grants of the organization's Claude and Gemini access, by organization.
 func federatedOf(m map[string]v1alpha1.FederatedAccess) []gen.FederatedGrant {
 	out := []gen.FederatedGrant{}
 	for _, o := range slices.Sorted(maps.Keys(m)) {
@@ -326,7 +326,7 @@ func (s *Server) SetUserFederated(ctx context.Context, req gen.SetUserFederatedR
 				why += ", and " + noGoogle
 			}
 			if noGoogle != "" {
-				return nil, conflict("%s: the organization's access there has nowhere to come from. Link it first (angband organizations anthropic %s <name>)", why, req.Owner)
+				return nil, conflict("%s: the organization's access there has nowhere to come from. Link it first (angband organizations anthropic|google %s <name>)", why, req.Owner)
 			}
 		}
 		if !slices.Contains(x.Spec.Organizations, owner) {
@@ -392,7 +392,7 @@ func (s *Server) GrantUserOrganization(ctx context.Context, req gen.GrantUserOrg
 	return gen.GrantUserOrganization200JSONResponse(u), nil
 }
 
-// RevokeUserOrganization takes one back, with the organization's Claude access there.
+// RevokeUserOrganization takes one back, with the organization's Claude and Gemini access there.
 func (s *Server) RevokeUserOrganization(ctx context.Context, req gen.RevokeUserOrganizationRequestObject) (gen.RevokeUserOrganizationResponseObject, error) {
 	u, err := s.setOrganization(ctx, req.User, req.Owner, false)
 	if err != nil {

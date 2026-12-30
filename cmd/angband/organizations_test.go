@@ -27,7 +27,8 @@ func (f *fakeAPI) organizations(mux *http.ServeMux, auth func(http.HandlerFunc) 
 	}
 	mux.HandleFunc("GET /v1/organizations", auth(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(gen.OrganizationList{Organizations: []gen.Organization{
-			{Owner: "angbandspikeorg", State: gen.OrganizationStateReady, Anthropic: &gen.AnthropicLink{Name: new("acme"), State: gen.AnthropicLinkStateReady}}, org()}})
+			{Owner: "angbandspikeorg", State: gen.OrganizationStateReady, Anthropic: &gen.AnthropicLink{Name: new("acme"), State: gen.AnthropicLinkStateReady},
+				Google: &gen.GoogleLink{Name: new("gcp"), State: gen.GoogleLinkStateReady}}, org()}})
 	}))
 	mux.HandleFunc("GET /v1/anthropic-organizations", auth(func(w http.ResponseWriter, _ *http.Request) {
 		l := []gen.AnthropicOrganization{{Name: "acme", State: gen.AnthropicOrganizationStateReady, LinkedBy: []string{"angbandspikeorg"}},
@@ -66,6 +67,45 @@ func (f *fakeAPI) organizations(mux *http.ServeMux, auth func(http.HandlerFunc) 
 		o.Anthropic = &gen.AnthropicLink{State: gen.AnthropicLinkStateNone}
 		if b.Name != nil {
 			o.Anthropic = &gen.AnthropicLink{Name: b.Name, State: gen.AnthropicLinkStateReady}
+		}
+		_ = json.NewEncoder(w).Encode(o)
+	}))
+	mux.HandleFunc("GET /v1/google-cloud-projects", auth(func(w http.ResponseWriter, _ *http.Request) {
+		l := []gen.GoogleCloudProject{{Name: "gcp", State: gen.GoogleCloudProjectStateReady, LinkedBy: []string{"angbandspikeorg"}},
+			{Name: "gcp-no", State: gen.GoogleCloudProjectStateRefused, Detail: new("Refused: invalid_target"), LinkedBy: []string{}}}
+		f.mu.Lock()
+		for _, p := range f.googleAdded {
+			l = append(l, gen.GoogleCloudProject{Name: p.Name, State: gen.GoogleCloudProjectStateReady, Managed: true, LinkedBy: []string{}})
+		}
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(gen.GoogleCloudProjectList{GoogleCloudProjects: l})
+	}))
+	mux.HandleFunc("POST /v1/google-cloud-projects", auth(func(w http.ResponseWriter, r *http.Request) {
+		var b gen.GoogleCloudProjectNew
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		f.mu.Lock()
+		f.googleAdded = append(f.googleAdded, b)
+		f.mu.Unlock()
+		w.WriteHeader(201)
+		_ = json.NewEncoder(w).Encode(gen.GoogleCloudProject{Name: b.Name, State: gen.GoogleCloudProjectStateChecking, Managed: true, LinkedBy: []string{}})
+	}))
+	mux.HandleFunc("DELETE /v1/google-cloud-projects/{name}", auth(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("name") == "gcp" {
+			problem(w, 409, gen.Conflict, "gcp is linked by angbandspikeorg: unlink it first")
+			return
+		}
+		w.WriteHeader(204)
+	}))
+	mux.HandleFunc("PUT /v1/organizations/{owner}/google", auth(func(w http.ResponseWriter, r *http.Request) {
+		var b gen.OrganizationGoogle
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		f.mu.Lock()
+		f.googleLinks = append(f.googleLinks, r.PathValue("owner")+" "+deref(b.Name, "none"))
+		f.mu.Unlock()
+		o := org()
+		o.Google = &gen.GoogleLink{State: gen.GoogleLinkStateNone}
+		if b.Name != nil {
+			o.Google = &gen.GoogleLink{Name: b.Name, State: gen.GoogleLinkStateReady}
 		}
 		_ = json.NewEncoder(w).Encode(o)
 	}))
@@ -129,7 +169,7 @@ func TestOrganizations(t *testing.T) {
 	if l := strings.Split(out, "\n"); code != 0 || !strings.HasPrefix(l[0], "ORGANIZATION") || !strings.HasPrefix(l[2], "org-c ") || !strings.Contains(l[2], "installing") {
 		t.Errorf("the list: %d %q", code, out)
 	}
-	if !strings.Contains(out, "ANTHROPIC") || !strings.Contains(out, "acme (ready)") || strings.Contains(out, "Angband's own") {
+	if !strings.Contains(out, "ANTHROPIC") || !strings.Contains(out, "acme (ready)") || !strings.Contains(out, "gcp (ready)") || strings.Contains(out, "Angband's own") {
 		t.Errorf("the list's Anthropic organizations: %q", out)
 	}
 	if code, out, _ := runCLI(t, "", "organizations", "anthropic"); code != 0 || !strings.Contains(out, "acme") || !strings.Contains(out, "Refused: no") {
@@ -169,6 +209,49 @@ func TestOrganizations(t *testing.T) {
 	}
 	if code, out, errs := runCLI(t, "", "organizations", "anthropic", "remove", "beta", "--yes"); code != 0 || !strings.Contains(out, "beta: removed") {
 		t.Errorf("removed: %d %q %q", code, out, errs)
+	}
+
+	// Step 18e: the same for Google Cloud projects. Linking says who may use the project at once, and asks.
+	if code, _, errs := runCLI(t, "", "organizations", "google", "add", "gcp-b", "--project-id", "beta-gemini"); code != 1 || !strings.Contains(errs, "--project-number") {
+		t.Errorf("adding a project without its IDs: %d %q", code, errs)
+	}
+	code, out, errs = runCLI(t, "", "organizations", "google", "add", "gcp-b", "--project-id", "beta-gemini", "--project-number", "100000000002", "--pool", "angband", "--provider", "cluster")
+	if code != 0 || !strings.Contains(out, "gcp-b: ready") || !strings.Contains(out, "angband organizations google <org> gcp-b") {
+		t.Errorf("a project added: %d %q %q", code, out, errs)
+	}
+	f.mu.Lock()
+	if want := (gen.GoogleCloudProjectNew{Name: "gcp-b", ProjectId: "beta-gemini", ProjectNumber: "100000000002", Pool: "angband", Provider: "cluster"}); len(f.googleAdded) != 1 || f.googleAdded[0] != want {
+		t.Errorf("what the API got: %+v", f.googleAdded)
+	}
+	f.mu.Unlock()
+	if code, out, _ := runCLI(t, "", "organizations", "google"); code != 0 || !strings.Contains(out, "LINKED BY") || !strings.Contains(out, "Refused: invalid_target") {
+		t.Errorf("the projects: %d %q", code, out)
+	}
+	if code, _, errs := runCLI(t, "n\n", "organizations", "google", "org-c", "gcp"); code != 1 || !strings.Contains(errs, "at once: alice (agents,runs)") || strings.Contains(errs, "erin") {
+		t.Errorf("linking, not confirmed: %d %q", code, errs)
+	}
+	if code, out, errs := runCLI(t, "y\n", "organizations", "google", "org-c", "gcp"); code != 0 || !strings.Contains(out, "org-c: its organization's Gemini access comes from gcp") {
+		t.Errorf("linked: %d %q %q", code, out, errs)
+	}
+	if code, out, errs := runCLI(t, "", "organizations", "google", "org-d", "gcp"); code != 0 || !strings.Contains(errs, "nobody is granted org-d's access yet") {
+		t.Errorf("linked, nobody granted: %d %q %q", code, out, errs)
+	}
+	if code, out, errs := runCLI(t, "", "organizations", "google", "org-c", "none"); code != 0 || !strings.Contains(out, "linked to no Google Cloud project") {
+		t.Errorf("unlinked: %d %q %q", code, out, errs)
+	}
+	f.mu.Lock()
+	if got := strings.Join(f.googleLinks, ","); got != "org-c gcp,org-d gcp,org-c none" {
+		t.Errorf("the links the API got: %s", got)
+	}
+	f.mu.Unlock()
+	if code, _, errs := runCLI(t, "", "organizations", "google", "remove", "gcp", "--yes"); code != 1 || !strings.Contains(errs, "unlink it first") {
+		t.Errorf("removing a linked project: %d %q", code, errs)
+	}
+	if code, out, errs := runCLI(t, "", "organizations", "google", "remove", "gcp-b", "--yes"); code != 0 || !strings.Contains(out, "gcp-b: removed") {
+		t.Errorf("a project removed: %d %q %q", code, out, errs)
+	}
+	if code, _, _ := runCLI(t, "", "organizations", "google", "org-c"); code != 2 {
+		t.Errorf("no project: %d, want 2", code)
 	}
 	var stdout, stderr syncBuffer
 	exit := make(chan int, 1)

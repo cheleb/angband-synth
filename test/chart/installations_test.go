@@ -165,17 +165,23 @@ func TestOnboardingOrganizations(t *testing.T) {
 		!strings.Contains(str(v[3].(map[string]any)["expression"]), "object.spec.?anthropic == oldObject.spec.?anthropic") {
 		t.Errorf("the policy on spec.anthropic: %v", v)
 	}
-	// The link to a Google Cloud project (step 18d1): an operator's, whatever else the admin changes.
+	// The link to a Google Cloud project (step 18e): the same.
 	if v := dig(policy, "spec", "validations").([]any); !strings.Contains(str(v[2].(map[string]any)["expression"]), "!has(object.spec.google)") ||
-		!strings.Contains(str(v[3].(map[string]any)["expression"]), "object.spec.?google == oldObject.spec.?google") ||
-		!strings.Contains(str(dig(policy, "spec", "variables").([]any)[0].(map[string]any)["expression"]), "object.spec.?google == oldObject.spec.?google") {
+		!strings.Contains(str(v[3].(map[string]any)["expression"]), "object.spec.?google == oldObject.spec.?google") {
 		t.Errorf("the policy on spec.google: %v", v)
 	}
-	if vs := dig(policy, "spec", "variables").([]any); len(vs) != 1 || strings.Contains(str(vs[0].(map[string]any)["expression"]), "anthropic") {
-		t.Errorf("linkOnly compares everything but spec.anthropic: %v", vs)
+	if vs := dig(policy, "spec", "variables").([]any); len(vs) != 1 || strings.Contains(str(vs[0].(map[string]any)["expression"]), "anthropic") ||
+		strings.Contains(str(vs[0].(map[string]any)["expression"]), "google") {
+		t.Errorf("linkOnly compares everything but the links: %v", vs)
 	}
 	if !slices.Contains(rulesOf(objs, "ClusterRole", "angband-api"), "anthropicorganizations:list") {
 		t.Error("angband-api may not list the Anthropic organizations")
+	}
+	if !slices.Contains(rulesOf(objs, "ClusterRole", "angband-api"), "googlecloudprojects:list") {
+		t.Error("angband-api may not list the Google Cloud projects")
+	}
+	if admins := rulesOf(objs, "ClusterRole", "angband-api-admins"); !slices.Contains(admins, "googlecloudprojects:create") || slices.Contains(admins, "googlecloudprojects:patch") {
+		t.Errorf("the admins add Google Cloud projects, and change none: %v", admins)
 	}
 	for k, want := range map[string]string{"ANGBAND_STORE_ENV": "e2e", "ANGBAND_STORE_TRANSIT": "transit", "ANGBAND_HOMEPAGE": "https://web.angband-e2e.test", "ANGBAND_STORE_ROLE": "angband-e2e-api"} {
 		if env[k] != want {

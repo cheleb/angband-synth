@@ -30,9 +30,11 @@ type fakeAPI struct {
 	// changed is the last change to a user: method, path, state
 	changed string
 	// org-c's onboarding (organizations_test.go)
-	orgState  gen.OrganizationState
-	anthAdded []gen.AnthropicOrganizationNew // step 17e: Anthropic organizations added, ready once listed
-	orgStart  gen.OrganizationStart
+	orgState    gen.OrganizationState
+	anthAdded   []gen.AnthropicOrganizationNew // step 17e: Anthropic organizations added, ready once listed
+	googleAdded []gen.GoogleCloudProjectNew
+	googleLinks []string
+	orgStart    gen.OrganizationStart
 }
 
 const fakeDan = "da400000-0000-4000-8000-000000000004"
@@ -81,7 +83,10 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	mux.HandleFunc("GET /v1/users", auth(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(gen.UserList{Users: []gen.User{
 			{Id: uuid.MustParse(fakeDan), Github: "dan", GithubId: 4, State: gen.UserStatePending},
-			{Id: uuid.MustParse("a11ce000-0000-4000-8000-000000000001"), Github: "alice", GithubId: 1, State: gen.UserStateActive}}})
+			{Id: uuid.MustParse("a11ce000-0000-4000-8000-000000000001"), Github: "alice", GithubId: 1, State: gen.UserStateActive,
+				Federated: []gen.FederatedGrant{{Owner: "Org-C", Agents: true, Runs: true}}},
+			{Id: uuid.MustParse("e41e0000-0000-4000-8000-000000000005"), Github: "erin", GithubId: 5, State: gen.UserStateSuspended,
+				Federated: []gen.FederatedGrant{{Owner: "org-c", Agents: true}}}}})
 	}))
 	change := auth(func(w http.ResponseWriter, r *http.Request) {
 		var b gen.UserUpdate
