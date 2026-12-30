@@ -17,12 +17,9 @@ import zio.*
  * Console, where its admins have set up a federation rule that trusts this
  * cluster: without it, it's only refused.
  */
-object AnthropicPage:
+object AnthropicSection:
 
   def apply(): HtmlElement =
-    OrganizationsPage.page("Anthropic", Pages.anthropic)(list())
-
-  private def list(): HtmlElement =
     val found                            = Var(Option.empty[List[AnthropicOrganization]])
     val error                            = Var(Option.empty[String])
     val reload: RIO[BackendClient, Unit] =
@@ -51,7 +48,7 @@ object AnthropicPage:
           .map(_.getOrElse(Nil))
           .split(_.name)((_, _, a) => li(child <-- a.map(item(_, reload))))
       ),
-      add(reload)
+      Forms.opening("Add an Anthropic organization")(add(reload))
     )
 
   private def item(a: AnthropicOrganization, reload: RIO[BackendClient, Unit]): HtmlElement =
@@ -116,7 +113,7 @@ object AnthropicPage:
           case None => reload
       }
     div(
-      cls := "organization-add",
+      cls := "provider-add",
       h2("Add an Anthropic organization"),
       text("Its name, in Angband", name, "acme"),
       text("Organization ID", orgId),

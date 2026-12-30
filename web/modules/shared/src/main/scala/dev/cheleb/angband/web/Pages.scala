@@ -7,12 +7,13 @@ package dev.cheleb.angband.web
 object Pages:
   val register = "register"
   val profile  = "profile"
-  val requests = "requests"
 
   /**
-   * The admins': every user.
+   * The admins': everyone, those who ask to join first. `requests` was the
+   * latter's own page: its address still leads there (plans/admin-ui.md).
    */
-  val users = "users"
+  val users    = "users"
+  val requests = "requests"
 
   /**
    * The list, and one agent's page under it: `agents/<name>`.
@@ -44,14 +45,13 @@ object Pages:
   val organizations = "organizations"
 
   /**
-   * The admins': the Anthropic organizations, where Claude's access comes from.
+   * The admins': the Anthropic organizations and the Google Cloud projects,
+   * where the organizations' Claude and Gemini access comes from. They had a
+   * page each, whose addresses still lead there.
    */
-  val anthropic = "anthropic"
-
-  /**
-   * The admins': the Google Cloud projects, where Gemini's access comes from.
-   */
-  val google = "google"
+  val aiProviders = "ai-providers"
+  val anthropic   = "anthropic"
+  val google      = "google"
 
   /**
    * `onboard/<owner>`: the page that posts Angband's App manifest to GitHub.
@@ -84,6 +84,7 @@ object Pages:
       users,
       agentProfiles,
       organizations,
+      aiProviders,
       anthropic,
       google
     )

@@ -1,8 +1,7 @@
 package dev.cheleb.angband.web.app.admin
 
 import com.raquo.laminar.api.L.*
-import dev.cheleb.angband.web.Pages
-import dev.cheleb.angband.web.app.{ActionButton, Session}
+import dev.cheleb.angband.web.app.ActionButton
 import dev.cheleb.angband.web.domain.registration.Registration
 import dev.cheleb.angband.web.http.endpoints.RegistrationEndpoint
 import dev.cheleb.angband.web.registration.*
@@ -11,36 +10,33 @@ import dev.cheleb.ziotapir.laminar.*
 import zio.*
 
 /**
- * Who asks to join, for the admins. The server refuses anyone else: hiding the
- * page from them is only a courtesy.
+ * Who asks to join, on top of `PeoplePage`, and nothing when nobody does. The
+ * server refuses anyone but an admin.
  */
-object RequestsPage:
+object JoinRequests:
 
-  def apply(): HtmlElement =
-    div(
-      cls := "requests-page",
-      h1("Who asks to join"),
-      AdminNav(Pages.requests),
-      child <-- Session.state.map {
-        case Session.State.Checking                              => p("Asking the server who you are")
-        case Session.State.Unreachable                           => p("Angband doesn't answer: try again later.")
-        case Session.State.Known(Some(account)) if account.admin => requests()
-        case _                                                   => p("This page is for Angband's admins.")
-      }
-    )
-
-  private def requests(): HtmlElement =
+  /** `users` reads the users again: approving someone makes them one. */
+  def apply(users: RIO[BackendClient, Unit]): HtmlElement =
     val waiting = Var(Option.empty[List[WaitingPerson]])
     val error   = Var(Option.empty[String])
     val load    = RegistrationEndpoint.waiting(()).map(people => waiting.set(Some(people)))
     div(
+      cls := "join-requests",
       onMountCallback(_ => load.catchAll(failure => ZIO.succeed(error.set(Some(ActionButton.messageOf(failure))))).run),
       ActionButton.errorText(error.signal),
-      child.maybe <-- waiting.signal.map(_.filter(_.isEmpty).map(_ => p("Nobody is waiting."))),
-      ul(children <-- waiting.signal.map(_.getOrElse(Nil)).split(_.githubId)((_, person, _) => request(person, load)))
+      child.maybe <-- waiting.signal.map(_.exists(_.nonEmpty)).distinct.map(Option.when(_)(h2("Asking to join"))),
+      ul(
+        children <-- waiting.signal
+          .map(_.getOrElse(Nil))
+          .split(_.githubId)((_, person, _) => request(person, load, users))
+      )
     )
 
-  private def request(person: WaitingPerson, load: RIO[BackendClient, Unit]): HtmlElement =
+  private def request(
+    person: WaitingPerson,
+    load: RIO[BackendClient, Unit],
+    users: RIO[BackendClient, Unit]
+  ): HtmlElement =
     val error  = Var(Option.empty[String])
     val reason = Var("")
     li(
@@ -57,7 +53,7 @@ object RequestsPage:
       ),
       div(
         cls := "request-actions",
-        ActionButton(RegistrationEndpoint.approve(person.githubId) *> load, error.writer)(
+        ActionButton(RegistrationEndpoint.approve(person.githubId) *> load *> users, error.writer)(
           cls        := "scene-button",
           aria.label := s"Approve ${person.github}",
           "Approve"

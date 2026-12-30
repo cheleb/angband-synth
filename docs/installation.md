@@ -648,6 +648,14 @@ IDs tries the rest. **Rolling back:** `angband organizations google metabookmark
 | 3 | *Organizations*, `metabookmarks`: choose `angband-2`, then *Link* | it names you as already granted, before the button; then `angband-2 (ready)` | done 2026-12-30 |
 | 4 | Link `metabookmarks` to `angband` again; *Google*: remove `angband-2` | `angband (ready)`; `angband-2` is gone | done 2026-12-30: linked back on the web UI; `angband-2` removed with the CLI (part AM), not on the page |
 
+## AO. The admin UI's new pages, on OrbStack
+
+[The plan](../plans/admin-ui.md): the web UI only. **Rolling back:** revert the digest.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Step A: merge its pull request, then its digest | *Admin* has *People*, *Organizations*, *AI providers* and *Profiles*; *AI providers* shows `cheleb` and `angband`, both `ready`; the old addresses `/requests` and `/google` open *People* and *AI providers* | to do |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

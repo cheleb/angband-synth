@@ -11,16 +11,13 @@ import zio.*
 
 /**
  * Where Gemini's access comes from, for the admins: the Google Cloud projects
- * (step 18e), as `AnthropicPage` has the Anthropic organizations. Adding one
+ * (step 18e), as `AnthropicSection` has the Anthropic organizations. Adding one
  * needs its IDs: its admins have set up a workload identity pool that trusts
  * this cluster, without which it's only refused.
  */
-object GooglePage:
+object GoogleSection:
 
   def apply(): HtmlElement =
-    OrganizationsPage.page("Google", Pages.google)(list())
-
-  private def list(): HtmlElement =
     val found                            = Var(Option.empty[List[GoogleProject]])
     val error                            = Var(Option.empty[String])
     val reload: RIO[BackendClient, Unit] =
@@ -49,7 +46,7 @@ object GooglePage:
           .map(_.getOrElse(Nil))
           .split(_.name)((_, _, a) => li(child <-- a.map(item(_, reload))))
       ),
-      add(reload)
+      Forms.opening("Add a Google Cloud project")(add(reload))
     )
 
   private def item(a: GoogleProject, reload: RIO[BackendClient, Unit]): HtmlElement =
@@ -113,7 +110,7 @@ object GooglePage:
           case None => reload
       }
     div(
-      cls := "organization-add",
+      cls := "provider-add",
       h2("Add a Google Cloud project"),
       text("Its name, in Angband", name, "acme"),
       text("Project ID", projectId),

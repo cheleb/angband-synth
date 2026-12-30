@@ -21,7 +21,7 @@ requests live, their runs, with their output, and their repositories, to onboard
    code into a token.
 3. **A user** gets a session that lasts as long as the token, and lands on the home page. **An account that isn't a user** gets a
    session without a token: they can ask to join, and see where that stands.
-4. **An admin approves** at `/requests`. angband-api creates the user, as that admin; then the database notes it. The
+4. **An admin approves** at `/users`, *People*. angband-api creates the user, as that admin; then the database notes it. The
    person logs in once more.
 
 angband-api is asked who someone is, and whether they're an admin, at every call that depends on it. Sessions are in

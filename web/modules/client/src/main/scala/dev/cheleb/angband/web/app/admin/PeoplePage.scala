@@ -10,17 +10,18 @@ import dev.cheleb.ziotapir.laminar.*
 import zio.*
 
 /**
- * Angband's users, for the admins: suspend one, let one back in, grant one the
- * GitHub organizations they work in, and the organization's Claude and Gemini
- * access there. angband-api decides who may, at each call: hiding the page from
- * others is a courtesy.
+ * Everyone, for the admins. Those who ask to join come first (`JoinRequests`),
+ * then Angband's users: suspend one, let one back in, grant one the GitHub
+ * organizations they work in, and the organization's Claude and Gemini access
+ * there. angband-api decides who may, at each call: hiding the page from others
+ * is a courtesy.
  */
-object UsersPage:
+object PeoplePage:
 
   def apply(): HtmlElement =
     div(
       cls := "requests-page users-page",
-      h1("Users"),
+      h1("People"),
       AdminNav(Pages.users),
       child <-- Session.state.map {
         case Session.State.Checking                              => p("Asking the server who you are")
@@ -50,6 +51,7 @@ object UsersPage:
         case Some(Nil) => Some(p("There is nobody yet."))
         case _         => None
       },
+      JoinRequests(load),
       ul(
         children <-- found.signal.map(_.getOrElse(Nil)).split(_.id)((_, _, member) => item(member, known.signal, load))
       )
