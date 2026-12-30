@@ -67,7 +67,7 @@ it with `angband down`.
 
 **The negative controls.** The end-to-end tests (T88) build three broken variants of our base (`images/angband-e2e-agent`,
 targets `broken-*`), each breaking one rule: no contract file, version 99, and a `curl` that trusts a CA of its own.
-Each must fail on exactly its rule. T166 does the same for the harnesses, with two more (`harness-*`): one harness, and two.
+Each must fail on exactly its rule. T166 does the same for the harnesses, with an image that has another harness, one that has two, and one on version 1.
 
 ## Choosing images per cluster
 

@@ -1,7 +1,8 @@
 # TEST ONLY: the end-to-end tests' agents, on angband-harnesses' published base (docs/guide/10-agent-images.md).
-#   e2e       the base + the tests' network probes: nc, dig, nslookup, openssl.
+#   e2e       the base + the tests' network probes: nc, dig, nslookup, openssl, and a made-up claude.
 #   broken-*  e2e with one contract rule broken: the negative controls of `angband check` (T88, stage 1).
-#   harness-* e2e on version 2 of the contract, with one made-up harness or two (T166, stage 1).
+#   harness-* e2e with another made-up harness, alone or beside claude (T161, T166, stage 1).
+#   version-1 e2e on the contract's first version, which names no harness (T166, stage 1).
 # Stage 2 puts the same probes on the claude image instead: make e2e-real gives BASE.
 ARG BASE=ghcr.io/cheleb/angband-agent-base:main@sha256:1746033e91fcc6f1b47c00af83f7990cbabbbe2f2dde6db3baccc7b96e4af549
 
@@ -12,6 +13,16 @@ RUN set -eu; \
     apt-get install -y --no-install-recommends netcat-openbsd dnsutils openssl; \
     test ! -e /etc/ssl/certs/ca-certificates.crt; \
     rm -rf /var/lib/apt/lists/*
+# Version 2 of the contract, and a made-up claude, which its profiles want: the base has no harness. The claude image
+# (stage 2) keeps its own.
+RUN set -eu; \
+    echo 2 > /usr/share/angband/contract; \
+    mkdir -p /usr/share/angband/harnesses; \
+    if [ ! -e /usr/share/angband/harnesses/claude ]; then \
+      printf '#!/bin/sh\necho "e2e-claude in $PWD"\n' > /usr/local/bin/e2e-claude; \
+      chmod 755 /usr/local/bin/e2e-claude; \
+      ln -s /usr/local/bin/e2e-claude /usr/share/angband/harnesses/claude; \
+    fi
 USER 10001
 
 FROM e2e AS broken-contract
@@ -34,22 +45,23 @@ RUN set -eu; \
     chmod 755 /usr/local/bin/curl
 USER 10001
 
-# Version 2 of the contract (T166): an image names its harnesses, one entry each, linked to its program. The programs are
-# made up, and not named as their harness. harness-both is a second one on top of the first, as two recipes stack.
-FROM e2e AS harness-antigravity
+# The harnesses an image names (T166), one entry each, linked to its program. harness-both adds a second one, as recipes
+# stack; harness-antigravity has that one alone (it's the harness antigravity's image too, T161); version-1 names none, on
+# the contract's first version.
+FROM e2e AS harness-both
 USER root
 RUN set -eu; \
-    echo 2 > /usr/share/angband/contract; \
-    mkdir -p /usr/share/angband/harnesses; \
     printf '#!/bin/sh\necho "e2e-agy in $PWD"\n' > /usr/local/bin/e2e-agy; \
     chmod 755 /usr/local/bin/e2e-agy; \
     ln -s /usr/local/bin/e2e-agy /usr/share/angband/harnesses/antigravity
 USER 10001
 
-FROM harness-antigravity AS harness-both
+FROM harness-both AS harness-antigravity
 USER root
-RUN set -eu; \
-    printf '#!/bin/sh\necho "e2e-claude in $PWD"\n' > /usr/local/bin/e2e-claude; \
-    chmod 755 /usr/local/bin/e2e-claude; \
-    ln -s /usr/local/bin/e2e-claude /usr/share/angband/harnesses/claude
+RUN rm /usr/share/angband/harnesses/claude
+USER 10001
+
+FROM e2e AS version-1
+USER root
+RUN echo 1 > /usr/share/angband/contract && rm -r /usr/share/angband/harnesses
 USER 10001

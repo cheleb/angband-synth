@@ -93,12 +93,12 @@ target "agent-broken" {
   cache-from = cache("agent").from
 }
 
-# Version 2 of the image contract, with one made-up harness and two (T166).
+# Other harnesses than claude's, and the image contract's first version (T161, T166).
 target "agent-harness" {
-  name       = "agent-harness-${which}"
-  matrix     = { which = ["antigravity", "both"] }
+  name       = "agent-${which}"
+  matrix     = { which = ["harness-antigravity", "harness-both", "version-1"] }
   context    = "images/angband-e2e-agent"
-  target     = "harness-${which}"
-  tags       = ["angband-e2e-agent-harness-${which}:e2e"]
+  target     = "${which}"
+  tags       = ["angband-e2e-agent-${which}:e2e"]
   cache-from = cache("agent").from
 }
