@@ -56,7 +56,7 @@ api:
 web:
   enabled: true
   host: angband-web.k8s.orb.local
-  image: {digest: sha256:0841cc54ae09313b859b0113670f2defd4f1525d9dee27071beede3f92ccd91f}   # pinned like the others
+  image: {digest: sha256:76405ba2806c08829af1b0ce7650f26d97fb20c0a82a14640f29859a44a6f389}   # pinned like the others
 
 # The image tag master moves with each merge: pull it on every start, or a cached older master keeps running.
 # Our images are pinned by digest (plans/image-digests.md): after CI publishes a new one, a PR (bot/image-digests)
