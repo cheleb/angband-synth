@@ -38,6 +38,7 @@ object OverviewPage:
       ask(OrganizationEndpoint.anthropicOrganizations(()))((o, a) => o.copy(anthropic = a)),
       ask(OrganizationEndpoint.googleProjects(()))((o, a) => o.copy(google = a)),
       ask(AgentProfileEndpoint.list(()))((o, a) => o.copy(profiles = a)),
+      ask(AgentImageEndpoint.list(()))((o, a) => o.copy(images = a)),
       child <-- overview.signal.map(show)
     )
 

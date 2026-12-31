@@ -1,6 +1,7 @@
 package dev.cheleb.angband.web
 
 import dev.cheleb.angband.web.admin.*
+import dev.cheleb.angband.web.agentimage.*
 import dev.cheleb.angband.web.agentprofile.*
 import zio.test.*
 
@@ -34,6 +35,8 @@ object OverviewSpec extends ZIOSpecDefault:
     AgentProfile("orca", None, Some(Applied(settings, Some("alice"), "image", "1Gi", exact = true)))
   private val saved = Saved(settings, "alice", OffsetDateTime.parse("2026-12-30T00:00:00Z"))
 
+  private val image = AgentImage("agent-1", "example.org/agent:1", managed = true, "ready", harnesses = List("claude"))
+
   private def read[A](a: A): Overview.Read[A] = Some(Right(a))
 
   private val well = Overview(
@@ -42,7 +45,8 @@ object OverviewSpec extends ZIOSpecDefault:
     read(List(organization("org-a", claude = AnthropicLink(Some("acme"), "ready", None), gemini = noGemini))),
     read(List(acme)),
     read(List(project)),
-    read(List(applied))
+    read(List(applied)),
+    read(AgentImages(List(image), Nil, enforced = true))
   )
 
   private def says(o: Overview) = o.needs.map(n => n.what -> n.page)
@@ -51,7 +55,7 @@ object OverviewSpec extends ZIOSpecDefault:
     test("all is well: nothing is linked is fine, and so is a suspended user") {
       assertTrue(
         well.allIsWell,
-        well.counts == List("1 active user", "1 organization", "2 AI providers", "1 profile")
+        well.counts == List("1 active user", "1 organization", "2 AI providers", "1 agent image", "1 profile")
       )
     },
     test("a list that hasn't answered, or couldn't be read, isn't well") {
@@ -63,7 +67,7 @@ object OverviewSpec extends ZIOSpecDefault:
         failed.complete,
         !failed.allIsWell,
         failed.failures == List("The Google Cloud projects" -> "try again"),
-        failed.counts == List("1 active user", "1 organization", "1 profile")
+        failed.counts == List("1 active user", "1 organization", "1 agent image", "1 profile")
       )
     },
     test("a list that couldn't be read doesn't hide what the others say") {
@@ -94,6 +98,19 @@ object OverviewSpec extends ZIOSpecDefault:
         read(List(organization("org-a", claude = noClaude, gemini = GoogleLink(Some("gone"), "missing", None))))
       )
       assertTrue(says(o) == List("org-a: Gemini from gone: missing" -> "organizations/org-a"))
+    },
+    test("an image refused, and one that profiles name and isn't listed, where that stops their agents") {
+      val refused = image.copy(state = "refused", detail = Some("not an agent image"))
+      val list    = AgentImages(List(refused), List(UnlistedImage("docker.io/library/alpine:3", List("a", "b"))), true)
+      val o       = well.copy(images = read(list))
+      assertTrue(
+        says(o) == List(
+          "Agent image example.org/agent:1: refused"                -> "agent-images",
+          "Agent image docker.io/library/alpine:3: not in the list" -> "agent-images"
+        ),
+        o.needs.last.why.contains("no agent starts with a, b"),
+        says(well.copy(images = read(list.copy(enforced = false)))).size == 1
+      )
     },
     test("profiles saved or changed, and not applied") {
       val o = well.copy(profiles =

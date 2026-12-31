@@ -660,6 +660,28 @@ final class FakeAngbandApi private (
     .serverLogic(_ => (owner, choice) => state.modify(_.linkGoogle(owner, choice.name)))
 
   /**
+   * The images agents may run (plans/agent-image-list.md). What an inspection
+   * finds is in the name: one with `other` has that harness, one with `both`
+   * has both, one with `broken` is refused, and any other has claude. The
+   * answer says `inspecting`, the list what was found.
+   */
+  private val agentImages = AngbandApi.agentImages
+    .serverSecurityLogic[User, Task](token => answer(_.who(token)))
+    .serverLogicSuccess(_ => _ => state.get.map(_.imageList))
+
+  private val addAgentImage = AngbandApi.addAgentImage
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => add => state.modify(_.addImage(add.image)))
+
+  private val inspectAgentImage = AngbandApi.inspectAgentImage
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => name => state.modify(_.inspectImage(name)))
+
+  private val removeAgentImage = AngbandApi.removeAgentImage
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => name => state.modify(_.removeImage(name)))
+
+  /**
    * GitHub's page that makes an App from a manifest: its button sends the
    * browser back to the manifest's `redirect_url`, with the code and the state.
    * A page, as GitHub's, not a redirect: the policy of the page that posts here
@@ -908,7 +930,11 @@ final class FakeAngbandApi private (
       googleCloudProjects,
       setOrganizationGoogle,
       addGoogleCloudProject,
-      removeGoogleCloudProject
+      removeGoogleCloudProject,
+      agentImages,
+      addAgentImage,
+      inspectAgentImage,
+      removeAgentImage
     )
 
   /**
@@ -1049,6 +1075,50 @@ object FakeAngbandApi:
     GoogleCloudProject("gemini-old", "refused", detail = Some("Refused: Google refused the exchange: invalid_target"))
   )
 
+  /**
+   * An image by its full name, as angband-api keeps it: near enough for names
+   * without a digest.
+   */
+  private def fullImage(image: String): String =
+    val first = image.takeWhile(_ != '/')
+    val name  =
+      if image.contains('/') && first.exists(c => c == '.' || c == ':') then image
+      else if image.contains('/') then s"docker.io/$image"
+      else s"docker.io/library/$image"
+    if name.lastIndexOf(':') > name.lastIndexOf('/') then name else s"$name:latest"
+
+  private def inspected(image: String, managed: Boolean): AgentImage =
+    val full  = fullImage(image)
+    val name  = full.drop(full.lastIndexOf('/') + 1).toLowerCase.replaceAll("[^a-z0-9]+", "-")
+    val known = AgentImage(f"$name-${full.hashCode}%08x", full, managed, "ready")
+    if full.contains("broken") then
+      known.copy(state = "refused", detail = Some("it isn't an agent image: it has no /usr/share/angband/contract"))
+    else
+      known.copy(
+        contract = Some(2),
+        harnesses = Some(
+          if full.contains("both") then List("claude", "other")
+          else if full.contains("other") then List("other")
+          else List("claude")
+        ),
+        digest = Some("sha256:" + "%08x".format(full.hashCode) * 8),
+        inspectedAt = Some(OffsetDateTime.parse("2026-12-31T10:00:00Z"))
+      )
+
+  /**
+   * The registries the configuration allows.
+   */
+  private val registries = List("docker.io/", "example.org/", "ghcr.io/")
+
+  val defaultImages = Map("claude" -> "example.org/agent:1", "other" -> "example.org/agent-other:1")
+
+  val knownImages = List(
+    inspected("angband/orca:dev", managed = false),
+    inspected("example.org/agent:1", managed = false),
+    inspected("example.org/agent-other:1", managed = false),
+    inspected("ghcr.io/acme/agent-broken:1", managed = true)
+  )
+
   val alice = Account("alice", 90001, "an admin")
   val bob   = Account("bob", 90002, "a user")
   val carol = Account("carol", 90003, "suspended")
@@ -1084,6 +1154,7 @@ object FakeAngbandApi:
     organizations: List[Organization] = knownOrganizations,
     anthropic: List[AnthropicOrganization] = knownAnthropic,
     google: List[GoogleCloudProject] = knownGoogle,
+    images: List[AgentImage] = knownImages,
     onboardings: Map[String, OrganizationStart] = Map.empty,
     setupUrls: Map[String, String] = Map.empty,
     scenario: Scenario = Scenario.Default
@@ -1271,10 +1342,67 @@ object FakeAngbandApi:
           (Left(problem(409, "conflict", s"$name is linked by ${p.linkedBy.mkString(", ")}: unlink it first")), this)
         case Some(_) => (Right(()), copy(google = google.filterNot(_.name == name)))
 
+    /** The images, with the profiles whose agents run each. Enforced. */
+    def imageList: AgentImageList =
+      val byImage = profiles.groupMap(p => fullImage(p.image))(_.name)
+      AgentImageList(
+        images.map(i => i.copy(profiles = byImage.getOrElse(i.image, Nil).sorted)).sortBy(_.image),
+        (byImage -- images.map(_.image)).toList.sortBy(_._1).map((i, by) => UnlistedImage(i, by.sorted)),
+        enforced = true
+      )
+
+    private def beingInspected(i: AgentImage) = AgentImage(i.name, i.image, i.managed, "inspecting")
+
+    def addImage(image: String): (Either[Problem, AgentImage], State) =
+      val full = fullImage(image)
+      if full.exists(_.isWhitespace) then (Left(problem(400, "invalid", s"\"$image\" is not an image's name")), this)
+      else if !registries.exists(full.startsWith) then
+        (Left(problem(400, "invalid", s"the image $full is from no registry the configuration allows")), this)
+      else if images.exists(_.image == full) then
+        (Left(problem(409, "conflict", s"$full is there already: inspect it again if it changed")), this)
+      else
+        val found = inspected(full, managed = true)
+        (Right(beingInspected(found)), copy(images = images :+ found))
+
+    def inspectImage(name: String): (Either[Problem, AgentImage], State) =
+      imageList.images.find(_.name == name) match
+        case None    => (Left(problem(404, "not_found", s"no image $name in the list")), this)
+        case Some(i) => (Right(beingInspected(i).copy(profiles = i.profiles)), this)
+
+    def removeImage(name: String): (Either[Problem, Unit], State) =
+      imageList.images.find(_.name == name) match
+        case None                  => (Left(problem(404, "not_found", s"no image $name in the list")), this)
+        case Some(i) if !i.managed =>
+          (Left(problem(409, "conflict", s"${i.image} wasn't added here: it's Angband's configuration's")), this)
+        case Some(i) if i.profiles.nonEmpty =>
+          (
+            Left(
+              problem(
+                409,
+                "conflict",
+                s"${i.image} is the image of ${i.profiles.mkString(", ")}: give them another first"
+              )
+            ),
+            this
+          )
+        case Some(_) => (Right(()), copy(images = images.filterNot(_.name == name)))
+
+    /** Why a profile of this harness can't have the image. */
+    private def imageRefused(image: String, harness: String): Option[String] =
+      val full = fullImage(image)
+      images.find(_.image == full) match
+        case None                                                => Some(s"image $full isn't one agents may run: an admin adds it")
+        case Some(i) if i.state != "ready"                       => Some(s"image $full was refused: ${i.detail.mkString}")
+        case Some(i) if !i.harnesses.exists(_.contains(harness)) =>
+          Some(s"image $full doesn't have the harness $harness")
+        case _ => None
+
     def removeOrganization(owner: String): (Either[Problem, Unit], State) =
       managed(owner) match
         case Left(p)  => (Left(p), this)
         case Right(o) => (Right(()), copy(organizations = organizations.filterNot(_.owner == o.owner)))
+
+    private def defaultImage(d: ProfileDeclaration) = defaultImages(d.harness.getOrElse("claude"))
 
     /**
      * As angband-api refuses: the configuration's, a host or a secret outside
@@ -1313,11 +1441,22 @@ object FakeAngbandApi:
           Left(problem(400, "invalid", "CLAUDE_OAUTH is a person's secret: a profile triggers may use holds none")),
           this
         )
+      else if imageRefused(d.image.getOrElse(defaultImage(d)), d.harness.getOrElse("claude")).isDefined then
+        (
+          Left(
+            problem(
+              400,
+              "invalid",
+              imageRefused(d.image.getOrElse(defaultImage(d)), d.harness.getOrElse("claude")).mkString
+            )
+          ),
+          this
+        )
       else
         val harness = d.harness.getOrElse("claude")
         val p       = Profile(
           name,
-          d.image.getOrElse("example.org/agent:1"),
+          d.image.getOrElse(defaultImage(d)),
           secrets,
           d.repositoryScoped,
           d.hosts,

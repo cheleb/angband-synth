@@ -138,6 +138,10 @@ trait AngbandClient:
   def googleCloudProjects(token: String): IO[ApiFailure, List[GoogleCloudProject]]
   def addGoogleCloudProject(token: String, add: GoogleCloudProjectNew): IO[ApiFailure, GoogleCloudProject]
   def removeGoogleCloudProject(token: String, name: String): IO[ApiFailure, Unit]
+  def agentImages(token: String): IO[ApiFailure, AgentImageList]
+  def addAgentImage(token: String, image: String): IO[ApiFailure, AgentImage]
+  def inspectAgentImage(token: String, name: String): IO[ApiFailure, AgentImage]
+  def removeAgentImage(token: String, name: String): IO[ApiFailure, Unit]
 
   /**
    * A command in an agent (api/exec.md), until the scope closes: then
@@ -313,6 +317,18 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   override def removeGoogleCloudProject(token: String, name: String): IO[ApiFailure, Unit] =
     secured(AngbandApi.removeGoogleCloudProject, token, name)
+
+  override def agentImages(token: String): IO[ApiFailure, AgentImageList] =
+    secured(AngbandApi.agentImages, token, ())
+
+  override def addAgentImage(token: String, image: String): IO[ApiFailure, AgentImage] =
+    secured(AngbandApi.addAgentImage, token, AgentImageNew(image))
+
+  override def inspectAgentImage(token: String, name: String): IO[ApiFailure, AgentImage] =
+    secured(AngbandApi.inspectAgentImage, token, name)
+
+  override def removeAgentImage(token: String, name: String): IO[ApiFailure, Unit] =
+    secured(AngbandApi.removeAgentImage, token, name)
 
   override def startAgent(token: String, name: String, start: AgentStart): ZStream[Any, ApiFailure, String] =
     eventsIn(stream(AngbandApi.followStart, token, (name, start), Some(AngbandClientLive.patience)))

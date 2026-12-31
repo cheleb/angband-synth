@@ -17,6 +17,7 @@ object AdminNav:
         Pages.users         -> "People",
         Pages.organizations -> "Organizations",
         Pages.aiProviders   -> "AI providers",
+        Pages.agentImages   -> "Images",
         Pages.agentProfiles -> "Profiles"
       ).map((page, name) => a(href := s"/$page", name, if page == current then aria.current := "page" else emptyMod))
     )

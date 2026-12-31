@@ -43,10 +43,10 @@ A refusal stays: asking again doesn't change it. `angband users add <handle>` is
 ### The overview, for the admins
 
 *Admin*, in the header of an admin, leads to **Overview** (`/admin`): what needs them, each line leading to where it's dealt with. Beside it:
-*People*, *Organizations*, *AI providers* and *Profiles* ([the plan](../../plans/admin-ui.md)).
+*People*, *Organizations*, *AI providers*, *Images* and *Profiles* ([the plan](../../plans/admin-ui.md)).
 
 - **It lists** those who ask to join (on the web UI, or with `angband signup`), the organizations and AI providers that aren't `ready`, a link to one
-  that is gone, and the profiles saved but not applied. A refused provider is said once, with the organizations linked to it.
+  that is gone, the agent images refused or (where agents are held to the list) named by a profile and not listed, and the profiles saved but not applied. A refused provider is said once, with the organizations linked to it.
 - **Each list is read apart:** one that can't be read is named, and the others still show. *All is well* needs every one of them.
 - **It's read once,** when the page opens: reload it to look again.
 
@@ -70,6 +70,16 @@ A refusal stays: asking again doesn't change it. `angband users add <handle>` is
 - **angband-api decides,** at each call, as the admin: the page doesn't check who is one, it only hides itself from
   others. A user who calls it anyway is refused by Kubernetes.
 
+### The agent images, for the admins
+
+*Admin*, **Images** (`/agent-images`): the images agents may run, with the harnesses Angband found in each, the profiles that use it, and when it was
+inspected. It does what `angband images` does ([page 10](10-agent-images.md#the-images-agents-may-run)); nothing of it is in the web UI's database.
+
+- ***Add an image***, by the name `docker pull` takes. It's `inspecting`, then `ready`, or `refused` with why; the page follows it.
+- ***Inspect again*** when its tag names another image since.
+- ***Remove*** (asked first) is for one added this way that no profile uses.
+- **Images that profiles name and that aren't listed** are on top. The page says whether agents are held to the list.
+
 ### The profiles, for the admins
 
 *Admin*, **Profiles** (step 12c, decision 32): what an agent started with a profile may use and reach. The same two
@@ -87,6 +97,8 @@ phases as a repository:
   value. *Triggers may use it* lets runs hold its secrets and image (never a person's secret, `CLAUDE_OAUTH`).
 - **Its harness** is one of the cluster's (`agents.harnesses`, [page 6](06-agents.md)), `claude` when the profile names none:
   the coding agent its image runs. Its agents get a credential for each provider that harness uses, and no other.
+- **Its image** is chosen among [the listed ones](#the-agent-images-for-the-admins) that have the harness. One set before that doesn't fit stays
+  shown, with why. Where agents aren't held to the list, any name may be written, and the listed ones are suggested.
 - **Each says where it stands:** *saved, not applied*, *applied* (however it was declared), *changes waiting* (what is applied
   beside what waits: *Apply* puts the changes in place, *Discard the changes* drops them), and **Angband's
   configuration**, read-only: changed in the values, not here.
@@ -597,6 +609,14 @@ scripts/objects.sh restore --apply angband-objects.json    # does it
 | T141c | Removed, it's gone from the cluster and its settings are saved; applied again, it's back |
 | T141d | Bob gets `403` on every one of these, and the profile stays |
 | T141e | Saved under a configuration profile's name, it waits: applying it is refused, the configuration's is left as it was |
+
+**T171**, the agent images, Alice an admin:
+
+| Test | What it shows |
+|------|---------------|
+| T171a | Added, it's inspected, then ready with its harnesses; one from a registry that isn't allowed is refused |
+| T171b | Bob gets `403` on every one of these, the list too, and nothing changes |
+| T171c | Inspected again, it's ready again; removed, it's gone; the configuration's can't be removed |
 
 **T136**, onboarding a repository:
 

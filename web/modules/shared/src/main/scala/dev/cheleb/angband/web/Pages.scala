@@ -43,6 +43,11 @@ object Pages:
   val agentProfiles = "agent-profiles"
 
   /**
+   * The admins': the images agents may run (plans/agent-image-list.md).
+   */
+  val agentImages = "agent-images"
+
+  /**
    * The admins': the GitHub organizations Angband works in, and
    * `organizations/<owner>`, where GitHub sends the browser back while one is
    * onboarded (step 14e).
@@ -89,6 +94,7 @@ object Pages:
       admin,
       users,
       agentProfiles,
+      agentImages,
       organizations,
       aiProviders,
       anthropic,

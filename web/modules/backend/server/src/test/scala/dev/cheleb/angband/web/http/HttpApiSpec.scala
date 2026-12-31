@@ -18,6 +18,7 @@ import dev.cheleb.angband.web.admin.{
 }
 import dev.cheleb.angband.web.angbandapi.*
 import dev.cheleb.angband.web.agent as pages
+import dev.cheleb.angband.web.agentimage.{AgentImage, AgentImages, NewAgentImage}
 import dev.cheleb.angband.web.config.ServerConfig
 import dev.cheleb.angband.web.domain.onboarding.OnboardingPort
 import dev.cheleb.angband.web.domain.registration.RegistrationPort
@@ -1704,6 +1705,58 @@ object HttpApiSpec extends ZIOSpecDefault:
     who.post("/api/agent-profiles", profiles.NewAgentProfile(name, settings).toJson)
 
   private val agentProfiles = suite("the profiles, for the admins")(
+    test("the images: added, inspected again, removed by an admin; a profile only has a listed one with its harness") {
+      def images(who: Browser)             = who.get("/api/agent-images").flatMap(a => read[AgentImages](a))
+      def add(who: Browser, image: String) = who.post("/api/agent-images", NewAgentImage(image).toJson)
+      val full                             = "ghcr.io/acme/agent-other:2"
+      val named                            = sbt.copy(image = Some(full), harness = Some("other"))
+      for
+        alices   <- signedIn(alice)
+        bobs     <- signedIn(bob)
+        before   <- images(alices)
+        byBob    <- ZIO.foreach(List(bobs.get("/api/agent-images"), add(bobs, full)))(identity)
+        early    <- saving(alices, "imaged", named) *> alices.post("/api/agent-profiles/imaged/apply")
+        added    <- add(alices, s" $full ").flatMap(a => read[AgentImage](a))
+        twice    <- add(alices, full)
+        registry <- add(alices, "evil.example/agent:1")
+        empty    <- add(alices, " ")
+        applied  <- alices.post("/api/agent-profiles/imaged/apply")
+        after    <- images(alices)
+        path      = s"/api/agent-images/${added.name}"
+        bobs2    <- ZIO.foreach(List(bobs.post(s"$path/inspect"), bobs.delete(path)))(identity)
+        again    <- alices.post(s"$path/inspect").flatMap(a => read[AgentImage](a))
+        used     <- alices.delete(path)
+        wrong    <-
+          alices.post("/api/agent-profiles", profiles.NewAgentProfile("wrong", sbt.copy(image = Some(full))).toJson)
+        refused <- alices.post("/api/agent-profiles/wrong/apply")
+        ours    <- alices.delete(s"/api/agent-images/${before.images.filterNot(_.managed).head.name}")
+        badName <- alices.delete("/api/agent-images/Not_A_Name")
+        none    <- alices.delete("/api/agent-images/nothing")
+        _       <- alices.post("/api/agent-profiles/imaged/remove")
+        removed <- alices.delete(path)
+        last    <- images(alices)
+        _       <- ZIO.foreachDiscard(List("imaged", "wrong"))(n => alices.delete(s"/api/agent-profiles/$n"))
+      yield assertTrue(
+        before.enforced && before.unlisted.isEmpty && before.images.exists(_.state == "refused"),
+        (byBob ++ bobs2).forall(_.status == 403),
+        early.status == 400 && early.body.contains("isn't one agents may run"),
+        added.image == full && added.state == "inspecting" && added.managed,
+        twice.status == 409,
+        registry.status == 400 && registry.body.contains("registry"),
+        empty.status == 400,
+        applied.status == 200,
+        after.images.exists(i => i.image == full && i.harnesses == List("other") && i.profiles == List("imaged")),
+        again.state == "inspecting",
+        used.status == 409 && used.body.contains("imaged"),
+        wrong.status == 200,
+        refused.status == 400 && refused.body.contains("harness claude"),
+        ours.status == 409,
+        badName.status == 400,
+        none.status == 404,
+        removed.status == 200 || removed.status == 204,
+        last == before
+      )
+    },
     test("saved, nothing is in the cluster; applied, it is, as the admin; changed, it says so until applied again") {
       for
         alices  <- signedIn(alice)
