@@ -98,6 +98,18 @@ func (cs Credentials) owns() (secrets, env map[string]string) {
 	return secrets, env
 }
 
+// reaches is a provider with a choice that uses this host, if there is one.
+func (cs Credentials) reaches(host string) (string, bool) {
+	for _, prov := range slices.Sorted(maps.Keys(cs)) {
+		for _, c := range cs[prov].Choices {
+			if slices.Contains(c.Hosts, host) {
+				return prov, true
+			}
+		}
+	}
+	return "", false
+}
+
 // checkProfile refuses a profile naming a credential's secret or variable: the credential is chosen apart.
 func (cs Credentials) checkProfile(p Profile) error {
 	secrets, env := cs.owns()

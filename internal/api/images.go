@@ -60,11 +60,11 @@ func agentImageOf(o *v1alpha1.AgentImage, profiles []string) gen.AgentImage {
 }
 
 // profilesByImage are the profiles, by the full name of the image their agents run.
-func (s *Server) profilesByImage(ctx context.Context) (map[string][]string, error) {
+func (s *Server) profilesByImage(ctx context.Context) (map[string][]string, *agent.Config, error) {
 	ac := sessionOf(ctx).agents
 	cfg, err := agent.LoadConfig(ctx, ac.KC, ac.Dyn, ac.Namespace)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := map[string][]string{}
 	for _, n := range sortedKeys(cfg.Profiles) {
@@ -77,7 +77,7 @@ func (s *Server) profilesByImage(ctx context.Context) (map[string][]string, erro
 		}
 		out[image] = append(out[image], n)
 	}
-	return out, nil
+	return out, cfg, nil
 }
 
 // ListAgentImages is the images, and those profiles name that aren't among them.
@@ -86,11 +86,11 @@ func (s *Server) ListAgentImages(ctx context.Context, _ gen.ListAgentImagesReque
 	if err != nil {
 		return nil, s.imageFailure("list", "", err)
 	}
-	profiles, err := s.profilesByImage(ctx)
+	profiles, cfg, err := s.profilesByImage(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListAgentImages200JSONResponse{Images: []gen.AgentImage{}, Unlisted: []gen.UnlistedImage{}}
+	out := gen.ListAgentImages200JSONResponse{Images: []gen.AgentImage{}, Unlisted: []gen.UnlistedImage{}, Enforced: cfg.EnforcesImages()}
 	listed := map[string]bool{}
 	for i := range l.Items {
 		o, err := imageObject(&l.Items[i])
@@ -150,7 +150,7 @@ func (s *Server) InspectAgentImage(ctx context.Context, req gen.InspectAgentImag
 	if err != nil {
 		return nil, err
 	}
-	profiles, err := s.profilesByImage(ctx)
+	profiles, _, err := s.profilesByImage(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (s *Server) RemoveAgentImage(ctx context.Context, req gen.RemoveAgentImageR
 	if o.Labels[createdByLabel] != "angband-api" {
 		return nil, conflict("%s wasn't added here: it's Angband's configuration's, or an operator's", o.Spec.Image)
 	}
-	profiles, err := s.profilesByImage(ctx)
+	profiles, _, err := s.profilesByImage(ctx)
 	if err != nil {
 		return nil, err
 	}

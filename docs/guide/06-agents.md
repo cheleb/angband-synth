@@ -98,7 +98,9 @@ The CLI, **`angband`** (`cmd/angband`; install it with `go install github.com/ch
   checked (placeholders only in `env`, `repoScoped` among `secrets`, a size for the workspace), and the admission
   policy `angband-profiles` the rest, for `kubectl` too: a harness the cluster has, hosts among the providers', secrets among the catalog's when
   the chart writes it, and no person's secret (`CLAUDE_OAUTH`, `secretStore.personalKeys`) in one triggers may use
-  (`triggers: true`, from `controller.profiles`). Its parameters are the ConfigMap `angband-profiles` in the agents'
+  (`triggers: true`, from `controller.profiles`); no provider's credential, neither its secret nor its variables; no host that only another
+  harness's credentials use; and an image of its own when its harness has none. Its image may have to be a listed one
+  ([page 10](10-agent-images.md#the-images-agents-may-run)). The policy's parameters are the ConfigMap `angband-profiles` in the agents'
   namespace.
 - **A profile may set its workspace size** (`workspace: {size: 10Gi}`), for builds whose caches need room; the default is `agents.workspace.size` (1 Gi). It applies to agents created after the change: a StatefulSet's volume template can't change, so `down` then `up`. The field needs the ConfigMap's format version 2; the runs' defaults (`runs: {deadline, ttlAfterFinished}`) need version 3. Format 5 moved the profiles out (above), and format 6 has the harnesses (below). The CLI reads versions 1 to 6, and an older CLI refuses a newer one ("upgrade angband").
 - **A profile may name its harness** (`harness`, step 6 of [agent-images.md](../../plans/agent-images.md)): the coding agent

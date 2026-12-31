@@ -33,8 +33,8 @@ const (
 	// ConfigVersion is the format the chart writes; the ConfigMap says which one it holds. This package reads it and
 	// every older one (MinConfigVersion): version 2 added a profile's workspace size, version 3 the runs' defaults,
 	// version 4 the credentials (credentials.go), version 5 none of the profiles: they're Profile objects (LoadConfig),
-	// version 6 the harnesses (harness.go).
-	ConfigVersion    = 6
+	// version 6 the harnesses (harness.go), version 7 the rule on images (images.go), which the chart writes only when it's on.
+	ConfigVersion    = 7
 	MinConfigVersion = 1
 	// PlaceholderPrefix starts every value an agent may hold for a secret.
 	PlaceholderPrefix = "ANGBAND_PH_"
@@ -64,6 +64,8 @@ type Config struct {
 	Credentials Credentials `json:"credentials,omitempty"`
 	// Harnesses say which of the credentials each one uses (format version 6): harness.go.
 	Harnesses map[string]Harness `json:"harnesses,omitempty"`
+	// Images say whether agents run the listed images only (format version 7): images.go.
+	Images *ImageRules `json:"images,omitempty"`
 }
 
 // RunDefaults are a run's limits (Go durations, such as 2h): its deadline, and how long a finished run stays
@@ -198,6 +200,9 @@ func ParseConfig(data string) (*Config, error) {
 			return nil, fmt.Errorf("%s: %w", ConfigMapName, err)
 		}
 	}
+	if c.Images != nil && c.Version < 7 {
+		return nil, fmt.Errorf("%s: images needs format version 7, this ConfigMap is version %d", ConfigMapName, c.Version)
+	}
 	if err := c.checkHarnesses(); err != nil {
 		return nil, fmt.Errorf("%s: %w", ConfigMapName, err)
 	}
@@ -225,13 +230,17 @@ func (c *Config) checkProfiles(where string) error {
 }
 
 // CheckProfile checks a profile before it's saved: as the configuration's are, against its credentials too, and that
-// an agent can start with it (its harness is the cluster's, and has an image). A saved one isn't held to the last at each
+// an agent can start with it (its harness is the cluster's, and has an image), reaching no other harness's provider. The
+// admission policy angband-profiles says the same. A saved one isn't held to the last at each
 // reading: a harness taken out of the chart must not stop the other profiles' agents.
 func (c *Config) CheckProfile(p Profile) error {
 	if _, err := c.ImageOf(p); err != nil {
 		return err
 	}
 	if err := c.Credentials.checkProfile(p); err != nil {
+		return err
+	}
+	if err := c.checkHosts(p); err != nil {
 		return err
 	}
 	return p.check()

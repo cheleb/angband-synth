@@ -1787,3 +1787,14 @@ After three agents' pages opened by address, the fourth page never loaded.
 - **Compare registries by whole path parts,** on the full name. A plain prefix lets `ghcr.io/acme-evil` through for `ghcr.io/acme`; a short name hides that it is
   Docker Hub's.
 - **The same rule in Go, in the chart and in an admission policy needs a test that compares them:** each shape of name goes through both the chart and the code.
+
+## 119. A new rule must reach its readers before it's written (2026-12-31)
+
+[The plan](../plans/agent-image-list.md), step B: agents run listed images only, where the cluster says so.
+
+- **Write a new format only where the new setting is on.** The agents' defaults go to format 7 with `enforce`, and stay on 6 without: older services and CLIs go on
+  until an operator chooses.
+- **Refuse where someone reads it.** A run refused at its start would have been tried again for ever by the controller. The check is also where it
+  prepares the run, so the reason lands on the issue. An image still being inspected is the one case worth trying again.
+- **A profile saved with `kubectl` could stop everyone's agents:** one that held a provider's credential was refused at each reading of *all* the profiles. What the
+  reader refuses, the admission policy must refuse first.

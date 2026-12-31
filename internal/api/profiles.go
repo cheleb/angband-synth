@@ -205,6 +205,9 @@ func (s *Server) declaredProfile(ctx context.Context, cfg *agent.Config, d *gen.
 	if err := cfg.CheckProfile(agent.ProfileOf(&v1alpha1.Profile{Spec: spec})); err != nil {
 		return spec, badProfile("%s", err)
 	}
+	if err := cfg.CheckImage(ctx, sessionOf(ctx).agents.Dyn, agent.ProfileOf(&v1alpha1.Profile{Spec: spec})); err != nil {
+		return spec, err // a refusal says why, for people
+	}
 	return spec, nil
 }
 

@@ -99,3 +99,41 @@ func TestInspectionsRights(t *testing.T) {
 		t.Errorf("%d objects about %s, want 4", n, ns)
 	}
 }
+
+// The rule on images is written only when it's on: older services and CLIs refuse the format that has it.
+func TestImagesEnforced(t *testing.T) {
+	for _, o := range renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1,agents.images.enforce=true") {
+		if o["kind"] != "ConfigMap" || dig(o, "metadata", "name") != agent.ConfigMapName {
+			continue
+		}
+		c, err := agent.ParseConfig(str(dig(o, "data", agent.ConfigKey)))
+		if err != nil || c.Version != 7 || !c.EnforcesImages() {
+			t.Errorf("%+v, %v", c, err)
+		}
+		return
+	}
+	t.Error("no agents' ConfigMap")
+}
+
+// What the policy on profiles is told: the credentials' secrets and variables, the hosts of other harnesses, and those
+// without an image.
+func TestProfilesPolicyParams(t *testing.T) {
+	want := map[string]string{
+		"credentialSecrets": "ANTHROPIC_FEDERATED,CLAUDE_OAUTH,GEMINI_API_KEY,GOOGLE_FEDERATED",
+		"credentialEnv":     "ANTHROPIC_AUTH_TOKEN,CLAUDE_CODE_OAUTH_TOKEN,CLOUDSDK_AUTH_ACCESS_TOKEN,GEMINI_API_KEY",
+		"imageless":         "bare", "foreign.antigravity": "api.anthropic.com",
+		"foreign.claude": "aiplatform.googleapis.com,generativelanguage.googleapis.com,oauth2.googleapis.com",
+		"foreign.bare":   "aiplatform.googleapis.com,api.anthropic.com,generativelanguage.googleapis.com,oauth2.googleapis.com",
+	}
+	for _, o := range renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1,agents.harnesses.bare.credentials=null") {
+		if o["kind"] == "ConfigMap" && dig(o, "metadata", "name") == "angband-profiles" {
+			for k, v := range want {
+				if got := str(dig(o, "data", k)); got != v {
+					t.Errorf("%s: %q, want %q", k, got, v)
+				}
+			}
+			return
+		}
+	}
+	t.Error("no ConfigMap angband-profiles")
+}

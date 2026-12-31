@@ -87,7 +87,17 @@ angband images remove <image>                           # one added this way, th
 - **The digest** is the one inspected (`kubectl get agentimages -o yaml`). What a tag names later isn't followed: inspect it again. An agent's start still
   checks its own image.
 
-**For now the list refuses nothing to agents:** a profile still takes any image. That comes with the plan's step B.
+**Holding agents to the list** is `agents.images.enforce: true` in the chart. Then an image must be listed, `ready`, and have the profile's harness:
+
+- **when an agent or a run starts.** For a labelled issue, the refusal is written on it. An agent that is there already goes on, and `angband up` on it is still
+  harmless;
+- **when an admin saves a profile,** through the API or the web UI. With `kubectl`, a profile takes any image, and its agents are refused at their start.
+
+It is off by default, because an upgrade must not refuse images in use. Turn it on once `angband images` names no profile whose image isn't in the list, and once
+every service and everyone's CLI are recent: an older one doesn't read this rule, and refuses to work until it's upgraded. The [install guide](../../install-guides/helm/README.md)
+starts with it on.
+
+**What it doesn't stop:** someone who may create pods in their namespace with `kubectl` can still run any image there. It gets no more than their grants allow.
 
 **Where images may come from** is a chart value, so the admins who fill the list can't widen it:
 

@@ -52,7 +52,7 @@ harnesses:
 		KC: kfake.NewClientset(
 			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: agent.ConfigMapName, Namespace: ns}, Data: map[string]string{agent.ConfigKey: config}},
 			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: agent.UserConfigMapName, Namespace: ns}, Data: map[string]string{"anthropic": "personal"}}),
-		Dyn: dynfake.NewSimpleDynamicClientWithCustomListKinds(s, map[schema.GroupVersionResource]string{v1alpha1.ProfileResource: "ProfileList"},
+		Dyn: dynfake.NewSimpleDynamicClientWithCustomListKinds(s, map[schema.GroupVersionResource]string{v1alpha1.ProfileResource: "ProfileList", v1alpha1.AgentImageResource: "AgentImageList"},
 			profile("repo-rw", ""), profile("other", "other"), profile("gone", "gone"))}}
 	for name, want := range map[string]struct{ provider, prefs string }{
 		"":      {"anthropic", "anthropic"}, // the default profile
@@ -75,5 +75,19 @@ harnesses:
 		} else if _, ok := agent.RefusalOf(err); !ok {
 			t.Errorf("%s: %v, not a refusal: it would be tried again for ever", name, err)
 		}
+	}
+	// Where only listed images run, a label on one that isn't is refused on the issue, not tried again for ever.
+	cms := k.Agents.KC.CoreV1().ConfigMaps(ns)
+	cm, err := cms.Get(context.Background(), agent.ConfigMapName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cm.Data[agent.ConfigKey] = strings.Replace(config, "version: 6", "version: 7\nimages: {enforce: true}", 1)
+	if _, err := cms.Update(context.Background(), cm, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = k.Credentials(context.Background(), ns, "")
+	if r, ok := agent.RefusalOf(err); !ok || r.Kind == agent.Unavailable || !strings.Contains(r.Msg, "isn't one agents may run") {
+		t.Errorf("an image that isn't listed: %v", err)
 	}
 }

@@ -13,7 +13,8 @@ docker buildx bake --set '*.platform=linux/amd64' --set claude.tags=registry.exa
 ```
 
 **The nodes must be able to pull it by themselves:** the agents' pods carry no registry password. To use another image:
-[the rules it follows](../../docs/guide/10-agent-images.md).
+[the rules it follows](../../docs/guide/10-agent-images.md). Agents run listed images only (`agents.images` in your values): this one is, as your values
+name it, and `angband images` shows it `ready` once Angband has looked inside it.
 
 ## 2. Your values
 

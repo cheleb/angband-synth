@@ -196,6 +196,10 @@ func (c *Client) Up(ctx context.Context, o UpOptions) error {
 		}
 	case apierrors.IsNotFound(err):
 		existing = nil
+		// A new agent only: one that exists keeps its image.
+		if err := cfg.CheckImage(ctx, c.Dyn, profile); err != nil {
+			return err
+		}
 	default:
 		return err
 	}

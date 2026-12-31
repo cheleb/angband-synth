@@ -106,7 +106,8 @@ func (k *KubeRuns) Named(ctx context.Context) (map[string]bool, error) {
 }
 
 // Credentials are those of the profile's harness, read at each run (an admin may have changed the profile since the last
-// one), and the user's own choices among them, in their namespace (the controller's Role there reads angband-user).
+// one), and the user's own choices among them, in their namespace (the controller's Role there reads angband-user). A
+// profile whose image agents may not run is refused here, where the refusal is written on the issue.
 func (k *KubeRuns) Credentials(ctx context.Context, namespace, profile string) (agent.Credentials, map[string]string, error) {
 	cfg, err := agent.LoadConfig(ctx, k.Agents.KC, k.Agents.Dyn, namespace)
 	if err != nil {
@@ -118,6 +119,9 @@ func (k *KubeRuns) Credentials(ctx context.Context, namespace, profile string) (
 	}
 	creds, err := cfg.CredentialsOf(p)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := cfg.CheckImage(ctx, k.Agents.Dyn, p); err != nil {
 		return nil, nil, err
 	}
 	prefs, err := agent.UserCredentials(ctx, k.Agents.KC, namespace, creds)
