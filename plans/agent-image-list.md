@@ -1,6 +1,6 @@
 # Agent images: inspected, listed, then chosen
 
-**Status: accepted (2026-12-30); steps A and B built.** Before OpenCode (step 19).
+**Status: done (2026-12-31), steps A, B and C, live on OrbStack** ([installation.md](../docs/installation.md), part AQ). Next: OpenCode (step 19).
 
 **Goal:** an admin adds an image, Angband finds which harnesses it has, and a profile offers only the images that fit its harness. Today a profile takes any image, and a wrong one shows only when an agent starts.
 
