@@ -40,10 +40,11 @@ until that person puts it up, with their own rights and no more (T136b). Look at
 
 A refusal stays: asking again doesn't change it. `angband users add <handle>` is the way round it.
 
-### The harnesses' logos
+### The harnesses' icons
 
-Agents, runs, repositories, images and profiles have their harness's logo before their name. A repository's are those of its triggers' profiles.
-A harness with no logo in `web/modules/client/public/img/harness/` is only named: add its file there, and its name in `HarnessLogo.scala`.
+Agents, runs, repositories, images and profiles have their harness's icon before their name. A repository's are those of its triggers' profiles.
+A harness with no icon in `web/modules/client/public/img/harness/` is only named: add its file there, and its name in `HarnessLogo.scala`.
+**Claude's is our own,** a C in a square: [Anthropic's guidelines](https://www.anthropic.com/legal/trademark-guidelines) want its logo approved beforehand.
 
 ### The overview, for the admins
 
