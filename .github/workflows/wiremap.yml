@@ -1,6 +1,6 @@
 # The Wiremap model (wiremap/) on a pull request: it still matches the repository, and one comment says what changes in
 # the architecture (https://ghostdogpr.github.io/wiremap/guide/ci.html). A problem fails the job: update wiremap/ with the
-# wiremap skill's Update mode (CLAUDE.md). The action runs on pull requests only: ci.yml checks the model on the rest.
+# wiremap skill's Update mode (CLAUDE.md). Every pull request, documentation too: an anchor can quote any file.
 name: Wiremap
 on: pull_request
 permissions:

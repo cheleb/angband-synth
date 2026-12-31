@@ -1802,5 +1802,5 @@ After three agents' pages opened by address, the fourth page never loaded.
 ## 120. A pull request shows what it changes in the architecture (2026-12-31)
 
 - **A check says the model is right, not what changed.** §36's job failed on a stale anchor, but a reviewer still had to read `wiremap/evidence.txt` to see a new service or call. [Wiremap's action](https://ghostdogpr.github.io/wiremap/guide/ci.html) (`.github/workflows/wiremap.yml`) runs the same check on a pull request, and keeps one comment with the nodes and edges added and removed. No comment when the architecture doesn't change.
-- **The action runs on pull requests only.** A push to `master`, the weekly run and the digest PR's dispatch keep `ci.yml`'s plain `wiremap check`: two pull requests that each pass can still break the model once both are merged.
+- **One check, not two.** The action runs on pull requests only, so `ci.yml`'s own `wiremap` job (§36) could have stayed for `master`. It's gone: the action checks a pull request merged with `master`, so the next one finds what two merged ones broke together, and a second version and checksum to bump isn't worth finding it sooner.
 - **Neither sees what the model leaves out.** A new call that nobody added to `wiremap/` passes and isn't in the comment. CLAUDE.md's rule and the reviewer still cover that.
