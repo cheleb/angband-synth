@@ -3,7 +3,7 @@ package dev.cheleb.angband.web.app.admin
 import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.Pages
 import dev.cheleb.angband.web.agentimage.*
-import dev.cheleb.angband.web.app.{ActionButton, Forms, UserPages}
+import dev.cheleb.angband.web.app.{ActionButton, Forms, HarnessLogo, UserPages}
 import dev.cheleb.angband.web.http.endpoints.AgentImageEndpoint
 import dev.cheleb.ziotapir.*
 import dev.cheleb.ziotapir.laminar.*
@@ -92,6 +92,7 @@ object ImagesPage:
       cls := "user-item image-item",
       div(
         cls := "agent-head",
+        HarnessLogo.all(i.harnesses),
         h2(i.image),
         UserPages.chip(if i.state == "inspecting" then "busy" else OrganizationsPage.tone(i.state), i.state),
         UserPages.chip("", if i.managed then "added here" else "configured")

@@ -1708,8 +1708,8 @@ object HttpApiSpec extends ZIOSpecDefault:
     test("the images: added, inspected again, removed by an admin; a profile only has a listed one with its harness") {
       def images(who: Browser)             = who.get("/api/agent-images").flatMap(a => read[AgentImages](a))
       def add(who: Browser, image: String) = who.post("/api/agent-images", NewAgentImage(image).toJson)
-      val full                             = "ghcr.io/acme/agent-other:2"
-      val named                            = sbt.copy(image = Some(full), harness = Some("other"))
+      val full                             = "ghcr.io/acme/agent-antigravity:2"
+      val named                            = sbt.copy(image = Some(full), harness = Some("antigravity"))
       for
         alices   <- signedIn(alice)
         bobs     <- signedIn(bob)
@@ -1745,7 +1745,7 @@ object HttpApiSpec extends ZIOSpecDefault:
         registry.status == 400 && registry.body.contains("registry"),
         empty.status == 400,
         applied.status == 200,
-        after.images.exists(i => i.image == full && i.harnesses == List("other") && i.profiles == List("imaged")),
+        after.images.exists(i => i.image == full && i.harnesses == List("antigravity") && i.profiles == List("imaged")),
         again.state == "inspecting",
         used.status == 409 && used.body.contains("imaged"),
         wrong.status == 200,
@@ -1794,7 +1794,7 @@ object HttpApiSpec extends ZIOSpecDefault:
     test("a profile names its harness: kept, applied, and its agents are offered its credentials only") {
       for
         alices  <- signedIn(alice)
-        named    = sbt.copy(harness = Some("other"))
+        named    = sbt.copy(harness = Some("antigravity"))
         _       <- saving(alices, "named", named)
         waiting <- profilesOf(alices)
         _       <- alices.post("/api/agent-profiles/named/apply")
@@ -1812,7 +1812,7 @@ object HttpApiSpec extends ZIOSpecDefault:
         def one(l: List[profiles.AgentProfile]) = l.find(_.name == "named")
         assertTrue(
           one(waiting).flatMap(_.saved).map(_.settings).contains(named),
-          one(live).flatMap(_.applied).exists(a => a.settings == named && a.harness.contains("other")),
+          one(live).flatMap(_.applied).exists(a => a.settings == named && a.harness.contains("antigravity")),
           choices.providersOf("named").map(_.name) == List("other"),
           choices.providersOf("repo-rw").map(_.name) == List("anthropic"),
           unknown.status == 400,
@@ -1832,7 +1832,7 @@ object HttpApiSpec extends ZIOSpecDefault:
           .fromJson[profiles.Boundary]
           .exists(b =>
             b.hosts.contains("github.com") && b.secrets.exists(_.contains("MAVEN")) &&
-              b.harnesses.exists(_.map(h => (h.name, h.default)) == List(("claude", true), ("other", false)))
+              b.harnesses.exists(_.map(h => (h.name, h.default)) == List(("claude", true), ("antigravity", false)))
           )
       )
     },

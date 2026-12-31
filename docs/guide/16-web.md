@@ -40,6 +40,11 @@ until that person puts it up, with their own rights and no more (T136b). Look at
 
 A refusal stays: asking again doesn't change it. `angband users add <handle>` is the way round it.
 
+### The harnesses' logos
+
+Agents, runs, repositories, images and profiles have their harness's logo before their name. A repository's are those of its triggers' profiles.
+A harness with no logo in `web/modules/client/public/img/harness/` is only named: add its file there, and its name in `HarnessLogo.scala`.
+
 ### The overview, for the admins
 
 *Admin*, in the header of an admin, leads to **Overview** (`/admin`): what needs them, each line leading to where it's dealt with. Beside it:

@@ -2,7 +2,7 @@ package dev.cheleb.angband.web.app.agent
 
 import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.agent.Agent
-import dev.cheleb.angband.web.app.{ActionButton, UserPages}
+import dev.cheleb.angband.web.app.{ActionButton, HarnessLogo, UserPages}
 import dev.cheleb.angband.web.http.endpoints.AgentEndpoint
 import dev.cheleb.ziotapir.*
 
@@ -51,6 +51,7 @@ object AgentsPage:
     li(
       div(
         cls := "agent-head",
+        child.maybe <-- agent.map(_.harness).distinct.map(_.flatMap(HarnessLogo(_))),
         h3(a(href := AgentParts.address(name), name)),
         child <-- agent.map(AgentParts.state)
       ),

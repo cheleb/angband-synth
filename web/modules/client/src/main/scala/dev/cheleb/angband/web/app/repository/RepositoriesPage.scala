@@ -1,8 +1,8 @@
 package dev.cheleb.angband.web.app.repository
 
 import com.raquo.laminar.api.L.*
-import dev.cheleb.angband.web.app.{ActionButton, Forms, RepositoryField, Session, UserPages}
-import dev.cheleb.angband.web.http.endpoints.RepositoryEndpoint
+import dev.cheleb.angband.web.app.{ActionButton, Forms, HarnessLogo, RepositoryField, Session, UserPages}
+import dev.cheleb.angband.web.http.endpoints.{AgentEndpoint, RepositoryEndpoint}
 import dev.cheleb.angband.web.onboarding.*
 import dev.cheleb.ziotapir.*
 import dev.cheleb.ziotapir.laminar.*
@@ -24,12 +24,21 @@ object RepositoriesPage:
     val found    = Var(Option.empty[List[Repository]])
     val error    = Var(Option.empty[String])
     val profiles = Var(List.empty[String])
-    val adding   = Var(false)
-    val list     = RepositoryEndpoint.list(())
-    val reload   = list.map(all => found.set(Some(all)))
+    // By profile. Without them, no logo.
+    val harnesses = Var(Map.empty[String, String])
+    val adding    = Var(false)
+    val list      = RepositoryEndpoint.list(())
+    val reload    = list.map(all => found.set(Some(all)))
     div(
       // Without their names, a form still shows those chosen before.
       onMountCallback(_ => RepositoryEndpoint.profiles(()).map(profiles.set).ignore.run),
+      onMountCallback(_ =>
+        AgentEndpoint
+          .choices(())
+          .map(c => harnesses.set(c.profiles.flatMap(p => p.harness.map(p.name -> _)).toMap))
+          .ignore
+          .run
+      ),
       UserPages.readAgain(list, found.writer.contramapSome, error.writer),
       p(
         cls := "agent-facts",
@@ -49,7 +58,7 @@ object RepositoriesPage:
       ul(
         children <-- found.signal
           .map(_.getOrElse(Nil))
-          .split(key)((_, _, one) => item(one, profiles.signal, reload))
+          .split(key)((_, _, one) => item(one, profiles.signal, harnesses.signal, reload))
       )
     )
 
@@ -90,6 +99,7 @@ object RepositoriesPage:
   private def item(
     repository: Signal[Repository],
     profiles: Signal[List[String]],
+    harnesses: Signal[Map[String, String]],
     reload: RIO[BackendClient, Unit]
   ): HtmlElement =
     // As it was when they pressed Change: a list read again meanwhile must not take away what they write.
@@ -97,24 +107,34 @@ object RepositoriesPage:
     val error   = Var(Option.empty[String])
     li(
       child <-- editing.signal.flatMapSwitch {
-        case Some(r) => Val(edit(r, profiles, reload, () => editing.set(None)))
+        case Some(r) => Val(edit(r, profiles, harnesses, reload, () => editing.set(None)))
         // Only when it changed: nor the button being pressed.
-        case None => repository.distinct.map(show(_, editing, error, reload))
+        case None => repository.distinct.map(show(_, harnesses, editing, error, reload))
       },
       ActionButton.errorText(error.signal)
     )
 
-  private def head(r: Repository): HtmlElement =
-    div(cls := "agent-head", h2(UserPages.repository(r.repository)), RepositoryParts.chips(r))
+  /**
+   * With the harnesses its triggers' runs have: what runs, else what waits.
+   */
+  private def head(r: Repository, harnesses: Signal[Map[String, String]]): HtmlElement =
+    val profiles = r.up.map(_.settings).orElse(r.saved.map(_.settings)).toList.flatMap(RepositoryParts.profiles)
+    div(
+      cls := "agent-head",
+      children <-- harnesses.map(of => HarnessLogo.all(profiles.flatMap(of.get))).distinct,
+      h2(UserPages.repository(r.repository)),
+      RepositoryParts.chips(r)
+    )
 
   private def show(
     r: Repository,
+    harnesses: Signal[Map[String, String]],
     editing: Var[Option[Repository]],
     error: Var[Option[String]],
     reload: RIO[BackendClient, Unit]
   ): HtmlElement =
     div(
-      head(r),
+      head(r, harnesses),
       facts(r),
       r.up.flatMap(_.detail).map(p(cls := "bad-text", _)),
       r.up
@@ -130,10 +150,11 @@ object RepositoriesPage:
       (r.saved, r.up) match
         case (Some(saved), Some(up)) if !up.settings.sameAs(saved.settings) =>
           List(
-            RepositoryParts.settings(Some("What runs"), up.settings),
-            RepositoryParts.settings(Some("What waits"), saved.settings)
+            RepositoryParts.settings(Some("What runs"), up.settings, harnesses),
+            RepositoryParts.settings(Some("What waits"), saved.settings, harnesses)
           )
-        case _ => r.up.map(_.settings).orElse(r.saved.map(_.settings)).map(RepositoryParts.settings(None, _)).toList
+        case _ =>
+          r.up.map(_.settings).orElse(r.saved.map(_.settings)).map(RepositoryParts.settings(None, _, harnesses)).toList
       ,
       div(cls := "request-actions", actions(r, editing, error, reload))
     )
@@ -219,11 +240,12 @@ object RepositoriesPage:
   private def edit(
     r: Repository,
     profiles: Signal[List[String]],
+    harnesses: Signal[Map[String, String]],
     reload: RIO[BackendClient, Unit],
     close: () => Unit
   ): HtmlElement =
     div(
-      head(r),
+      head(r, harnesses),
       SettingsForm(
         r.saved.map(_.settings).orElse(r.up.map(_.settings)).getOrElse(Settings(None, Nil)),
         profiles,

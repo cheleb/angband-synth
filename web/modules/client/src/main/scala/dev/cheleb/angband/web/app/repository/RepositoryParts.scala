@@ -43,7 +43,13 @@ object RepositoryParts:
       "."
     )
 
-  def settings(title: Option[String], settings: Settings): HtmlElement =
+  /** The profiles of its triggers' runs. */
+  def profiles(settings: Settings): List[String] = settings.triggers.flatMap(profileOf(settings, _))
+
+  private def profileOf(settings: Settings, trigger: Trigger) = trigger.profile.orElse(settings.profile)
+
+  /** `harnesses`: by profile. */
+  def settings(title: Option[String], settings: Settings, harnesses: Signal[Map[String, String]]): HtmlElement =
     div(
       cls := "repository-settings",
       title.map(h3(_)),
@@ -56,7 +62,13 @@ object RepositoryParts:
           dt("Command"),
           dd(pre(CommandText.show(t.command))),
           dt("Profile"),
-          dd(t.profile.orElse(settings.profile).getOrElse("none")),
+          dd(
+            profileOf(settings, t).getOrElse("none"),
+            child.maybe <-- harnesses
+              .map(of => profileOf(settings, t).flatMap(of.get))
+              .distinct
+              .map(_.map(h => span(s" · $h")))
+          ),
           dt("Runs as"),
           dd(runAs(t.runAs))
         )

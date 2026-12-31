@@ -3,6 +3,7 @@ package dev.cheleb.angband.web.app.agent
 import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.Pages
 import dev.cheleb.angband.web.agent.Agent
+import dev.cheleb.angband.web.app.HarnessLogo
 import dev.cheleb.angband.web.app.UserPages.*
 
 import java.time.OffsetDateTime
@@ -27,7 +28,7 @@ object AgentParts:
    * On the agent's page: why there's nothing to open, when there isn't.
    */
   def harness(agent: Agent): HtmlElement =
-    span(agent.harness.getOrElse("Not recorded: it started before Angband recorded it"))
+    agent.harness.fold(span("Not recorded: it started before Angband recorded it"))(HarnessLogo.named)
 
   /**
    * An expired grant is still `accepted`: the date says it.
