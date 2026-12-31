@@ -1,0 +1,17 @@
+# The Wiremap model (wiremap/) on a pull request: it still matches the repository, and one comment says what changes in
+# the architecture (https://ghostdogpr.github.io/wiremap/guide/ci.html). A problem fails the job: update wiremap/ with the
+# wiremap skill's Update mode (CLAUDE.md). The action runs on pull requests only: ci.yml checks the model on the rest.
+name: Wiremap
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write # the comment
+jobs:
+  wiremap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the merge commit and its parents, which the action compares
+      - uses: ghostdogpr/wiremap@v0.2.0

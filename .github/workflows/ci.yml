@@ -313,16 +313,11 @@ jobs:
 
   # The Wiremap model (wiremap/) still matches the repository: every anchor's snippet is where it says, and the files
   # are canonical. Every run, like secrets: an anchor can quote any file, a doc or go.mod included, and the check takes
-  # milliseconds. On a pull request, Wiremap's action runs the check, and reports what changes in the architecture: one
-  # comment, updated by later pushes, and none when nothing changes. The action runs on nothing but a pull request;
-  # a push, the weekly run and a dispatch (the digest PR's) run the check alone.
-  # The release is pinned by version and by its sha256 here, not the one published next to it. The action uses it, since
-  # it's on the PATH, unless the action needs a newer one: it would then download that itself, so bump both together.
+  # milliseconds. The release is pinned by version and by its sha256 here, not the one published next to it.
+  # Not on a pull request: Wiremap's action checks the model there, and says what changes (wiremap.yml). Bump both together.
   wiremap:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write # the comment
+    if: github.event_name != 'pull_request'
     env:
       WIREMAP_VERSION: v0.2.0
       WIREMAP_SHA256: 7f7c1396d93b4e1606e08a0872e1b6251fcbd076832effd406b03f1462f3e560 # wiremap-linux-x86_64.tar.gz
@@ -330,23 +325,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2 # a pull request's merge commit and its parents: the action compares them
       - name: install wiremap
         run: |
           curl -fsSL -o "$RUNNER_TEMP/wiremap.tar.gz" \
             "https://github.com/ghostdogpr/wiremap/releases/download/$WIREMAP_VERSION/wiremap-linux-x86_64.tar.gz"
           echo "$WIREMAP_SHA256  $RUNNER_TEMP/wiremap.tar.gz" | sha256sum -c -
-          mkdir "$RUNNER_TEMP/wiremap-bin"
-          tar -xzf "$RUNNER_TEMP/wiremap.tar.gz" -C "$RUNNER_TEMP/wiremap-bin" wiremap
-          "$RUNNER_TEMP/wiremap-bin/wiremap" --version
-          echo "$RUNNER_TEMP/wiremap-bin" >> "$GITHUB_PATH"
-      # A problem fails the job: update wiremap/ with the wiremap skill's Update mode (CLAUDE.md).
-      - name: the model matches the repository, and what the pull request changes in it
-        if: github.event_name == 'pull_request'
-        uses: ghostdogpr/wiremap@c2a14b55235247e24075c872d77b4efe776fba59 # v0.2.0
+          tar -xzf "$RUNNER_TEMP/wiremap.tar.gz" -C "$RUNNER_TEMP" wiremap
+          "$RUNNER_TEMP/wiremap" --version
       - name: the model matches the repository
-        if: github.event_name != 'pull_request'
-        run: wiremap check
+        run: |
+          # A problem fails the job: update wiremap/ with the wiremap skill's Update mode (CLAUDE.md).
+          "$RUNNER_TEMP/wiremap" check
 
   chart:
     runs-on: ubuntu-latest
