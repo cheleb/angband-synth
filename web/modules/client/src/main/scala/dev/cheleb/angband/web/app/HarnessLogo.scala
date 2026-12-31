@@ -3,8 +3,9 @@ package dev.cheleb.angband.web.app
 import com.raquo.laminar.api.L.*
 
 /**
- * A harness's logo, beside what runs it. One that has none here is named by the
- * text only: angband-api may know harnesses this page doesn't.
+ * A harness's icon, beside what runs it: its logo where its owner lets us, or
+ * one of our own. One that has none here is named by the text only: angband-api
+ * may know harnesses this page doesn't.
  */
 object HarnessLogo:
 
