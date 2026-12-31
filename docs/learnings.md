@@ -1798,3 +1798,9 @@ After three agents' pages opened by address, the fourth page never loaded.
   prepares the run, so the reason lands on the issue. An image still being inspected is the one case worth trying again.
 - **A profile saved with `kubectl` could stop everyone's agents:** one that held a provider's credential was refused at each reading of *all* the profiles. What the
   reader refuses, the admission policy must refuse first.
+
+## 120. A pull request shows what it changes in the architecture (2026-12-31)
+
+- **A check says the model is right, not what changed.** §36's job failed on a stale anchor, but a reviewer still had to read `wiremap/evidence.txt` to see a new service or call. On a pull request the job now runs [Wiremap's action](https://ghostdogpr.github.io/wiremap/guide/ci.html): the same check, and one comment with the nodes and edges added and removed. No comment when the architecture doesn't change.
+- **An action pinned by commit can still download something that isn't.** The action fetches its binary from a release and checks it against the `.sha256` published beside it, the case §36 warns about, in a job that may now write to pull requests. It runs a `wiremap` found on the PATH instead when that one is recent enough, so the job installs ours first, checked against the sha256 we keep.
+- **Neither sees what the model leaves out.** A new call that nobody added to `wiremap/` passes and isn't in the comment. CLAUDE.md's rule and the reviewer still cover that.
