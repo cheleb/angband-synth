@@ -6,7 +6,7 @@ import dev.cheleb.angband.web.agentimage.{AgentImage, AgentImages}
 import dev.cheleb.angband.web.agentprofile.*
 import dev.cheleb.angband.web.agentprofile.Status as ProfileStatus
 import dev.cheleb.angband.web.app.Forms.field
-import dev.cheleb.angband.web.app.{ActionButton, Forms, Session, UserPages}
+import dev.cheleb.angband.web.app.{ActionButton, Forms, HarnessLogo, Session, UserPages}
 import dev.cheleb.angband.web.http.endpoints.{AgentImageEndpoint, AgentProfileEndpoint}
 import dev.cheleb.ziotapir.*
 import dev.cheleb.ziotapir.laminar.*
@@ -119,7 +119,12 @@ object ProfilesPage:
     val error   = Var(Option.empty[String])
     div(
       cls := "user-item profile-item",
-      div(cls := "agent-head", h2(profile.name), chip(profile.status)),
+      div(
+        cls := "agent-head",
+        child.maybe <-- boundary.map(b => harnessOf(profile, b)).distinct.map(_.flatMap(HarnessLogo(_))),
+        h2(profile.name),
+        chip(profile.status)
+      ),
       child <-- editing.signal.map {
         case true =>
           form(
@@ -138,6 +143,15 @@ object ProfilesPage:
           )
       }
     )
+
+  /**
+   * What its agents run now; or will, when it's only saved.
+   */
+  private def harnessOf(profile: AgentProfile, boundary: Boundary): Option[String] =
+    profile.applied
+      .flatMap(a => a.harness.orElse(a.settings.harness))
+      .orElse(profile.saved.filter(_ => profile.applied.isEmpty).flatMap(_.settings.harness))
+      .orElse(boundary.harnesses.flatMap(_.find(_.default)).map(_.name))
 
   /**
    * Changes to what is applied are begun with the first save. The

@@ -661,9 +661,9 @@ final class FakeAngbandApi private (
 
   /**
    * The images agents may run (plans/agent-image-list.md). What an inspection
-   * finds is in the name: one with `other` has that harness, one with `both`
-   * has both, one with `broken` is refused, and any other has claude. The
-   * answer says `inspecting`, the list what was found.
+   * finds is in the name: one with `antigravity` has that harness, one with
+   * `both` has both, one with `broken` is refused, and any other has claude.
+   * The answer says `inspecting`, the list what was found.
    */
   private val agentImages = AngbandApi.agentImages
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
@@ -974,9 +974,10 @@ object FakeAngbandApi:
 
   /**
    * Two harnesses, each with its provider, so that the pages show the choice
-   * and keep the two apart. `other` is made up.
+   * and keep the two apart. The provider `other` is made up.
    */
-  val harnesses = List(Harness("claude", Some(true), List("anthropic")), Harness("other", Some(false), List("other")))
+  val harnesses =
+    List(Harness("claude", Some(true), List("anthropic")), Harness("antigravity", Some(false), List("other")))
 
   private def credentialsOf(harness: String) = harnesses.find(_.name == harness).map(_.credentials).getOrElse(Nil)
 
@@ -1097,8 +1098,8 @@ object FakeAngbandApi:
       known.copy(
         contract = Some(2),
         harnesses = Some(
-          if full.contains("both") then List("claude", "other")
-          else if full.contains("other") then List("other")
+          if full.contains("both") then List("antigravity", "claude")
+          else if full.contains("antigravity") then List("antigravity")
           else List("claude")
         ),
         digest = Some("sha256:" + "%08x".format(full.hashCode) * 8),
@@ -1110,12 +1111,12 @@ object FakeAngbandApi:
    */
   private val registries = List("docker.io/", "example.org/", "ghcr.io/")
 
-  val defaultImages = Map("claude" -> "example.org/agent:1", "other" -> "example.org/agent-other:1")
+  val defaultImages = Map("claude" -> "example.org/agent:1", "antigravity" -> "example.org/agent-antigravity:1")
 
   val knownImages = List(
     inspected("angband/orca:dev", managed = false),
     inspected("example.org/agent:1", managed = false),
-    inspected("example.org/agent-other:1", managed = false),
+    inspected("example.org/agent-antigravity:1", managed = false),
     inspected("ghcr.io/acme/agent-broken:1", managed = true)
   )
 
@@ -1435,7 +1436,7 @@ object FakeAngbandApi:
           this
         )
       else if d.harness.exists(h => !harnesses.exists(_.name == h)) then
-        (Left(problem(400, "invalid", s"no harness ${d.harness.mkString} (the cluster has claude, other)")), this)
+        (Left(problem(400, "invalid", s"no harness ${d.harness.mkString} (the cluster has claude, antigravity)")), this)
       else if d.triggers.contains(true) && secrets.contains("CLAUDE_OAUTH") then
         (
           Left(problem(400, "invalid", "CLAUDE_OAUTH is a person's secret: a profile triggers may use holds none")),
@@ -1810,7 +1811,7 @@ private def runSamples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
     run("orca-m2c8v", "failed", 90, 31).copy(exitCode = Some(1)),
     run("orca-h5t0s", "deadlineExceeded", 80, 3600).copy(reason = Some(FakeAngbandApi.gone)),
     run("orca-x7k2p", "running", 2, 120).copy(trigger = issue),
-    Run("silmaril-b3w6n", "angband/silmaril", "pending", harness = Some("other"))
+    Run("silmaril-b3w6n", "angband/silmaril", "pending", harness = Some("antigravity"))
   ) *>
     fake.organizationRuns(
       run("palantir-58c2k", "succeeded", 300, 412).copy(exitCode = Some(0), trigger = issue),
@@ -1830,7 +1831,7 @@ private def agentSamples(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
   fake.agents(
     alice,
     orca,
-    agentOf("silmaril", "angband/silmaril", "starting", harness = Some("other"))
+    agentOf("silmaril", "angband/silmaril", "starting", harness = Some("antigravity"))
       .copy(detail = Some("pulling its image")),
     // From before Angband recorded harnesses.
     agentOf("palantir", "angband/palantir", expiresAt = Some(now.minusMinutes(20)), harness = None),

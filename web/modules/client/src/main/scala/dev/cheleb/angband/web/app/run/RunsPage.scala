@@ -1,7 +1,7 @@
 package dev.cheleb.angband.web.app.run
 
 import com.raquo.laminar.api.L.*
-import dev.cheleb.angband.web.app.{ActionButton, Session, UserPages}
+import dev.cheleb.angband.web.app.{ActionButton, HarnessLogo, Session, UserPages}
 import dev.cheleb.angband.web.http.endpoints.RunEndpoint
 import dev.cheleb.angband.web.run.{Run, RunOwner}
 import dev.cheleb.ziotapir.*
@@ -60,7 +60,12 @@ object RunsPage:
 
   private def item(owner: RunOwner, name: String, run: Signal[Run]): HtmlElement =
     li(
-      div(cls := "agent-head", h2(a(href := RunParts.address(owner, name), name)), child <-- run.map(RunParts.state)),
+      div(
+        cls := "agent-head",
+        child.maybe <-- run.map(_.harness).distinct.map(_.flatMap(HarnessLogo(_))),
+        h2(a(href := RunParts.address(owner, name), name)),
+        child <-- run.map(RunParts.state)
+      ),
       p(
         cls := "agent-facts",
         child <-- run.map(r => UserPages.repository(r.repository)),

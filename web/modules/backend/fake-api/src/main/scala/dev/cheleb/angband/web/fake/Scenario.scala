@@ -78,7 +78,7 @@ private def busy(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
       Some(now.minusMinutes(37L * i + 10)),
       Some(60 + (i * 97) % 1800),
       exitCode = Some(0),
-      harness = Some(if i % 5 == 0 then "other" else "claude")
+      harness = Some(if i % 5 == 0 then "antigravity" else "claude")
     )
     if i < 2 then done.copy(state = "running", durationSeconds = Some(30 + 60 * i), exitCode = None, trigger = issue)
     else

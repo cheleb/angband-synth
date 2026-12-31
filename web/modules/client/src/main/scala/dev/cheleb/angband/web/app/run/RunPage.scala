@@ -1,7 +1,7 @@
 package dev.cheleb.angband.web.app.run
 
 import com.raquo.laminar.api.L.*
-import dev.cheleb.angband.web.app.{ActionButton, Forms, UserPages}
+import dev.cheleb.angband.web.app.{ActionButton, Forms, HarnessLogo, UserPages}
 import dev.cheleb.angband.web.http.endpoints.RunEndpoint
 import dev.cheleb.angband.web.run.{Run, RunOwner}
 import dev.cheleb.ziotapir.*
@@ -71,7 +71,7 @@ object RunPage:
       cls := "agent-sheet",
       UserPages.field("State", span(RunParts.state(run), run.reason.map(r => s" $r"))),
       UserPages.field("Repository", UserPages.repository(run.repository)),
-      run.harness.map(h => UserPages.field("Harness", span(h))),
+      run.harness.map(h => UserPages.field("Harness", HarnessLogo.named(h))),
       RunParts.issue(run).map(UserPages.field("Started by", _)),
       UserPages.field("Started", span(RunParts.when(run))),
       Option.when(run.durationSeconds.nonEmpty)(

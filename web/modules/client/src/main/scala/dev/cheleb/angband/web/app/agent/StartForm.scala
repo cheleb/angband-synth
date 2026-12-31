@@ -2,7 +2,7 @@ package dev.cheleb.angband.web.app.agent
 
 import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.agent.*
-import dev.cheleb.angband.web.app.{ActionButton, Forms, RepositoryField}
+import dev.cheleb.angband.web.app.{ActionButton, Forms, HarnessLogo, RepositoryField}
 import dev.cheleb.angband.web.http.endpoints.AgentEndpoint
 import dev.cheleb.ziotapir.*
 import dev.cheleb.ziotapir.laminar.*
@@ -129,7 +129,7 @@ object StartForm:
 
   private def reach(profile: Profile): HtmlElement =
     small(
-      profile.harness.fold("")(h => s"Runs $h. "),
+      profile.harness.map(h => span("Runs ", HarnessLogo.named(h), ". ")),
       s"Uses ${if profile.secrets.isEmpty then "no secret" else profile.secrets.mkString(", ")}. ",
       s"Reaches ${if profile.hosts.isEmpty then "nothing" else profile.hosts.mkString(", ")}."
     )

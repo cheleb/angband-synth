@@ -1207,6 +1207,20 @@ body:has(.agents-page) header.app-header a {
   align-items: center;
 }
 
+/* A harness's logo: beside a name in a heading, smaller in a line of text. */
+.harness-logo {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.harness-named .harness-logo {
+  width: 1.1em;
+  height: 1.1em;
+  margin-right: 0.35em;
+  vertical-align: -0.15em;
+}
+
 .agent-facts,
 .agent-detail {
   margin: 0.5rem 0 0;
