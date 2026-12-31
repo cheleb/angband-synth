@@ -320,8 +320,9 @@ func (c *Controller) runAs(ctx context.Context, t *trigger.Trigger, actor, owner
 	}
 	ns := agent.UserNamespace(u.ID)
 	credentials, prefs, err := c.Runs.Credentials(ctx, ns, t.Profile)
-	if r, ok := agent.RefusalOf(err); ok {
-		// The profile is gone, or its harness is: an admin's to fix, not retried.
+	if r, ok := agent.RefusalOf(err); ok && r.Kind != agent.Unavailable {
+		// The profile is gone, or its harness is, or its image isn't one agents may run: an admin's to fix, not retried. An
+		// image still being inspected is.
 		return target{}, fmt.Sprintf("the label `%s` can't start a run: %s", t.Label, r.Msg), nil
 	}
 	if pe := (*PreferenceError)(nil); errors.As(err, &pe) {

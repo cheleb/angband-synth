@@ -34,8 +34,9 @@ func TestHarnesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Version != agent.ConfigVersion {
-		t.Errorf("format %d, want %d", c.Version, agent.ConfigVersion)
+	// 7 only where the list of images is enforced (TestImagesEnforced).
+	if c.Version != 6 || c.EnforcesImages() {
+		t.Errorf("format %d, enforced %v; want 6, not", c.Version, c.EnforcesImages())
 	}
 	for name, want := range map[string]struct{ provider, image string }{
 		"":            {"anthropic", "angband-e2e-agent:e2e"},

@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -8,6 +10,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
+
+	"github.com/cheleb/angband-synth/api/v1alpha1"
 )
 
 // The images agents may run (plans/agent-image-list.md): AgentImage objects, each inspected by angband-users. Here is
@@ -125,4 +134,57 @@ func ParseInspection(message string) (ImageContents, error) {
 	}
 	slices.Sort(out.Harnesses)
 	return out, nil
+}
+
+// ImageRules is the cluster's rule on images (format version 7; the chart's agents.images).
+type ImageRules struct {
+	// Enforce: agents and runs start on listed images only, each ready and with the profile's harness.
+	Enforce bool `json:"enforce"`
+}
+
+// EnforcesImages says whether agents run the listed images only.
+func (c *Config) EnforcesImages() bool { return c.Images != nil && c.Images.Enforce }
+
+// CheckImage refuses a profile whose image isn't in the list, isn't ready, or hasn't the profile's harness, where the
+// cluster enforces it. A ready one is from a registry that is allowed: angband-users says so when it isn't any more.
+func (c *Config) CheckImage(ctx context.Context, dyn dynamic.Interface, p Profile) error {
+	if !c.EnforcesImages() {
+		return nil
+	}
+	image, err := c.ImageOf(p)
+	if err != nil {
+		return err
+	}
+	full, err := FullImage(image)
+	if err != nil {
+		return err
+	}
+	l, err := dyn.Resource(v1alpha1.AgentImageResource).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("the images agents may run (AgentImage objects): %w", err)
+	}
+	for i := range l.Items {
+		var o v1alpha1.AgentImage
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(l.Items[i].Object, &o); err != nil {
+			return fmt.Errorf("AgentImage %s: %w", l.Items[i].GetName(), err)
+		}
+		if o.Spec.Image == full {
+			return fits(&o, cmp.Or(p.Harness, DefaultHarness))
+		}
+	}
+	return refuse(Invalid, "image %s isn't one agents may run: an admin adds it with `angband images add %s`", full, full)
+}
+
+// fits says whether a listed image runs agents on this harness.
+func fits(o *v1alpha1.AgentImage, harness string) error {
+	r := meta.FindStatusCondition(o.Status.Conditions, "Ready")
+	switch {
+	case r == nil || r.ObservedGeneration != o.Generation || r.Status == metav1.ConditionUnknown:
+		return refuse(Unavailable, "image %s is still being inspected: try again in a moment", o.Spec.Image)
+	case r.Status != metav1.ConditionTrue:
+		return refuse(Invalid, "image %s can't run agents: %s", o.Spec.Image, r.Message)
+	case !slices.Contains(o.Status.Harnesses, harness):
+		return refuse(Invalid, "image %s hasn't the harness %s: it has %s", o.Spec.Image, harness, strings.Join(o.Status.Harnesses, ", "))
+	}
+	return nil
 }

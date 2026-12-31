@@ -3,11 +3,13 @@
 {{- range .Values.providers }}{{ $hosts = append $hosts .host }}{{ end -}}
 # The agents' defaults, read by the CLI (angband up) from the agents' namespace: internal/agent.Config. version is
 # the format (2: a profile may set its workspace size; 3: the runs' defaults; 4: the credentials; 5: no profiles, which
-# are Profile objects, below; 6: the harnesses): the CLI refuses one it doesn't know. In the shared namespace;
+# are Profile objects, below; 6: the harnesses; 7: the rule on images, written only when it's on, so that older services and
+# CLIs go on until then): the CLI refuses one it doesn't know. In the shared namespace;
 # angband-users copies it into each user's.
 {{- $harnesses := include "angband.harnesses" . | fromJson }}
+{{- $enforce := (.Values.agents.images | default dict).enforce | default false }}
 {{- $config := dict
-      "version" 6
+      "version" (ternary 7 6 $enforce)
       "image" .Values.agents.image
       "imagePullPolicy" .Values.agents.imagePullPolicy
       "caBundle" "angband-ca"
@@ -19,8 +21,9 @@
       "workspace" .Values.agents.workspace
       "runs" .Values.agents.runs
       "credentials" .Values.agents.credentials
-      "harnesses" $harnesses
-      | toYaml }}
+      "harnesses" $harnesses }}
+{{- if $enforce }}{{ $_ := set $config "images" (dict "enforce" true) }}{{ end }}
+{{- $config = toYaml $config }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -70,8 +73,18 @@ spec:
   {{- end }}
 {{- end }}
 {{- /* What a Profile may hold beyond its own schema: a harness and hosts the cluster has, secrets among the catalog's when the
-chart writes it (else angband-authz refuses a grant of one it hasn't), and no person's secret in one that triggers use.
+chart writes it (else angband-authz refuses a grant of one it hasn't), and no person's secret in one that triggers use; no
+credential's secret or variable (chosen apart), no host that only another harness's credentials use (foreign.<harness>), and an
+image of its own when its harness has none (imageless). internal/agent.CheckProfile says the same.
 The admission policy angband-profiles reads this ConfigMap; it holds for whoever writes a Profile, kubectl included. */}}
+{{- $credSecrets := list }}{{ $credEnv := list }}{{ $credHosts := dict }}
+{{- range $prov, $c := .Values.agents.credentials }}
+{{- $hs := list }}
+{{- range $_, $x := $c.choices }}{{ $credSecrets = append $credSecrets $x.secret }}{{ $credEnv = concat $credEnv (keys $x.env) }}{{ $hs = concat $hs $x.hosts }}{{ end }}
+{{- $_ := set $credHosts $prov $hs }}
+{{- end }}
+{{- $imageless := list }}
+{{- range $h, $x := $harnesses }}{{ if and (ne $h "claude") (not $x.image) }}{{ $imageless = append $imageless $h }}{{ end }}{{ end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -84,6 +97,15 @@ data:
   harnesses: {{ keys $harnesses | sortAlpha | join "," | quote }}
   catalog: {{ ternary (keys .Values.catalog.secrets | sortAlpha | join ",") "" .Values.catalog.create | quote }}
   personal: {{ append (include "angband.personalKeys" . | fromJsonArray) "CLAUDE_OAUTH" | uniq | sortAlpha | join "," | quote }}
+  credentialSecrets: {{ $credSecrets | uniq | sortAlpha | join "," | quote }}
+  credentialEnv: {{ $credEnv | uniq | sortAlpha | join "," | quote }}
+  imageless: {{ $imageless | sortAlpha | join "," | quote }}
+{{- range $h, $x := $harnesses }}
+{{- $own := list }}{{ $foreign := list }}
+{{- range $x.credentials }}{{ $own = concat $own (index $credHosts .) }}{{ end }}
+{{- range $_, $hs := $credHosts }}{{ range $hs }}{{ if not (has . $own) }}{{ $foreign = append $foreign . }}{{ end }}{{ end }}{{ end }}
+  foreign.{{ $h }}: {{ $foreign | uniq | sortAlpha | join "," | quote }}
+{{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -99,6 +121,8 @@ spec:
   variables:
   - {name: hosts, expression: "params.data.hosts.split(',')"}
   - {name: personal, expression: "params.data.personal.split(',')"}
+  - {name: harness, expression: "object.spec.?harness.orValue('claude')"}
+  - {name: foreign, expression: "('foreign.' + variables.harness) in params.data ? params.data['foreign.' + variables.harness].split(',') : []"}
   validations:
   - expression: "object.spec.hosts.all(h, h in variables.hosts)"
     messageExpression: "'hosts: only those of the providers (' + params.data.hosts + '): ' + object.spec.hosts.filter(h, !(h in variables.hosts)).join(', ') + ' is none'"
@@ -111,6 +135,18 @@ spec:
     reason: Invalid
   - expression: "!has(object.spec.triggers) || !object.spec.triggers || !has(object.spec.secrets) || !object.spec.secrets.exists(s, s in variables.personal)"
     message: "a profile triggers may use holds no person's secret: not for unattended runs"
+    reason: Invalid
+  - expression: "!object.spec.?secrets.orValue([]).exists(s, s in params.data.credentialSecrets.split(','))"
+    messageExpression: "'secrets: a provider\\'s credential (' + params.data.credentialSecrets + ') is chosen for each agent, not in a profile'"
+    reason: Invalid
+  - expression: "!object.spec.?env.orValue([]).exists(e, e.name in params.data.credentialEnv.split(','))"
+    messageExpression: "'env: the variables of a provider\\'s credential (' + params.data.credentialEnv + ') are set with it, not in a profile'"
+    reason: Invalid
+  - expression: "!object.spec.hosts.exists(h, h in variables.foreign)"
+    messageExpression: "'hosts: ' + object.spec.hosts.filter(h, h in variables.foreign).join(', ') + ' is for credentials the harness ' + variables.harness + ' does not use'"
+    reason: Invalid
+  - expression: "object.spec.?image.orValue('') != '' || !(variables.harness in params.data.imageless.split(','))"
+    messageExpression: "'image: the harness ' + variables.harness + ' has none of its own: name one'"
     reason: Invalid
 ---
 apiVersion: admissionregistration.k8s.io/v1

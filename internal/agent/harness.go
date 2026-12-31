@@ -81,6 +81,26 @@ func (c *Config) CredentialsOf(p Profile) (Credentials, error) {
 	return out, nil
 }
 
+// checkHosts refuses a profile a host that only another harness's credentials use: its agents have none for it.
+func (c *Config) checkHosts(p Profile) error {
+	name, _, err := c.harness(p)
+	if err != nil {
+		return err
+	}
+	own, err := c.CredentialsOf(p)
+	if err != nil {
+		return err
+	}
+	for _, h := range p.Hosts {
+		if prov, ok := c.Credentials.reaches(h); ok {
+			if _, mine := own.reaches(h); !mine {
+				return refuse(Invalid, "host %s is for %s credentials, which the harness %s doesn't use", h, prov, name)
+			}
+		}
+	}
+	return nil
+}
+
 // ImageOf is the image an agent with this profile runs: the profile's, else its harness's, else the cluster's, which
 // is the default harness's.
 func (c *Config) ImageOf(p Profile) (string, error) {

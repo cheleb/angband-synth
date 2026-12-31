@@ -59,6 +59,9 @@ func (c *Client) StartRun(ctx context.Context, o RunOptions) (name string, err e
 	if err != nil {
 		return "", err
 	}
+	if err := cfg.CheckImage(ctx, c.Dyn, profile); err != nil {
+		return "", err
+	}
 	project, err := c.googleEnv(ctx, creds, creds.Chosen(o.Credentials), o.Owner)
 	if err != nil {
 		return "", err

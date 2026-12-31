@@ -71,7 +71,11 @@ func (c *cli) listImages(ctx context.Context, a api) int {
 	}
 	_ = w.Flush()
 	for _, u := range l.Unlisted {
-		fmt.Fprintf(c.stderr, "not in the list: %s, the image of %s: angband images add %s\n", u.Image, strings.Join(u.Profiles, ", "), u.Image)
+		so := ""
+		if l.Enforced {
+			so = ", so no agent starts there"
+		}
+		fmt.Fprintf(c.stderr, "not in the list: %s, the image of %s%s: angband images add %s\n", u.Image, strings.Join(u.Profiles, ", "), so, u.Image)
 	}
 	return 0
 }

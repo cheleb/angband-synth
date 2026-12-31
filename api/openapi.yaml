@@ -860,7 +860,7 @@ paths:
       summary: The images agents may run, and the harnesses each one has
       description: |
         Those Angband's configuration names, and those an admin added (`managed`). `unlisted` are the images profiles name
-        that aren't among them.
+        that aren't among them: where the list is `enforced`, no agent starts with those profiles.
       responses:
         '200':
           description: The images, by name.
@@ -1705,8 +1705,11 @@ components:
 
     AgentImageList:
       type: object
-      required: [images, unlisted]
+      required: [images, unlisted, enforced]
       properties:
+        enforced:
+          type: boolean
+          description: Whether agents and runs start on these images only, each `ready` and with the profile's harness.
         images:
           type: array
           items: {$ref: '#/components/schemas/AgentImage'}
