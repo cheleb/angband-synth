@@ -1,7 +1,6 @@
 package dev.cheleb.angband.web.app.repository
 
 import com.raquo.laminar.api.L.*
-import dev.cheleb.angband.web.app.HarnessLogo
 import dev.cheleb.angband.web.app.UserPages.{chip, outside}
 import dev.cheleb.angband.web.onboarding.*
 
@@ -68,7 +67,7 @@ object RepositoryParts:
             child.maybe <-- harnesses
               .map(of => profileOf(settings, t).flatMap(of.get))
               .distinct
-              .map(_.map(h => span(" · ", HarnessLogo.named(h))))
+              .map(_.map(h => span(s" · $h")))
           ),
           dt("Runs as"),
           dd(runAs(t.runAs))
