@@ -88,6 +88,10 @@ telemetry:
 agents:
   image: angband-agent-claude:dev
   imagePullPolicy: Never
+  # Built here, so each by its name: docker.io/library alone would allow all of Docker Hub's official images.
+  images:
+    registries: [docker.io/library/angband-agent-claude, docker.io/library/angband-agent-claude-orca,
+                 docker.io/library/angband-agent-antigravity, docker.io/library/angband-agent-antigravity-orca]
   git: {name: angband-spike, email: angband-spike@users.noreply.github.com}
   # Antigravity (agy), next to claude (docs/guide/17-antigravity.md): each person's own Gemini key. An agent gets it with a
   # profile on this harness; the image is built here, like claude's (make images in angband-harnesses).

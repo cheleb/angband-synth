@@ -129,6 +129,7 @@ cache:
 agents:
   image: angband-e2e-agent:e2e
   imagePullPolicy: Never
+  images: {registries: [docker.io/library]}                        # the images kind has, and nothing else (T168)
   git: {name: angband-e2e, email: angband-e2e@users.noreply.github.com}
   # A second harness, as an environment adds one (docs/guide/17-antigravity.md, T161): its image is the tests' own, under
   # another name (setup.sh), with no agy in it.

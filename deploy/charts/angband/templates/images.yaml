@@ -1,0 +1,132 @@
+{{- /*
+The images agents may run (plans/agent-image-list.md): AgentImage objects, inspected by angband-users. Those the
+configuration names are here, one object each; an admin adds others through angband-api. Where any of them may come from is
+agents.images.registries, for kubectl too.
+*/ -}}
+{{- $labels := include "angband.labels" . -}}
+{{- $r := .Values.reconciler -}}
+{{- $ns := .Values.namespaces.images -}}
+{{- $sa := printf "system:serviceaccount:%s:%s" .Values.namespaces.egress $r.name -}}
+{{- $registries := include "angband.imageRegistries" . | fromJsonArray -}}
+{{- range include "angband.agentImages" . | fromJsonArray }}
+---
+apiVersion: angband.io/v1alpha1
+kind: AgentImage
+metadata:
+  name: {{ include "angband.agentImageName" . }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  image: {{ . | quote }}
+{{- end }}
+---
+# What the policy below holds every AgentImage to. An entry is a registry or a path in one; none: any.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: angband-images
+  namespace: {{ .Values.namespaces.agents }}
+  labels: {{- $labels | nindent 4 }}
+data:
+  registries: {{ $registries | join "," | quote }}
+---
+# An entry allows itself and what is under it, by whole path parts (internal/agent.ImageAllowed says the same): after it
+# comes a /, or the tag or digest, where no / may follow (ghcr.io doesn't allow ghcr.io:8443/x).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: angband-images
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [angband.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [agentimages]}
+  validations:
+  - expression: >-
+      params.data.registries == '' || params.data.registries.split(',').exists(r, object.spec.image.startsWith(r + '/') ||
+      (object.spec.image.startsWith(r + ':') || object.spec.image.startsWith(r + '@')) && !object.spec.image.substring(size(r)).contains('/'))
+    messageExpression: "'image: ' + object.spec.image + ' is from none of the registries allowed (' + params.data.registries + '): the chart\\'s agents.images.registries says which'"
+    reason: Invalid
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: angband-images
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: angband-images
+  validationActions: [Deny]
+  paramRef:
+    name: angband-images
+    namespace: {{ .Values.namespaces.agents }}
+    parameterNotFoundAction: Deny
+---
+# The inspections: angband-users starts a pod on each image, in a namespace with nothing else in it, reads how it ended, and
+# deletes it. No logs, no exec: what the pod found is in its status.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $r.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+- {apiGroups: [""], resources: [pods], verbs: [get, list, watch, create, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $r.name }}
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $r.name }}}
+subjects:
+- {kind: ServiceAccount, name: {{ $r.name }}, namespace: {{ .Values.namespaces.egress }}}
+---
+# What a pod there may be, on top of Pod Security's restricted: an inspection of angband-users', with nothing to find in it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: angband-image-inspections
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $ns }}}}
+    resourceRules:
+    - {apiGroups: [""], apiVersions: ["*"], operations: [CREATE], resources: [pods]}
+  validations:
+  - expression: "request.userInfo.username == '{{ $sa }}'"
+    message: "only {{ $r.name }}'s inspections of agent images run here"
+  - expression: >-
+      has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
+      object.spec.?serviceAccountName.orValue('default') in ['', 'default'] && size(object.spec.?volumes.orValue([])) == 0
+    message: "an inspection has no token, no account of its own and no volume"
+  - expression: >-
+      size(object.spec.containers) == 1 && size(object.spec.?initContainers.orValue([])) == 0 &&
+      object.spec.containers.all(c, size(c.?env.orValue([])) == 0 && size(c.?envFrom.orValue([])) == 0)
+    message: "an inspection is one container, with no variable"
+  - expression: "object.spec.?activeDeadlineSeconds.orValue(3600) <= 600 && object.spec.restartPolicy == 'Never'"
+    message: "an inspection ends within 10 minutes"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: angband-image-inspections
+  labels: {{- $labels | nindent 4 }}
+spec:
+  policyName: angband-image-inspections
+  validationActions: [Deny]
+{{- if .Values.networkPolicies.enabled }}
+---
+# Nothing in, nothing out: the node pulls the image, not the pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{ $ns }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+{{- end }}

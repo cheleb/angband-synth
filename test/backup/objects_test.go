@@ -62,7 +62,7 @@ func start(t *testing.T) cluster {
 }
 
 func (c cluster) resource(kind string) dynamic.ResourceInterface {
-	plural := map[string]string{"User": "users", "Profile": "profiles", "Repository": "repositories",
+	plural := map[string]string{"User": "users", "Profile": "profiles", "AgentImage": "agentimages", "Repository": "repositories",
 		"GitHubInstallation": "githubinstallations", "AnthropicOrganization": "anthropicorganizations", "GoogleCloudProject": "googlecloudprojects"}[kind]
 	return c.dyn.Resource(schema.GroupVersionResource{Group: "angband.io", Version: "v1alpha1", Resource: plural})
 }
@@ -158,12 +158,14 @@ func TestObjects(t *testing.T) {
 	c.create(t, "User", webUser, nil, nil, map[string]any{"githubId": int64(2), "github": "bob", "state": "suspended"})
 	c.create(t, "Profile", "from-chart", helm, nil, map[string]any{"hosts": []any{"github.com"}})
 	c.create(t, "Profile", "declared", nil, nil, map[string]any{"hosts": []any{"github.com"}, "declaredBy": chartUser})
+	c.create(t, "AgentImage", "chart-image", helm, nil, map[string]any{"image": "docker.io/library/chart:dev"})
+	c.create(t, "AgentImage", "added", map[string]string{"angband.io/created-by": "angband-api"}, nil, map[string]any{"image": "ghcr.io/acme/agent:v1"})
 	// An argument with what a shell or a line-by-line reader would spoil.
 	command := []any{"claude", "-p", "{{.Task}}\n\"it's\" $HOME \\n é"}
 	c.create(t, "Repository", "org-a.app", nil, nil, map[string]any{"repository": "Org-A/app", "declaredBy": webUser, "profile": "declared",
 		"triggers": []any{map[string]any{"label": "go", "command": command}}})
 
-	declared := [][2]string{{"AnthropicOrganization", "anth"}, {"GoogleCloudProject", "gcp"}, {"GitHubInstallation", "org-a"}, {"User", webUser}, {"Profile", "declared"}, {"Repository", "org-a.app"}}
+	declared := [][2]string{{"AnthropicOrganization", "anth"}, {"GoogleCloudProject", "gcp"}, {"GitHubInstallation", "org-a"}, {"User", webUser}, {"AgentImage", "added"}, {"Profile", "declared"}, {"Repository", "org-a.app"}}
 	before := map[string]*unstructured.Unstructured{}
 	for _, d := range declared {
 		before[d[0]] = c.get(t, d[0], d[1])
@@ -190,7 +192,7 @@ func TestObjects(t *testing.T) {
 				t.Errorf("%s: the cluster's own fields are in the file", o.GetName())
 			}
 		}
-		want := []string{"AnthropicOrganization/anth", "GoogleCloudProject/gcp", "GitHubInstallation/org-a", "User/" + chartUser, "User/" + webUser, "Profile/declared", "Repository/org-a.app"}
+		want := []string{"AnthropicOrganization/anth", "GoogleCloudProject/gcp", "GitHubInstallation/org-a", "User/" + chartUser, "User/" + webUser, "AgentImage/added", "Profile/declared", "Repository/org-a.app"}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("exported %v, want %v", got, want)
 		}
@@ -201,8 +203,8 @@ func TestObjects(t *testing.T) {
 	})
 
 	t.Run("restore: nothing to do on the same cluster", func(t *testing.T) {
-		if out := c.ok(t, "restore", file); strings.Count(out, "  same ") != 7 {
-			t.Errorf("want 7 the same: %s", out)
+		if out := c.ok(t, "restore", file); strings.Count(out, "  same ") != 8 {
+			t.Errorf("want 8 the same: %s", out)
 		}
 	})
 
@@ -216,7 +218,7 @@ func TestObjects(t *testing.T) {
 		if l, err := c.resource("Repository").List(t.Context(), metav1.ListOptions{}); err != nil || len(l.Items) != 0 {
 			t.Fatalf("a preview wrote: %v, %v", l, err)
 		}
-		contains(t, c.ok(t, "restore", "--apply", file), "7 written")
+		contains(t, c.ok(t, "restore", "--apply", file), "8 written")
 		for _, d := range declared {
 			now := c.get(t, d[0], d[1])
 			if !reflect.DeepEqual(now.Object["spec"], before[d[0]].Object["spec"]) {

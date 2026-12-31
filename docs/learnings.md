@@ -1776,3 +1776,14 @@ After three agents' pages opened by address, the fourth page never loaded.
   streams. They now close when the page is left (`pagehide`), and open again if it comes back (`pageshow`).
 - **Production hid it:** the gateway speaks HTTP/2, where streams share one connection. Only the development setup hung.
 - **It turned up in a browser script that opened several pages in a row,** not in a test of any one of them.
+
+## 118. An image is asked what it has before anyone trusts it (2026-12-30)
+
+[The plan](../plans/agent-image-list.md), step A: a list of images, each inspected for its harnesses.
+
+- **A pod can answer without anyone reading its logs.** What a container writes in its termination message is in the pod's status: 4 KiB, enough for a list of
+  names, and no right to logs or `exec` is needed.
+- **The digest comes from the pod too** (`imageID`), so nothing of ours talks to a registry, and local images work like the others.
+- **Compare registries by whole path parts,** on the full name. A plain prefix lets `ghcr.io/acme-evil` through for `ghcr.io/acme`; a short name hides that it is
+  Docker Hub's.
+- **The same rule in Go, in the chart and in an admission policy needs a test that compares them:** each shape of name goes through both the chart and the code.

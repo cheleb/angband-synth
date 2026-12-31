@@ -205,6 +205,7 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 		_, _, _ = conn.ReadMessage()
 	}))
 	f.organizations(mux, auth)
+	f.images(mux, auth)
 	f.Server = httptest.NewTLSServer(mux)
 	t.Cleanup(f.Close)
 	return f

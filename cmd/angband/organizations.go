@@ -167,7 +167,7 @@ func (c *cli) waitAnthropic(ctx context.Context, a api, o gen.AnthropicOrganizat
 	return 0
 }
 
-func deref(s *string, def string) string {
+func deref[T any](s *T, def T) T {
 	if s == nil {
 		return def
 	}

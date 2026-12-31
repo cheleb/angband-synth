@@ -69,7 +69,8 @@ JDK=eclipse-temurin:21-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbc
 # layers ("content digest … not found", CI's Docker); a build holds this machine's platform only.
 docker image inspect angband-e2e-jdk:$TAG >/dev/null 2>&1 || echo "FROM $JDK" | docker build -q -t angband-e2e-jdk:$TAG - >/dev/null
 docker tag angband-e2e-agent-harness-antigravity:$TAG angband-e2e-agent-antigravity:$TAG   # the harness antigravity's (T161)
-kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-web:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG angband-e2e-agent-antigravity:$TAG $BROKEN $HARNESSES angband-e2e-jdk:$TAG
+docker tag angband-e2e-agent-harness-both:$TAG angband-e2e-agent-added:$TAG   # an image no values name, which T168 adds
+kind load docker-image --name "$CLUSTER" angband-authz:$TAG angband-cache:$TAG angband-controller:$TAG angband-users:$TAG angband-api:$TAG angband-web:$TAG angband-fake-upstream:$TAG angband-e2e-agent:$TAG angband-e2e-agent-antigravity:$TAG angband-e2e-agent-added:$TAG $BROKEN $HARNESSES angband-e2e-jdk:$TAG
 
 step "made-up credentials ($CREDS)"
 mkdir -p "$CREDS"; chmod 700 "$CREDS"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A backup of Angband's own objects (plans/drafts-only.md, step A; docs/guide/16-web.md, "The objects' backup"): what
 # people and admins declared through angband-api, the web UI or the CLI, or by hand, which neither git nor the web UI's
-# database has: User, Profile, Repository, GitHubInstallation, AnthropicOrganization, GoogleCloudProject. As a cluster admin, on the current
+# database has: User, Profile, AgentImage, Repository, GitHubInstallation, AnthropicOrganization, GoogleCloudProject. As a cluster admin, on the current
 # kube context.
 #
 #   scripts/objects.sh export FILE                          writes them to FILE (new, mode 600)
@@ -22,8 +22,8 @@ die() { echo "objects: $*" >&2; exit 1; }
 for c in kubectl jq; do command -v "$c" >/dev/null || die "needs $c"; done
 
 # In the order they're made: an installation names an Anthropic organization and a Google Cloud project; a repository, a profile and a user.
-KINDS='["AnthropicOrganization","GoogleCloudProject","GitHubInstallation","User","Profile","Repository"]'
-RESOURCES=anthropicorganizations.angband.io,googlecloudprojects.angband.io,githubinstallations.angband.io,users.angband.io,profiles.angband.io,repositories.angband.io
+KINDS='["AnthropicOrganization","GoogleCloudProject","GitHubInstallation","User","AgentImage","Profile","Repository"]'
+RESOURCES=anthropicorganizations.angband.io,googlecloudprojects.angband.io,githubinstallations.angband.io,users.angband.io,agentimages.angband.io,profiles.angband.io,repositories.angband.io
 
 # What export and restore share. The chart's objects have its labels (templates/_helpers.tpl).
 # shellcheck disable=SC2016

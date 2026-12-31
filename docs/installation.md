@@ -671,6 +671,18 @@ IDs tries the rest. **Rolling back:** `angband organizations google metabookmark
 | 4 | Start an agent on each harness again (`down`, then `up`) | `up` says *contract version 2*; `angband open` opens `claude` in one, `agy` in the other; `angband check` passes its `harness` line | done 2026-12-30: `angband-scala` on `claude`, `testapp` and `angband-spike` on `antigravity`, each on version 2 with its record; the harness opened in the first two |
 | 5 | Step C: merge its pull request, then its digest; log in to the web UI again | *Agents* shows each one's harness; *Open antigravity* opens `agy` in `testapp`, *Open claude* opens `claude` in `angband-scala`, and neither offers the other | done 2026-12-30: #441, then #442; the pod runs the pinned image, and both harnesses opened from their agent's page |
 
+## AQ. The images agents may run, on OrbStack
+
+[The plan](../plans/agent-image-list.md), [page 10](guide/10-agent-images.md#the-images-agents-may-run). **Rolling back:** revert the pull request and its digests;
+the `AgentImage`s then mean nothing, and no agent depends on them.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Step A, **before** merging its pull request, from its branch: `scripts/render-argocd.sh orbstack \| kubectl --context orbstack apply -f -` | the AppProject allows `AgentImage`; without it, every sync fails | |
+| 2 | Merge the pull request, then its digests; `git pull` and install the CLI again | the pods of angband-users and angband-api run the pinned images; `angband images` lists `angband-agent-claude:dev` and `angband-agent-antigravity:dev`, each `ready` with its harness, and says that the two Orca images aren't in the list | |
+| 3 | `angband images add angband-agent-claude-orca:dev`, then `angband images add angband-agent-antigravity-orca:dev` | `ready, with claude`; `ready, with antigravity`; no pod stays in `angband-images` | |
+| 4 | `angband images add alpine:3` | refused: from none of the registries allowed | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

@@ -66,6 +66,9 @@ service angband-web {
   write angband_web at web/modules/backend/server/src/main/scala/dev/cheleb/angband/web/repository/Repository.scala | HikariDataSource(hikari)
   write angband_web at deploy/charts/angband/templates/web.yaml | {{ $external | default (printf "jdbc:postgresql://%s.%s.svc.cluster.local:5432/angband_web" $db.name $ns) | quote }}
 }
+job angband-image-inspection {
+  at internal/users/images.go | func (r *ImageReconciler) pod(img *v1alpha1.AgentImage) *corev1.Pod {
+}
 job angband-run {
   at internal/agent/runs.go | func Job(c *Config, r RunSpec) (*batchv1.Job, error) {
   call angband-egress-gateway at internal/agent/objects.go | out := []corev1.HostAlias{{IP: gatewayIP, Hostnames: slices.Clone(c.Hosts)}}
@@ -114,6 +117,9 @@ group angband-api {
 }
 group angband-egress {
   at deploy/charts/angband/values.yaml | egress: angband-egress      # gateway, angband-authz, the catalog, the real secrets
+}
+group angband-images {
+  at deploy/charts/angband/values.yaml | images: angband-images      # the inspections of agent images, alone: nothing to reach, nothing to read
 }
 group angband-u-04514825-751c-41dc-a831-3b199576fa1e {
   at deploy/values/orbstack.yaml | - {id: 04514825-751c-41dc-a831-3b199576fa1e, github: cheleb, githubId: 378539, kube: {user: "system:serviceaccount:angband-users:cheleb"}}

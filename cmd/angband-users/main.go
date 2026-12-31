@@ -1,5 +1,6 @@
 // angband-users (plans/phase-8-api-and-web.md, step 5a) renders each active User into its namespace and what follows
-// from it, and gives angband-controller access to the Repositories (step 7a; internal/users). It runs in the egress
+// from it, gives angband-controller access to the Repositories (step 7a), and inspects the agent images
+// (plans/agent-image-list.md; internal/users). It runs in the egress
 // namespace, never in an agents' one; its rights are a ClusterRole with bind on the users' ClusterRoles by name, held
 // to the users' namespaces by an admission policy.
 package main
@@ -96,6 +97,15 @@ func main() {
 		byObject[&v1alpha1.AgentGrant{}] = cache.ByObject{Namespaces: map[string]cache.Config{
 			cfg.SharedNamespace: {FieldSelector: fields.OneTermEqualSelector("metadata.name", name)}}}
 	}
+	// The agent images it inspects, when the chart gives them a namespace. In the environment, for the same reason.
+	var images *users.ImageReconciler
+	if ns := os.Getenv("ANGBAND_IMAGES_NAMESPACE"); ns != "" {
+		images = &users.ImageReconciler{Namespace: ns, PullPolicy: corev1.PullPolicy(env("ANGBAND_IMAGES_PULL_POLICY", string(corev1.PullIfNotPresent)))}
+		if l := os.Getenv("ANGBAND_IMAGES_REGISTRIES"); l != "" {
+			images.Registries = strings.Split(l, ",")
+		}
+		byObject[&corev1.Pod{}] = cache.ByObject{Namespaces: map[string]cache.Config{ns: {}}}
+	}
 	mgr, err := ctrl.NewManager(rc, ctrl.Options{
 		Scheme:                  scheme,
 		Metrics:                 metricsserver.Options{BindAddress: "0"},
@@ -116,7 +126,13 @@ func main() {
 			fatal("repositories", err)
 		}
 	}
-	log.Info("angband-users", "shared", cfg.SharedNamespace, "egress", cfg.EgressNamespace, "personal", cfg.Personal != nil, "api", cfg.API != nil, "controller", cfg.Controller != nil, "repositories", repos != nil)
+	if images != nil {
+		images.Client = mgr.GetClient()
+		if err := images.SetupWithManager(mgr); err != nil {
+			fatal("images", err)
+		}
+	}
+	log.Info("angband-users", "shared", cfg.SharedNamespace, "egress", cfg.EgressNamespace, "personal", cfg.Personal != nil, "api", cfg.API != nil, "controller", cfg.Controller != nil, "repositories", repos != nil, "images", images != nil)
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		fatal("manager", err)
 	}
