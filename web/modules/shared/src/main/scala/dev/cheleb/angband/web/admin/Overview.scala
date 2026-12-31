@@ -1,6 +1,7 @@
 package dev.cheleb.angband.web.admin
 
 import dev.cheleb.angband.web.Pages
+import dev.cheleb.angband.web.agentimage.AgentImages
 import dev.cheleb.angband.web.agentprofile.{AgentProfile, Status as ProfileStatus}
 
 /**
@@ -14,16 +15,18 @@ final case class Overview(
   organizations: Overview.Read[List[GitHubOrganization]] = None,
   anthropic: Overview.Read[List[AnthropicOrganization]] = None,
   google: Overview.Read[List[GoogleProject]] = None,
-  profiles: Overview.Read[List[AgentProfile]] = None
+  profiles: Overview.Read[List[AgentProfile]] = None,
+  images: Overview.Read[AgentImages] = None
 ):
 
-  private def named: List[(String, Overview.Read[List[Any]])] = List(
+  private def named: List[(String, Overview.Read[Any])] = List(
     "Who asks to join"            -> asking,
     "The users"                   -> members,
     "The organizations"           -> organizations,
     "The Anthropic organizations" -> anthropic,
     "The Google Cloud projects"   -> google,
-    "The profiles"                -> profiles
+    "The profiles"                -> profiles,
+    "The agent images"            -> images
   )
 
   /** Every list has answered, well or not. */
@@ -40,7 +43,8 @@ final case class Overview(
   def allIsWell: Boolean = complete && failures.isEmpty && needs.isEmpty
 
   /** What needs an admin, the people first. */
-  def needs: List[Overview.Need] = people ++ badOrganizations ++ badLinks ++ badProviders ++ waitingProfiles
+  def needs: List[Overview.Need] =
+    people ++ badOrganizations ++ badLinks ++ badProviders ++ badImages ++ waitingProfiles
 
   /** How many there are of each, for the lists that were read. */
   def counts: List[String] =
@@ -54,6 +58,7 @@ final case class Overview(
       known(members).map(l => Overview.plural(l.count(_.state == "active"), "active user", "active users")),
       count(organizations, "organization", "organizations"),
       providers,
+      known(images).map(l => Overview.plural(l.images.size, "agent image", "agent images")),
       count(profiles, "profile", "profiles")
     ).flatten
 
@@ -117,6 +122,26 @@ final case class Overview(
       )
     all(anthropic).flatMap(a => bad("Anthropic organization", a.name, a.state, a.detail, a.linkedBy)) ++
       all(google).flatMap(p => bad("Google Cloud project", p.name, p.state, p.detail, p.linkedBy))
+
+  /**
+   * Images refused, and those profiles name that aren't in the list, when that
+   * keeps their agents from starting.
+   */
+  private def badImages =
+    known(images).toList.flatMap { l =>
+      l.images
+        .filter(_.state == "refused")
+        .map(i => Overview.Need(s"Agent image ${i.image}: refused", i.detail, Pages.agentImages)) ++
+        l.unlisted
+          .filter(_ => l.enforced)
+          .map(u =>
+            Overview.Need(
+              s"Agent image ${u.image}: not in the list",
+              Some(s"no agent starts with ${u.profiles.mkString(", ")}"),
+              Pages.agentImages
+            )
+          )
+    }
 
   private def waitingProfiles =
     all(profiles).flatMap { p =>

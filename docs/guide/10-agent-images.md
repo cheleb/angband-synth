@@ -80,6 +80,8 @@ angband images inspect <image>                          # again: a tag may name 
 angband images remove <image>                           # one added this way, that no profile names
 ```
 
+- **The web UI does the same,** for admins: *Admin*, *Images* ([page 16](16-web.md#the-agent-images-for-the-admins)). Its profile form offers the images that
+  have the chosen harness.
 - **Those the values name** (`agents.image`, `agents.harnesses`, the chart's profiles) are listed by the chart, and changed there.
 - **An image is kept by its full name,** as Kubernetes reads it: `angband-agent-claude:dev` is `docker.io/library/angband-agent-claude:dev`.
 - **Refused, saying why:** it can't be pulled; it declares no contract, or a version Angband doesn't support; it is on version 1, which names no harness; it

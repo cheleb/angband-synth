@@ -55,6 +55,9 @@ object Router:
             (path(Pages.users) | path(Pages.requests)) {
               admin.PeoplePage()
             },
+            path(Pages.agentImages) {
+              admin.ImagesPage()
+            },
             path(Pages.agentProfiles) {
               admin.ProfilesPage()
             },

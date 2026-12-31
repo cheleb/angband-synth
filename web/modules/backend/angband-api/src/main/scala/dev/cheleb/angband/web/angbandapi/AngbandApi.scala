@@ -297,6 +297,24 @@ object AngbandApi:
   val removeGoogleCloudProject: Endpoint[String, String, Problem, Unit, Any] =
     secured.delete.in("google-cloud-projects" / path[String]("name")).out(statusCode(StatusCode.NoContent))
 
+  private val agentImage = "agent-images" / path[String]("name")
+
+  val agentImages: Endpoint[String, Unit, Problem, AgentImageList, Any] =
+    secured.get.in("agent-images").out(jsonBody[AgentImageList])
+
+  val addAgentImage: Endpoint[String, AgentImageNew, Problem, AgentImage, Any] =
+    secured.post
+      .in("agent-images")
+      .in(jsonBody[AgentImageNew])
+      .out(statusCode(StatusCode.Created))
+      .out(jsonBody[AgentImage])
+
+  val inspectAgentImage: Endpoint[String, String, Problem, AgentImage, Any] =
+    secured.post.in(agentImage / "inspect").out(jsonBody[AgentImage])
+
+  val removeAgentImage: Endpoint[String, String, Problem, Unit, Any] =
+    secured.delete.in(agentImage).out(statusCode(StatusCode.NoContent))
+
   val all: List[AnyEndpoint] = List(
     exec,
     info,
@@ -347,7 +365,11 @@ object AngbandApi:
     setOrganizationGoogle,
     googleCloudProjects,
     addGoogleCloudProject,
-    removeGoogleCloudProject
+    removeGoogleCloudProject,
+    agentImages,
+    addAgentImage,
+    inspectAgentImage,
+    removeAgentImage
   )
 
 /**
@@ -530,6 +552,38 @@ final case class GoogleCloudProjectList(googleCloudProjects: List[GoogleCloudPro
  * The Google Cloud project to link to; `None` (left out): none.
  */
 final case class OrganizationGoogle(name: Option[String]) derives JsonCodec, Schema
+
+/**
+ * An image agents may run (plans/agent-image-list.md). `harnesses`: what its
+ * last inspection found in it.
+ */
+final case class AgentImage(
+  name: String,
+  image: String,
+  managed: Boolean,
+  state: String,
+  detail: Option[String] = None,
+  contract: Option[Int] = None,
+  harnesses: Option[List[String]] = None,
+  digest: Option[String] = None,
+  inspectedAt: Option[OffsetDateTime] = None,
+  profiles: List[String] = Nil
+) derives JsonCodec,
+      Schema
+
+final case class AgentImageNew(image: String) derives JsonCodec, Schema
+
+/**
+ * An image profiles name that isn't in the list.
+ */
+final case class UnlistedImage(image: String, profiles: List[String]) derives JsonCodec, Schema
+
+/**
+ * `enforced`: agents start on these images only.
+ */
+final case class AgentImageList(images: List[AgentImage], unlisted: List[UnlistedImage], enforced: Boolean)
+    derives JsonCodec,
+      Schema
 
 /**
  * The organizations a repository's owner may be, for any user. `others`: one it

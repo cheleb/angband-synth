@@ -29,7 +29,7 @@ enum Scenario:
    * The default, and lists long enough to scroll: twelve agents of Alice's and
    * three of Bob's, forty more runs, a thousand lines of output, four
    * organizations, three Anthropic organizations, three Google Cloud projects,
-   * pending sign-ups.
+   * an image being inspected, pending sign-ups.
    */
   case Busy
 
@@ -135,7 +135,8 @@ private def busy(fake: FakeAngbandApi, now: OffsetDateTime): UIO[Unit] =
         )
       ),
       anthropic = s.anthropic :+ AnthropicOrganization("globex", "checking", managed = true),
-      google = s.google :+ GoogleCloudProject("globex-gemini", "checking", managed = true)
+      google = s.google :+ GoogleCloudProject("globex-gemini", "checking", managed = true),
+      images = s.images :+ AgentImage("agent-new", "ghcr.io/globex/agent:2", managed = true, "inspecting")
     )
   ) *>
     ZIO.foreachDiscard(names.take(5))(n => fake.declare(Some(alice), s"angband/$n", trigger)) *>

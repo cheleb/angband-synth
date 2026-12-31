@@ -2,11 +2,12 @@ package dev.cheleb.angband.web.app.admin
 
 import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.Pages
+import dev.cheleb.angband.web.agentimage.{AgentImage, AgentImages}
 import dev.cheleb.angband.web.agentprofile.*
 import dev.cheleb.angband.web.agentprofile.Status as ProfileStatus
 import dev.cheleb.angband.web.app.Forms.field
 import dev.cheleb.angband.web.app.{ActionButton, Forms, Session, UserPages}
-import dev.cheleb.angband.web.http.endpoints.AgentProfileEndpoint
+import dev.cheleb.angband.web.http.endpoints.{AgentImageEndpoint, AgentProfileEndpoint}
 import dev.cheleb.ziotapir.*
 import dev.cheleb.ziotapir.laminar.*
 import zio.*
@@ -35,15 +36,18 @@ object ProfilesPage:
   private def profiles(): HtmlElement =
     val found    = Var(Option.empty[List[AgentProfile]])
     val boundary = Var(Boundary(Nil, None))
-    val error    = Var(Option.empty[String])
-    val adding   = Var(false)
-    val reload   = AgentProfileEndpoint.list(()).map(all => found.set(Some(all)))
+    // None: they couldn't be read, or not yet. Any name may be written then, and angband-api answers.
+    val images = Var(Option.empty[AgentImages])
+    val error  = Var(Option.empty[String])
+    val adding = Var(false)
+    val reload = AgentProfileEndpoint.list(()).map(all => found.set(Some(all)))
     div(
       onMountCallback(_ =>
         (AgentProfileEndpoint.boundary(()).map(boundary.set) *> reload)
           .catchAll(failure => ZIO.succeed(error.set(Some(ActionButton.messageOf(failure)))))
           .run
       ),
+      onMountCallback(_ => AgentImageEndpoint.list(()).map(l => images.set(Some(l))).ignore.run),
       p(
         cls := "agent-facts",
         "A profile is what an agent started with it may use and reach. Saving one here changes nothing in the cluster: ",
@@ -52,7 +56,7 @@ object ProfilesPage:
       ),
       ActionButton.errorText(error.signal),
       child <-- adding.signal.map(
-        if _ then newForm(boundary.signal, reload, () => adding.set(false))
+        if _ then newForm(boundary.signal, images.signal, reload, () => adding.set(false))
         else
           div(
             cls := "request-actions repository-add",
@@ -67,17 +71,23 @@ object ProfilesPage:
       ul(
         children <-- found.signal
           .map(_.getOrElse(Nil))
-          .split(_.name)((_, _, one) => li(child <-- one.distinct.map(item(_, boundary.signal, reload))))
+          .split(_.name)((_, _, one) => li(child <-- one.distinct.map(item(_, boundary.signal, images.signal, reload))))
       )
     )
 
-  private def newForm(boundary: Signal[Boundary], reload: RIO[BackendClient, Unit], close: () => Unit): HtmlElement =
+  private def newForm(
+    boundary: Signal[Boundary],
+    images: Signal[Option[AgentImages]],
+    reload: RIO[BackendClient, Unit],
+    close: () => Unit
+  ): HtmlElement =
     val name = Var("")
     div(
       cls := "agent-sheet repository-new",
       form(
         ProfileSettings.empty,
         boundary,
+        images,
         "Save",
         s => AgentProfileEndpoint.save(NewAgentProfile(name.now(), s)) *> ZIO.succeed(close()) *> reload,
         close
@@ -99,7 +109,12 @@ object ProfilesPage:
       )
     )
 
-  private def item(profile: AgentProfile, boundary: Signal[Boundary], reload: RIO[BackendClient, Unit]): HtmlElement =
+  private def item(
+    profile: AgentProfile,
+    boundary: Signal[Boundary],
+    images: Signal[Option[AgentImages]],
+    reload: RIO[BackendClient, Unit]
+  ): HtmlElement =
     val editing = Var(false)
     val error   = Var(Option.empty[String])
     div(
@@ -110,6 +125,7 @@ object ProfilesPage:
           form(
             profile.saved.map(_.settings).orElse(profile.applied.map(_.settings)).getOrElse(ProfileSettings.empty),
             boundary,
+            images,
             "Save",
             s => save(profile, s) *> ZIO.succeed(editing.set(false)) *> reload,
             () => editing.set(false)
@@ -296,6 +312,7 @@ object ProfilesPage:
   private def form(
     initial: ProfileSettings,
     boundary: Signal[Boundary],
+    images: Signal[Option[AgentImages]],
     submit: String,
     save: ProfileSettings => RIO[BackendClient, Unit],
     cancel: () => Unit
@@ -366,14 +383,14 @@ object ProfilesPage:
         ),
         small("A placeholder only: the gateway puts the secret in, on the way out.")
       ),
-      field(
-        "Image",
-        input(
-          cls         := "scene-field",
-          placeholder := "the harness's, or the cluster's default",
-          controlled(value <-- image.signal, onInput.mapToValue --> image.writer)
+      child <-- images
+        .combineWith(
+          harness.signal
+            .combineWith(boundary.map(_.harnesses))
+            .map((h, all) => Option(h).filter(_.nonEmpty).orElse(all.flatMap(_.find(_.default)).map(_.name)))
         )
-      ),
+        .distinct
+        .map((list, of) => imageField(list.zip(of), image)),
       field(
         "Workspace size",
         input(
@@ -420,6 +437,53 @@ object ProfilesPage:
         )
       )
     )
+
+  /**
+   * The listed images that have the harness, to choose from; any may be written
+   * where agents aren't held to the list, or while it isn't known. One set
+   * before that doesn't fit stays shown, with why, for the admin to change.
+   */
+  private def imageField(known: Option[(AgentImages, String)], chosen: Var[String]): HtmlElement =
+    val default = "the harness's, or the cluster's default"
+    val refusal = chosen.signal.map(now =>
+      for
+        (list, harness) <- known
+        image           <- Option(now.trim).filter(_.nonEmpty)
+        why             <- list.refusal(image, harness)
+      yield why
+    )
+    val written = (offered: List[String]) =>
+      val offeredId = "agent-images-offered"
+      div(
+        input(
+          cls         := "scene-field",
+          placeholder := default,
+          listId      := offeredId,
+          controlled(value <-- chosen.signal, onInput.mapToValue --> chosen.writer)
+        ),
+        dataList(idAttr := offeredId, offered.map(o => option(value := o)))
+      )
+    known match
+      case Some((list, harness)) =>
+        // As it was written: another spelling of the same image isn't a change.
+        val now     = chosen.now()
+        val offered = list.choices(harness).map(_.image)
+        val kept    = Option(now).filter(_.nonEmpty).toList
+        val others  = offered.filterNot(o => kept.exists(k => AgentImage.fullName(k) == o))
+        field(
+          "Image",
+          if list.enforced then Forms.choice(("" -> default) :: (kept ++ others).map(i => i -> i), chosen)
+          else written(offered),
+          child <-- refusal.map {
+            case Some(why) =>
+              small(
+                cls := "bad-text",
+                if list.enforced then s"No agent would start on it: $why." else s"Agents may still use it, but $why."
+              )
+            case None => small(s"Those listed in Images that have the harness $harness.")
+          }
+        )
+      case None => field("Image", written(Nil))
 
   /**
    * A checkbox for each of `all`, and for each chosen that isn't among them.
