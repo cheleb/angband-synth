@@ -678,10 +678,10 @@ the `AgentImage`s then mean nothing, and no agent depends on them.
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Step A, **before** merging its pull request, from its branch: `scripts/render-argocd.sh orbstack \| kubectl --context orbstack apply -f -` | the AppProject allows `AgentImage`; without it, every sync fails | |
-| 2 | Merge the pull request, then its digests; `git pull` and install the CLI again | the pods of angband-users and angband-api run the pinned images; `angband images` lists `angband-agent-claude:dev` and `angband-agent-antigravity:dev`, each `ready` with its harness, and says that the two Orca images aren't in the list | |
-| 3 | `angband images add angband-agent-claude-orca:dev`, then `angband images add angband-agent-antigravity-orca:dev` | `ready, with claude`; `ready, with antigravity`; no pod stays in `angband-images` | |
-| 4 | `angband images add alpine:3` | refused: from none of the registries allowed | |
+| 1 | Step A, **before** merging its pull request, from its branch: `scripts/render-argocd.sh orbstack \| kubectl --context orbstack apply -f -` | the AppProject allows `AgentImage`; without it, every sync fails | done 2026-12-31: the project has the kind, and both Applications are synced |
+| 2 | Merge the pull request, then its digests; `git pull` and install the CLI again | the pods of angband-users and angband-api run the pinned images; `angband images` lists `angband-agent-claude:dev` and `angband-agent-antigravity:dev`, each `ready` with its harness, and says that the two Orca images aren't in the list | done 2026-12-31: #448, then #449; the pods run the pinned images; both images `ready`, on contract version 2 |
+| 3 | `angband images add angband-agent-claude-orca:dev`, then `angband images add angband-agent-antigravity-orca:dev` | `ready, with claude`; `ready, with antigravity`; no pod stays in `angband-images` | done 2026-12-31: both `ready`, each with its harness; no pod left in `angband-images` |
+| 4 | `angband images add alpine:3` | refused: from none of the registries allowed | not reported; the policy and its four registries are in place, and T168 tries it on kind |
 
 ## What the full guide settled
 
