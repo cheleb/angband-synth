@@ -44,7 +44,7 @@ A refusal stays: asking again doesn't change it. `angband users add <handle>` is
 
 Agents, runs, repositories, images and profiles have their harness's icon before their name. A repository's are those of its triggers' profiles.
 A harness with no icon in `web/modules/client/public/img/harness/` is only named: add its file there, and its name in `HarnessLogo.scala`.
-**Claude's is our own,** a C in a square: [Anthropic's guidelines](https://www.anthropic.com/legal/trademark-guidelines) want its logo approved beforehand.
+**Claude's is our own,** a C of six pebbles: [Anthropic's guidelines](https://www.anthropic.com/legal/trademark-guidelines) want its logo approved beforehand.
 
 ### The overview, for the admins
 
