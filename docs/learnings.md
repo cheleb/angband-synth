@@ -1831,3 +1831,5 @@ After three agents' pages opened by address, the fourth page never loaded.
 - **A proxy rule that is a prefix catches more than it says.** Vite's `/onboard` would have sent `/onboardings` to the server. A rule for one path says where that path ends.
 - **A headless tab is hidden,** and pages that poll only when looked at never load there. And check what you start: the first try ran a stand-in built days before, from a folder sbt
   no longer writes to.
+- **Expect *not verified*.** The first real request, from a real owner, came back so: GitHub doesn't tell a third-party app about an organization that restricts them. Refusing what
+  GitHub can't say would have stopped it; an admin who knows the person decided in 41 seconds.
