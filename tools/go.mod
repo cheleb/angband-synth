@@ -175,7 +175,7 @@ require (
 	github.com/hashicorp/nomad/api v0.0.0-20261126093134-4e5e3946827f // indirect
 	github.com/hashicorp/serf v0.10.4 // indirect
 	github.com/hetznercloud/hcloud-go/v2 v2.53.0 // indirect
-	github.com/homeport/dyff v1.13.1 // indirect
+	github.com/homeport/dyff v1.14.0 // indirect
 	github.com/huandu/xstrings v1.5.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/ionos-cloud/sdk-go/v6 v6.3.11 // indirect

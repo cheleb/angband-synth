@@ -460,8 +460,8 @@ github.com/hetznercloud/hcloud-go/v2 v2.53.0 h1:GC8U/52bG7gTDB0pnwKrXcG0JsR5qnmV
 github.com/hetznercloud/hcloud-go/v2 v2.53.0/go.mod h1:K0kt2xJQO5cRpoU/JPy5JLRCG0Ua0hKyiawu2z2pkOY=
 github.com/hexops/gotextdiff v1.0.3 h1:gitA9+qJrrTCsiCl7+kh75nPqQt1cx4ZkudSTLoUqJM=
 github.com/hexops/gotextdiff v1.0.3/go.mod h1:pSWU5MAI3yDq+fZBTazCSJysOMbxWL1BSow5/V2vxeg=
-github.com/homeport/dyff v1.13.1 h1:z6EMn0RUsGWinuA0NWjSTnH4Bu/jx/w6UTMJUMeyZZU=
-github.com/homeport/dyff v1.13.1/go.mod h1:WCx1g/qLl1saZ7AEuCYfK+OI7A12Q3X0NmeR5x9Ci+k=
+github.com/homeport/dyff v1.14.0 h1:U1v9kc3ihH0O7P6ofOB8qocllPBBgG713/DH5N0u5M4=
+github.com/homeport/dyff v1.14.0/go.mod h1:+nhccVVViRPr0yyo0R0GSbwz0boKMnTpz8diLaEgijw=
 github.com/huandu/xstrings v1.5.0 h1:2ag3IFq9ZDANvthTwTiqSSZLjDc+BedvHPAp5tJy2TI=
 github.com/huandu/xstrings v1.5.0/go.mod h1:y5/lhBue+AyNmUVz9RLU9xbLR0o4KIIExikq4ovT0aE=
 github.com/ianlancetaylor/demangle v0.0.0-20181102032728-5e5cf60278f6/go.mod h1:aSSvb/t6k1mPoxDqO4vJh6VOCGPwU4O0C2/Eqndh1Sc=
