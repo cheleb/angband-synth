@@ -1,6 +1,6 @@
 # Plan: a GitHub admin asks to onboard their organization
 
-**Status: accepted (2027-01-01); steps A (#468) and B (#470) done, step C in progress.** Completes decision 11 of [several-organizations.md](several-organizations.md), where an owner of the organization could finish the onboarding an admin started.
+**Status: done (2027-01-01).** Steps A (#468), B (#470) and C (#473), then live on OrbStack ([part AR](../docs/installation.md)). Completes decision 11 of [several-organizations.md](several-organizations.md), where an owner of the organization could finish the onboarding an admin started.
 
 Goal: someone who manages a GitHub organization (the *GHAdmin*) asks for it in Angband, an Angband admin accepts, and the GHAdmin finishes alone.
 

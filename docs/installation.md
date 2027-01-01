@@ -687,6 +687,21 @@ the `AgentImage`s then mean nothing, and no agent depends on them.
 | 7 | Start an agent on each harness; then, on the web UI, save a copy of a profile with the image `alpine:3` | the agents start; the profile is refused: not one agents may run | done 2026-12-31: `testapp` started on `angband-agent-claude-orca`, then on `angband-agent-antigravity-orca`. Saving the profile only keeps a draft: *Apply* was refused, `isn't one agents may run`, and the draft was forgotten |
 | 8 | Step C: merge its pull request, then the one with its digests; open *Admin*, *Images* on the web UI, then *Profiles*, *Add a profile* | the four images are listed, `ready`, with their harnesses and profiles; the profile's image is a choice among those with its harness | done 2026-12-31: #454, then #456; the four images are `ready`, two with `claude` and two with `antigravity`, and one was inspected again from the page. The profile form's choice wasn't reported here: it was tried in Chrome against the stand-in |
 
+## AR. An organization its owner asks for, on OrbStack
+
+[The plan](../plans/organization-requests.md), [page 16](guide/16-web.md#an-organization-its-owner-asks-for). Two accounts: an admin of Angband, and an active user who
+isn't one and owns the organization on GitHub. **Rolling back:** revert the digests; the requests' table stays, unused.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Merge steps A to C's pull requests, each with its digests | the pods of angband-api and angband-web run the pinned images; the web UI's database is on migration 5 | done 2027-01-01: #468, #470 and #473, the last digests with #474; both pods run the pinned images, migration 5 applied |
+| 2 | As the owner, *Your organizations*, *Ask for an organization*, and yes on GitHub | the request waits; the admin sees it in *Organizations* | done 2027-01-01 for `AngbandSpikeOrg`: *not verified*, GitHub didn't say who owns it |
+| 3 | As the admin, *Accept* | the request goes; the owner's home page says *Finish onboarding* | done 2027-01-01, 41 seconds after the request, by the other account |
+| 4 | As the owner, *Make the App on GitHub*, then install it | the organization is `ready`, its `GitHubInstallation` `Accepted` | done 2027-01-01: `ready` 38 seconds after *Accept*; no request left in the database |
+| 5 | As the admin, link its Claude and Gemini access | its page names both | done 2027-01-01: the Anthropic organization `cheleb`, the Google Cloud project `angband` |
+| 6 | As the owner, start an agent on one of its repositories | its grant is `Accepted`, and it works | done 2027-01-01: `angband-scala`, started by the owner two minutes after the installation; its grant is `Valid` and its pod runs |
+| 7 | A refusal with its reason; an approval left for more than an hour, then *Accept again* | the owner reads the reason; `expired`, then `approved` | not tried here; T173a refuses on kind, and the web's tests do both against the stand-in |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:
