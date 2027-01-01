@@ -1724,8 +1724,9 @@ body:has(.agents-page) header.app-header a {
   mask: none;
 }
 
-/* What is left to do, beside the pictures: its text needs room, and may take two lines. */
-.home-task {
+/* Links as buttons, longer than a button's word or two: their text needs room, and may take two lines. */
+.home-task,
+.organizations-page a.scene-button {
   padding: 0 1rem;
   max-width: 100%;
   text-align: center;
