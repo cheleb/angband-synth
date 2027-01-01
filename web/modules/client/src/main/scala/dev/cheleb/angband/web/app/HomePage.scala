@@ -52,7 +52,14 @@ object HomePage:
         Face("Repositories", "panel-blueprint") -> Pages.repositories
       )
     ),
-    Group(profile, List(profile -> Pages.profile, Face("Settings", "dial") -> Pages.settings))
+    Group(
+      profile,
+      List(
+        profile                                        -> Pages.profile,
+        Face("Settings", "dial")                       -> Pages.settings,
+        Face("Your organizations", "hologram-network") -> Pages.onboardings
+      )
+    )
   )
 
   private val admins = Group(
@@ -71,6 +78,9 @@ object HomePage:
     val selected = Var(Option.empty[Group])
     div(
       cls := "home-actions",
+      account.onboarding.map(owner =>
+        a(cls := "scene-button home-task", href := s"/${Pages.onboardings}/$owner", s"Finish onboarding $owner")
+      ),
       child.maybe <-- selected.signal.map(_.map(group => div(cls := "home-row", group.pages.map(link)))),
       (everyones ++ Option.when(account.admin)(admins)).map(opener(_, selected))
     )

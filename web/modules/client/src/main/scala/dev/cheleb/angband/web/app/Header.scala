@@ -18,6 +18,13 @@ object Header:
               a(href := s"/${Pages.runs}", "Runs"),
               a(href := s"/${Pages.repositories}", "Repositories"),
               a(href := s"/${Pages.settings}", "Settings"),
+              Option.when(account.onboarding.nonEmpty)(
+                a(
+                  href       := s"/${Pages.onboardings}",
+                  aria.label := s"Organizations to onboard: ${account.onboarding.size}",
+                  s"Onboarding (${account.onboarding.size})"
+                )
+              ),
               Option.when(account.admin)(a(href := s"/${Pages.admin}", "Admin")),
               a(href := "/profile", account.github)
             )

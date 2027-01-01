@@ -7,6 +7,7 @@ import dev.cheleb.angband.web.agentprofile.{AgentProfileController, AgentProfile
 import dev.cheleb.angband.web.angbandapi.AngbandClient
 import dev.cheleb.angband.web.health.HealthController
 import dev.cheleb.angband.web.onboarding.{OnboardingController, OnboardingService}
+import dev.cheleb.angband.web.organizationrequest.{OrganizationRequestController, OrganizationRequestService}
 import dev.cheleb.angband.web.personal.PersonalController
 import dev.cheleb.angband.web.registration.*
 import dev.cheleb.angband.web.run.RunController
@@ -16,7 +17,7 @@ import sttp.capabilities.zio.ZioStreams
 import zio.*
 
 type Deps = SessionService & RegistrationService & OnboardingService & AgentProfileService & StartService &
-  AngbandClient
+  OrganizationRequestService & AngbandClient
 
 /**
  * Register new controllers in `makeControllers`. `Server.start` provides what
@@ -39,4 +40,18 @@ object HttpApi extends Routes[Deps]:
       profiles     <- AgentProfileController.makeZIO
       orgs         <- OrganizationController.makeZIO
       images       <- AgentImageController.makeZIO
-    yield List(health, session, registration, agents, runs, repositories, personal, users, profiles, orgs, images)
+      asked        <- OrganizationRequestController.makeZIO
+    yield List(
+      health,
+      session,
+      registration,
+      agents,
+      runs,
+      repositories,
+      personal,
+      users,
+      profiles,
+      orgs,
+      images,
+      asked
+    )

@@ -226,7 +226,9 @@ object OrganizationController:
       o.installationId,
       o.installUrl,
       o.anthropic.map(l => AnthropicLink(l.name, l.state, l.detail)),
-      o.google.map(l => GoogleLink(l.name, l.state, l.detail))
+      o.google.map(l => GoogleLink(l.name, l.state, l.detail)),
+      o.onboarder,
+      o.expiresAt
     )
 
   def view(a: angbandapi.AnthropicOrganization): AnthropicOrganization =

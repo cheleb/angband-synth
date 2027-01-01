@@ -41,6 +41,7 @@ object OrganizationsPage:
     val load  = OrganizationEndpoint.list(()).map(all => found.set(Some(all)))
     div(
       onMountCallback(_ => load.catchAll(failure => ZIO.succeed(error.set(Some(ActionButton.messageOf(failure))))).run),
+      OrganizationRequests(load),
       ActionButton.errorText(error.signal),
       child.maybe <-- found.signal.map {
         case None                     => Some(p("Asking for the organizations"))
@@ -58,11 +59,16 @@ object OrganizationsPage:
         cls := "agent-head",
         h2(a(href := s"/${Pages.organizations}/${o.owner}", o.owner)),
         UserPages.chip(tone(o.state), o.state),
-        span(cls := "request-when", s"Claude: ${o.anthropic.fold("the catalog's")(l => linked(l.name, l.state))}"),
+        Option.unless(accepted(o))(
+          span(cls := "request-when", s"Claude: ${o.anthropic.fold("the catalog's")(l => linked(l.name, l.state))}")
+        ),
         o.google.map(l => span(cls := "request-when", s"Gemini: ${linked(l.name, l.state)}"))
       ),
       Option.when(o.state != "ready")(o.detail.map(d => p(cls := "request-when", d))).flatten
     )
+
+  /** Its onboarder hasn't made its App: nothing works there yet. */
+  private[admin] def accepted(o: GitHubOrganization): Boolean = o.state == "approved" || o.state == "expired"
 
   /** A link in a word: its name, and its state when it isn't ready. */
   private def linked(name: Option[String], state: String): String =
@@ -119,9 +125,9 @@ object OrganizationsPage:
 
   private[admin] def tone(state: String): String =
     state match
-      case "ready"   => "good"
-      case "refused" => "bad"
-      case _         => "busy"
+      case "ready"               => "good"
+      case "refused" | "expired" => "bad"
+      case _                     => "busy"
 
 /**
  * A GitHub login, as angband-api takes it.

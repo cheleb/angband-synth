@@ -10,7 +10,7 @@ requests live, their runs, with their output, and their repositories, to onboard
 
 - The browser talks only to this server, never to angband-api. It holds a session cookie that scripts can't read; the
   user's Angband token stays here, in the session.
-- angband-api decides who may do what. This module's database holds registrations and prepared repositories, never an access right.
+- angband-api decides who may do what. This module's database holds registrations, the organizations asked for and prepared repositories, never an access right.
 - The browser's endpoints are declared once, in `shared`, and compiled into both sides.
 - The endpoints of angband-api are written by hand, and a test checks them against [`api/openapi.yaml`](../api/openapi.yaml).
 
@@ -130,6 +130,9 @@ docker compose --profile server up -d --wait
 ./scripts-managed/fastLink.sh
 ./scripts-managed/npmDev.sh
 ```
+
+**Asking for an organization, on the stand-in:** its name says what GitHub answers. With `closed` in it, GitHub can't say; with `theirs`, you aren't an owner; any
+other, you are. Ask as `bob`, accept as `alice`.
 
 **The stand-in's data:** `FAKE_SCENARIO` chooses it when it starts (`FAKE_SCENARIO=busy docker compose up -d --wait`),
 and `curl -X POST 'http://localhost:8888/fake/reset?scenario=busy'` changes it live, without signing anyone out:

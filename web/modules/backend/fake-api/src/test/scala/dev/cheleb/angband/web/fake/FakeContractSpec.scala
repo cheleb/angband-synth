@@ -35,19 +35,14 @@ object FakeContractSpec extends ZIOSpecDefault:
   /**
    * The contract's operations the web UI doesn't call: the command line's
    * login, signing up (the web UI's own registrations do), turning a sign-up
-   * down, checking an agent, and an organization's owner onboarding it, until
-   * its pages are made (plans/organization-requests.md, step C).
+   * down, and checking an agent.
    */
   private val unused = Set(
     "POST /login/device",
     "POST /login/device/token",
     "POST /signup",
     "DELETE /users/{}",
-    "GET /agents/{}/check",
-    "GET /me/onboardings",
-    "PUT /organizations/{}/approval",
-    "POST /organizations/{}/ownership",
-    "POST /organizations/{}/ownership/answer"
+    "GET /agents/{}/check"
   )
 
   private val json    = Some("application/json")

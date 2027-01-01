@@ -23,7 +23,7 @@ object ServerSpec extends ZIOSpecDefault:
     test("every page is the index") {
       ZIO
         .foreach(
-          "/" :: "/index.html" :: s"/${Pages.agents}/orca" :: s"/${Pages.runs}/orca-x7k2p" :: s"/${Pages.organizations}/org-c" :: Pages.all
+          "/" :: "/index.html" :: s"/${Pages.agents}/orca" :: s"/${Pages.runs}/orca-x7k2p" :: s"/${Pages.organizations}/org-c" :: s"/${Pages.onboardings}/org-c" :: Pages.all
             .map("/" + _)
         )(get)
         .map { answers =>

@@ -64,6 +64,13 @@ object Pages:
   val google      = "google"
 
   /**
+   * The user's own: the organizations they ask to onboard, and
+   * `onboardings/<owner>`, where they finish one an admin accepted
+   * (plans/organization-requests.md).
+   */
+  val onboardings = "onboardings"
+
+  /**
    * `onboard/<owner>`: the page that posts Angband's App manifest to GitHub.
    * Not one of the pages above: a document of its own, whose policy lets a form
    * go to GitHub.
@@ -96,6 +103,7 @@ object Pages:
       agentProfiles,
       agentImages,
       organizations,
+      onboardings,
       aiProviders,
       anthropic,
       google
@@ -104,4 +112,4 @@ object Pages:
   /**
    * Those with a page for each name under them.
    */
-  val lists: List[String] = List(agents, runs, organizationRuns, organizations)
+  val lists: List[String] = List(agents, runs, organizationRuns, organizations, onboardings)

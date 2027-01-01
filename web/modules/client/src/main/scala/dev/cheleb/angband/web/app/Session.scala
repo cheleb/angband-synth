@@ -28,6 +28,17 @@ object Session:
   }
 
   /**
+   * The organizations still to onboard, as a page has just read them: the
+   * menu's count.
+   */
+  val onboarding: Observer[List[String]] = Observer(owners =>
+    current.update {
+      case State.Known(Some(account)) => State.Known(Some(account.copy(onboarding = owners)))
+      case other                      => other
+    }
+  )
+
+  /**
    * Asks the server. What was known stays until it answers.
    */
   val refresh: RIO[BackendClient, Unit] =

@@ -130,6 +130,15 @@ trait AngbandClient:
   def finishOrganizationApp(token: String, owner: String, app: OrganizationApp): IO[ApiFailure, Organization]
   def setOrganizationInstallation(token: String, owner: String, id: String): IO[ApiFailure, Organization]
   def removeOrganization(token: String, owner: String): IO[ApiFailure, Unit]
+
+  /**
+   * Someone who owns an organization onboards it, once an admin accepts
+   * (plans/organization-requests.md).
+   */
+  def onboardings(token: String): IO[ApiFailure, List[Organization]]
+  def approveOrganization(token: String, owner: String, user: java.util.UUID): IO[ApiFailure, Organization]
+  def startOwnershipCheck(token: String, owner: String, request: WebLoginRequest): IO[ApiFailure, WebLogin]
+  def finishOwnershipCheck(token: String, owner: String, request: WebTokenRequest): IO[ApiFailure, Ownership]
   def setOrganizationAnthropic(token: String, owner: String, name: Option[String]): IO[ApiFailure, Organization]
   def anthropicOrganizations(token: String): IO[ApiFailure, List[AnthropicOrganization]]
   def addAnthropicOrganization(token: String, add: AnthropicOrganizationNew): IO[ApiFailure, AnthropicOrganization]
@@ -279,6 +288,26 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   override def removeOrganization(token: String, owner: String): IO[ApiFailure, Unit] =
     secured(AngbandApi.removeOrganization, token, owner)
+
+  override def onboardings(token: String): IO[ApiFailure, List[Organization]] =
+    secured(AngbandApi.onboardings, token, ()).map(_.organizations)
+
+  override def approveOrganization(
+    token: String,
+    owner: String,
+    user: java.util.UUID
+  ): IO[ApiFailure, Organization] =
+    secured(AngbandApi.approveOrganization, token, (owner, OrganizationApproval(user)))
+
+  override def startOwnershipCheck(token: String, owner: String, request: WebLoginRequest): IO[ApiFailure, WebLogin] =
+    secured(AngbandApi.startOwnershipCheck, token, (owner, request))
+
+  override def finishOwnershipCheck(
+    token: String,
+    owner: String,
+    request: WebTokenRequest
+  ): IO[ApiFailure, Ownership] =
+    secured(AngbandApi.finishOwnershipCheck, token, (owner, request))
 
   override def setOrganizationAnthropic(
     token: String,

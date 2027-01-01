@@ -7,14 +7,16 @@ import java.time.OffsetDateTime
 
 /**
  * Who is signed in, as the pages show them. `admin` is for what the pages show:
- * angband-api decides, at each call.
+ * angband-api decides, at each call. `onboarding`: the organizations an admin
+ * accepted them to onboard, still to finish.
  */
 final case class Account(
   github: String,
   standing: Standing,
   admin: Boolean = false,
   askedAt: Option[OffsetDateTime] = None,
-  reason: Option[String] = None
+  reason: Option[String] = None,
+  onboarding: List[String] = Nil
 ) derives JsonCodec,
       Schema
 

@@ -67,6 +67,12 @@ object Router:
             path(Pages.organizations / segment) { owner =>
               admin.OrganizationPage(owner)
             },
+            path(Pages.onboardings) {
+              onboarding.OnboardingsPage()
+            },
+            path(Pages.onboardings / segment) { owner =>
+              onboarding.OnboardingPage(owner)
+            },
             (path(Pages.aiProviders) | path(Pages.anthropic) | path(Pages.google)) {
               admin.ProvidersPage()
             }

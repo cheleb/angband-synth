@@ -3,11 +3,13 @@ package dev.cheleb.angband.web.admin
 import dev.cheleb.angband.web.Pages
 import dev.cheleb.angband.web.agentimage.AgentImages
 import dev.cheleb.angband.web.agentprofile.{AgentProfile, Status as ProfileStatus}
+import dev.cheleb.angband.web.organizationrequest.WaitingOrganization
 
 /**
  * What the admins' overview knows (plans/admin-ui.md): each list once it's
  * read, or why it couldn't be. None until its answer is there. `asking` are the
- * GitHub handles of those who asked to join on the web UI.
+ * GitHub handles of those who asked to join on the web UI, `asked` the
+ * organizations someone asks to onboard.
  */
 final case class Overview(
   asking: Overview.Read[List[String]] = None,
@@ -16,7 +18,8 @@ final case class Overview(
   anthropic: Overview.Read[List[AnthropicOrganization]] = None,
   google: Overview.Read[List[GoogleProject]] = None,
   profiles: Overview.Read[List[AgentProfile]] = None,
-  images: Overview.Read[AgentImages] = None
+  images: Overview.Read[AgentImages] = None,
+  asked: Overview.Read[List[WaitingOrganization]] = None
 ):
 
   private def named: List[(String, Overview.Read[Any])] = List(
@@ -26,7 +29,8 @@ final case class Overview(
     "The Anthropic organizations" -> anthropic,
     "The Google Cloud projects"   -> google,
     "The profiles"                -> profiles,
-    "The agent images"            -> images
+    "The agent images"            -> images,
+    "The organizations asked for" -> asked
   )
 
   /** Every list has answered, well or not. */
@@ -44,7 +48,7 @@ final case class Overview(
 
   /** What needs an admin, the people first. */
   def needs: List[Overview.Need] =
-    people ++ badOrganizations ++ badLinks ++ badProviders ++ badImages ++ waitingProfiles
+    people ++ askedFor ++ badOrganizations ++ badLinks ++ badProviders ++ badImages ++ waitingProfiles
 
   /** How many there are of each, for the lists that were read. */
   def counts: List[String] =
@@ -78,10 +82,31 @@ final case class Overview(
       )
       .toList
 
+  private def askedFor =
+    all(asked).map(r =>
+      Overview.Need(
+        s"${r.github} asks to onboard ${r.owner}",
+        Some(if r.verified then "its owner, checked on GitHub" else "not verified: GitHub couldn't say"),
+        Pages.organizations
+      )
+    )
+
+  /**
+   * One its onboarder has to make or install the App of isn't an admin's to
+   * deal with, until they are too late.
+   */
   private def badOrganizations =
     all(organizations)
-      .filter(_.state != "ready")
-      .map(o => Overview.Need(s"${o.owner}: ${o.state}", o.detail, s"${Pages.organizations}/${o.owner}"))
+      .filter(o => o.state != "ready" && o.state != "approved" && !(o.state == "installing" && o.onboarder.isDefined))
+      .map(o =>
+        Overview.Need(
+          s"${o.owner}: ${o.state}",
+          o.detail.orElse(
+            Option.when(o.state == "expired")("its App wasn't made in time: accept its onboarder again, or remove it")
+          ),
+          s"${Pages.organizations}/${o.owner}"
+        )
+      )
 
   /**
    * An organization's link that doesn't work, unless it's its provider's own
