@@ -220,6 +220,7 @@ func TestInstallationCheck(t *testing.T) {
 		"another App's key":              {spec("org-b", "43", "wrong"), InstallationUnauthorized},
 		"the catalog's own":              {spec("angband-e2e", "43", "github-app-test_org-b"), InstallationDuplicate},
 		"not installed yet":              {spec("org-b", "", "github-app-test_org-b"), InstallationNotInstalled},
+		"no App yet":                     {v1alpha1.GitHubInstallationSpec{Owner: "org-b", Onboarder: "u"}, InstallationAwaitingApp},
 	} {
 		ok, reason, msg := c.Check(context.Background(), c2.spec)
 		if reason != c2.want || ok != (c2.want == InstallationValid) {

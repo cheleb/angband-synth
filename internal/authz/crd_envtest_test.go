@@ -278,6 +278,54 @@ func TestCRDFullNames(t *testing.T) {
 			t.Errorf("%s: accepted=%v, want %v (%v)", name, err == nil, c.ok, err)
 		}
 	}
+	// An approval (plans/organization-requests.md): an onboarder and no App; then the App and its key, together.
+	const someone, other = "0e2c1a52-6a0b-5c55-8f0e-3d9f1f0b7a11", "1e2c1a52-6a0b-5c55-8f0e-3d9f1f0b7a11"
+	approval := func(change func(spec map[string]any)) *unstructured.Unstructured {
+		u := inst("org-d", "org-d", "")
+		spec := u.Object["spec"].(map[string]any)
+		delete(spec, "clientId")
+		delete(spec, "signer")
+		spec["onboarder"] = someone
+		change(spec)
+		return u
+	}
+	signer := map[string]any{"transit": map[string]any{"key": "github-app-e2e_org-d"}}
+	for name, c := range map[string]struct {
+		change func(map[string]any)
+		ok     bool
+	}{
+		"an onboarder, no App":      {func(map[string]any) {}, true},
+		"neither":                   {func(s map[string]any) { delete(s, "onboarder") }, false},
+		"an onboarder not a user":   {func(s map[string]any) { s["onboarder"] = "alice" }, false},
+		"an App without its key":    {func(s map[string]any) { s["clientId"] = "Iv23.x" }, false},
+		"a key without its App":     {func(s map[string]any) { s["signer"] = signer }, false},
+		"installed without its App": {func(s map[string]any) { s["installationId"] = "43" }, false},
+	} {
+		if _, err := installs.Create(ctx, approval(c.change), dry); (err == nil) != c.ok {
+			t.Errorf("%s: accepted=%v, want %v (%v)", name, err == nil, c.ok, err)
+		}
+	}
+	approved, err := installs.Create(ctx, approval(func(map[string]any) {}), metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		change func(map[string]any)
+		ok     bool
+	}{
+		"its App made":         {func(s map[string]any) { s["clientId"], s["signer"] = "Iv23.x", signer }, true},
+		"another's onboarding": {func(s map[string]any) { s["onboarder"] = other }, false},
+		"no one's, its App made": {func(s map[string]any) {
+			delete(s, "onboarder")
+			s["clientId"], s["signer"] = "Iv23.x", signer
+		}, false},
+	} {
+		u := approved.DeepCopy()
+		c.change(u.Object["spec"].(map[string]any))
+		if _, err := installs.Update(ctx, u, metav1.UpdateOptions{DryRun: dry.DryRun}); (err == nil) != c.ok {
+			t.Errorf("%s: accepted=%v, want %v (%v)", name, err == nil, c.ok, err)
+		}
+	}
 	created, err := installs.Create(ctx, inst("org-b", "Org-B", "43"), metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)

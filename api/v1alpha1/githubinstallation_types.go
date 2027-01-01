@@ -9,6 +9,7 @@ import (
 // organization's login, lower-cased, so an organization has at most one. angband-authz checks it (decision 3): it asks
 // GitHub, as the App, whose installation it is, and writes status.conditions[Accepted]; True only when that account is
 // the owner. A grant reaches an organization's repositories (scopes with owner/repo) only through an accepted one.
+// One with no App yet is an admin's approval: its onboarder may make the App (plans/organization-requests.md).
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,shortName=ghi
@@ -31,6 +32,10 @@ type GitHubInstallation struct {
 // GitHubInstallationSpec says which App, installed where, and which key signs for it. None of it is secret: the key
 // stays in the store.
 // +kubebuilder:validation:XValidation:rule="self.owner == oldSelf.owner",message="owner can't change: create another object"
+// +kubebuilder:validation:XValidation:rule="has(self.onboarder) == has(oldSelf.onboarder) && (!has(self.onboarder) || self.onboarder == oldSelf.onboarder)",message="onboarder can't change: create another object"
+// +kubebuilder:validation:XValidation:rule="has(self.clientId) == has(self.signer)",message="clientId and signer go together: an App and its key"
+// +kubebuilder:validation:XValidation:rule="has(self.clientId) || has(self.onboarder)",message="without an App (clientId, signer), onboarder says who will make it"
+// +kubebuilder:validation:XValidation:rule="has(self.clientId) || !has(self.installationId)",message="an installation is an App's: clientId and signer first"
 type GitHubInstallationSpec struct {
 	// The organization's (or account's) login, as GitHub spells it.
 	// +required
@@ -38,11 +43,19 @@ type GitHubInstallationSpec struct {
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$`
 	Owner string `json:"owner"`
 
-	// The App's client ID (Iv23…), or its numeric App ID: the App JWT's issuer.
-	// +required
+	// The user an admin accepted to onboard the organization, by id (plans/organization-requests.md): they make its App
+	// on GitHub, and install it. None: an admin or an operator onboarded it.
+	// +optional
+	// +kubebuilder:validation:MaxLength=36
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
+	Onboarder string `json:"onboarder,omitempty"`
+
+	// The App's client ID (Iv23…), or its numeric App ID: the App JWT's issuer. Empty until the onboarder has made the
+	// App: not accepted meanwhile.
+	// +optional
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._-]+$`
-	ClientID string `json:"clientId"`
+	ClientID string `json:"clientId,omitempty"`
 
 	// The App's installation on the owner. Empty until it's installed (the web UI's onboarding, step 14e): not accepted
 	// meanwhile.
@@ -51,9 +64,9 @@ type GitHubInstallationSpec struct {
 	// +kubebuilder:validation:Pattern=`^[0-9]+$`
 	InstallationID string `json:"installationId,omitempty"`
 
-	// Where the App's key is: the store's Transit engine signs with it.
-	// +required
-	Signer InstallationSigner `json:"signer"`
+	// Where the App's key is: the store's Transit engine signs with it. Empty as long as clientId is.
+	// +optional
+	Signer InstallationSigner `json:"signer,omitzero"`
 
 	// The AnthropicOrganization the organization's Claude access (federated) on the owner's repositories comes from
 	// (plans/anthropic-organizations.md, decision 2), by name. None: no federation on them, only people's own

@@ -191,8 +191,11 @@ func (s *Server) linkables(ctx context.Context) (l linkables, err error) {
 // organizationOf is an object as the API says it, with its links to one of these (by name).
 func organizationOf(o *v1alpha1.GitHubInstallation, to linkables) gen.Organization {
 	managed := o.Labels[createdByLabel] == "angband-api"
-	org := gen.Organization{Owner: o.Spec.Owner, Managed: managed, App: ptr(o.Spec.ClientID), Anthropic: linkOf(o.Spec.Anthropic, to.anthropic),
+	org := gen.Organization{Owner: o.Spec.Owner, Managed: managed, Anthropic: linkOf(o.Spec.Anthropic, to.anthropic),
 		Google: googleLinkOf(o.Spec.Google, to.google)}
+	if o.Spec.ClientID != "" {
+		org.App = ptr(o.Spec.ClientID)
+	}
 	if o.Spec.InstallationID != "" {
 		org.InstallationId = ptr(o.Spec.InstallationID)
 	}
