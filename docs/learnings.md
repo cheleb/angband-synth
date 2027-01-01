@@ -1798,3 +1798,9 @@ After three agents' pages opened by address, the fourth page never loaded.
   prepares the run, so the reason lands on the issue. An image still being inspected is the one case worth trying again.
 - **A profile saved with `kubectl` could stop everyone's agents:** one that held a provider's credential was refused at each reading of *all* the profiles. What the
   reader refuses, the admission policy must refuse first.
+
+## 120. A pull request shows what it changes in the architecture (2026-12-31)
+
+- **A check says the model is right, not what changed.** §36's job failed on a stale anchor, but a reviewer still had to read `wiremap/evidence.txt` to see a new service or call. [Wiremap's action](https://ghostdogpr.github.io/wiremap/guide/ci.html) (`.github/workflows/wiremap.yml`) runs the same check on a pull request, and keeps one comment with the nodes and edges added and removed. No comment when the architecture doesn't change.
+- **One check, not two.** The action runs on pull requests only, so `ci.yml`'s own `wiremap` job (§36) could have stayed for `master`. It's gone: the action checks a pull request merged with `master`, so the next one finds what two merged ones broke together, and a second version and checksum to bump isn't worth finding it sooner.
+- **Neither sees what the model leaves out.** A new call that nobody added to `wiremap/` passes and isn't in the comment. CLAUDE.md's rule and the reviewer still cover that.
