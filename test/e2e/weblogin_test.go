@@ -24,18 +24,22 @@ import (
 
 const webCallback = "https://web.angband-e2e.test/login/callback" // = deploy/values/e2e.yaml api.webLogin.callbackUrl
 
+// pkce is a random verifier, and its challenge.
+func pkce() (verifier, challenge string) {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	verifier = base64.RawURLEncoding.EncodeToString(b)
+	sum := sha256.Sum256([]byte(verifier))
+	return verifier, base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
 // webLogin is a browser's login up to GitHub's answer: the test plays the web backend (state, PKCE), and who says yes
 // or no on the fake GitHub's page. It returns what GitHub gave the browser, and the verifier.
 func (c *apiConn) webLogin(t *testing.T, who, action string) (url.Values, string) {
 	t.Helper()
-	random := func() string {
-		b := make([]byte, 32)
-		_, _ = rand.Read(b)
-		return base64.RawURLEncoding.EncodeToString(b)
-	}
-	state, verifier := random(), random()
-	sum := sha256.Sum256([]byte(verifier))
-	r := c.call(t, nethttp.MethodPost, "/login/web", "", gen.WebLoginRequest{State: state, CodeChallenge: base64.RawURLEncoding.EncodeToString(sum[:])})
+	verifier, challenge := pkce()
+	state, _ := pkce()
+	r := c.call(t, nethttp.MethodPost, "/login/web", "", gen.WebLoginRequest{State: state, CodeChallenge: challenge})
 	if r.code != nethttp.StatusOK {
 		t.Fatalf("start a browser's login: %s", r)
 	}

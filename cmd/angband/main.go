@@ -84,6 +84,7 @@ const usage = `usage: angband [global flags] <command> [flags] [args]
   organizations       the GitHub organizations Angband works in (an admin's)
   organizations add <org>  onboard one: GitHub creates Angband's App there, from a browser here  --app-name
                       also remove <org> --yes (one onboarded here)
+  organizations accept <org> <handle>  let a user who owns it on GitHub onboard it, within the hour
   organizations anthropic [<org> <name>|none]  the Anthropic organizations, or link one's Claude access to one
   organizations anthropic add <name>  add one, its federation rule trusting this cluster  --organization-id
                       --federation-rule (also --workspace --service-account); also remove <name> --yes (one added here)

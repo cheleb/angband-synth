@@ -349,6 +349,23 @@ paths:
               schema: {$ref: '#/components/schemas/Me'}
         default: {$ref: '#/components/responses/Problem'}
 
+  /me/onboardings:
+    get:
+      tags: [me]
+      operationId: listOnboardings
+      summary: The GitHub organizations an admin accepted you to onboard, done or not
+      description: |
+        `approved`: make its App before `expiresAt` (`POST /organizations`, then `POST /organizations/{owner}/app`).
+        `expired`: too late, ask an admin again. `installing`: install its App at `installUrl`, then
+        `PUT /organizations/{owner}/installation`.
+      responses:
+        '200':
+          description: The organizations, without their links.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationList'}
+        default: {$ref: '#/components/responses/Problem'}
+
   /me/preferences:
     put:
       tags: [me]
@@ -605,12 +622,13 @@ paths:
     post:
       tags: [organizations]
       operationId: startOrganization
-      summary: Start onboarding a GitHub organization (an admin's)
+      summary: Start onboarding a GitHub organization (an admin's, or its accepted onboarder's)
       description: |
         Angband describes the GitHub App it needs (a manifest): the client sends it to GitHub, as a form posted by
         the browser to `formUrl`, with `manifest` as its one field. An owner of the organization confirms it there;
         GitHub then sends the browser to `redirectUrl` with a `code` and the `state`, for
-        `POST /organizations/{owner}/app`. Everything must be done within the hour. `409` (`conflict`) for an
+        `POST /organizations/{owner}/app`. Everything must be done within the hour, and before an approval's
+        `expiresAt` for its onboarder (`PUT /organizations/{owner}/approval`). `409` (`conflict`) for an
         organization Angband works in already; `501` (`not_implemented`) where this server can't keep an App's key.
       requestBody:
         required: true
@@ -640,13 +658,88 @@ paths:
         '204': {description: Removed.}
         default: {$ref: '#/components/responses/Problem'}
 
+  /organizations/{owner}/approval:
+    parameters:
+    - {$ref: '#/components/parameters/OrganizationOwner'}
+    put:
+      tags: [organizations]
+      operationId: approveOrganization
+      summary: Accept a user as an organization's onboarder (an admin's)
+      description: |
+        For an hour, that user may make Angband's App on the organization, then install it: no one else, and nothing
+        else of an admin's. They are granted the organization too. The organization is `approved` until its App is
+        made, `expired` after that hour: accept again. `DELETE /organizations/{owner}` withdraws it, with the grant.
+        `409` (`conflict`) for an organization Angband knows, one someone else was accepted for, or a user who isn't
+        active.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OrganizationApproval'}
+      responses:
+        '200':
+          description: The organization, waiting for its App.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organization'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /organizations/{owner}/ownership:
+    parameters:
+    - {$ref: '#/components/parameters/OrganizationOwner'}
+    post:
+      tags: [organizations]
+      operationId: startOwnershipCheck
+      summary: Start asking GitHub whether you own an organization
+      description: |
+        For a web application's server, as `POST /login/web`, back to the same callback address: GitHub asks the
+        person to let Angband read their organizations (`read:org`), for this question only. `409` (`conflict`) for an
+        organization Angband knows already, or that someone is onboarding; `501` (`not_implemented`) where
+        organizations aren't onboarded through this API, or browsers don't log in.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WebLoginRequest'}
+      responses:
+        '200':
+          description: Where to send the browser.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WebLogin'}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /organizations/{owner}/ownership/answer:
+    parameters:
+    - {$ref: '#/components/parameters/OrganizationOwner'}
+    post:
+      tags: [organizations]
+      operationId: finishOwnershipCheck
+      summary: Turn GitHub's code into your role in the organization
+      description: |
+        GitHub's token is never kept. `403` (`forbidden`) when the browser was signed in to GitHub as someone else;
+        `400` (`login_expired`) for a code GitHub refuses. It gives no right: an admin decides, and GitHub asks an
+        owner again when the App is made.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WebTokenRequest'}
+      responses:
+        '200':
+          description: The role.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Ownership'}
+        default: {$ref: '#/components/responses/Problem'}
+
   /organizations/{owner}/app:
     parameters:
     - {$ref: '#/components/parameters/OrganizationOwner'}
     post:
       tags: [organizations]
       operationId: finishOrganizationApp
-      summary: Keep the App GitHub created (an admin's, the one who started)
+      summary: Keep the App GitHub created (the one who started)
       description: |
         GitHub's `code` is exchanged for the App: its key goes into the secret store at once, and nothing else of it
         is kept. Then install the App on the organization, at `installUrl`. `400` (`login_expired`) for a code GitHub
@@ -671,7 +764,7 @@ paths:
     put:
       tags: [organizations]
       operationId: setOrganizationInstallation
-      summary: Say where the App was installed (an admin's)
+      summary: Say where the App was installed (an admin's, or once its onboarder's)
       description: |
         The `installation_id` GitHub gave the browser after the install. It is checked, not trusted: the organization
         is `ready` only once GitHub says that installation is the App's, on this organization (`state` says why not).
@@ -1583,9 +1676,31 @@ components:
     OrganizationState:
       description: |
         `ready`: Angband's App is installed on it and checked. `installing`: its App waits to be installed.
-        `checking`: being checked. `refused`: GitHub said no (`detail` says why).
+        `checking`: being checked. `refused`: GitHub said no (`detail` says why). `approved`: an admin accepted its
+        `onboarder`, who makes its App before `expiresAt`. `expired`: they didn't.
       type: string
-      enum: [ready, installing, checking, refused]
+      enum: [ready, installing, checking, refused, approved, expired]
+
+    OwnershipRole:
+      description: |
+        `owner`: GitHub says so. `not_owner`: a member, or not even. `unknown`: GitHub didn't say, as the organization
+        doesn't let this kind of app ask.
+      type: string
+      enum: [owner, not_owner, unknown]
+
+    Ownership:
+      type: object
+      required: [owner, role]
+      properties:
+        owner: {type: string, description: "The organization's login, as GitHub spells it when it said."}
+        role: {$ref: '#/components/schemas/OwnershipRole'}
+
+    OrganizationApproval:
+      type: object
+      additionalProperties: false
+      required: [user]
+      properties:
+        user: {type: string, format: uuid, description: "The user accepted as its onboarder."}
 
     Organization:
       type: object
@@ -1598,6 +1713,8 @@ components:
         app: {type: string, description: "Its GitHub App's client ID."}
         installationId: {type: string, description: "The App's installation on it."}
         installUrl: {type: string, description: "Where to install its App, while it isn't installed (managed ones only)."}
+        onboarder: {type: string, format: uuid, description: "The user an admin accepted to onboard it; absent when an admin or an operator did."}
+        expiresAt: {type: string, format: date-time, description: "Until when its onboarder may make its App (`approved`, `expired`)."}
         anthropic: {$ref: '#/components/schemas/AnthropicLink'}
         google: {$ref: '#/components/schemas/GoogleLink'}
 

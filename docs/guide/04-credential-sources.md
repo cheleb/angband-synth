@@ -255,7 +255,7 @@ With Transit, angband-authz logs in to the store with a short ServiceAccount tok
   | `NotFound` | the App has no such installation |
   | `Unauthorized` | GitHub refused the JWT: the key isn't that App's |
   | `Duplicate` | the owner is the catalog's own installation |
-  | `AwaitingApp` | no App yet (`clientId`, `signer`): an admin accepted its `onboarder`, who makes it ([plan](../../plans/organization-requests.md); nothing writes one yet) |
+  | `AwaitingApp` | no App yet (`clientId`, `signer`): an admin accepted its `onboarder`, who makes it ([page 15](15-api.md#an-organizations-owner-onboards-it-themselves)) |
   | `NotInstalled` | no `installationId` yet |
   | `NoSigner`, `NoCatalog`, `Unreachable` | no store to sign with, no `github-app` secret to say where GitHub is, GitHub not reached (tried again within 20 seconds; every object every 10 minutes) |
 - **The grant's scope picks the installation**, never the request: `owner/repo` is that owner's; a short name is the

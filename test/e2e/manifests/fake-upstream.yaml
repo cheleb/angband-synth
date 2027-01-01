@@ -31,7 +31,10 @@ spec:
         - {name: FAKE_INSTALLATION_ID, value: "4242"}
         # Another organization (step 14a, T145): its own App and key, and a repository of the same name.
         - {name: FAKE_INSTALLATIONS, value: "org-b:4343:Iv1.e2eorgb:angband-spike"}
-        - {name: FAKE_ACCOUNTS, value: "org-c:angband-spike org-d:angband-spike"}      # not installed on: Alice onboards them, through angband-api (T148) and the web UI (T153)
+        - {name: FAKE_ACCOUNTS, value: "org-c:angband-spike org-d:angband-spike org-f:angband-spike org-g:angband-spike"}      # not installed on: Alice onboards them, through angband-api (T148) and the web UI (T153)
+        # Bob owns org-f, and onboards it once Alice accepts; org-g lets no OAuth app ask (plans/organization-requests.md, T172).
+        - {name: FAKE_ORG_OWNERS, value: "org-f:e2e-bob"}
+        - {name: FAKE_ORGS_CLOSED, value: "org-g"}
         - {name: FAKE_FEDERATION_RULE_ID, value: fdrl_e2etest0001}
         - {name: FAKE_ORGANIZATION_ID, value: e2e-org-0001}
         - {name: FAKE_FEDERATIONS, value: "fdrl_e2etest0002:e2e-org-0002"}   # a second Anthropic organization (step 16, T154)

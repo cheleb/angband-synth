@@ -31,7 +31,11 @@ type Config struct {
 	Installations []Installation
 	// Accounts are organizations Angband's App isn't installed on yet, with their repositories: an App made from a
 	// manifest there and installed gets them (manifest.go, step 14e).
-	Accounts      map[string][]string
+	Accounts map[string][]string
+	// Owners are the organizations' owners, by login, and Closed the organizations that let no OAuth app ask who they are
+	// (GET /user/memberships/orgs/{org}).
+	Owners        map[string][]string
+	Closed        []string
 	GitRoot       string // bare repositories: <GitRoot>/<owner>/<repo>.git ("" = no git)
 	OAuthClientID string // the OAuth app angband-api logs people in with (oauth.go)
 	OAuthSecret   string // its client secret (the browser's login)
@@ -105,6 +109,7 @@ type issued struct {
 	kind    string // "github", "oauth" (a person's, from the device flow) or "anthropic"
 	owner   string // a github token's installation's account; an anthropic token's organization
 	login   string // an oauth token's person
+	scope   string // and what they let the app ask
 	repos   []string
 	perms   map[string]string
 	expires time.Time

@@ -1809,3 +1809,12 @@ After three agents' pages opened by address, the fourth page never loaded.
 
 - **A pull request rebuilt from `master` loses what only it knew.** The digest PR's branch was rebuilt from `master` by each run, with the images that run had built. With authz's digest waiting there, a change to the web UI alone dropped it, and nothing would have proposed it again before authz's next change. Found by reading the script, before it happened. The script now keeps the waiting digests, unless `master` has changed them since.
 - **A job that edits a branch starts from that branch's latest, not from its own commit.** The digests job checked out the commit that had started it. A digest PR merged while it built had changed the same lines, and the next PR conflicted.
+
+## 122. An admin accepts, the owner finishes (2027-01-01)
+
+[The plan](../plans/organization-requests.md), step B: an organization's owner onboards it, who has no right on Angband's objects.
+
+- **The approval is the object itself, without its App yet.** No second kind, no link to send, sign or store: an admin writes it with their own rights, and withdrawing it is deleting it.
+- **A service that writes with its own identity needs a policy of its own.** angband-api did everything here as its caller. Completing an approval is the first write it makes as itself, so RBAC gives it `patch` alone, and an admission policy only the fields still empty. Neither knows who is calling, nor the hour: the API checks those, and says so in the code.
+- **Try the policy on a real API server, as that identity, with its rights set aside.** In `envtest` it takes seconds: load the rendered policy, impersonate the service account in `system:masters`, and try each write that must fail. A refusal has to be read, too: two of ours first failed because YAML reads `y` as `true`, not because of the policy.
+- **The e2e cluster's store is sealed after a restart.** `setup.sh` unseals it, but External Secrets, which has been failing since, waits minutes before it tries again, longer than the script waits. Annotating its stores and secrets (`force-sync`) makes it try at once.

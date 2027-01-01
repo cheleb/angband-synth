@@ -97,6 +97,9 @@ func TestWritersReadInstallations(t *testing.T) {
 			}
 		}
 		for _, g := range got {
+			if c.name == "angband-api" && g == "githubinstallations:patch" {
+				continue // what an accepted onboarder completes, held by a policy (TestOnboardingOrganizations)
+			}
 			if strings.HasPrefix(g, "githubinstallations") && !strings.HasSuffix(g, ":get") && !strings.HasSuffix(g, ":list") && !strings.HasSuffix(g, ":watch") {
 				t.Errorf("%s %s may %s: it only reads them", c.kind, c.name, g)
 			}
@@ -170,9 +173,23 @@ func TestOnboardingOrganizations(t *testing.T) {
 		!strings.Contains(str(v[3].(map[string]any)["expression"]), "object.spec.?google == oldObject.spec.?google") {
 		t.Errorf("the policy on spec.google: %v", v)
 	}
-	if vs := dig(policy, "spec", "variables").([]any); len(vs) != 1 || strings.Contains(str(vs[0].(map[string]any)["expression"]), "anthropic") ||
-		strings.Contains(str(vs[0].(map[string]any)["expression"]), "google") {
-		t.Errorf("linkOnly compares everything but the links: %v", vs)
+	linkOnly := ""
+	for _, v := range dig(policy, "spec", "variables").([]any) {
+		if m := v.(map[string]any); m["name"] == "linkOnly" {
+			linkOnly = str(m["expression"])
+		}
+	}
+	if !strings.Contains(linkOnly, "!variables.itself") || strings.Contains(linkOnly, "anthropic") || strings.Contains(linkOnly, "google") {
+		t.Errorf("linkOnly is an admin's, and compares everything but the links: %s", linkOnly)
+	}
+	// An accepted onboarder's organization (plans/organization-requests.md): angband-api itself patches, and only that.
+	if v := dig(policy, "spec", "validations").([]any); len(v) != 5 || !strings.HasPrefix(str(v[4].(map[string]any)["expression"]), "!variables.itself ||") {
+		t.Errorf("the policy on what angband-api itself writes: %v", v)
+	}
+	for _, no := range []string{"create", "update", "delete"} {
+		if slices.Contains(rulesOf(objs, "ClusterRole", "angband-api"), "githubinstallations:"+no) {
+			t.Errorf("angband-api itself may %s GitHubInstallations: only complete one", no)
+		}
 	}
 	if !slices.Contains(rulesOf(objs, "ClusterRole", "angband-api"), "anthropicorganizations:list") {
 		t.Error("angband-api may not list the Anthropic organizations")
@@ -192,6 +209,9 @@ func TestOnboardingOrganizations(t *testing.T) {
 	objs = renderRaw(t, e2eValues, "--set", "cluster.apiServer.ip=10.0.0.1", "--set", "api.organizations.enabled=false")
 	if slices.Contains(rulesOf(objs, "ClusterRole", "angband-api-admins"), "githubinstallations:create") {
 		t.Error("off: the admins may still create GitHubInstallations")
+	}
+	if slices.Contains(rulesOf(objs, "ClusterRole", "angband-api"), "githubinstallations:patch") {
+		t.Error("off: angband-api may still patch GitHubInstallations")
 	}
 	for _, o := range objs {
 		if dig(o, "metadata", "name") == "angband-api-installations" {

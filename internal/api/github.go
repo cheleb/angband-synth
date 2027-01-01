@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/cheleb/angband-synth/internal/api/gen"
 )
 
 // GitHubLogin is GitHub's OAuth device flow (docs.github.com, "Authorizing OAuth apps", device flow), as the API
@@ -118,10 +120,15 @@ type DeviceFlowError string
 
 func (e DeviceFlowError) Error() string { return "github: device flow: " + string(e) }
 
-// AuthorizeURL is where a browser starts logging in (the authorization code flow, with PKCE). No scope, as above.
-func (g *GitHubLogin) AuthorizeURL(gh GitHub, callback, state, challenge string) string {
-	return gh.URL + "/login/oauth/authorize?" + url.Values{"client_id": {gh.ClientID}, "redirect_uri": {callback}, "state": {state},
-		"code_challenge": {challenge}, "code_challenge_method": {"S256"}}.Encode()
+// AuthorizeURL is where a browser starts logging in (the authorization code flow, with PKCE). No scope ("") to log in,
+// as above.
+func (g *GitHubLogin) AuthorizeURL(gh GitHub, callback, state, challenge, scope string) string {
+	q := url.Values{"client_id": {gh.ClientID}, "redirect_uri": {callback}, "state": {state},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"}}
+	if scope != "" {
+		q.Set("scope", scope)
+	}
+	return gh.URL + "/login/oauth/authorize?" + q.Encode()
 }
 
 // CodeError is GitHub refusing a browser login's code: bad_verification_code (used, expired, or not ours),
@@ -210,6 +217,59 @@ func (g *GitHubLogin) User(ctx context.Context, gh GitHub, token string) (GitHub
 		return GitHubUser{}, fmt.Errorf("github: who is this token: no id")
 	}
 	return u, nil
+}
+
+// Membership is someone's role in an organization, as GitHub says it: Unknown when the organization doesn't let OAuth
+// apps ask.
+type Membership struct {
+	Organization string // as GitHub spells it, when it said
+	Role         gen.OwnershipRole
+}
+
+// Membership asks GitHub what the token's person is in an organization (read:org): an owner is its "admin", active
+// (one only invited isn't yet). GitHub answers 403 for an organization that restricts OAuth apps, or wants SAML, and
+// 404 for one they aren't in.
+func (g *GitHubLogin) Membership(ctx context.Context, gh GitHub, token, org string) (Membership, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, gh.APIURL+"/user/memberships/orgs/"+url.PathEscape(org), nil)
+	if err != nil {
+		return Membership{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := g.client().Do(req)
+	if err != nil {
+		return Membership{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out := Membership{Organization: org}
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		out.Role = gen.OwnershipRoleNotOwner
+		return out, nil
+	case resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") != "0" && resp.Header.Get("Retry-After") == "":
+		out.Role = gen.OwnershipRoleUnknown
+		return out, nil
+	case resp.StatusCode != http.StatusOK:
+		return Membership{}, fmt.Errorf("github: the role in %s: %s", org, resp.Status)
+	}
+	var m struct {
+		State        string `json:"state"`
+		Role         string `json:"role"`
+		Organization struct {
+			Login string `json:"login"`
+		} `json:"organization"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&m); err != nil {
+		return Membership{}, err
+	}
+	if !strings.EqualFold(m.Organization.Login, org) {
+		return Membership{}, fmt.Errorf("github: the role in %s: an answer about %q", org, m.Organization.Login)
+	}
+	out.Organization, out.Role = m.Organization.Login, gen.OwnershipRoleNotOwner
+	if m.State == "active" && m.Role == "admin" {
+		out.Role = gen.OwnershipRoleOwner
+	}
+	return out, nil
 }
 
 // CreatedApp is a GitHub App made from Angband's manifest (step 14e of plans/several-organizations.md), as GitHub

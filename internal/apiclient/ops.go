@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/api/gen"
 )
@@ -518,6 +520,23 @@ func (c *Client) FinishOrganizationApp(ctx context.Context, owner, code, state s
 func (c *Client) SetOrganizationInstallation(ctx context.Context, owner, id string) (gen.Organization, error) {
 	var out gen.Organization
 	return out, c.call(ctx, http.MethodPut, "/organizations/"+url.PathEscape(owner)+"/installation", nil, gen.OrganizationInstallation{InstallationId: id}, &out)
+}
+
+// ApproveOrganization accepts a user, by id, as an organization's onboarder (an admin's).
+func (c *Client) ApproveOrganization(ctx context.Context, owner, user string) (gen.Organization, error) {
+	id, err := uuid.Parse(user)
+	if err != nil {
+		return gen.Organization{}, err
+	}
+	var out gen.Organization
+	return out, c.call(ctx, http.MethodPut, "/organizations/"+url.PathEscape(owner)+"/approval", nil, gen.OrganizationApproval{User: id}, &out)
+}
+
+// Onboardings are the organizations an admin accepted the user to onboard.
+func (c *Client) Onboardings(ctx context.Context) ([]gen.Organization, error) {
+	var l gen.OrganizationList
+	err := c.call(ctx, http.MethodGet, "/me/onboardings", nil, nil, &l)
+	return l.Organizations, err
 }
 
 // SetOrganizationAnthropic links an organization to an Anthropic organization, or to none ("").

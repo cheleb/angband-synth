@@ -47,6 +47,9 @@ rules:
 {{- end }}
 - {apiGroups: [angband.io], resources: [agentgrants], verbs: [create, update, patch]}   # the users' (decision 33; the policy below)
 - {apiGroups: [angband.io], resources: [githubinstallations], verbs: [get, list]}   # which owners a grant names in full (step 14b)
+{{- if $orgs }}
+- {apiGroups: [angband.io], resources: [githubinstallations], verbs: [patch]}   # what an accepted onboarder completes (the policy below)
+{{- end }}
 - {apiGroups: [angband.io], resources: [anthropicorganizations], verbs: [list]}   # which an organization may be linked to (step 16c)
 - {apiGroups: [angband.io], resources: [agentimages, profiles], verbs: [list]}   # the images, and which profiles name each
 - {apiGroups: [angband.io], resources: [googlecloudprojects], verbs: [get, list]}   # the one an agent's organization is linked to (step 18d3); which it may be linked to (18e)
@@ -207,6 +210,9 @@ spec:
 # of them, the API's or an operator's, its links alone, to an Anthropic organization (spec.anthropic,
 # plans/anthropic-organizations.md, step 16c) and to a Google Cloud project (spec.google, plans/antigravity-harness.md,
 # step 18e): angband-api checks that the one it links to is ready.
+# An admin may also accept someone to onboard one (plans/organization-requests.md): an onboarder, and no App. Then
+# angband-api itself, for them, may only complete that object: its App and key (github-app-<env>_<owner>), once, then its
+# installation, once. That the caller is the onboarder, and in time, is angband-api's check: this policy can't see it.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -220,10 +226,12 @@ spec:
   matchConditions:
   - {name: through-the-api, expression: "request.userInfo.username == '{{ $sa }}' || request.userInfo.username.startsWith('angband:user:')"}
   variables:
-  # An update of its links, to an Anthropic organization or a Google Cloud project, and of nothing else.
+  # angband-api as itself, not as an admin.
+  - {name: itself, expression: "request.userInfo.username == '{{ $sa }}'"}
+  # An update of its links, to an Anthropic organization or a Google Cloud project, and of nothing else: an admin's.
   - name: linkOnly
     expression: >-
-      request.operation == 'UPDATE' &&
+      request.operation == 'UPDATE' && !variables.itself &&
       object.spec.owner == oldObject.spec.owner && object.spec.?onboarder == oldObject.spec.?onboarder &&
       object.spec.?clientId == oldObject.spec.?clientId && object.spec.?signer == oldObject.spec.?signer &&
       object.spec.?installationId == oldObject.spec.?installationId &&
@@ -236,17 +244,36 @@ spec:
     message: "the created-by label is angband-api"
   - expression: >-
       request.operation != 'CREATE' ||
-      !has(object.spec.onboarder) && !has(object.spec.installationId) && !has(object.spec.anthropic) && !has(object.spec.google) &&
-      object.spec.signer.transit.key == '{{ printf "github-app-%s_" .Values.secretStore.env }}' + object.metadata.name
-    message: "a new organization has no installation, nor Anthropic organization, nor Google Cloud project yet, and its key is github-app-{{ .Values.secretStore.env }}_<owner>"
+      !has(object.spec.installationId) && !has(object.spec.anthropic) && !has(object.spec.google) &&
+      (has(object.spec.onboarder) ? !has(object.spec.clientId) && !has(object.spec.signer) :
+      object.spec.signer.transit.key == '{{ printf "github-app-%s_" .Values.secretStore.env }}' + object.metadata.name)
+    message: "a new organization has no installation, nor Anthropic organization, nor Google Cloud project yet, and its key is github-app-{{ .Values.secretStore.env }}_<owner>, or it has an onboarder and no App"
   - expression: >-
-      request.operation != 'UPDATE' || variables.linkOnly ||
+      request.operation != 'UPDATE' || variables.linkOnly || variables.itself ||
       object.spec.?clientId == oldObject.spec.?clientId && object.spec.?signer == oldObject.spec.?signer &&
       object.spec.?onboarder == oldObject.spec.?onboarder &&
       object.spec.?anthropic == oldObject.spec.?anthropic && object.spec.?google == oldObject.spec.?google &&
       object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
       object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
     message: "only its installation, or its links, may change: one at a time"
+  - expression: >-
+      !variables.itself ||
+      request.operation == 'UPDATE' && has(oldObject.spec.onboarder) && object.spec.?onboarder == oldObject.spec.?onboarder &&
+      object.spec.owner == oldObject.spec.owner &&
+      object.spec.?anthropic == oldObject.spec.?anthropic && object.spec.?google == oldObject.spec.?google &&
+      object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+      object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+      object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
+      (!has(oldObject.spec.clientId) ?
+        has(object.spec.clientId) && has(object.spec.signer) && !has(object.spec.installationId) &&
+        object.spec.signer.transit.key == '{{ printf "github-app-%s_" .Values.secretStore.env }}' + object.metadata.name &&
+        object.metadata.?annotations.orValue({}).all(k, k == 'angband.io/app-url' || object.metadata.annotations[k] == oldObject.metadata.?annotations[?k].orValue('')) &&
+        oldObject.metadata.?annotations.orValue({}).all(k, k in object.metadata.?annotations.orValue({}))
+      :
+        object.spec.?clientId == oldObject.spec.?clientId && object.spec.?signer == oldObject.spec.?signer &&
+        !has(oldObject.spec.installationId) && has(object.spec.installationId) &&
+        object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}))
+    message: "{{ $a.name }} itself only completes an organization an admin accepted someone to onboard: its App (key github-app-{{ .Values.secretStore.env }}_<owner>), then its installation, once each"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

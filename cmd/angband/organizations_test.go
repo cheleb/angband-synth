@@ -30,6 +30,19 @@ func (f *fakeAPI) organizations(mux *http.ServeMux, auth func(http.HandlerFunc) 
 			{Owner: "angbandspikeorg", State: gen.OrganizationStateReady, Anthropic: &gen.AnthropicLink{Name: new("acme"), State: gen.AnthropicLinkStateReady},
 				Google: &gen.GoogleLink{Name: new("gcp"), State: gen.GoogleLinkStateReady}}, org()}})
 	}))
+	mux.HandleFunc("GET /v1/me/onboardings", auth(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(gen.OrganizationList{Organizations: []gen.Organization{}})
+	}))
+	mux.HandleFunc("PUT /v1/organizations/{owner}/approval", auth(func(w http.ResponseWriter, r *http.Request) {
+		var b gen.OrganizationApproval
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		if r.PathValue("owner") != "org-f" {
+			problem(w, 409, gen.Conflict, "Angband knows "+r.PathValue("owner")+" already")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(gen.Organization{Owner: "org-f", Managed: true, State: gen.OrganizationStateApproved, Onboarder: &b.User,
+			ExpiresAt: new(time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC))})
+	}))
 	mux.HandleFunc("GET /v1/anthropic-organizations", auth(func(w http.ResponseWriter, _ *http.Request) {
 		l := []gen.AnthropicOrganization{{Name: "acme", State: gen.AnthropicOrganizationStateReady, LinkedBy: []string{"angbandspikeorg"}},
 			{Name: "other", State: gen.AnthropicOrganizationStateRefused, Detail: new("Refused: no"), LinkedBy: []string{}}}
@@ -305,6 +318,15 @@ func TestOrganizations(t *testing.T) {
 	}
 	if code, out, errs := runCLI(t, "", "organizations", "remove", "org-c", "--yes"); code != 0 || !strings.Contains(out, "org-c: removed") {
 		t.Errorf("remove: %d %q %q", code, out, errs)
+	}
+	if code, out, errs := runCLI(t, "", "organizations", "accept", "org-f", "ALICE"); code != 0 || !strings.Contains(out, "org-f: alice may onboard it until 20") || !strings.Contains(out, "angband organizations add org-f") {
+		t.Errorf("accept: %d %q %q", code, out, errs)
+	}
+	if code, _, errs := runCLI(t, "", "organizations", "accept", "org-c", "alice"); code != 1 || !strings.Contains(errs, "knows org-c already") {
+		t.Errorf("accept, for one Angband knows: %d %q", code, errs)
+	}
+	if code, _, _ := runCLI(t, "", "organizations", "accept", "org-f"); code != 2 {
+		t.Errorf("accept, no one named: %d, want 2", code)
 	}
 	if code, _, errs := runCLI(t, "", "organizations", "remove", "angbandspikeorg", "--yes"); code != 1 || !strings.Contains(errs, "wasn't onboarded here") {
 		t.Errorf("remove the configuration's: %d %q", code, errs)

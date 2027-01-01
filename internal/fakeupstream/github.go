@@ -70,6 +70,10 @@ func (f *Fake) githubAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, ghError("Bad credentials"))
 		return
 	}
+	if r.Method == http.MethodGet && len(seg) == 4 && p == "user/memberships/orgs/"+seg[3] {
+		f.membership(w, who, seg[3])
+		return
+	}
 	if who.oauth && p != "user" {
 		writeJSON(w, http.StatusForbidden, ghError("Resource not accessible by this token"))
 		return
@@ -118,7 +122,8 @@ func (f *Fake) githubAPI(w http.ResponseWriter, r *http.Request) {
 type caller struct {
 	app   bool
 	owner string // an installation token's account
-	oauth bool   // a device-flow token: it reads /user, nothing else (no scope asked)
+	oauth bool   // a login's token: it reads /user, and with read:org its person's memberships, nothing else
+	scope string // what an oauth token was allowed
 	user  string // a User's login ("" with the PAT: the owner)
 	repos []string
 	perms map[string]string
@@ -151,7 +156,7 @@ func (f *Fake) githubCaller(r *http.Request) (caller, bool) {
 		return caller{app: true, owner: t.owner, repos: t.repos, perms: t.perms}, true
 	}
 	if t, ok := f.lookup(tok, "oauth"); ok { // a person's, from the device flow: who they are, nothing more here
-		return caller{user: t.login, oauth: true}, true
+		return caller{user: t.login, oauth: true, scope: t.scope}, true
 	}
 	return caller{}, false
 }

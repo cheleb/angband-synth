@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	authzv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -36,7 +37,8 @@ import (
 // one-time code for the App, imports its key into the store's Transit engine at once and keeps nothing else; then the
 // App is installed, and angband-authz checks the installation. The GitHubInstallation is written as the admin
 // (impersonation): Kubernetes' RBAC says who is one, and an admission policy what the API may write
-// (angband-api-installations): only objects it created, whose owner, App and key never change.
+// (angband-api-installations): only objects it created, whose owner, App and key never change. Or the owner does it
+// alone, once an admin accepted them (approval.go).
 
 // Onboarding is how organizations are onboarded here; nil where the API can't keep an App's key.
 type Onboarding struct {
@@ -200,7 +202,17 @@ func organizationOf(o *v1alpha1.GitHubInstallation, to linkables) gen.Organizati
 		org.InstallationId = ptr(o.Spec.InstallationID)
 	}
 	c := meta.FindStatusCondition(o.Status.Conditions, "Accepted")
+	if id, err := uuid.Parse(o.Spec.Onboarder); err == nil {
+		org.Onboarder = &id
+	}
+	if isApproval(o) {
+		org.ExpiresAt = ptr(approvalEnds(o).UTC())
+	}
 	switch {
+	case isApproval(o) && time.Now().Before(approvalEnds(o)):
+		org.State = gen.OrganizationStateApproved
+	case isApproval(o):
+		org.State = gen.OrganizationStateExpired
 	case o.Spec.InstallationID == "":
 		org.State = gen.OrganizationStateInstalling
 	case c == nil || c.ObservedGeneration != o.Generation:
@@ -297,12 +309,21 @@ func taken(owner string, catalog *agent.Installations, objs []v1alpha1.GitHubIns
 
 // StartOrganization describes the App for GitHub, and signs the onboarding's state.
 func (s *Server) StartOrganization(ctx context.Context, req gen.StartOrganizationRequestObject) (gen.StartOrganizationResponseObject, error) {
-	if err := s.mayOnboard(ctx); err != nil {
-		return nil, err
-	}
 	b := req.Body
 	if b == nil || !ownerRE.MatchString(b.Owner) {
 		return nil, invalid("owner: a GitHub organization's login")
+	}
+	approved, err := s.approval(ctx, b.Owner)
+	if err != nil {
+		return nil, err
+	}
+	expires := s.Tokens.now().Add(stateTTL)
+	if approved == nil {
+		if err := s.mayOnboard(ctx); err != nil {
+			return nil, err
+		}
+	} else if ends := approvalEnds(approved); ends.Before(expires) {
+		expires = ends
 	}
 	redirect, err := browserURL("redirectUrl", b.RedirectUrl)
 	if err != nil {
@@ -338,13 +359,15 @@ func (s *Server) StartOrganization(ctx context.Context, req gen.StartOrganizatio
 	if err != nil {
 		return nil, err
 	}
-	if err := taken(b.Owner, catalog, objs); err != nil {
-		return nil, err
+	if approved == nil {
+		if err := taken(b.Owner, catalog, objs); err != nil {
+			return nil, err
+		}
 	}
 	nonce := make([]byte, 16)
 	_, _ = rand.Read(nonce)
 	state := s.Tokens.signState(orgState{Owner: strings.ToLower(b.Owner), User: sessionOf(ctx).user.ID,
-		Expires: s.Tokens.now().Add(stateTTL).Unix(), Nonce: base64.RawURLEncoding.EncodeToString(nonce)})
+		Expires: expires.Unix(), Nonce: base64.RawURLEncoding.EncodeToString(nonce)})
 	m, _ := json.Marshal(manifest)
 	gh := s.Config.Get().GitHub
 	s.Log.Info("organization: onboarding started", "owner", b.Owner, "by", sessionOf(ctx).user.ID, "app", name)
@@ -355,8 +378,14 @@ func (s *Server) StartOrganization(ctx context.Context, req gen.StartOrganizatio
 
 // FinishOrganizationApp exchanges GitHub's code for the App, keeps its key in the store, and writes the organization.
 func (s *Server) FinishOrganizationApp(ctx context.Context, req gen.FinishOrganizationAppRequestObject) (gen.FinishOrganizationAppResponseObject, error) {
-	if err := s.mayOnboard(ctx); err != nil {
+	approved, err := s.approval(ctx, req.Owner)
+	if err != nil {
 		return nil, err
+	}
+	if approved == nil {
+		if err := s.mayOnboard(ctx); err != nil {
+			return nil, err
+		}
 	}
 	b := req.Body
 	if b == nil || b.Code == "" || len(b.Code) > 256 {
@@ -371,8 +400,10 @@ func (s *Server) FinishOrganizationApp(ctx context.Context, req gen.FinishOrgani
 	if err != nil {
 		return nil, err
 	}
-	if err := taken(req.Owner, catalog, objs); err != nil {
-		return nil, err
+	if approved == nil {
+		if err := taken(req.Owner, catalog, objs); err != nil {
+			return nil, err
+		}
 	}
 	app, err := s.GitHub.ConvertManifest(ctx, s.Config.Get().GitHub, b.Code)
 	var refused CodeError
@@ -395,6 +426,9 @@ func (s *Server) FinishOrganizationApp(ctx context.Context, req gen.FinishOrgani
 		return nil, unavailable("GitHub's key for the App isn't one Angband can use")
 	}
 	key := s.Onboarding.KeyPrefix + owner
+	if approved != nil {
+		return s.keepApprovedApp(ctx, approved, app, key, pem)
+	}
 	obj := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": v1alpha1.GroupVersion.String(), "kind": "GitHubInstallation",
 		"metadata": map[string]any{"name": owner,
@@ -431,6 +465,34 @@ func (s *Server) FinishOrganizationApp(ctx context.Context, req gen.FinishOrgani
 	return gen.FinishOrganizationApp201JSONResponse(organizationOf(&o, linkables{})), nil
 }
 
+// keepApprovedApp keeps the App an approval's onboarder made: its key into the store, then the object says which App it
+// is. The key first: the store takes a name once, so of two Apps made at once only one is kept, and an object never
+// names a key that isn't there.
+func (s *Server) keepApprovedApp(ctx context.Context, approved *v1alpha1.GitHubInstallation, app CreatedApp, key string, pem []byte) (gen.FinishOrganizationAppResponseObject, error) {
+	owner := approved.Name
+	fp, err := s.Onboarding.Keys.ImportKey(ctx, key, pem)
+	switch {
+	case errors.Is(err, store.ErrKeyExists):
+		s.Log.Warn("organization: a key of that name is in the store", "owner", owner, "key", key)
+		return nil, conflict("the secret store has a key for %s already: tell an admin (an operator deletes it: scripts/store.sh delete-app-key), delete the App on GitHub (%s), then start again", app.Owner.Login, app.HTMLURL)
+	case err != nil:
+		s.Log.Error("organization: the App's key into the store", "owner", owner, "key", key, "err", err)
+		return nil, unavailable("the secret store didn't take the App's key: start again, or tell an admin")
+	}
+	o, err := s.complete(ctx, approved, map[string]any{
+		"metadata": map[string]any{"annotations": map[string]any{appURLAnno: app.HTMLURL}},
+		"spec":     map[string]any{"clientId": app.ClientID, "signer": map[string]any{"transit": map[string]any{"key": key}}}})
+	if err != nil {
+		s.Log.Error("organization: the App not written, its key left in the store: an operator deletes it", "owner", owner, "key", key, "err", err)
+		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+			return nil, conflict("the approval for %s was withdrawn meanwhile: tell an admin, and delete the App on GitHub (%s)", app.Owner.Login, app.HTMLURL)
+		}
+		return nil, s.orgFailure("complete", owner, err)
+	}
+	s.Log.Info("organization: App kept", "owner", app.Owner.Login, "app", app.ClientID, "key", key, "fingerprint", fp, "by", sessionOf(ctx).user.ID)
+	return gen.FinishOrganizationApp201JSONResponse(onboardingOf(o)), nil
+}
+
 // managedOne is an organization this API onboarded, read as the admin.
 func (s *Server) managedOne(ctx context.Context, owner string) (*v1alpha1.GitHubInstallation, error) {
 	u, err := asAdmin(ctx).Get(ctx, strings.ToLower(owner), metav1.GetOptions{})
@@ -452,11 +514,31 @@ func (s *Server) managedOne(ctx context.Context, owner string) (*v1alpha1.GitHub
 
 // SetOrganizationInstallation records the installation GitHub named; angband-authz checks it.
 func (s *Server) SetOrganizationInstallation(ctx context.Context, req gen.SetOrganizationInstallationRequestObject) (gen.SetOrganizationInstallationResponseObject, error) {
-	if err := s.mayOnboard(ctx); err != nil {
-		return nil, err
-	}
 	if req.Body == nil || !installationRE.MatchString(req.Body.InstallationId) {
 		return nil, invalid("installationId: GitHub's number")
+	}
+	// Its onboarder says it once; the same again is GitHub's page opened again. Another one is an admin's to set.
+	mine, err := s.onboarding(ctx, req.Owner)
+	switch {
+	case err != nil:
+		return nil, err
+	case mine != nil && isApproval(mine):
+		return nil, conflict("%s has no App yet: make it first", req.Owner)
+	case mine != nil && mine.Spec.InstallationID == "":
+		out, err := s.complete(ctx, mine, map[string]any{"spec": map[string]any{"installationId": req.Body.InstallationId}})
+		if err != nil {
+			if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+				return nil, conflict("%s changed meanwhile: try again", req.Owner)
+			}
+			return nil, s.orgFailure("complete", req.Owner, err)
+		}
+		s.Log.Info("organization: installation set", "owner", mine.Spec.Owner, "installation", req.Body.InstallationId, "by", sessionOf(ctx).user.ID)
+		return gen.SetOrganizationInstallation200JSONResponse(onboardingOf(out)), nil
+	case mine != nil && mine.Spec.InstallationID == req.Body.InstallationId:
+		return gen.SetOrganizationInstallation200JSONResponse(onboardingOf(mine)), nil
+	}
+	if err := s.mayOnboard(ctx); err != nil {
+		return nil, err
 	}
 	o, err := s.managedOne(ctx, req.Owner)
 	if err != nil {
@@ -491,6 +573,12 @@ func (s *Server) RemoveOrganization(ctx context.Context, req gen.RemoveOrganizat
 	o, err := s.managedOne(ctx, req.Owner)
 	if err != nil {
 		return nil, err
+	}
+	if isApproval(o) {
+		if err := s.withdraw(ctx, o); err != nil {
+			return nil, err
+		}
+		return gen.RemoveOrganization204Response{}, nil
 	}
 	if err := asAdmin(ctx).Delete(ctx, o.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: ptr(o.UID)}}); err != nil && !apierrors.IsNotFound(err) {
 		return nil, s.orgFailure("delete", req.Owner, err)
