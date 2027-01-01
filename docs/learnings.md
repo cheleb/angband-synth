@@ -1833,3 +1833,11 @@ After three agents' pages opened by address, the fourth page never loaded.
   no longer writes to.
 - **Expect *not verified*.** The first real request, from a real owner, came back so: GitHub doesn't tell a third-party app about an organization that restricts them. Refusing what
   GitHub can't say would have stopped it; an admin who knows the person decided in 41 seconds.
+
+## 124. A pod is heard before it's known (2027-01-01)
+
+- **Two ways to the same service race.** A new pod's first request reached angband-authz 17 µs before the event saying whose IP it was: `unknown caller`, one CI run in many, and a clone that failed.
+  Fail closed stays; it now waits a second for the event first.
+- **Waiting on an IP is waiting for whoever has it next.** A request from a terminating pod would have been answered as the pod that took its IP. Such an IP doesn't wait.
+- **Whatever waits for strangers needs a limit,** or anyone can fill it.
+- **`testing/synctest` makes a race a plain test:** the event comes 20 ms after the request, every time, on a clock that costs nothing.

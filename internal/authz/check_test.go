@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
@@ -69,4 +71,36 @@ func TestCheckNamespaces(t *testing.T) {
 	if ok, _ := check("10.0.0.1"); ok {
 		t.Error("a namespace that lost its label: still trusted")
 	}
+}
+
+// A new agent's first request comes just before its pod's Running event (#470's T136c): it waits for it, and passes.
+func TestCheckBeforeThePodIsKnown(t *testing.T) {
+	p, _, _ := scopedCatalog(t)
+	synctest.Test(t, func(t *testing.T) {
+		quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+		s := &server{identity: NewIdentity(quiet), grants: NewGrantStore(), namespaces: NewNamespaces(), log: quiet}
+		s.policy.Store(p)
+		s.namespaces.Upsert(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "angband-u-alice", Labels: map[string]string{AgentNamespaceLabel: "true"}}})
+		g := grant("a", []string{"GITHUB_TOKEN"}, []string{"api.github.com"}, nil)
+		g.Namespace = "angband-u-alice"
+		s.grants.Upsert(g)
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			s.identity.Upsert(&corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "a-0", Namespace: "angband-u-alice", UID: "a", Labels: map[string]string{AgentLabel: "a"}},
+				Status:     corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.0.0.1"},
+			})
+		}()
+		r, err := s.Check(t.Context(), &authv3.CheckRequest{Attributes: &authv3.AttributeContext{
+			Source: &authv3.AttributeContext_Peer{Address: &corev3.Address{Address: &corev3.Address_SocketAddress{
+				SocketAddress: &corev3.SocketAddress{Address: "10.0.0.1"}}}},
+			Request: &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{
+				Host: "api.github.com", Method: "GET", Path: "/user",
+				Headers: map[string]string{"authorization": "token ANGBAND_PH_GITHUB_TOKEN"}}},
+		}})
+		if err != nil || r.GetOkResponse() == nil {
+			t.Errorf("refused: %q (%v)", r.GetDeniedResponse().GetBody(), err)
+		}
+		time.Sleep(time.Second) // the event, even when the check didn't wait for it
+	})
 }

@@ -76,7 +76,7 @@ func (s *server) Check(ctx context.Context, req *authv3.CheckRequest) (*authv3.C
 	}
 	source := req.GetAttributes().GetSource().GetAddress().GetSocketAddress().GetAddress()
 
-	podInfo, known := s.identity.Lookup(source)
+	podInfo, known := s.identity.Await(ctx, source)
 	agent := ""
 	var grant *AgentGrant
 	// A pod's grant is in the pod's own namespace, and only an agents' namespace has agents (decision 4 of 7g).
