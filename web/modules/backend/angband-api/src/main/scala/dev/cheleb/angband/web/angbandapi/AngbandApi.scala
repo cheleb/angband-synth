@@ -266,6 +266,12 @@ object AngbandApi:
     secured.delete.in(organization).out(statusCode(StatusCode.NoContent))
 
   /**
+   * Its App's key, once it's removed.
+   */
+  val deleteOrganizationKey: Endpoint[String, String, Problem, Unit, Any] =
+    secured.delete.in(organization / "key").out(statusCode(StatusCode.NoContent))
+
+  /**
    * What an admin accepted the caller to onboard.
    */
   val onboardings: Endpoint[String, Unit, Problem, OrganizationList, Any] =
@@ -380,6 +386,7 @@ object AngbandApi:
     finishOrganizationApp,
     setOrganizationInstallation,
     removeOrganization,
+    deleteOrganizationKey,
     onboardings,
     approveOrganization,
     startOwnershipCheck,

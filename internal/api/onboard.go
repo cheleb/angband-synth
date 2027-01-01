@@ -44,15 +44,16 @@ import (
 type Onboarding struct {
 	// KeyPrefix names an organization's key in Transit: github-app-<env>_, then the owner lower-cased (decision 9).
 	KeyPrefix string
-	// Keys imports a key into Transit, as a new key only.
-	Keys KeyImporter
+	// Keys imports a key into Transit, as a new key only, and deletes a removed organization's.
+	Keys KeyKeeper
 	// Homepage is the App's homepage on GitHub: the web UI's address, or the API's.
 	Homepage string
 }
 
-// KeyImporter is the store's Transit engine (store.Client): import only.
-type KeyImporter interface {
+// KeyKeeper is the store's Transit engine (store.Client): a key goes in, and can be deleted; it is never read.
+type KeyKeeper interface {
 	ImportKey(ctx context.Context, name string, privateKeyPEM []byte) (fingerprint string, err error)
+	DeleteKey(ctx context.Context, name string) error
 }
 
 // Labels and annotations of the objects the API writes.
@@ -452,7 +453,7 @@ func (s *Server) FinishOrganizationApp(ctx context.Context, req gen.FinishOrgani
 		}
 		if errors.Is(err, store.ErrKeyExists) {
 			s.Log.Warn("organization: a key of that name is in the store", "owner", owner, "key", key)
-			return nil, conflict("the secret store has a key named %s already: an operator deletes it (scripts/store.sh delete-app-key), then start again", key)
+			return nil, conflict("the secret store has a key named %s already: an admin deletes it on the organization's page in the web UI (or an operator: scripts/store.sh delete-app-key), then start again", key)
 		}
 		s.Log.Error("organization: the App's key into the store", "owner", owner, "key", key, "err", err)
 		return nil, unavailable("the secret store didn't take the App's key: start again, or tell an admin")
@@ -474,7 +475,7 @@ func (s *Server) keepApprovedApp(ctx context.Context, approved *v1alpha1.GitHubI
 	switch {
 	case errors.Is(err, store.ErrKeyExists):
 		s.Log.Warn("organization: a key of that name is in the store", "owner", owner, "key", key)
-		return nil, conflict("the secret store has a key for %s already: tell an admin (an operator deletes it: scripts/store.sh delete-app-key), delete the App on GitHub (%s), then start again", app.Owner.Login, app.HTMLURL)
+		return nil, conflict("the secret store has a key for %s already: tell an admin (they remove the organization, then delete its key on its page in the web UI, and accept you again), delete the App on GitHub (%s), then start again", app.Owner.Login, app.HTMLURL)
 	case err != nil:
 		s.Log.Error("organization: the App's key into the store", "owner", owner, "key", key, "err", err)
 		return nil, unavailable("the secret store didn't take the App's key: start again, or tell an admin")
@@ -483,7 +484,7 @@ func (s *Server) keepApprovedApp(ctx context.Context, approved *v1alpha1.GitHubI
 		"metadata": map[string]any{"annotations": map[string]any{appURLAnno: app.HTMLURL}},
 		"spec":     map[string]any{"clientId": app.ClientID, "signer": map[string]any{"transit": map[string]any{"key": key}}}})
 	if err != nil {
-		s.Log.Error("organization: the App not written, its key left in the store: an operator deletes it", "owner", owner, "key", key, "err", err)
+		s.Log.Error("organization: the App not written, its key left in the store: an admin deletes it", "owner", owner, "key", key, "err", err)
 		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
 			return nil, conflict("the approval for %s was withdrawn meanwhile: tell an admin, and delete the App on GitHub (%s)", app.Owner.Login, app.HTMLURL)
 		}
@@ -565,7 +566,7 @@ func (s *Server) SetOrganizationInstallation(ctx context.Context, req gen.SetOrg
 	return gen.SetOrganizationInstallation200JSONResponse(organizationOf(&out, to)), nil
 }
 
-// RemoveOrganization deletes an organization this API onboarded. Its key stays, for an operator.
+// RemoveOrganization deletes an organization this API onboarded. Its key stays: DeleteOrganizationKey deletes it.
 func (s *Server) RemoveOrganization(ctx context.Context, req gen.RemoveOrganizationRequestObject) (gen.RemoveOrganizationResponseObject, error) {
 	if err := s.mayOnboard(ctx); err != nil {
 		return nil, err
@@ -585,6 +586,42 @@ func (s *Server) RemoveOrganization(ctx context.Context, req gen.RemoveOrganizat
 	}
 	s.Log.Info("organization: removed", "owner", o.Spec.Owner, "key", o.Spec.Signer.Transit.Key, "by", sessionOf(ctx).user.ID)
 	return gen.RemoveOrganization204Response{}, nil
+}
+
+// DeleteOrganizationKey deletes the key of an organization's App, once Angband doesn't know the organization any more:
+// after RemoveOrganization, or a leftover of an onboarding that failed. An App of that name made again has a new key.
+func (s *Server) DeleteOrganizationKey(ctx context.Context, req gen.DeleteOrganizationKeyRequestObject) (gen.DeleteOrganizationKeyResponseObject, error) {
+	if err := s.mayOnboard(ctx); err != nil {
+		return nil, err
+	}
+	if !ownerRE.MatchString(req.Owner) {
+		return nil, invalid("owner: a GitHub organization's name")
+	}
+	name := strings.ToLower(req.Owner)
+	key := s.Onboarding.KeyPrefix + name
+	// Read from Kubernetes now: an object that just appeared counts. An approval does too, though it names no key yet:
+	// its onboarder may be making the App now.
+	_, objs, err := s.known(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range objs {
+		if o.Name == name || o.Spec.Signer.Transit.Key == key {
+			return nil, conflict("%s is still in Angband: remove it first, then its key", o.Spec.Owner)
+		}
+	}
+	switch err := s.Onboarding.Keys.DeleteKey(ctx, key); {
+	case errors.Is(err, store.ErrNoKey):
+		return nil, &Problem{Status: http.StatusNotFound, Code: gen.NotFound, Detail: fmt.Sprintf("the secret store has no key for %s", req.Owner)}
+	case errors.Is(err, store.ErrForbidden):
+		s.Log.Error("organization: the store doesn't let the API delete a key: scripts/store.sh setup", "owner", name, "key", key, "err", err)
+		return nil, unavailable("the secret store doesn't let Angband delete keys yet: an operator runs scripts/store.sh setup again")
+	case err != nil:
+		s.Log.Error("organization: deleting the App's key", "owner", name, "key", key, "err", err)
+		return nil, unavailable("the secret store didn't delete the App's key: try again")
+	}
+	s.Log.Info("organization: App's key deleted", "owner", name, "key", key, "by", sessionOf(ctx).user.ID)
+	return gen.DeleteOrganizationKey204Response{}, nil
 }
 
 // orgFailure is Kubernetes refusing the admin, or failing: a refusal is the admission policy's, said as it is.

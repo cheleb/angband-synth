@@ -1841,3 +1841,13 @@ After three agents' pages opened by address, the fourth page never loaded.
 - **Waiting on an IP is waiting for whoever has it next.** A request from a terminating pod would have been answered as the pod that took its IP. Such an IP doesn't wait.
 - **Whatever waits for strangers needs a limit,** or anyone can fill it.
 - **`testing/synctest` makes a race a plain test:** the event comes 20 ms after the request, every time, on a clock that costs nothing.
+
+## 125. Deleting what you may create (2027-01-01)
+
+An admin removes an organization on the web UI, and its App's key with it.
+
+- **A rule on a prefix, or a rule on an operation: OpenBao gives one** (§90). For import alone, `transit/keys/+/import` left out new versions. With deletion, `+` would have reached
+  the environment's first key and other environments', so the rule is now `transit/keys/github-app-<env>_*`. New versions come with it, which adds nothing for who may already delete and import.
+- **`allowed_parameters` narrows what a path can't.** An imported key must be told `deletion_allowed` before it goes, on a path that could make it exportable too: `exportable = [false]` refuses that.
+- **Delete last, and only what nothing names.** The object goes first. A key left behind by a failure can still be deleted; an object whose key is gone can't work.
+- **Try a policy on a throwaway store** (`bao server -dev` in a container, a token with that policy): a minute, before any code.

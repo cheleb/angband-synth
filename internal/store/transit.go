@@ -50,3 +50,22 @@ func (c *Client) ImportKey(ctx context.Context, name string, privateKeyPEM []byt
 	}
 	return KeyID(&k.PublicKey), nil
 }
+
+// ErrNoKey is the store having no key of that name.
+var ErrNoKey = errors.New("store: no key of that name")
+
+// DeleteKey deletes a Transit key, with all its versions, for good: first it lets it be deleted, which an imported key
+// isn't. ErrNoKey if there is none.
+func (c *Client) DeleteKey(ctx context.Context, name string) error {
+	return c.withLogin(ctx, func(tok string) error {
+		err := c.call(ctx, http.MethodPost, c.Mount+"/keys/"+name+"/config", tok, map[string]any{"deletion_allowed": true}, nil)
+		if err == nil {
+			err = c.call(ctx, http.MethodDelete, c.Mount+"/keys/"+name, tok, nil, nil)
+		}
+		// Transit says a missing key with a 400, in words: "no existing key named …", "could not delete key; not found".
+		if err != nil && (errors.Is(err, ErrNotFound) || strings.Contains(err.Error(), "no existing key") || strings.Contains(err.Error(), "; not found")) {
+			return fmt.Errorf("%w: %s", ErrNoKey, name)
+		}
+		return err
+	})
+}

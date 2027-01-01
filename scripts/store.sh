@@ -194,15 +194,21 @@ setup)
   # angband-api writes and deletes the users' values, and reads when they were written (the metadata), not what they
   # are. +: one path segment each, the user's id and the key: not the environment's values, nor a list of the users.
   # It reads its own values, under E/api/, which no other role reads.
-  # And it imports an onboarded organization's App key (step 14e of plans/several-organizations.md): import only, which
-  # the store refuses for a key that exists, so it never replaces one (no import_version), and never signs. A policy
-  # can't hold a name to a prefix there (+ is a whole segment, * only ends a path): angband-api names the key
-  # github-app-<env>_<owner> itself.
+  # And it imports an onboarded organization's App key (step 14e of plans/several-organizations.md), and deletes it once
+  # the organization is removed. Only github-app-<env>_*: not the environment's first key, nor another environment's.
+  # It never reads a key nor signs, and the parameters keep a key from becoming exportable. A rule on a prefix can't
+  # leave out import_version (+ is a whole segment, * only ends a path); who may delete and import could do as much.
   jq -n --arg p "path \"$MOUNT/data/$ENV/users/+/+\" { capabilities = [\"create\", \"update\"] }
 path \"$MOUNT/metadata/$ENV/users/+/+\" { capabilities = [\"read\", \"delete\"] }
 path \"$MOUNT/data/$ENV/api/+\" { capabilities = [\"read\"] }
 path \"$TRANSIT/wrapping_key\" { capabilities = [\"read\"] }
-path \"$TRANSIT/keys/+/import\" { capabilities = [\"update\"] }" '{policy: $p}' \
+path \"$TRANSIT/keys/github-app-${ENV}_*\" {
+  capabilities = [\"update\", \"delete\"]
+  allowed_parameters = {
+    \"ciphertext\" = [], \"type\" = [], \"hash_function\" = [],
+    \"exportable\" = [false], \"allow_plaintext_backup\" = [false], \"deletion_allowed\" = [true]
+  }
+}" '{policy: $p}' \
     | api PUT "sys/policies/acl/angband-$ENV-api" "$ROOT" >/dev/null
   jq -n --arg sa "$API_SA" --arg ns "$API_NS" --arg pol "angband-$ENV-api" --arg aud "$AUDIENCE" \
     '{bound_service_account_names: [$sa], bound_service_account_namespaces: [$ns], audience: $aud,
@@ -242,7 +248,7 @@ path \"$TRANSIT/keys/github-app-${ENV}_*\" { capabilities = [\"read\"] }" '{poli
     | api POST "auth/kubernetes/role/angband-$ENV" "$ROOT" >/dev/null
   echo "policies angband-$ENV-read, -read-users, -read-web, -api, -write and -sign; role angband-$ENV: $EGRESS/$ROLE_SA, read-only;" \
     "role angband-$ENV-users: $USERS_NS/$ROLE_SA, reads $MOUNT/$ENV/users/ only;" \
-    "role angband-$ENV-api: $API_NS/$API_SA, writes $MOUNT/$ENV/users/, reads $MOUNT/$ENV/api/ only, imports new Transit keys;" \
+    "role angband-$ENV-api: $API_NS/$API_SA, writes $MOUNT/$ENV/users/, reads $MOUNT/$ENV/api/ only, imports and deletes $TRANSIT/keys/github-app-${ENV}_*;" \
     "role angband-$ENV-web: $WEB_NS/$ROLE_SA, reads $MOUNT/$ENV/web/ only;" \
     "role angband-$ENV-authz: $EGRESS/$AUTHZ_SA, signs with $TRANSIT/keys/github-app-$ENV and github-app-${ENV}_*; audience $AUDIENCE"
   # A writer token for `put` (renewed by each use; 31 days without use and it expires: run setup again).

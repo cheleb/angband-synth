@@ -1723,6 +1723,36 @@ object HttpApiSpec extends ZIOSpecDefault:
         none.requests.isEmpty
       )
     },
+    test("removed, its App's key is an admin's to delete, once; until then it stops the next onboarding") {
+      def app(b: Browser) =
+        for
+          page <- b.get("/onboard/Key-Org")
+          state = form(page)._1.split("state=").last
+          kept <- b.post("/api/organizations/Key-Org/app", GitHubCode("c-Key-Org", state).toJson)
+        yield kept
+      for
+        alices  <- signedIn(alice)
+        bobs    <- signedIn(bob)
+        made    <- app(alices)
+        early   <- alices.delete("/api/organizations/Key-Org/key")
+        _       <- alices.delete("/api/organizations/Key-Org")
+        stopped <- app(alices)
+        bobNo   <- bobs.delete("/api/organizations/Key-Org/key")
+        deleted <- alices.delete("/api/organizations/key-org/key")
+        twice   <- alices.delete("/api/organizations/Key-Org/key")
+        again   <- app(alices)
+        _       <- alices.delete("/api/organizations/Key-Org")
+        _       <- alices.delete("/api/organizations/Key-Org/key")
+      yield assertTrue(
+        made.status == 200,
+        early.status == 409,
+        stopped.status == 409,
+        bobNo.status == 403,
+        deleted.status == 200,
+        twice.status == 404,
+        again.status == 200
+      )
+    },
     test("too late: its person can't go on, an admin accepts them again; taken back, the grant goes too") {
       for
         api    <- fake

@@ -27,7 +27,7 @@ import (
 	"github.com/cheleb/angband-synth/internal/store"
 )
 
-// fakeKeys is the store's Transit engine for import: a new key only.
+// fakeKeys is the store's Transit engine: a new key only, and deleting one.
 type fakeKeys struct {
 	mu   sync.Mutex
 	keys map[string][]byte
@@ -41,6 +41,16 @@ func (f *fakeKeys) ImportKey(_ context.Context, name string, p []byte) (string, 
 	}
 	f.keys[name] = append([]byte(nil), p...)
 	return "fp", nil
+}
+
+func (f *fakeKeys) DeleteKey(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.keys[name] == nil {
+		return store.ErrNoKey
+	}
+	delete(f.keys, name)
+	return nil
 }
 
 // manifestGitHub converts codes, each once: c-<owner> makes an App on <owner>.
@@ -129,7 +139,7 @@ func TestOnboarding(t *testing.T) {
 
 	// Off, every call says so, to anyone: not a 403 an admin would read as about them.
 	for _, c := range [][3]string{{"POST", "/v1/organizations", `{"owner":"org-c","redirectUrl":"http://127.0.0.1:5555/cb"}`},
-		{"GET", "/v1/organizations", ""}, {"DELETE", "/v1/organizations/org-b", ""}} {
+		{"GET", "/v1/organizations", ""}, {"DELETE", "/v1/organizations/org-b", ""}, {"DELETE", "/v1/organizations/org-b/key", ""}} {
 		for _, who := range []string{alice, bob} {
 			if r := api(who, c[0], c[1], c[2]); r.st != 501 || !strings.Contains(detail(r), "api.organizations.enabled") {
 				t.Errorf("off, %s %s: %d %s, want 501", c[0], c[1], r.st, detail(r))
@@ -240,13 +250,31 @@ func TestOnboarding(t *testing.T) {
 	if r := api(bob, "DELETE", "/v1/organizations/org-c", ""); r.st != 403 {
 		t.Errorf("Bob removes: %d", r.st)
 	}
+	if r := api(alice, "DELETE", "/v1/organizations/org-c/key", ""); r.st != 409 || keys.keys["github-app-test_org-c"] == nil {
+		t.Errorf("the key of an organization still here: %d %s, want 409 and the key kept", r.st, detail(r))
+	}
 	if r := api(alice, "DELETE", "/v1/organizations/org-c", ""); r.st != 204 {
 		t.Errorf("removing org-c: %d %s", r.st, detail(r))
 	}
 	if r := api(alice, "DELETE", "/v1/organizations/org-c", ""); r.st != 404 {
 		t.Errorf("removing it again: %d", r.st)
 	}
-	// Its key stays (no delete); onboarding it again stops at the key, and leaves nothing behind.
+	// Its key stays until an admin deletes it, once; the others' stay.
+	if keys.keys["github-app-test_org-c"] == nil {
+		t.Error("org-c's key went with the organization")
+	}
+	if r := api(bob, "DELETE", "/v1/organizations/org-c/key", ""); r.st != 403 || keys.keys["github-app-test_org-c"] == nil {
+		t.Errorf("Bob deletes the key: %d, want 403", r.st)
+	}
+	if r := api(alice, "DELETE", "/v1/organizations/ORG-C/key", ""); r.st != 204 || keys.keys["github-app-test_org-c"] != nil || keys.keys["github-app-test_org-e"] == nil {
+		t.Errorf("Alice deletes org-c's key: %d %s", r.st, detail(r))
+	}
+	for path, want := range map[string]int{"org-c": 404, "org-b": 409, "..%2Fx": 400, "-x": 400} {
+		if r := api(alice, "DELETE", "/v1/organizations/"+path+"/key", ""); r.st != want {
+			t.Errorf("the key of %s: %d %s, want %d", path, r.st, detail(r), want)
+		}
+	}
+	// Onboarding it again stops at the key, and leaves nothing behind.
 	m = start("org-c")
 	if r := finish(alice, "org-c", "c-org-c", m.State); r.st != 400 {
 		t.Errorf("a used code: %d %s, want 400", r.st, detail(r))

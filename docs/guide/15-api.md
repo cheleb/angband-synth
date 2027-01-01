@@ -331,10 +331,10 @@ access token in its place is `login_expired`.
 `angband-api-installations` holds that an object it creates carries `angband.io/created-by: angband-api`, no
 installation yet, and the key `github-app-<env>_<name>`; that it changes and deletes only objects with that label;
 and that `clientId`, `signer`, labels and annotations never change. **The store holds the rest:** its policy for
-the API has `transit/keys/+/import` (create a key, refused for one that exists) and `transit/wrapping_key`, nothing
-else in Transit. OpenBao can't hold it to `github-app-<env>_*` and still refuse `import_version` (a `+` matches a
-whole segment, and a rule with a later wildcard wins: learning 90), so any new key name is allowed; a key it makes
-signs nothing until an object names it, which the policy above holds.
+the API has `transit/wrapping_key`, and `transit/keys/github-app-<env>_*` to import a key and to delete one: not the environment's first key
+(`github-app-<env>`), nor another environment's. It can't read a key, sign, or make one exportable. It could add a version to a key
+(OpenBao can't leave that out of a rule on a prefix: learnings 90 and 125), which does no more harm than deleting it: GitHub only takes the
+App's own key. **Deleting** (`DELETE /organizations/{owner}/key`, an admin's) is refused while any `GitHubInstallation` is that organization's or names the key.
 
 ## Tested
 

@@ -618,6 +618,10 @@ final class FakeAngbandApi private (
     .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
     .serverLogic(_ => owner => state.modify(_.removeOrganization(owner)))
 
+  private val deleteOrganizationKey = AngbandApi.deleteOrganizationKey
+    .serverSecurityLogic[User, Task](token => answer(_.admin(token)))
+    .serverLogic(_ => owner => state.modify(_.deleteKey(owner)))
+
   private val onboardings = AngbandApi.onboardings
     .serverSecurityLogic[User, Task](token => answer(_.who(token)))
     .serverLogicSuccess(user =>
@@ -1006,6 +1010,7 @@ final class FakeAngbandApi private (
       finishOrganizationApp,
       setOrganizationInstallation,
       removeOrganization,
+      deleteOrganizationKey,
       onboardings,
       approveOrganization,
       startOwnershipCheck,
@@ -1245,6 +1250,7 @@ object FakeAngbandApi:
     images: List[AgentImage] = knownImages,
     onboardings: Map[String, OrganizationStart] = Map.empty,
     setupUrls: Map[String, String] = Map.empty,
+    keys: Set[String] = Set.empty, // the organizations whose App's key the store has
     scenario: Scenario = Scenario.Default
   ):
     private def known(owner: String) = organizations.find(_.owner.equalsIgnoreCase(owner))
@@ -1334,8 +1340,19 @@ object FakeAngbandApi:
       onboardings.get(app.state) match
         case Some(start) if start.owner == owner && app.code == s"c-$owner" =>
           mayMake(user, owner) match
-            case Left(refused) => (Left(refused), this)
-            case Right(_)      =>
+            case Left(refused)                       => (Left(refused), this)
+            case Right(_) if keys(owner.toLowerCase) =>
+              (
+                Left(
+                  problem(
+                    409,
+                    "conflict",
+                    s"the secret store has a key for $owner already: an admin deletes it on the organization's page"
+                  )
+                ),
+                this
+              )
+            case Right(_) =>
               val slug = start.appName.getOrElse(s"angband-${owner.toLowerCase}")
               val o    = Organization(
                 owner,
@@ -1352,7 +1369,8 @@ object FakeAngbandApi:
                 copy(
                   organizations = organizations.filterNot(_.owner.equalsIgnoreCase(owner)) :+ o,
                   onboardings = onboardings.updated(app.state, start.copy(owner = s"used:$owner")),
-                  setupUrls = setupUrls ++ start.setupUrl.map(slug -> _)
+                  setupUrls = setupUrls ++ start.setupUrl.map(slug -> _),
+                  keys = keys + owner.toLowerCase
                 )
               )
         case Some(used) if used.owner == s"used:$owner" => // as the API does: its object is there
@@ -1537,6 +1555,13 @@ object FakeAngbandApi:
         case Some(i) if !i.harnesses.exists(_.contains(harness)) =>
           Some(s"image $full doesn't have the harness $harness")
         case _ => None
+
+    def deleteKey(owner: String): (Either[Problem, Unit], State) =
+      if known(owner).isDefined then
+        (Left(problem(409, "conflict", s"$owner is still in Angband: remove it first, then its key")), this)
+      else if !keys(owner.toLowerCase) then
+        (Left(problem(404, "not_found", s"the secret store has no key for $owner")), this)
+      else (Right(()), copy(keys = keys - owner.toLowerCase))
 
     def removeOrganization(owner: String): (Either[Problem, Unit], State) =
       managed(owner) match

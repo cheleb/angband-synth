@@ -155,8 +155,9 @@ GitHub to angband-api to the store: neither the browser nor the web UI holds it.
   gives to the web UI, then to angband-api, before going on to the App's installation; once more with the
   installation's ID. The page then shows the state until angband-authz has checked it, and is the organization's page from there on. The session's cookie is
   `SameSite=Strict`, so GitHub's redirect itself carries none; the page's own calls, from Angband's origin, do.
-- ***Remove*** (asked first), for one onboarded here: its agents and runs lose GitHub at once. Its key stays in the
-  store, and the App on GitHub: the operator's (`scripts/store.sh delete-app-key`). The catalog's organization and
+- ***Remove*** (asked first), for one onboarded here: its agents and runs lose GitHub at once. **Its App's key goes with it** unless you untick
+  *Delete its App's key*: for good, and only once no organization names it. A key left behind stops the next onboarding: its page,
+  `organizations/<org>`, still offers *Delete its App's key*. The App on GitHub is for the organization's owners to delete. The catalog's organization and
   one applied by hand are listed, not changed here.
 - ***Claude, the organization's access*** (step 16c): where each one's `federated` comes from: the Anthropic
   organization it's linked to (with its state), or none. *Change* offers the ready ones and
@@ -668,7 +669,7 @@ scripts/objects.sh restore --apply angband-objects.json    # does it
 | T153a | `onboard/org-d` answers a form posting the manifest to GitHub, its policy allowing that origin only, the manifest sending GitHub back to `organizations/org-d`; Bob gets `403` and no form |
 | T153b | GitHub sends Alice back to the page; its code, through the web UI, keeps the App: `installing`. Bob, with her code: `403` |
 | T153c | Installed, GitHub sends her back with its ID; the organization is `ready`, its `GitHubInstallation` `Valid` |
-| T153d | Removed from the page: gone. The chart's organization isn't the page's to remove; Bob's attempt is `403` |
+| T153d | Removed from the page: gone. Then its App's key: Bob `403`, Alice once, then `404`. The chart's organization isn't the page's to remove; Bob's attempt is `403` |
 
 The chart's tests (`test/chart/web_test.go`) hold what it may reach and who may reach it. The module's own are in
 [`web/`](../../web/README.md).

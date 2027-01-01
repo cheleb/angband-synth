@@ -409,7 +409,7 @@ angband-authz's log has GitHub's answer: `kubectl -n angband-egress logs deploy/
 | `Angband isn't installed on <owner>` (`409`), or a `Repository` `NotInstalled` | no accepted installation names that organization: its `GitHubInstallation` (`kubectl get ghi`), or the catalog's `owner` |
 | `agent … already exists, for …: choose another name with --name` | two organizations each have a repository of that name |
 | `organizations add`: `GitHub created the App on X, not Y` | the browser's GitHub account chose another account on GitHub's page: the App is on X now, delete it there |
-| `organizations add`: `the secret store has a key named github-app-<env>_<other> already` (`409`) | an earlier onboarding's: `scripts/store.sh delete-app-key`, then again |
+| `organizations add`: `the secret store has a key named github-app-<env>_<other> already` (`409`) | an earlier onboarding's: *Delete its App's key* on the web UI's `organizations/<other>` page, or `scripts/store.sh delete-app-key`, then again |
 | `organizations add`: `GitHub refused the code` | it was used, or the hour passed: start again (and delete the App GitHub made, if any) |
 | `onboarding organizations isn't on here` (`501`) | `api.organizations: {enabled: true}` in the values (nested: a dotted key is refused) |
 | `organizations add`: `only an Angband admin manages organizations` (`403`) | not in `api.admins` |

@@ -702,6 +702,16 @@ isn't one and owns the organization on GitHub. **Rolling back:** revert the dige
 | 6 | As the owner, start an agent on one of its repositories | its grant is `Accepted`, and it works | done 2027-01-01: `angband-scala`, started by the owner two minutes after the installation; its grant is `Valid` and its pod runs |
 | 7 | A refusal with its reason; an approval left for more than an hour, then *Accept again* | the owner reads the reason; `expired`, then `approved` | not tried here; T173a refuses on kind, and the web's tests do both against the stand-in |
 
+## AS. A removed organization's key deleted from the web UI, on OrbStack
+
+[Page 16](guide/16-web.md#the-organizations-for-the-admins). **Rolling back:** revert the pull request and its digests, then run step 1 again from `master`.
+
+| # | Step | Check | State |
+|---|------|-------|-------|
+| 1 | Once the pull request is merged: `git pull`, then `scripts/store.sh setup --env orbstack --egress-namespace angband-egress` on the `orbstack` context, for angband-api's new rule | its last lines say angband-api `imports and deletes transit/keys/github-app-orbstack_*` | |
+| 2 | Merge its digests | the pods of angband-api and angband-web run the pinned images | |
+| 3 | Next time an organization is removed: *Remove*, *Delete its App's key* ticked | no error; onboarding it again isn't stopped by a leftover key | |
+
 ## What the full guide settled
 
 [`install-guides/helm`](../install-guides/helm/README.md), run on an empty kind cluster on 2026-12-16:

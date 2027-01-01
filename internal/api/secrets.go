@@ -53,8 +53,9 @@ type lazyStore struct {
 // NewSecretStore is the store in c.
 func NewSecretStore(c StoreConfig) SecretStore { return newStoreClient(c) }
 
-// NewKeyImporter is the store's Transit engine, at mount, as angband-api's role (step 14e): it imports new keys only.
-func NewKeyImporter(c StoreConfig, mount string) KeyImporter {
+// NewKeyKeeper is the store's Transit engine, at mount, as angband-api's role (step 14e): it imports new keys, and
+// deletes them.
+func NewKeyKeeper(c StoreConfig, mount string) KeyKeeper {
 	c.Mount = mount
 	return newStoreClient(c)
 }

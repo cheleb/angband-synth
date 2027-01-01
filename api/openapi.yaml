@@ -651,11 +651,27 @@ paths:
       operationId: removeOrganization
       summary: Stop working in an organization onboarded here (an admin's)
       description: |
-        Its agents' and runs' access to GitHub stops at once. Its App's key stays in the secret store, and the App on
-        GitHub, for an operator to delete. `409` (`conflict`) for one this API didn't onboard; `404` (`not_found`) for
+        Its agents' and runs' access to GitHub stops at once. Its App's key stays in the secret store
+        (`DELETE /organizations/{owner}/key` deletes it), and the App on GitHub, for its owners to delete. `409` (`conflict`) for one this API didn't onboard; `404` (`not_found`) for
         one it doesn't know.
       responses:
         '204': {description: Removed.}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /organizations/{owner}/key:
+    parameters:
+    - {$ref: '#/components/parameters/OrganizationOwner'}
+    delete:
+      tags: [organizations]
+      operationId: deleteOrganizationKey
+      summary: Delete the App's key of an organization that was removed (an admin's)
+      description: |
+        For good: nobody can read it back. The App on GitHub stays. Also for a key left by an onboarding that failed,
+        which would stop the next one. `409` (`conflict`) while Angband knows the organization: remove it first. `404`
+        (`not_found`) when the store has no key for it. `503` (`unavailable`) when the store doesn't answer, or
+        doesn't let Angband delete keys yet.
+      responses:
+        '204': {description: Deleted.}
         default: {$ref: '#/components/responses/Problem'}
 
   /organizations/{owner}/approval:

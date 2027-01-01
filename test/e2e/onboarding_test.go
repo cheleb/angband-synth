@@ -121,7 +121,7 @@ func TestOnboarding(t *testing.T) {
 		}
 	})
 
-	t.Run("T148d the store holds the API to new keys: no new version, no signing", func(t *testing.T) {
+	t.Run("T148d the store holds the API to its onboarded keys: it never reads one, signs, or reaches another environment", func(t *testing.T) {
 		jwt, err := E.kc.CoreV1().ServiceAccounts(apiNS).CreateToken(bg(t), "angband-api",
 			&authnv1.TokenRequest{Spec: authnv1.TokenRequestSpec{Audiences: []string{"openbao"}}}, metav1.CreateOptions{})
 		if err != nil {
@@ -133,10 +133,14 @@ func TestOnboarding(t *testing.T) {
 				bao %s 2>&1`, jwt.Status.Token, cmd))
 		}
 		for what, cmd := range map[string]string{
-			"a new version of org-b's key": "write transit/keys/github-app-e2e_org-b/import_version ciphertext=AAAA",
-			"signing with org-c's":         "write transit/sign/github-app-e2e_org-c/sha2-256 input=eA==",
-			"reading org-c's":              "read transit/keys/github-app-e2e_org-c",
-			"deleting it":                  "delete transit/keys/github-app-e2e_org-c",
+			"signing with org-c's":  "write transit/sign/github-app-e2e_org-c/sha2-256 input=eA==",
+			"reading org-c's":       "read transit/keys/github-app-e2e_org-c",
+			"exporting it":          "read transit/export/signing-key/github-app-e2e_org-c",
+			"making it exportable":  "write transit/keys/github-app-e2e_org-c/config exportable=true",
+			"the first App's key":   "delete transit/keys/github-app-e2e",
+			"letting it be deleted": "write transit/keys/github-app-e2e/config deletion_allowed=true",
+			"another environment's": "delete transit/keys/github-app-prod_org-c",
+			"a key for it":          "write transit/keys/github-app-prod_org-c/import ciphertext=AAAA type=rsa-2048",
 		} {
 			if r := bao(cmd); r.exit == 0 || !strings.Contains(r.stdout, "permission denied") {
 				t.Errorf("%s: exit %d %s", what, r.exit, trunc(r.stdout, 300))
@@ -157,8 +161,19 @@ func TestOnboarding(t *testing.T) {
 		if r := c.call(t, "DELETE", "/organizations/org-c", bobTok, nil); r.code != nethttp.StatusForbidden {
 			t.Errorf("Bob removes org-c: %s, want 403", r)
 		}
+		if r := c.call(t, "DELETE", "/organizations/org-c/key", aliceTok, nil); r.code != nethttp.StatusConflict {
+			t.Errorf("org-c's key, while it's here: %s, want 409", r)
+		}
 		if r := c.call(t, "DELETE", "/organizations/org-c", aliceTok, nil); r.code != nethttp.StatusNoContent {
 			t.Fatalf("Alice removes org-c: %s", r)
+		}
+		for _, x := range []struct {
+			who, tok string
+			want     int
+		}{{"Bob", bobTok, nethttp.StatusForbidden}, {"Alice", aliceTok, nethttp.StatusNoContent}, {"Alice again", aliceTok, nethttp.StatusNotFound}} {
+			if r := c.call(t, "DELETE", "/organizations/org-c/key", x.tok, nil); r.code != x.want {
+				t.Errorf("%s deletes org-c's key: %s, want %d", x.who, r, x.want)
+			}
 		}
 		if E.installationExists(t, orgC) {
 			t.Error("org-c's GitHubInstallation is still there")
