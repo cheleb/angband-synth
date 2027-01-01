@@ -92,6 +92,7 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 			http.Error(w, "bad token", http.StatusUnauthorized)
 		}
 	})
+	mux.HandleFunc("GET /user/memberships/orgs/{org}", memberships) // approval_test.go
 	mux.HandleFunc("GET /users/{handle}", func(w http.ResponseWriter, r *http.Request) {
 		id, secret, basic := r.BasicAuth()
 		if basic && (id != "Iv1.test" || secret != webSecret) {

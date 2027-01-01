@@ -1,6 +1,6 @@
 # Plan: a GitHub admin asks to onboard their organization
 
-**Status: accepted (2027-01-01); step A in progress.** Completes decision 11 of [several-organizations.md](several-organizations.md), where an owner of the organization could finish the onboarding an admin started.
+**Status: accepted (2027-01-01); step A done (#468), step B in progress.** Completes decision 11 of [several-organizations.md](several-organizations.md), where an owner of the organization could finish the onboarding an admin started.
 
 Goal: someone who manages a GitHub organization (the *GHAdmin*) asks for it in Angband, an Angband admin accepts, and the GHAdmin finishes alone.
 

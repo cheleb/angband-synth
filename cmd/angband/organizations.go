@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -15,10 +16,10 @@ import (
 )
 
 // organizationsArgs checks angband organizations' arguments: none (the list), add or remove and an organization,
-// anthropic alone (the Anthropic organizations), anthropic add or remove and a name (step 17e), or anthropic, an
+// accept, an organization and a user (plans/organization-requests.md), anthropic alone (the Anthropic organizations), anthropic add or remove and a name (step 17e), or anthropic, an
 // organization and a name or none; google, the same (step 18e).
 func organizationsArgs(pos []string) bool {
-	return len(pos) == 0 || len(pos) == 2 && (pos[0] == "add" || pos[0] == "remove") ||
+	return len(pos) == 0 || len(pos) == 3 && pos[0] == "accept" || len(pos) == 2 && (pos[0] == "add" || pos[0] == "remove") ||
 		(len(pos) == 1 || len(pos) == 3) && (pos[0] == "anthropic" || pos[0] == "google")
 }
 
@@ -61,6 +62,26 @@ func (c *cli) organizations(ctx context.Context, b backend, pos []string, appNam
 				anthropicOf(o.Anthropic), googleOf(o.Google), deref(o.Detail, ""))
 		}
 		_ = w.Flush()
+		return 0
+	case pos[0] == "accept":
+		l, err := a.Users(ctx)
+		if err != nil {
+			return c.fail(err)
+		}
+		u, err := findUser(l, pos[2])
+		if err != nil {
+			return c.fail(err)
+		}
+		c.target(b)
+		o, err := a.ApproveOrganization(ctx, pos[1], u.Id.String())
+		if err != nil {
+			return c.fail(err)
+		}
+		until := ""
+		if o.ExpiresAt != nil {
+			until = " until " + o.ExpiresAt.Local().Format(time.DateTime)
+		}
+		fmt.Fprintf(c.stdout, "%s: %s may onboard it%s, as an owner of it on GitHub: angband organizations add %s\n", o.Owner, u.Github, until, o.Owner)
 		return 0
 	case pos[0] == "anthropic" && len(pos) == 1:
 		l, err := a.AnthropicOrganizations(ctx)
@@ -268,7 +289,11 @@ func (c *cli) onboard(ctx context.Context, a api, owner, appName string) (gen.Or
 	// angband-authz checks the installation within seconds.
 	var last gen.Organization
 	for range 30 {
-		l, err := a.Organizations(ctx)
+		// An onboarder an admin accepted sees theirs only.
+		l, err := a.Onboardings(ctx)
+		if err == nil && !slices.ContainsFunc(l, func(o gen.Organization) bool { return strings.EqualFold(o.Owner, owner) }) {
+			l, err = a.Organizations(ctx)
+		}
 		if err != nil {
 			return gen.Organization{}, err
 		}

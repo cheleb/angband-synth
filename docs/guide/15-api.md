@@ -268,7 +268,8 @@ credentials' secrets, its own triggers' profiles, the deadline) and each such Pr
 
 With `api.organizations.enabled`, an admin adds a GitHub organization through GitHub's App manifest flow (the how-to:
 [onboard-organization.md](../onboard-organization.md#through-angband-api); the decisions: [plans/several-organizations.md](../../plans/several-organizations.md),
-11 and 12), and links them to Anthropic organizations (16c). Seven calls, **admins only** (a `SelfSubjectAccessReview` for creating `githubinstallations`):
+11 and 12), and links them to Anthropic organizations (16c). These calls are **admins only** (a `SelfSubjectAccessReview` for creating `githubinstallations`),
+but for what [an accepted onboarder](#an-organizations-owner-onboards-it-themselves) does:
 
 | Call | What it does |
 |---|---|
@@ -282,6 +283,24 @@ With `api.organizations.enabled`, an admin adds a GitHub organization through Gi
 | `PUT /v1/organizations/{owner}/google` `{name?}` | its link to a Google Cloud project (step 18e): the same rules |
 | `GET`, `POST /v1/agent-images`, `DELETE /v1/agent-images/{name}`, `POST /v1/agent-images/{name}/inspect` | the images agents may run ([page 10](10-agent-images.md#the-images-agents-may-run)): anyone lists them, with their harnesses and profiles; an admin adds one, removes one added here that no profile names, has one inspected again |
 | `GET`, `POST /v1/google-cloud-projects`, `DELETE /v1/google-cloud-projects/{name}` | the `GoogleCloudProject`s: listed as above; added with their IDs; removed, if added here and linked by none |
+
+### An organization's owner onboards it themselves
+
+Someone who owns the organization on GitHub, but isn't an Angband admin, can do it once an admin accepts
+([plans/organization-requests.md](../../plans/organization-requests.md)):
+
+| Call | Whose | What it does |
+|---|---|---|
+| `POST /v1/organizations/{owner}/ownership` `{state, codeChallenge}`, then `…/ownership/answer` `{code, codeVerifier}` | any user's | GitHub's code flow, as the web login, with `read:org`: the caller's role there, `owner`, `not_owner`, or `unknown` when the organization lets no OAuth app ask. The token must be the caller's own GitHub account's, and is dropped. It gives no right: it is for the admin to read |
+| `PUT /v1/organizations/{owner}/approval` `{user}` | an admin's | the approval: a `GitHubInstallation` with an `onboarder` and no App, written as the admin, and the organization granted to that user. `approved` for an hour, then `expired`: accepted again, it is a new one. `DELETE /v1/organizations/{owner}` withdraws it, with the grant |
+| `GET /v1/me/onboardings` | any user's | the organizations they were accepted for, each with its state |
+| `POST /v1/organizations`, `…/app`, `PUT …/installation` | its onboarder's too | the same three steps as an admin's, on that organization only: the App once and within the hour, the installation once |
+
+The onboarder has no right on `GitHubInstallation`s: angband-api writes the App, then the installation, **with its own identity**. An
+admission policy holds it to that: only on an object that names an onboarder, only the parts still empty, with that organization's own key name.
+Who is calling, and whether it's in time, only the API checks: a policy can't.
+
+With the CLI: `angband organizations accept <org> <handle>`, then the onboarder runs `angband organizations add <org>`.
 
 **What anyone may read** is `GET /v1/owners`: the names of the organizations that are ready and granted to them, to choose a repository's
 owner from (`others`: an owner it doesn't list may do too, with an old catalog whose own installation names none).
@@ -343,6 +362,11 @@ API answers.
 refused a read-write agent there, with both accesses named; a repository of the same name under her own account is
 refused as outside the installation; neither leaves an agent. The unit tests (`internal/api/access_test.go`, envtest)
 add a read-only profile, an extension after losing write, GitHub down, and `api.repositories` off.
+
+**T172** (e2e, organization requests): Bob, who owns `org-f` on the fake GitHub, can't start before Alice accepts him; then he makes the App and
+installs it, and his agent works there. Carol can't use his approval, and a withdrawn one is over. The policy is tried directly, as angband-api:
+no object created, no link, no other key, no second App. `TestApproval` and `TestOwnership` (`internal/api/approval_test.go`) add the hour that
+passes, and GitHub's answers about the role.
 
 **T148** (e2e, step 14e): Alice onboards `org-c` on the fake GitHub's manifest flow (the test is the browser): Bob is
 refused at each call (`403`), `org-b`, made by hand, can't be onboarded again (`409`); GitHub's code is exchanged

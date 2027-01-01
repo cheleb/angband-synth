@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -30,8 +32,8 @@ const (
 
 // code is a browser's login that a person approved.
 type code struct {
-	login, challenge, redirect string
-	expires                    time.Time
+	login, challenge, redirect, scope string
+	expires                           time.Time
 }
 
 type device struct {
@@ -148,7 +150,7 @@ func (f *Fake) authorize(w http.ResponseWriter, r *http.Request) {
 	} else {
 		c := f.mintID("")
 		f.mu.Lock()
-		f.codes[c] = &code{login: who.login(f), challenge: q.Get("code_challenge"), redirect: q.Get("redirect_uri"), expires: f.cfg.Now().Add(codeTTL)}
+		f.codes[c] = &code{login: who.login(f), challenge: q.Get("code_challenge"), redirect: q.Get("redirect_uri"), scope: q.Get("scope"), expires: f.cfg.Now().Add(codeTTL)}
 		f.mu.Unlock()
 		out.Set("code", c)
 	}
@@ -178,8 +180,8 @@ func (f *Fake) codeToken(w http.ResponseWriter, r *http.Request) {
 		refuse("redirect_uri_mismatch")
 		return
 	}
-	tok := f.mint("gho_", issued{kind: "oauth", login: c.login, expires: f.cfg.Now().Add(8 * time.Hour)})
-	writeJSON(w, http.StatusOK, map[string]string{"access_token": tok, "token_type": "bearer", "scope": ""})
+	tok := f.mint("gho_", issued{kind: "oauth", login: c.login, scope: c.scope, expires: f.cfg.Now().Add(8 * time.Hour)})
+	writeJSON(w, http.StatusOK, map[string]string{"access_token": tok, "token_type": "bearer", "scope": c.scope})
 }
 
 // person is GET /users/<handle>: anyone may ask, and the OAuth app with its secret. The installation's owner is an
@@ -200,6 +202,26 @@ func (f *Fake) person(w http.ResponseWriter, r *http.Request, handle string) {
 		}
 	}
 	writeJSON(w, http.StatusNotFound, ghError("Not Found"))
+}
+
+// membership is GET /user/memberships/orgs/{org}: the person's role, for a token they let ask (read:org). An organization
+// closed to OAuth apps refuses, and one they aren't in doesn't exist, as on GitHub.
+func (f *Fake) membership(w http.ResponseWriter, who caller, org string) {
+	i := slices.IndexFunc(slices.Collect(maps.Keys(f.cfg.Accounts)), func(o string) bool { return strings.EqualFold(o, org) })
+	switch {
+	case !who.oauth || who.scope != "read:org":
+		writeJSON(w, http.StatusForbidden, ghError("You need at least read:org scope or user scope to view your organization memberships."))
+	case slices.ContainsFunc(f.cfg.Closed, func(o string) bool { return strings.EqualFold(o, org) }):
+		writeJSON(w, http.StatusForbidden, ghError("Although you appear to have the correct authorization credentials, the `"+org+"` organization has enabled OAuth App access restrictions"))
+	case i < 0 && !strings.EqualFold(org, f.cfg.Owner):
+		writeJSON(w, http.StatusNotFound, ghError("Not Found"))
+	default:
+		role := "member"
+		if slices.Contains(f.cfg.Owners[strings.ToLower(org)], who.login(f)) {
+			role = "admin"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"state": "active", "role": role, "organization": map[string]any{"login": org}})
+	}
 }
 
 // approve is the person typing the code while signed in to GitHub (the tests' door).

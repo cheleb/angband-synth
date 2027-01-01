@@ -110,6 +110,15 @@ func run(log *slog.Logger) error {
 		}
 		accounts[o] = strings.Split(rs, "+")
 	}
+	// The organizations' owners, and those closed to OAuth apps (plans/organization-requests.md).
+	owners := map[string][]string{}
+	for _, spec := range strings.Fields(os.Getenv("FAKE_ORG_OWNERS")) {
+		o, who, ok := strings.Cut(spec, ":")
+		if !ok || o == "" || who == "" {
+			return fmt.Errorf("FAKE_ORG_OWNERS: %q is not owner:login+login", spec)
+		}
+		owners[o] = strings.Split(who, "+")
+	}
 	owner, repos := env("FAKE_OWNER", "angband-e2e"), strings.Split(env("FAKE_REPOS", "repo-a,repo-b"), ",")
 	gitRoot := env("FAKE_GIT_ROOT", "/tmp/git")
 	if err := seedRepos(gitRoot, owner, repos); err != nil {
@@ -133,6 +142,7 @@ func run(log *slog.Logger) error {
 	cfg := fakeupstream.Config{
 		PAT: read("pat"), AppClientID: os.Getenv("FAKE_APP_CLIENT_ID"), AppPublicKey: appKey,
 		InstallationID: os.Getenv("FAKE_INSTALLATION_ID"), Owner: owner, Repos: repos, GitRoot: gitRoot, Installations: more, Accounts: accounts,
+		Owners: owners, Closed: strings.Fields(os.Getenv("FAKE_ORGS_CLOSED")),
 		APIKey: read("api-key"), Subscriptions: subscriptions(secrets), GeminiKeys: strings.Fields(read("gemini-key")), GoogleProviders: pairs(os.Getenv("FAKE_GOOGLE_PROVIDERS")), FederationRuleID: os.Getenv("FAKE_FEDERATION_RULE_ID"), OrganizationID: os.Getenv("FAKE_ORGANIZATION_ID"),
 		Federations: pairs(os.Getenv("FAKE_FEDERATIONS")), Issuer: os.Getenv("FAKE_ISSUER"), Subject: os.Getenv("FAKE_SUBJECT"),
 		MirrorCredential: read("mirror-read"), OAuthClientID: os.Getenv("FAKE_OAUTH_CLIENT_ID"),

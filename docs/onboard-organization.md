@@ -351,6 +351,10 @@ and once installed shows `checking`, then `ready`. The page lists every organiza
 `installing` one has its *Install its App on GitHub* link, and one onboarded here has **Remove** (asked first).
 ([page 16](guide/16-web.md#the-organizations-for-the-admins)).
 
+**By its owner, not an admin:** `angband organizations accept <Other> <handle>` lets that Angband user do it, within the hour: they run
+`angband organizations add <Other>` themselves, signed in to GitHub as an owner. They are granted the organization at the same time. Until the App is
+made, `angband organizations remove <Other>` withdraws both ([page 15](guide/15-api.md#an-organizations-owner-onboards-it-themselves)).
+
 `angband organizations` lists them all, each with its state: `ready`; `installing`, the App made but not installed
 (the command was stopped before step 3: install it from the address the API gives, `installUrl` in `GET
 /v1/organizations`, then `PUT /v1/organizations/<other>/installation` with its ID); `checking`; or `refused`, with

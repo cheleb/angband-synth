@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cheleb/angband-synth/internal/api"
+	"github.com/cheleb/angband-synth/internal/api/gen"
 )
 
 // The device flow as angband-api runs it (its own GitHub client), against the fake: pending until the person
@@ -114,7 +115,7 @@ func TestWebFlow(t *testing.T) {
 	verifier := strings.Repeat("v", 50)
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-	page := g.AuthorizeURL(gh, cb, "the-state", challenge)
+	page := g.AuthorizeURL(gh, cb, "the-state", challenge, "")
 	ask := func(method, u, auth, action string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, u, strings.NewReader(url.Values{"action": {action}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -141,10 +142,10 @@ func TestWebFlow(t *testing.T) {
 		t.Errorf("yes, without signing in: %d", c)
 	}
 	for what, u := range map[string]string{
-		"another callback": g.AuthorizeURL(gh, "https://evil.test/", "s", challenge),
-		"no PKCE":          g.AuthorizeURL(gh, cb, "s", ""),
-		"no state":         g.AuthorizeURL(gh, cb, "", challenge),
-		"another app":      g.AuthorizeURL(api.GitHub{ClientID: "Iv1.other", URL: gh.URL}, cb, "s", challenge),
+		"another callback": g.AuthorizeURL(gh, "https://evil.test/", "s", challenge, ""),
+		"no PKCE":          g.AuthorizeURL(gh, cb, "s", "", ""),
+		"no state":         g.AuthorizeURL(gh, cb, "", challenge, ""),
+		"another app":      g.AuthorizeURL(api.GitHub{ClientID: "Iv1.other", URL: gh.URL}, cb, "s", challenge, ""),
 	} {
 		if rec := ask(http.MethodPost, u, "ghp_alice", ""); rec.Code < 400 || rec.Header().Get("Location") != "" {
 			t.Errorf("%s: %d %s", what, rec.Code, rec.Header().Get("Location"))
@@ -186,4 +187,62 @@ func TestWebFlow(t *testing.T) {
 			t.Errorf("%s is a person", h)
 		}
 	}
+}
+
+// Someone's role in an organization, as angband-api asks it: with read:org only, and not where OAuth apps may not ask.
+func TestMembership(t *testing.T) {
+	const cb = "https://web.test/login/callback"
+	f := New(Config{PAT: "ghp_fakepat", Owner: "angband-e2e", OAuthClientID: "Iv1.oauth", OAuthSecret: "s3cret", OAuthCallback: cb,
+		Accounts: map[string][]string{"org-f": nil, "org-g": nil}, Owners: map[string][]string{"org-f": {"e2e-bob"}}, Closed: []string{"org-g"},
+		Users: map[string]User{"ghp_alice": {Login: "e2e-alice", ID: 1001}, "ghp_bob": {Login: "e2e-bob", ID: 1002}}})
+	g := &api.GitHubLogin{HTTP: serveFakeOver(f)}
+	gh := api.GitHub{ClientID: "Iv1.oauth", URL: "https://github.com", APIURL: "https://api.github.com"}
+	ctx := context.Background()
+	verifier := strings.Repeat("v", 50)
+	sum := sha256.Sum256([]byte(verifier))
+	token := func(who, scope string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, g.AuthorizeURL(gh, cb, "s", base64.RawURLEncoding.EncodeToString(sum[:]), scope), nil)
+		req.Header.Set("Authorization", "token "+who)
+		rec := httptest.NewRecorder()
+		f.ServeHTTP(rec, req)
+		back, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok, err := g.Exchange(ctx, gh, "s3cret", cb, back.Query().Get("code"), verifier)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	for what, c := range map[string]struct {
+		who, scope, org, spelled string
+		want                     gen.OwnershipRole
+	}{
+		"an owner":               {"ghp_bob", "read:org", "org-f", "org-f", gen.OwnershipRoleOwner},
+		"a member":               {"ghp_alice", "read:org", "org-f", "org-f", gen.OwnershipRoleNotOwner},
+		"no such organization":   {"ghp_bob", "read:org", "org-z", "org-z", gen.OwnershipRoleNotOwner},
+		"closed to OAuth apps":   {"ghp_bob", "read:org", "org-g", "org-g", gen.OwnershipRoleUnknown},
+		"a login's token, as is": {"ghp_bob", "", "org-f", "org-f", gen.OwnershipRoleUnknown},
+	} {
+		m, err := g.Membership(ctx, gh, token(c.who, c.scope), c.org)
+		if err != nil || m.Role != c.want || m.Organization != c.spelled {
+			t.Errorf("%s: %+v %v, want %s", what, m, err, c.want)
+		}
+	}
+}
+
+// serveFakeOver is a client whose every request goes to the fake, by its host.
+func serveFakeOver(f *Fake) *http.Client {
+	return &http.Client{Transport: overFake{f}}
+}
+
+type overFake struct{ f *Fake }
+
+func (o overFake) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	r.Host = r.URL.Host
+	o.f.ServeHTTP(rec, r)
+	return rec.Result(), nil
 }
