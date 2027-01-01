@@ -224,8 +224,9 @@ spec:
   - name: linkOnly
     expression: >-
       request.operation == 'UPDATE' &&
-      object.spec.owner == oldObject.spec.owner && object.spec.clientId == oldObject.spec.clientId &&
-      object.spec.?installationId == oldObject.spec.?installationId && object.spec.signer == oldObject.spec.signer &&
+      object.spec.owner == oldObject.spec.owner && object.spec.?onboarder == oldObject.spec.?onboarder &&
+      object.spec.?clientId == oldObject.spec.?clientId && object.spec.?signer == oldObject.spec.?signer &&
+      object.spec.?installationId == oldObject.spec.?installationId &&
       object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
       object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})
   validations:
@@ -235,12 +236,13 @@ spec:
     message: "the created-by label is angband-api"
   - expression: >-
       request.operation != 'CREATE' ||
-      !has(object.spec.installationId) && !has(object.spec.anthropic) && !has(object.spec.google) &&
+      !has(object.spec.onboarder) && !has(object.spec.installationId) && !has(object.spec.anthropic) && !has(object.spec.google) &&
       object.spec.signer.transit.key == '{{ printf "github-app-%s_" .Values.secretStore.env }}' + object.metadata.name
     message: "a new organization has no installation, nor Anthropic organization, nor Google Cloud project yet, and its key is github-app-{{ .Values.secretStore.env }}_<owner>"
   - expression: >-
       request.operation != 'UPDATE' || variables.linkOnly ||
-      object.spec.clientId == oldObject.spec.clientId && object.spec.signer == oldObject.spec.signer &&
+      object.spec.?clientId == oldObject.spec.?clientId && object.spec.?signer == oldObject.spec.?signer &&
+      object.spec.?onboarder == oldObject.spec.?onboarder &&
       object.spec.?anthropic == oldObject.spec.?anthropic && object.spec.?google == oldObject.spec.?google &&
       object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
       object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({})

@@ -26,6 +26,7 @@ import (
 const (
 	InstallationValid        = "Valid"
 	InstallationDuplicate    = "Duplicate"    // its owner is the catalog's own installation's
+	InstallationAwaitingApp  = "AwaitingApp"  // no App yet: its onboarder makes it (plans/organization-requests.md)
 	InstallationNotInstalled = "NotInstalled" // no installationId yet
 	InstallationNoSigner     = "NoSigner"     // no secret store in angband-authz to sign with its key
 	InstallationNoCatalog    = "NoCatalog"    // no catalog, or no github-app secret in it: no API to ask
@@ -127,6 +128,8 @@ func (c *InstallationChecker) Check(ctx context.Context, spec v1alpha1.GitHubIns
 		return false, InstallationNoCatalog, "no github-app secret in the catalog: no GitHub to ask"
 	case p.catalogOwner(spec.Owner):
 		return false, InstallationDuplicate, fmt.Sprintf("%s is the catalog's own installation: it needs no object", spec.Owner)
+	case spec.ClientID == "":
+		return false, InstallationAwaitingApp, fmt.Sprintf("no App yet: its onboarder makes it on %s", spec.Owner)
 	case spec.InstallationID == "":
 		return false, InstallationNotInstalled, fmt.Sprintf("no installationId yet: install the App on %s", spec.Owner)
 	case c.Signer == nil:

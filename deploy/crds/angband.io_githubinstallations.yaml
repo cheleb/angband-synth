@@ -41,6 +41,7 @@ spec:
           organization's login, lower-cased, so an organization has at most one. angband-authz checks it (decision 3): it asks
           GitHub, as the App, whose installation it is, and writes status.conditions[Accepted]; True only when that account is
           the owner. A grant reaches an organization's repositories (scopes with owner/repo) only through an accepted one.
+          One with no App yet is an admin's approval: its onboarder may make the App (plans/organization-requests.md).
         properties:
           apiVersion:
             description: |-
@@ -73,8 +74,9 @@ spec:
                 pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
                 type: string
               clientId:
-                description: 'The App''s client ID (Iv23…), or its numeric App ID:
-                  the App JWT''s issuer.'
+                description: |-
+                  The App's client ID (Iv23…), or its numeric App ID: the App JWT's issuer. Empty until the onboarder has made the
+                  App: not accepted meanwhile.
                 maxLength: 64
                 pattern: ^[A-Za-z0-9._-]+$
                 type: string
@@ -92,6 +94,13 @@ spec:
                 maxLength: 20
                 pattern: ^[0-9]+$
                 type: string
+              onboarder:
+                description: |-
+                  The user an admin accepted to onboard the organization, by id (plans/organization-requests.md): they make its App
+                  on GitHub, and install it. None: an admin or an operator onboarded it.
+                maxLength: 36
+                pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+                type: string
               owner:
                 description: The organization's (or account's) login, as GitHub spells
                   it.
@@ -100,7 +109,7 @@ spec:
                 type: string
               signer:
                 description: 'Where the App''s key is: the store''s Transit engine
-                  signs with it.'
+                  signs with it. Empty as long as clientId is.'
                 properties:
                   transit:
                     description: TransitKey is a key of the store's Transit engine,
@@ -117,13 +126,21 @@ spec:
                 - transit
                 type: object
             required:
-            - clientId
             - owner
-            - signer
             type: object
             x-kubernetes-validations:
             - message: 'owner can''t change: create another object'
               rule: self.owner == oldSelf.owner
+            - message: 'onboarder can''t change: create another object'
+              rule: has(self.onboarder) == has(oldSelf.onboarder) && (!has(self.onboarder)
+                || self.onboarder == oldSelf.onboarder)
+            - message: 'clientId and signer go together: an App and its key'
+              rule: has(self.clientId) == has(self.signer)
+            - message: without an App (clientId, signer), onboarder says who will
+                make it
+              rule: has(self.clientId) || has(self.onboarder)
+            - message: 'an installation is an App''s: clientId and signer first'
+              rule: has(self.clientId) || !has(self.installationId)
           status:
             description: GitHubInstallationStatus is written by angband-authz.
             properties:
