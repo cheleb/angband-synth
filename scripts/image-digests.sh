@@ -7,6 +7,9 @@
 # Only the images given (those CI just built), and in each values file only the images it already pins (a non-empty
 # <image>.image.digest): an image or an environment left on its tag is never touched. The old digest is replaced
 # in place, so the file's layout and comments stay as they are (yq reads, never writes: it would reformat the file).
+# Run it on the latest master, with its history. An open PR's digests that master doesn't have yet are kept: the branch
+# is rebuilt from master, and CI won't build those images again. An image built from an older commit than the one
+# pinned (an old run, run again) is left out.
 # With --dry-run it prints the changes and the PR's body, and touches nothing; with --files-only it writes the files,
 # and makes no branch and no PR (a test). Needs yq (mikefarah), git, and for a
 # real run gh with GH_TOKEN, and docker buildx (the old image's commit, for the PR's compare link).
@@ -39,19 +42,58 @@ revision() {
     jq -r '.config.Labels["org.opencontainers.image.revision"] // empty' 2>/dev/null || true
 }
 
+# Whether digest $2 of image $1 was built from an older commit than digest $3. Unknown commits: no.
+older() {
+  local a b
+  a=$(revision "$1" "$2") b=$(revision "$1" "$3")
+  [[ -n $a && -n $b && $a != "$b" ]] && git merge-base --is-ancestor "$a" "$b" 2>/dev/null
+}
+
+# The digest of values key $1 in a values file read from stdin.
+pin() { yq ".$1.image.digest // \"\""; }
+
+# The open PR, whose digests are kept. A list that can't be read stops here, rather than lose them.
+pr='' base=''
+if ! $files_only; then
+  pr=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty') || die "could not list the PRs"
+  if [[ -n $pr ]]; then
+    git fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+    base=$(git merge-base HEAD "origin/$branch") || die "$branch has no commit in common with master"
+  fi
+fi
+
+# What the open PR pins for values key $2 in file $1, if it changed it and master ($3) hasn't since.
+waiting() {
+  local was now
+  [[ -n $base ]] || return 0
+  was=$(git show "$base:$1" 2>/dev/null | pin "$2") || return 0
+  now=$(git show "origin/$branch:$1" 2>/dev/null | pin "$2") || return 0
+  if [[ $now != "$was" && $3 == "$was" ]]; then echo "$now"; fi
+}
+
 body="CI published new images on \`master\`; these values files pin them by digest (\`plans/image-digests.md\`).
 Merging this rolls them out through ArgoCD.
 "
 changed=()
 for f in deploy/values/*.yaml; do
-  for k in "${!new[@]}"; do
-    old=$(yq ".${key[$k]:-$k}.image.digest // \"\"" "$f")
-    [[ -n $old && $old != "${new[$k]}" ]] || continue   # not pinned here, or already this one
-    $dry || OLD=$old NEW=${new[$k]} perl -pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' "$f"
+  for k in authz cache controller users api web; do
+    old=$(pin "${key[$k]:-$k}" <"$f")
+    [[ -n $old ]] || continue   # not pinned here
+    to=$(waiting "$f" "${key[$k]:-$k}" "$old")
+    to=${to:-$old}
+    if [[ -n ${new[$k]:-} && ${new[$k]} != "$to" ]]; then
+      if older "$k" "${new[$k]}" "$to"; then
+        echo "$f, $k: ${new[$k]} was built from an older commit than $to: left out" >&2
+      else
+        to=${new[$k]}
+      fi
+    fi
+    [[ $to != "$old" ]] || continue   # already this one
+    $dry || OLD=$old NEW=$to perl -pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' "$f"
     changed+=("$f")
-    line="- \`$f\`, **${image[$k]}**: \`${old:7:12}\` → \`${new[$k]:7:12}\`"
-    if [[ -n ${GITHUB_SHA:-} ]] && from=$(revision "$k" "$old") && [[ -n $from ]]; then
-      line+=" ([changes](https://github.com/$repo/compare/$from...$GITHUB_SHA))"
+    line="- \`$f\`, **${image[$k]}**: \`${old:7:12}\` → \`${to:7:12}\`"
+    if from=$(revision "$k" "$old") && tip=$(revision "$k" "$to") && [[ -n $from && -n $tip ]]; then
+      line+=" ([changes](https://github.com/$repo/compare/$from...$tip))"
     fi
     body+="$line"$'\n'
   done
@@ -65,16 +107,16 @@ if $dry; then
   exit 0
 fi
 
-# One PR at most: the branch is rebuilt from master each time, so it always holds the latest digests.
+# One PR at most: the branch is rebuilt from master each time, with the digests it held that master doesn't have.
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 git switch -C "$branch"
 git add deploy/values/
 git commit -q -m "images: pin the digests CI published" -m "$body"
 git push -q -f origin "$branch"
-if n=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty') && [[ -n $n ]]; then
-  gh pr edit "$n" --body "$body" >/dev/null
-  echo "updated PR #$n"
+if [[ -n $pr ]]; then
+  gh pr edit "$pr" --body "$body" >/dev/null
+  echo "updated PR #$pr"
 else
   gh pr create --base master --head "$branch" --title "images: pin the digests CI published" --body "$body"
 fi

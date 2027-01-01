@@ -65,6 +65,10 @@ or its body updated; CI dispatched on the branch. Tested: the selection shell ag
 values-only push builds nothing; a command's change builds its image; `internal/` all three; a new branch, the
 schedule all), and the script's dry run (pinned and changed; not pinned; same digest; a bad digest).
 
+*Fixed on 2027-01-01:* the job starts from the latest `master`, not its run's commit (a digest PR merged meanwhile made the next one conflict),
+and the branch keeps the digests already waiting in an open PR: a run that built only the web UI dropped them. `master` wins where it has
+changed a digest since, and an image built from an older commit than the pinned one is left out (`test/chart/digestpr_test.go`).
+
 *Refined after #86* (whose `internal/agent` and `internal/controller` change rebuilt all three images, so the bot
 pinned two new digests for unchanged binaries): an image's Go inputs are now the module's packages its command
 imports (`go list -deps ./cmd/angband-<image>`, at the checked-out commit), by directory, test files and Markdown

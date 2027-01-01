@@ -1804,3 +1804,8 @@ After three agents' pages opened by address, the fourth page never loaded.
 - **A check says the model is right, not what changed.** §36's job failed on a stale anchor, but a reviewer still had to read `wiremap/evidence.txt` to see a new service or call. [Wiremap's action](https://ghostdogpr.github.io/wiremap/guide/ci.html) (`.github/workflows/wiremap.yml`) runs the same check on a pull request, and keeps one comment with the nodes and edges added and removed. No comment when the architecture doesn't change.
 - **One check, not two.** The action runs on pull requests only, so `ci.yml`'s own `wiremap` job (§36) could have stayed for `master`. It's gone: the action checks a pull request merged with `master`, so the next one finds what two merged ones broke together, and a second version and checksum to bump isn't worth finding it sooner.
 - **Neither sees what the model leaves out.** A new call that nobody added to `wiremap/` passes and isn't in the comment. CLAUDE.md's rule and the reviewer still cover that.
+
+## 121. Rebuilding a branch forgets what it held (2027-01-01)
+
+- **A pull request rebuilt from `master` loses what only it knew.** The digest PR's branch was rebuilt from `master` by each run, with the images that run had built. With authz's digest waiting there, a change to the web UI alone dropped it, and nothing would have proposed it again before authz's next change. Found by reading the script, before it happened. The script now keeps the waiting digests, unless `master` has changed them since.
+- **A job that edits a branch starts from that branch's latest, not from its own commit.** The digests job checked out the commit that had started it. A digest PR merged while it built had changed the same lines, and the next PR conflicted.

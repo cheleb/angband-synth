@@ -102,6 +102,8 @@ angband-authz, angband-controller and angband-cache are published by CI as `ghcr
   packages its command imports (`go list -deps`; `scripts/image-changed.sh`), test files and Markdown aside. A change
   to `internal/agent` rebuilds angband-controller, not angband-authz. Every build has a new digest (its commit is a label), so a digest PR's own merge must build
   nothing. The weekly run builds all three.
+- **One digest PR at most,** with every digest waiting to be merged: a later build adds to it. A digest you change on
+  `master` yourself, such as a rollback, wins over the one waiting.
 - **A new image is private at first.** GitHub makes a new container package private, and a cluster that pulls
   without credentials gets `denied` (ImagePullBackOff). After CI first publishes it, open the package's settings
   (`https://github.com/users/<owner>/packages/container/<image>/settings`) and change its visibility to public.
