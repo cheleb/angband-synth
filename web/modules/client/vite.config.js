@@ -45,7 +45,7 @@ export default defineConfig({
     proxy: {
       "/api": { target: "http://localhost:8080", ws: true },
       "/login/callback": "http://localhost:8080",
-      "/onboard": "http://localhost:8080", // the server's own page, with its own policy
+      "^/onboard/": "http://localhost:8080", // not /onboardings, a page of the app; the server's own page, with its own policy
     },
   },
   build: {

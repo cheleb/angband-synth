@@ -265,6 +265,28 @@ object AngbandApi:
   val removeOrganization: Endpoint[String, String, Problem, Unit, Any] =
     secured.delete.in(organization).out(statusCode(StatusCode.NoContent))
 
+  /**
+   * What an admin accepted the caller to onboard.
+   */
+  val onboardings: Endpoint[String, Unit, Problem, OrganizationList, Any] =
+    secured.get.in("me" / "onboardings").out(jsonBody[OrganizationList])
+
+  /**
+   * Accepting someone as an organization's onboarder (an admin's).
+   */
+  val approveOrganization: Endpoint[String, (String, OrganizationApproval), Problem, Organization, Any] =
+    secured.put.in(organization / "approval").in(jsonBody[OrganizationApproval]).out(jsonBody[Organization])
+
+  /**
+   * Whether the caller owns an organization on GitHub: as the web login, with
+   * one more consent.
+   */
+  val startOwnershipCheck: Endpoint[String, (String, WebLoginRequest), Problem, WebLogin, Any] =
+    secured.post.in(organization / "ownership").in(jsonBody[WebLoginRequest]).out(jsonBody[WebLogin])
+
+  val finishOwnershipCheck: Endpoint[String, (String, WebTokenRequest), Problem, Ownership, Any] =
+    secured.post.in(organization / "ownership" / "answer").in(jsonBody[WebTokenRequest]).out(jsonBody[Ownership])
+
   val setOrganizationAnthropic: Endpoint[String, (String, OrganizationAnthropic), Problem, Organization, Any] =
     secured.put.in(organization / "anthropic").in(jsonBody[OrganizationAnthropic]).out(jsonBody[Organization])
 
@@ -358,6 +380,10 @@ object AngbandApi:
     finishOrganizationApp,
     setOrganizationInstallation,
     removeOrganization,
+    onboardings,
+    approveOrganization,
+    startOwnershipCheck,
+    finishOwnershipCheck,
     setOrganizationAnthropic,
     anthropicOrganizations,
     addAnthropicOrganization,
@@ -452,8 +478,10 @@ final case class UserList(users: List[User]) derives JsonCodec, Schema
 
 /**
  * A GitHub organization Angband works in (step 14e). `state` stays text
- * (`ready`, `installing`, `checking`, `refused`): the API may add some.
- * `managed`: onboarded through the API, which may change or remove it.
+ * (`ready`, `installing`, `checking`, `refused`, `approved`, `expired`): the
+ * API may add some. `managed`: onboarded through the API, which may change or
+ * remove it. `onboarder`: the user accepted to onboard it, until `expiresAt` to
+ * make its App.
  */
 final case class Organization(
   owner: String,
@@ -464,7 +492,9 @@ final case class Organization(
   installationId: Option[String] = None,
   installUrl: Option[String] = None,
   anthropic: Option[AnthropicLink] = None,
-  google: Option[GoogleLink] = None
+  google: Option[GoogleLink] = None,
+  onboarder: Option[UUID] = None,
+  expiresAt: Option[OffsetDateTime] = None
 ) derives JsonCodec,
       Schema
 
@@ -640,6 +670,13 @@ final case class OrganizationManifest(formUrl: String, manifest: String, state: 
  */
 final case class OrganizationApp(code: String, state: String) derives JsonCodec, Schema:
   override def toString: String = "OrganizationApp(<hidden>)"
+
+final case class OrganizationApproval(user: UUID) derives JsonCodec, Schema
+
+/**
+ * `role` stays text: `owner`, `not_owner`, or `unknown` when GitHub didn't say.
+ */
+final case class Ownership(owner: String, role: String) derives JsonCodec, Schema
 
 final case class OrganizationInstallation(installationId: String) derives JsonCodec, Schema
 

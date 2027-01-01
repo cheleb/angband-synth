@@ -1,6 +1,7 @@
 package dev.cheleb.angband.web.app.repository
 
 import com.raquo.laminar.api.L.*
+import dev.cheleb.angband.web.Pages
 import dev.cheleb.angband.web.app.{ActionButton, Forms, HarnessLogo, RepositoryField, Session, UserPages}
 import dev.cheleb.angband.web.http.endpoints.{AgentEndpoint, RepositoryEndpoint}
 import dev.cheleb.angband.web.onboarding.*
@@ -43,7 +44,9 @@ object RepositoriesPage:
       p(
         cls := "agent-facts",
         "Once a repository is up, putting one of its labels on an issue, on GitHub, starts a run. ",
-        "Saving one here, or changes to one that is up, starts nothing."
+        "Saving one here, or changes to one that is up, starts nothing. In an organization Angband isn't in yet? ",
+        a(href := s"/${Pages.onboardings}", "Ask for it"),
+        "."
       ),
       ActionButton.errorText(error.signal),
       child <-- adding.signal.map(if _ then form(profiles.signal, reload, () => adding.set(false))

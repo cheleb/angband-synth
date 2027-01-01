@@ -7,12 +7,14 @@ import dev.cheleb.angband.web.angbandapi.{AngbandClient, AngbandClientLive}
 import dev.cheleb.angband.web.agentprofile.AgentProfileServiceLive
 import dev.cheleb.angband.web.backend.magnum.{
   OnboardingMagnumAdapter,
+  OrganizationRequestMagnumAdapter,
   RegistrationMagnumAdapter,
   SavedProfileMagnumAdapter
 }
 import dev.cheleb.angband.web.config.{AngbandConfig, DatabaseConfig, ServerConfig}
 import dev.cheleb.angband.web.domain.session.*
 import dev.cheleb.angband.web.onboarding.OnboardingServiceLive
+import dev.cheleb.angband.web.organizationrequest.OrganizationRequestServiceLive
 import dev.cheleb.angband.web.registration.RegistrationServiceLive
 import dev.cheleb.angband.web.repository.dataSource
 import dev.cheleb.angband.web.session.{SessionService, SessionServiceLive}
@@ -103,10 +105,12 @@ object Server:
         RegistrationMagnumAdapter.layer,
         OnboardingMagnumAdapter.layer,
         SavedProfileMagnumAdapter.layer,
+        OrganizationRequestMagnumAdapter.layer,
         InMemorySessionStore.layer[Session],
         InMemorySessionStore.layer[LoginInProgress],
         SessionServiceLive.layer,
         RegistrationServiceLive.layer,
+        OrganizationRequestServiceLive.layer,
         OnboardingServiceLive.layer,
         AgentProfileServiceLive.layer,
         StartServiceLive.layer

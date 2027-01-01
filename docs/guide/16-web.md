@@ -20,7 +20,7 @@ browser ──HTTPS──▶ ingress gateway ──HTTP──▶ angband-web ─
 |-------|-------------|-----------------|
 | **The browser** | a session cookie that scripts can't read | an Angband token: it never leaves the server |
 | **angband-web** | people's tokens, in memory, as long as their sessions; its database | a Kubernetes token or role, the internet, the store |
-| **angband-web-db** (PostgreSQL) | the registrations, and the repositories and profiles that wait to be applied | anything that decides who may do what |
+| **angband-web-db** (PostgreSQL) | the registrations, the organizations asked for, and the repositories and profiles that wait to be applied | anything that decides who may do what |
 
 All of it runs in the namespace `angband-web`, with Pod Security `restricted`. The NetworkPolicies let the ingress gateway into
 the server, the server to angband-api and to its database, and nothing else.
@@ -119,6 +119,24 @@ phases as a repository:
   again, declared. In between, minutes, it can't be started; agents running with it keep theirs.
 - **angband-api decides,** as the admin, as for users: a host no provider has, a secret the catalog hasn't, or a
   configuration profile's name is refused there, in words, and the page shows them.
+
+### An organization its owner asks for
+
+An owner of a GitHub organization can bring it to Angband without being an Angband admin ([the plan](../../plans/organization-requests.md)):
+
+1. **They ask,** on *Your organizations* (`/onboardings`, from the home page's *Profile* or the *Repositories* page), with a message if they like. GitHub asks
+   them to let Angband **read their organizations** (`read:org`): angband-api checks their role once, then drops the token. An organization
+   already in Angband, or that someone else waits for, is refused.
+2. **An admin answers,** in *Admin*, *Organizations* (the *Overview* says so too). Each request says ***owner, checked on GitHub***, or ***not verified***: the
+   organization blocks third-party apps, so GitHub couldn't say. Who GitHub says isn't an owner never gets that far. A refusal's reason is shown to them.
+3. **Accepted, they have an hour.** Their home page says *Finish onboarding `<org>`*, and the menu counts what is left. On `onboardings/<org>` they make
+   Angband's App on GitHub, then install it, as an admin does below. GitHub sends them back there.
+4. **They may work there at once,** on their own Claude and Gemini access; the organization's is for an admin to link and grant.
+
+Too late, the organization is `expired`: an admin opens its page and *Accepts again*. ***Remove*** before the App exists withdraws the approval, and the right to
+work there with it. **Nobody is told by mail:** people see it when they next open Angband.
+
+A request is a row in the database and gives no right. The approval is a `GitHubInstallation` with no App yet, which angband-api writes as the admin.
 
 ### The organizations, for the admins
 
@@ -400,7 +418,7 @@ bookmark.
 
 ### The database's backup
 
-Losing the database loses who is waiting, who was refused, and the repositories and profiles that waited to be applied. **What is up stays up,**
+Losing the database loses who is waiting (to join, or for an organization), who was refused, and the repositories and profiles that waited to be applied. **What is up stays up,**
 with every user, agent and run: none of that is in it. So this backup alone brings back nothing that was live: that is
 [the objects'](#the-objects-backup). Take both.
 
@@ -426,7 +444,8 @@ folder aside, restore. What is up stays up meanwhile; only the web UI is out, fo
 
 ```sh
 rows() { kubectl -n angband-web exec deploy/angband-web-db -- psql -U angband_web -d angband_web -At -c "select current_setting('server_version'),
-  (select count(*) from registrations), (select count(*) from repositories), (select count(*) from agent_profiles)"; }
+  (select count(*) from registrations), (select count(*) from repositories), (select count(*) from agent_profiles),
+  (select count(*) from organization_requests)"; }
 rows                                                                     # 18.x, and how many rows: note them
 kubectl -n angband-web exec deploy/angband-web-db -- \
   pg_dump -U angband_web --clean --if-exists angband_web > web-18.sql
@@ -634,6 +653,13 @@ scripts/objects.sh restore --apply angband-objects.json    # does it
 | T136c | Changed, the old trigger still runs until *Apply*. *Down* is refused during the run, for an admin and the CLI too |
 | T136d | Up, nothing waits. Down, its settings are saved and its label starts nothing; up again, it does |
 | T136e | The changes that wait lost, then restored with the commands above; what is up never was. Put down by an admin, its settings are Bob's |
+
+**T173**, an organization its owner asks for (T172 is the same through the API):
+
+| Test | What it shows |
+|------|---------------|
+| T173a | Bob asks for `org-g`, which GitHub says nothing of: *not verified*. He can't accept himself. Alice refuses, and he reads why |
+| T173b | He asks for `org-f`, which he owns: *verified*. Alice accepts, he is reminded, makes the App from `onboardings/org-f`, installs it, and it's `ready` |
 
 **T153**, onboarding an organization, Alice an admin, against the fake GitHub's manifest flow:
 

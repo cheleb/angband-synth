@@ -7,6 +7,7 @@ import dev.cheleb.angband.web.domain.session.*
 import dev.cheleb.angband.web.fake.FakeAngbandApi
 import dev.cheleb.angband.web.agentprofile.{AgentProfileServiceLive, SavedProfilesInMemory}
 import dev.cheleb.angband.web.onboarding.{OnboardingServiceLive, OnboardingsInMemory}
+import dev.cheleb.angband.web.organizationrequest.*
 import dev.cheleb.angband.web.registration.{RegistrationServiceLive, RegistrationsInMemory}
 import dev.cheleb.angband.web.session.{SessionService, SessionServiceLive}
 import zio.*
@@ -245,6 +246,8 @@ object TerminalSpec extends ZIOSpecDefault:
     InMemorySessionStore.layer[LoginInProgress],
     SessionServiceLive.layer,
     RegistrationServiceLive.layer,
+    OrganizationRequestsInMemory.layer,
+    OrganizationRequestServiceLive.layer,
     OnboardingServiceLive.layer,
     AgentProfileServiceLive.layer,
     StartServiceLive.layer,

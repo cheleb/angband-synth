@@ -5,6 +5,7 @@ import dev.cheleb.angband.web.account.*
 import dev.cheleb.angband.web.domain.session.Session
 import dev.cheleb.angband.web.http.*
 import dev.cheleb.angband.web.http.endpoints.SessionEndpoint
+import dev.cheleb.angband.web.organizationrequest.AskFailure
 import dev.cheleb.ziotapir.server.BaseController
 import sttp.capabilities.zio.ZioStreams
 import sttp.model.headers.CookieValueWithMeta
@@ -68,6 +69,8 @@ object SessionController:
     login match
       case LoginEnd.LoggedIn(key, session, lasts) => (s"/${home(session)}", Some(Cookies.ofSession(key, lasts)))
       case LoginEnd.Failed(why)                   => (s"/?${LoginFailure.parameter}=${why.name}", None)
+      case LoginEnd.Asked(failure)                =>
+        (s"/${Pages.onboardings}" + failure.fold("")(why => s"?${AskFailure.parameter}=${why.name}"), None)
 
   private def home(session: Session): String =
     session match

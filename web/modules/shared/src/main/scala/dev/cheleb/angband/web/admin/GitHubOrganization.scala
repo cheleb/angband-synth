@@ -3,6 +3,9 @@ package dev.cheleb.angband.web.admin
 import sttp.tapir.Schema
 import zio.json.JsonCodec
 
+import java.time.OffsetDateTime
+import java.util.UUID
+
 /**
  * A GitHub organization Angband works in, as an admin sees it (step 14e).
  * `state` is angband-api's word (`ready`, `installing`, `checking`, `refused`),
@@ -10,7 +13,9 @@ import zio.json.JsonCodec
  * old catalog's own installation and those applied by hand stay an operator's.
  * `installUrl`: where to install its App, until it's installed. `anthropic`:
  * where its Claude access (`federated`) comes from (step 16c); `google`: its
- * Gemini access (step 18e).
+ * Gemini access (step 18e). `onboarder`: the user an admin accepted to onboard
+ * it: `approved` until `expiresAt`, when they must have made its App, then
+ * `expired` (plans/organization-requests.md).
  */
 final case class GitHubOrganization(
   owner: String,
@@ -21,7 +26,9 @@ final case class GitHubOrganization(
   installationId: Option[String],
   installUrl: Option[String],
   anthropic: Option[AnthropicLink] = None,
-  google: Option[GoogleLink] = None
+  google: Option[GoogleLink] = None,
+  onboarder: Option[UUID] = None,
+  expiresAt: Option[OffsetDateTime] = None
 ) derives JsonCodec,
       Schema
 

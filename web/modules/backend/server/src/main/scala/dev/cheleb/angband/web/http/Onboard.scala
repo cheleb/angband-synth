@@ -16,13 +16,18 @@ import java.nio.charset.StandardCharsets.UTF_8
  * asks angband-api for Angband's App manifest, and answers a page whose one
  * form posts it to GitHub, as GitHub's manifest flow wants. GitHub then sends
  * the browser to `organizations/<owner>`, with its code, then again once the
- * App is installed; that page carries on.
+ * App is installed; that page carries on. Someone accepted to onboard it
+ * (plans/organization-requests.md) isn't an admin: with `from=onboardings`,
+ * GitHub sends them to `onboardings/<owner>`, their own page. It only says
+ * where to go back: who may start is angband-api's to say.
  *
  * A document of its own: the others' policy lets no form go anywhere
  * (`form-action 'none'`). This one lets its form go to GitHub, and nothing else
  * run: no script, no style but this server's.
  */
 object Onboard:
+
+  private val from = "from"
 
   def routes(origin: String, sessions: SessionService, angband: AngbandClient): Routes[Any, Response] =
     Routes(
@@ -51,7 +56,11 @@ object Onboard:
     request: Request
   ): UIO[Response] =
     val appName = request.queryParameters.getAll("appName").headOption.map(_.trim).filter(_.nonEmpty)
-    val back    = s"$origin/${Pages.organizations}/$owner"
+    val pages   =
+      if request.queryParameters.getAll(from).contains(Pages.onboardings) then Pages.onboardings
+      else Pages.organizations
+    val back                                 = s"$origin/$pages/$owner"
+    def message(status: Status, why: String) = refusal(status, why, pages)
     (for
       _ <- ZIO
              .fail(message(Status.BadRequest, s"$owner isn't a GitHub organization's login"))
@@ -81,9 +90,9 @@ object Onboard:
                   .map(u => s"${u.getScheme}://${u.getRawAuthority}")
                   .orElseFail(message(Status.BadGateway, "angband-api's form address isn't one"))
       _ <- ZIO.logInfo(s"organization $owner: onboarding started, by ${user.id}")
-    yield page(owner, manifest, github)).merge
+    yield page(owner, manifest, github, pages)).merge
 
-  private def page(owner: String, manifest: OrganizationManifest, github: String): Response =
+  private def page(owner: String, manifest: OrganizationManifest, github: String, pages: String): Response =
     val o = escape(owner)
     html(
       Status.Ok,
@@ -94,23 +103,23 @@ object Onboard:
          |<h1>Onboard $o</h1>
          |<p>GitHub makes Angband's App on <b>$o</b>, from the description below, then sends you back to Angband,
          |which keeps its key in the secret store. Then you install it on the repositories Angband may reach.</p>
-         |<p>Sign in to GitHub as an owner of $o first. This page works for an hour.</p>
+         |<p>Sign in to GitHub as an owner of $o first. This page works for an hour at most.</p>
          |<form action="${escape(manifest.formUrl)}" method="post">
          |<input type="hidden" name="manifest" value="${escape(manifest.manifest)}">
          |<button type="submit">Create the App on GitHub</button>
          |</form>
-         |<p><a href="/${Pages.organizations}">Back to the organizations</a></p>
+         |<p><a href="/$pages">Back to the organizations</a></p>
          |</body></html>
          |""".stripMargin
     )
 
-  private def message(status: Status, why: String): Response =
+  private def refusal(status: Status, why: String, pages: String): Response =
     html(
       status,
       policy("'none'"),
       s"""<!DOCTYPE html>
          |<html lang="en"><head><meta charset="utf-8"><title>Angband: onboarding</title></head>
-         |<body><p>${escape(why)}</p><p><a href="/${Pages.organizations}">Back to the organizations</a></p></body></html>
+         |<body><p>${escape(why)}</p><p><a href="/$pages">Back to the organizations</a></p></body></html>
          |""".stripMargin
     )
 

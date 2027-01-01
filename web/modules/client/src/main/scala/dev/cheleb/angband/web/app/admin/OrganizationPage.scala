@@ -3,12 +3,12 @@ package dev.cheleb.angband.web.app.admin
 import com.raquo.laminar.api.L.*
 import dev.cheleb.angband.web.Pages
 import dev.cheleb.angband.web.admin.*
-import dev.cheleb.angband.web.app.{ActionButton, Forms, UserPages}
-import dev.cheleb.angband.web.http.endpoints.{OrganizationEndpoint, UserEndpoint}
+import dev.cheleb.angband.web.app.{ActionButton, Forms, GitHubReturn, UserPages}
+import dev.cheleb.angband.web.http.endpoints.{OrganizationEndpoint, OrganizationRequestEndpoint, UserEndpoint}
+import dev.cheleb.angband.web.organizationrequest.Onboarder
 import dev.cheleb.ziotapir.*
 import dev.cheleb.ziotapir.laminar.*
 import frontroute.BrowserNavigation
-import org.scalajs.dom
 import zio.*
 
 /**
@@ -23,18 +23,9 @@ object OrganizationPage:
   def apply(owner: String): HtmlElement =
     OrganizationsPage.page(owner, Pages.organizations)(content(owner))
 
-  /**
-   * GitHub's redirects come first: with its code once it made the App (`code`,
-   * `state`), then with the installation (`installation_id`). The address is
-   * cleaned at once: a reload doesn't send them again.
-   */
   private def content(owner: String): HtmlElement =
-    val params                      = dom.URLSearchParams(dom.window.location.search)
-    def got(name: String)           = Option(params.get(name)).filter(_.nonEmpty)
-    val (code, state, installation) = (got("code"), got("state"), got("installation_id"))
-    if code.isDefined || installation.isDefined then
-      dom.window.history.replaceState(null, "", s"/${Pages.organizations}/$owner")
-    val found                                                        = Var(Option.empty[Option[GitHubOrganization]]) // None until asked
+    val back                                                         = GitHubReturn(owner, s"/${Pages.organizations}/$owner") // GitHub's redirects come first
+    val found                                                        = Var(Option.empty[Option[GitHubOrganization]])          // None until asked
     val to                                                           = Var(LinkedTo())
     val status                                                       = Var(Option.empty[String])
     val error                                                        = Var(Option.empty[String])
@@ -55,21 +46,10 @@ object OrganizationPage:
     val choices: RIO[BackendClient, Unit] =
       OrganizationEndpoint.anthropicOrganizations(()).map(l => to.update(_.copy(anthropic = l))) *>
         OrganizationEndpoint.googleProjects(()).map(l => to.update(_.copy(google = l)))
-    val back: RIO[BackendClient, Unit] = (code, state, installation) match
-      case (Some(c), Some(s), _) =>
-        ZIO.succeed(status.set(Some("Angband keeps the App's key…"))) *>
-          OrganizationEndpoint.app((owner, GitHubCode(c, s))).map { o =>
-            status.set(o.installUrl.map(_ => "The App is made and its key kept. Now install it, on GitHub…"))
-            o.installUrl.foreach(dom.window.location.assign)
-          }
-      case (_, _, Some(id)) =>
-        ZIO.succeed(status.set(Some("Angband checks the installation…"))) *>
-          OrganizationEndpoint.installation((owner, GitHubInstallation(id))).unit
-      case _ => ZIO.unit
     val load = organization.unit
     div(
       onMountCallback(_ =>
-        (back *> watch(30) *> ZIO.succeed(if installation.isDefined then status.set(None)))
+        (back.carryOn(status.writer) *> watch(30) *> ZIO.succeed(if back.installed then status.set(None)))
           .catchAll(failure => ZIO.succeed(status.set(None)) *> tell(failure) *> load.catchAll(tell))
           .run
       ),
@@ -81,7 +61,11 @@ object OrganizationPage:
       child <-- found.signal.distinct.map {
         case None          => p(s"Asking for $owner")
         case Some(None)    => p(s"Angband doesn't know $owner.")
-        case Some(Some(o)) => div(facts(o), access(o, to.signal, load))
+        case Some(Some(o)) =>
+          div(
+            facts(o),
+            if OrganizationsPage.accepted(o) then onboarder(o, to.signal, load) else access(o, to.signal, load)
+          )
       },
       child.maybe <-- found.signal
         .map(_.flatten)
@@ -111,9 +95,14 @@ object OrganizationPage:
         Forms.asking("Remove", error.writer)(
           p(
             strong(o.owner),
-            ": its agents and runs lose GitHub at once. Its App's key stays in the secret store (an operator's ",
-            code("scripts/store.sh delete-app-key"),
-            "), and the App on GitHub."
+            if OrganizationsPage.accepted(o) then
+              ": whoever was accepted to onboard it can't any more, and isn't granted it any more."
+            else
+              span(
+                ": its agents and runs lose GitHub at once. Its App's key stays in the secret store (an operator's ",
+                code("scripts/store.sh delete-app-key"),
+                "), and the App on GitHub."
+              )
           )
         )(
           ActionButton(
@@ -123,6 +112,34 @@ object OrganizationPage:
           )(cls := "scene-button", s"Remove ${o.owner}")
         )
       )
+    )
+
+  /**
+   * An approval (plans/organization-requests.md): who has to make its App, and
+   * another hour for them once it's over.
+   */
+  private def onboarder(o: GitHubOrganization, to: Signal[LinkedTo], load: RIO[BackendClient, Unit]): HtmlElement =
+    val error = Var(Option.empty[String])
+    val who   = to.map(_.users.flatMap(_.find(m => o.onboarder.contains(m.id))).fold("its onboarder")(_.github))
+    div(
+      cls := "admin-card",
+      h2("Waiting for its App"),
+      p(
+        child.text <-- who.map(name =>
+          if o.state == "expired" then s"$name was accepted to make Angband's App there, and didn't in time."
+          else s"$name was accepted, and has an hour to make Angband's App there."
+        )
+      ),
+      Option
+        .when(o.state == "expired")(o.onboarder)
+        .flatten
+        .map(id =>
+          ActionButton(OrganizationRequestEndpoint.acceptAgain((o.owner, Onboarder(id))) *> load, error.writer)(
+            cls := "scene-button",
+            "Accept again"
+          )
+        ),
+      ActionButton.errorText(error.signal)
     )
 
   private def access(o: GitHubOrganization, to: Signal[LinkedTo], load: RIO[BackendClient, Unit]): HtmlElement =

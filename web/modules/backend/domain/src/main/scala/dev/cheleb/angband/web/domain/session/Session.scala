@@ -20,9 +20,20 @@ final class ApiToken(val value: String):
 /**
  * What a login needs when GitHub sends the browser back.
  */
-final case class LoginInProgress(state: String, codeVerifier: String, joining: Option[Joining])
+final case class LoginInProgress(
+  state: String,
+  codeVerifier: String,
+  joining: Option[Joining],
+  asking: Option[AskingOrganization] = None
+)
 
 /**
  * They log in to ask to join.
  */
 final case class Joining(message: Option[String])
+
+/**
+ * Not a login: a user asks GitHub to say they own an organization. Who it is
+ * was known before: the session's cookie doesn't come with GitHub's redirect.
+ */
+final case class AskingOrganization(who: Session.OfUser, owner: String, message: Option[String])

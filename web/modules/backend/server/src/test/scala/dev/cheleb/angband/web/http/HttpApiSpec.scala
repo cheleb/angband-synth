@@ -29,6 +29,7 @@ import dev.cheleb.angband.web.agentprofile as profiles
 import dev.cheleb.angband.web.agentprofile.{AgentProfileServiceLive, SavedProfilesInMemory}
 import dev.cheleb.angband.web.onboarding.*
 import dev.cheleb.angband.web.personal.{Defaults, Personal, SecretValue}
+import dev.cheleb.angband.web.organizationrequest.*
 import dev.cheleb.angband.web.registration.*
 import dev.cheleb.angband.web.run as pageRuns
 import dev.cheleb.angband.web.session.*
@@ -1576,6 +1577,189 @@ object HttpApiSpec extends ZIOSpecDefault:
     }
   )
 
+  private def mine(b: Browser): Task[MyOnboardings] =
+    b.get("/api/onboardings").flatMap(a => read[MyOnboardings](a))
+
+  private def askedFor(b: Browser): Task[List[WaitingOrganization]] =
+    b.get("/api/organization-requests").flatMap(a => read[List[WaitingOrganization]](a))
+
+  /**
+   * They ask for `owner`, say yes on GitHub's page as `there`, and come back:
+   * the first answer, and the last.
+   */
+  private def askFor(
+    b: Browser,
+    owner: String,
+    there: FakeAngbandApi.Account,
+    message: Option[String] = None
+  ): ZIO[FakeAngbandApi, Throwable, Browser.Answer] =
+    for
+      github <- fake
+      asked  <- b.post("/api/organization-requests", NewOrganizationRequest(owner, message).toJson)
+      page   <- read[LoginStarted](asked).flatMap(p => ZIO.fromEither(zio.http.URL.decode(p.url)))
+      one     = (name: String) => page.queryParams.getAll(name).head
+      to     <- github.approve(there, one("state"), one("code_challenge"))
+      back   <- b.back(to)
+    yield back
+
+  private val organizationRequests = suite("organizations someone asks for (plans/organization-requests.md)")(
+    test("asked by its owner, accepted by an admin, and onboarded by its owner, who works there") {
+      for
+        alices    <- signedIn(alice)
+        bobs      <- signedIn(bob)
+        back      <- askFor(bobs, "Bobs-Org", bob, Some(" let me in "))
+        asked     <- mine(bobs)
+        seen      <- askedFor(alices)
+        early     <- bobs.get("/onboard/Bobs-Org?from=onboardings")
+        self      <- bobs.post(s"/api/organization-requests/${seen.head.id}/accept")
+        yes       <- alices.post(s"/api/organization-requests/${seen.head.id}/accept")
+        twice     <- alices.post(s"/api/organization-requests/${seen.head.id}/accept")
+        none      <- askedFor(alices)
+        accepted  <- mine(bobs)
+        reminded  <- whoAmI(bobs)
+        page      <- bobs.get("/onboard/Bobs-Org?from=onboardings")
+        posted     = form(page)
+        state      = posted._1.split("state=").last
+        manifest  <- ZIO.fromEither(posted._2.fromJson[Map[String, String]]).orElseFail(RuntimeException(posted._2))
+        kept      <- bobs.post("/api/organizations/Bobs-Org/app", GitHubCode("c-Bobs-Org", state).toJson)
+        installed <- bobs.put("/api/organizations/Bobs-Org/installation", GitHubInstallation("4711").toJson)
+        other     <- bobs.put("/api/organizations/Bobs-Org/installation", GitHubInstallation("4712").toJson)
+        done      <- mine(bobs)
+        over      <- whoAmI(bobs)
+        alicesOwn <- mine(alices)
+        granted   <- members(alices).map(_.find(_.github == "bob").map(_.organizations))
+        _         <- alices.delete("/api/organizations/Bobs-Org")
+      yield assertTrue(
+        back.status == 302,
+        back.location.contains("/onboardings"),
+        !back.cookies.exists(_.startsWith(Cookies.session)),
+        asked.requests.map(r => (r.owner, r.refused)) == List(("Bobs-Org", false)),
+        seen.map(r => (r.owner, r.github, r.message, r.verified)) == List(
+          ("Bobs-Org", "bob", Some("let me in"), true)
+        ),
+        early.status == 403,
+        self.status == 403,
+        yes.status == 200,
+        twice.status == 404,
+        none.isEmpty,
+        accepted.requests.isEmpty,
+        accepted.accepted.map(o => (o.owner, o.state, o.expiresAt.isDefined)) == List(("Bobs-Org", "approved", true)),
+        reminded.map(_.onboarding).contains(List("Bobs-Org")),
+        page.status == 200,
+        page.body.contains("href=\"/onboardings\""),
+        manifest.get("redirect_url").contains(s"${Browser.origin}/onboardings/Bobs-Org"),
+        manifest.get("setup_url").contains(s"${Browser.origin}/onboardings/Bobs-Org"),
+        kept.status == 200,
+        installed.status == 200,
+        other.status == 403,
+        done.accepted.map(_.state) == List("ready"),
+        over.map(_.onboarding).contains(Nil),
+        alicesOwn == MyOnboardings(Nil, Nil),
+        granted.exists(_.contains("bobs-org"))
+      )
+    },
+    test("not its owner, another GitHub account, no on GitHub, or taken: no request, and the page is told why") {
+      def failed(a: Browser.Answer) = a.location.map(_.stripPrefix("/onboardings?failed="))
+      for
+        alices  <- signedIn(alice)
+        bobs    <- signedIn(bob)
+        theirs  <- askFor(bobs, "theirs-org", bob)
+        wrong   <- askFor(bobs, "bobs-org", alice)
+        started <- bobs.post("/api/organization-requests", NewOrganizationRequest("bobs-org", None).toJson)
+        url     <- read[LoginStarted](started)
+        state    = url.url.split("state=").last.takeWhile(_ != '&')
+        no      <- bobs.back(s"/login/callback?error=access_denied&state=$state")
+        reused  <- bobs.back(s"/login/callback?code=x&state=$state")
+        known   <- bobs.post("/api/organization-requests", NewOrganizationRequest("org-b", None).toJson)
+        bad     <- bobs.post("/api/organization-requests", NewOrganizationRequest("-org", None).toJson)
+        nobody  <- browser.flatMap(_.post("/api/organization-requests", NewOrganizationRequest("x", None).toJson))
+        asked   <- mine(bobs)
+        seen    <- askedFor(alices)
+      yield assertTrue(
+        failed(theirs).contains("not_owner"),
+        failed(wrong).contains("wrong_account"),
+        failed(no).contains("declined"),
+        reused.location.contains("/?failed=expired"),
+        known.status == 409,
+        bad.status == 400,
+        nobody.status == 401,
+        asked.requests.isEmpty,
+        seen.isEmpty
+      )
+    },
+    test("GitHub can't say: the admin sees it; refused, its person reads why, and may ask again or dismiss it") {
+      for
+        alices  <- signedIn(alice)
+        bobs    <- signedIn(bob)
+        _       <- askFor(bobs, "closed-org", bob)
+        seen    <- askedFor(alices)
+        id       = seen.head.id
+        another <- alices.post("/api/organization-requests", NewOrganizationRequest("Closed-Org", None).toJson)
+        again   <- bobs.post("/api/organization-requests", NewOrganizationRequest("closed-org", None).toJson)
+        bobSees <- bobs.get("/api/organization-requests")
+        bobNo   <- bobs.post(s"/api/organization-requests/$id/refuse", Refusal(None).toJson)
+        no      <- alices.post(s"/api/organization-requests/$id/refuse", Refusal(Some("who are you?")).toJson)
+        twice   <- alices.post(s"/api/organization-requests/$id/accept")
+        told    <- mine(bobs)
+        _       <- askFor(bobs, "closed-org", bob)
+        anew    <- mine(bobs)
+        notHers <- alices.delete(s"/api/organization-requests/${anew.requests.head.id}")
+        taken   <- bobs.delete(s"/api/organization-requests/${anew.requests.head.id}")
+        none    <- mine(bobs)
+      yield assertTrue(
+        seen.map(r => (r.owner, r.verified)) == List(("closed-org", false)),
+        another.status == 409,
+        another.body.contains("Someone else"),
+        again.status == 409,
+        again.body.contains("You asked"),
+        bobSees.status == 403,
+        bobNo.status == 403,
+        no.status == 200,
+        twice.status == 409,
+        told.requests.map(r => (r.refused, r.reason)) == List((true, Some("who are you?"))),
+        anew.requests.map(_.refused) == List(false),
+        notHers.status == 404,
+        taken.status == 200,
+        none.requests.isEmpty
+      )
+    },
+    test("too late: its person can't go on, an admin accepts them again; taken back, the grant goes too") {
+      for
+        api    <- fake
+        alices <- signedIn(alice)
+        bobs   <- signedIn(bob)
+        _      <- askFor(bobs, "late-org", bob)
+        id     <- askedFor(alices).map(_.head.id)
+        _      <- alices.post(s"/api/organization-requests/$id/accept")
+        _      <- api.expire("late-org")
+        late   <- bobs.get("/onboard/late-org?from=onboardings")
+        quiet  <- whoAmI(bobs)
+        bobs2  <- bobs.put(
+                   "/api/organizations/late-org/approval",
+                   Onboarder(FakeAngbandApi.idOf(bob.githubId)).toJson
+                 )
+        again <- alices.put(
+                   "/api/organizations/late-org/approval",
+                   Onboarder(FakeAngbandApi.idOf(bob.githubId)).toJson
+                 )
+        page    <- bobs.get("/onboard/late-org?from=onboardings")
+        removed <- alices.delete("/api/organizations/late-org")
+        after   <- bobs.get("/onboard/late-org?from=onboardings")
+        granted <- members(alices).map(_.find(_.github == "bob").map(_.organizations))
+      yield assertTrue(
+        late.status == 409,
+        late.body.contains("ask an admin to accept it again"),
+        quiet.map(_.onboarding).contains(Nil),
+        bobs2.status == 403,
+        again.status == 200,
+        page.status == 200,
+        removed.status == 200,
+        after.status == 403,
+        granted.exists(!_.contains("late-org"))
+      )
+    }
+  ) @@ TestAspect.sequential
+
   private val users = suite("the users, for the admins")(
     test("an admin sees everyone, and which one is them; nobody else does") {
       for
@@ -1921,7 +2105,8 @@ object HttpApiSpec extends ZIOSpecDefault:
       personalSettings,
       users,
       agentProfiles,
-      githubOrganizations
+      githubOrganizations,
+      organizationRequests
     ) @@ TestAspect.sequential,
     guards
   ).provide(
@@ -1934,6 +2119,8 @@ object HttpApiSpec extends ZIOSpecDefault:
     InMemorySessionStore.layer[LoginInProgress],
     SessionServiceLive.layer,
     RegistrationServiceLive.layer,
+    OrganizationRequestsInMemory.layer,
+    OrganizationRequestServiceLive.layer,
     OnboardingServiceLive.layer,
     AgentProfileServiceLive.layer,
     pages.StartServiceLive.layer,

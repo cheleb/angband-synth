@@ -1818,3 +1818,16 @@ After three agents' pages opened by address, the fourth page never loaded.
 - **A service that writes with its own identity needs a policy of its own.** angband-api did everything here as its caller. Completing an approval is the first write it makes as itself, so RBAC gives it `patch` alone, and an admission policy only the fields still empty. Neither knows who is calling, nor the hour: the API checks those, and says so in the code.
 - **Try the policy on a real API server, as that identity, with its rights set aside.** In `envtest` it takes seconds: load the rendered policy, impersonate the service account in `system:masters`, and try each write that must fail. A refusal has to be read, too: two of ours first failed because YAML reads `y` as `true`, not because of the policy.
 - **The e2e cluster's store is sealed after a restart.** `setup.sh` unseals it, but External Secrets, which has been failing since, waits minutes before it tries again, longer than the script waits. Annotating its stores and secrets (`force-sync`) makes it try at once.
+
+## 123. A page for who GitHub sends back (2027-01-01)
+
+[The plan](../plans/organization-requests.md), step C: the web UI's pages for asking, accepting and finishing.
+
+- **A `SameSite=Strict` session isn't there when another site sends the browser back.** So a consent started while signed in keeps *who* started it on the server, beside its `state`,
+  under the login's short-lived `Lax` cookie. The answer is for that person, whoever is signed in by then.
+- **"One person waits" is the database's to hold.** A partial unique index (`lower(owner)` where not refused) settles two requests at the same instant; a check before
+  the insert only makes the message kinder.
+- **Two stores, one action: do first what can be done twice.** Accepting writes the approval, then deletes the request. If the second fails, the request still waits, and accepting it again finishes.
+- **A proxy rule that is a prefix catches more than it says.** Vite's `/onboard` would have sent `/onboardings` to the server. A rule for one path says where that path ends.
+- **A headless tab is hidden,** and pages that poll only when looked at never load there. And check what you start: the first try ran a stand-in built days before, from a folder sbt
+  no longer writes to.

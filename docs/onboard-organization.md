@@ -27,6 +27,9 @@ profiles and the web UI are shared; a repository's organization picks the instal
 | Create the App, install it, generate its key | an **owner of the organization** on GitHub |
 | Import the key, write the catalog | whoever installs Angband: the cluster and the secret store's writer token |
 
+**An owner who isn't an Angband admin** can ask for their organization on the web UI, and create and install the App there once an admin accepts
+([page 16](guide/16-web.md#an-organization-its-owner-asks-for)). The steps below are for doing it by hand.
+
 **Ready beforehand:** the secret store, set up for the environment ([install guide, step 2](../install-guides/helm/2-secrets.md)),
 with `secretStore.transit.enabled: true` in the values. Below, `<org>` is the organization's login and `<env>` the environment's name
 (`deploy/values/<env>.yaml`).

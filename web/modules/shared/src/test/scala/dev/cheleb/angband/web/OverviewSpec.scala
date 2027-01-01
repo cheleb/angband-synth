@@ -3,6 +3,7 @@ package dev.cheleb.angband.web
 import dev.cheleb.angband.web.admin.*
 import dev.cheleb.angband.web.agentimage.*
 import dev.cheleb.angband.web.agentprofile.*
+import dev.cheleb.angband.web.organizationrequest.WaitingOrganization
 import zio.test.*
 
 import java.time.OffsetDateTime
@@ -46,7 +47,8 @@ object OverviewSpec extends ZIOSpecDefault:
     read(List(acme)),
     read(List(project)),
     read(List(applied)),
-    read(AgentImages(List(image), Nil, enforced = true))
+    read(AgentImages(List(image), Nil, enforced = true)),
+    read(Nil)
   )
 
   private def says(o: Overview) = o.needs.map(n => n.what -> n.page)
@@ -81,6 +83,33 @@ object OverviewSpec extends ZIOSpecDefault:
     test("an organization that isn't ready, on its page") {
       val o = well.copy(organizations = read(List(organization("org-a", "refused", noClaude, noGemini))))
       assertTrue(says(o) == List("org-a: refused" -> "organizations/org-a"), o.needs.head.why.contains("why"))
+    },
+    test("who asks for an organization, and whether GitHub said they own it") {
+      val at = OffsetDateTime.parse("2027-01-01T00:00:00Z")
+      val o  = well.copy(asked =
+        read(
+          List(
+            WaitingOrganization(UUID(0, 1), "org-x", "bob", None, true, at),
+            WaitingOrganization(UUID(0, 2), "org-y", "dan", None, false, at)
+          )
+        )
+      )
+      assertTrue(
+        says(o) == List("bob asks to onboard org-x" -> "organizations", "dan asks to onboard org-y" -> "organizations"),
+        o.needs.map(_.why.exists(_.startsWith("its owner"))) == List(true, false)
+      )
+    },
+    test("an organization its onboarder is making ready needs no admin, until it's too late") {
+      def of(state: String, by: Option[UUID]) =
+        organization("org-a", state, noClaude, noGemini).copy(detail = None, onboarder = by)
+      def needs(o: GitHubOrganization) = says(well.copy(organizations = read(List(o)))).map(_._1)
+      val bob                          = Some(UUID(0, 3))
+      assertTrue(
+        needs(of("approved", bob)).isEmpty,
+        needs(of("installing", bob)).isEmpty,
+        needs(of("installing", None)) == List("org-a: installing"),
+        needs(of("expired", bob)) == List("org-a: expired")
+      )
     },
     test("a refused provider is said once, with who is linked to it") {
       val o = well.copy(

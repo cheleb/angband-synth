@@ -39,6 +39,7 @@ object OverviewPage:
       ask(OrganizationEndpoint.googleProjects(()))((o, a) => o.copy(google = a)),
       ask(AgentProfileEndpoint.list(()))((o, a) => o.copy(profiles = a)),
       ask(AgentImageEndpoint.list(()))((o, a) => o.copy(images = a)),
+      ask(OrganizationRequestEndpoint.waiting(()))((o, a) => o.copy(asked = a)),
       child <-- overview.signal.map(show)
     )
 

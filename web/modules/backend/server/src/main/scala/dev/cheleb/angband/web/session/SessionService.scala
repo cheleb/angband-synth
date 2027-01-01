@@ -4,6 +4,7 @@ import dev.cheleb.angband.web.account.*
 import dev.cheleb.angband.web.angbandapi.*
 import dev.cheleb.angband.web.domain.registration.*
 import dev.cheleb.angband.web.domain.session.*
+import dev.cheleb.angband.web.organizationrequest.{AskFailure, OrganizationRequestService}
 import zio.*
 
 /**
@@ -38,11 +39,18 @@ enum LoginEnd:
   case LoggedIn(sessionKey: String, session: Session, lasts: Duration)
   case Failed(why: LoginFailure)
 
+  /**
+   * It wasn't a login, but a user asking for an organization: made, unless
+   * there's a reason.
+   */
+  case Asked(failure: Option[AskFailure])
+
 final class SessionServiceLive private (
   angband: AngbandClient,
   registrations: RegistrationPort,
   sessions: SessionStore[Session],
-  logins: SessionStore[LoginInProgress]
+  logins: SessionStore[LoginInProgress],
+  requests: OrganizationRequestService
 ) extends SessionService:
 
   import SessionServiceLive.*
@@ -62,7 +70,9 @@ final class SessionServiceLive private (
       .foreach(loginKey)(logins.take)
       .map(_.flatten.filter(login => answer.state.exists(Secrets.same(_, login.state))))
       .flatMap {
-        case None        => ZIO.succeed(LoginEnd.Failed(LoginFailure.Expired))
+        case None                                                => ZIO.succeed(LoginEnd.Failed(LoginFailure.Expired))
+        case Some(LoginInProgress(_, verifier, _, Some(asking))) =>
+          requests.finish(asking, verifier, answer).map(LoginEnd.Asked(_))
         case Some(login) =>
           (answer.error, answer.code) match
             case (Some("access_denied"), _) => ZIO.succeed(LoginEnd.Failed(LoginFailure.Refused))
@@ -119,7 +129,11 @@ final class SessionServiceLive private (
   private def ofUser(sessionKey: String, user: Session.OfUser): Task[Option[Account]] =
     angband.me(user.token.value).either.flatMap {
       case Right(me) if me.state == UserState.active =>
-        Admins.users(angband, user).map(all => Some(Account(me.github, Standing.User, all.isDefined)))
+        Admins
+          .users(angband, user)
+          .zipWithPar(toFinish(user))((all, owners) =>
+            Some(Account(me.github, Standing.User, all.isDefined, onboarding = owners))
+          )
       case Right(me) if me.state == UserState.pending => ZIO.some(Account(me.github, Standing.Waiting))
       case Right(me)                                  => ZIO.some(Account(me.github, Standing.Suspended))
       case Left(ApiFailure.Refused(problem))          =>
@@ -129,6 +143,16 @@ final class SessionServiceLive private (
           case _                                => ZIO.fail(Failures.toBrowser(ApiFailure.Refused(problem)))
       case Left(failure) => ZIO.fail(Failures.toBrowser(failure))
     }
+
+  /**
+   * The organizations they were accepted to onboard, and haven't finished. Only
+   * a reminder: without it, they are signed in all the same.
+   */
+  private def toFinish(user: Session.OfUser): UIO[List[String]] =
+    angband
+      .onboardings(user.token.value)
+      .map(_.filter(o => o.state == "approved" || o.state == "installing").map(_.owner))
+      .catchAll(failure => ZIO.logWarning(s"what is there to onboard? ${failure.getMessage}").as(Nil))
 
 object SessionServiceLive:
   /**
@@ -148,6 +172,7 @@ object SessionServiceLive:
   )
 
   val layer: URLayer[
-    AngbandClient & RegistrationPort & SessionStore[Session] & SessionStore[LoginInProgress],
+    AngbandClient & RegistrationPort & SessionStore[Session] & SessionStore[LoginInProgress] &
+      OrganizationRequestService,
     SessionService
   ] = ZLayer.derive[SessionServiceLive]
