@@ -147,7 +147,7 @@ Details that matter when recreating them:
 | Symptom | Likely cause |
 |---------|--------------|
 | Every request 403, `reason: no policy loaded` or nothing in the logs | angband-authz isn't serving: caches not synced (is the CRD installed? is the catalog valid?) |
-| 403 `unknown caller` | the pod has no `angband.io/agent` label, isn't `Running` yet, or a source NAT hides its IP |
+| 403 `unknown caller` | the pod has no `angband.io/agent` label, isn't `Running` a second after it asked, is terminating, or a source NAT hides its IP |
 | 403 `no grant for agent X` | no AgentGrant with that name in the pod's namespace |
 | 403 `grant … not accepted (UnknownSecret)` | the grant names a secret missing from the catalog; see `kubectl get agentgrant` |
 | 403 `host X not allowed` | the host isn't in the grant's `hosts` |

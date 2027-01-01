@@ -14,6 +14,8 @@ angband-authz is an Envoy **ext_authz gRPC service** (Go, `spike/secret-injectio
 ## A decision, in order
 
 1. **Who is calling?** Map `attributes.source.address` to a pod, then to its `angband.io/agent` label. Unknown → `unknown caller`.
+   A pod's first request can come before its `Running` event: an unknown IP waits up to a second for it, 100 requests at most at a time, then is refused. A
+   **terminating** pod's IP doesn't wait, so that the next pod to get it never answers for it.
 2. **What may it do?** Look up the `AgentGrant` named after the agent, **in the pod's namespace**. None → `no grant for agent X`. Not accepted (an unknown secret, a scope outside its ceiling) → `grant … not accepted (Reason)`. Expired → `grant … expired`.
 3. **May it reach this host?** It must be on the grant's `hosts`. Otherwise → `host X not allowed`. This applies **with or without a placeholder**: no grant means no network ("option B").
 4. **Placeholders.** Scan every header for `ANGBAND_PH_*`, decoding `Authorization: Basic` first. Each placeholder must be:
@@ -111,6 +113,7 @@ The fields to grep for:
 | `googlecloudproject status` / `googlecloudproject check: Google unreachable, keeping it accepted` (warn) | `project`, `accepted`, `reason`, `message` / `project`, `err` ([page 4](04-credential-sources.md#google-cloud-projects)) |
 | `agentgrant loaded` / `agentgrant status` / `agentgrant removed` | `grant`, `generation`, `accepted`, `reason`, `message` |
 | `pod mapped` / `pod removed` | `ip`, `pod`, `agent` |
+| `waited for the pod` | the same, and `took_ms`: its first request came before its event |
 | `status writer: leading` / `not leading` / `another replica leads` | `lease`, `identity`, `leader` |
 | `stopping: not ready, still serving while the gateways update` / `stopped` | `drain` |
 | `secret unavailable` | `secret`, `err` |
