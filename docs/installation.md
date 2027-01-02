@@ -700,7 +700,7 @@ isn't one and owns the organization on GitHub. **Rolling back:** revert the dige
 | 4 | As the owner, *Make the App on GitHub*, then install it | the organization is `ready`, its `GitHubInstallation` `Accepted` | done 2027-01-01: `ready` 38 seconds after *Accept*; no request left in the database |
 | 5 | As the admin, link its Claude and Gemini access | its page names both | done 2027-01-01: the Anthropic organization `cheleb`, the Google Cloud project `angband` |
 | 6 | As the owner, start an agent on one of its repositories | its grant is `Accepted`, and it works | done 2027-01-01: `angband-scala`, started by the owner two minutes after the installation; its grant is `Valid` and its pod runs |
-| 7 | A refusal with its reason; an approval left for more than an hour, then *Accept again* | the owner reads the reason; `expired`, then `approved` | not tried here; T173a refuses on kind, and the web's tests do both against the stand-in |
+| 7 | A refusal with its reason; an approval left for more than an hour, then *Accept again* | the owner reads the reason; `expired`, then `approved` | the approval, done 2027-01-02 for `AngbandSpikeOrg`: accepted at 12:36 UTC, its hour passed, *Accept again* at 15:14 withdrew it and wrote a new one, and the App was made and installed within a minute. The refusal isn't tried here; T173a refuses on kind, and the web's tests do it against the stand-in |
 
 ## AS. A removed organization's key deleted from the web UI, on OrbStack
 
@@ -708,9 +708,9 @@ isn't one and owns the organization on GitHub. **Rolling back:** revert the dige
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Once the pull request is merged: `git pull`, then `scripts/store.sh setup --env orbstack --egress-namespace angband-egress` on the `orbstack` context, for angband-api's new rule | its last lines say angband-api `imports and deletes transit/keys/github-app-orbstack_*` | |
-| 2 | Merge its digests | the pods of angband-api and angband-web run the pinned images | |
-| 3 | Next time an organization is removed: *Remove*, *Delete its App's key* ticked | no error; onboarding it again isn't stopped by a leftover key | |
+| 1 | Once the pull request is merged: `git pull`, then `scripts/store.sh setup --env orbstack --egress-namespace angband-egress` on the `orbstack` context, for angband-api's new rule | its last lines say angband-api `imports and deletes transit/keys/github-app-orbstack_*` | done 2027-01-02, by hand; it printed that line |
+| 2 | Merge its digests | the pods of angband-api and angband-web run the pinned images | done 2027-01-02 (#482): both, and angband-authz, run them; ArgoCD healthy, no errors in their logs |
+| 3 | Next time an organization is removed: *Remove*, *Delete its App's key* ticked | no error; onboarding it again isn't stopped by a leftover key | done 2027-01-02 for `AngbandSpikeOrg`: removed, and its key deleted at once; onboarded again the same day, its new App's key kept under the same name |
 
 ## What the full guide settled
 
