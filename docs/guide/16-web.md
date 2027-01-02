@@ -40,6 +40,9 @@ until that person puts it up, with their own rights and no more (T136b). Look at
 
 A refusal stays: asking again doesn't change it. `angband users add <handle>` is the way round it.
 
+***Log out***, at the top right of every page, ends the session here and leads to the home page. It doesn't log out of GitHub: whoever logs in next
+in that browser may come back as the same person, with no question asked.
+
 ### The harnesses' icons
 
 Agents, runs, repositories, images and profiles have their harness's icon before their name. A repository's are those of its triggers' profiles.

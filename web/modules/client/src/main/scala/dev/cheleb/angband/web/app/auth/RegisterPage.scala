@@ -99,4 +99,4 @@ object RegisterPage:
     )
 
   private def notYou(error: Var[Option[String]]): HtmlElement =
-    p("Not you? ", ActionButton(Session.logOut, error.writer)(cls := "link-button", "Sign out"))
+    p("Not you? ", ActionButton(Session.logOut, error.writer)(cls := "link-button", "Log out"))

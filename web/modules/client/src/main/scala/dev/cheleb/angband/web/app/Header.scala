@@ -31,5 +31,6 @@ object Header:
           case Some(account) => span(a(href := "/register", account.github))
           case None          => span(auth.LogIn.link("Log in"), a(href := "/register", "Register"))
         }
-      )
+      ),
+      auth.LogOut()
     )
