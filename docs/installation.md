@@ -708,8 +708,8 @@ isn't one and owns the organization on GitHub. **Rolling back:** revert the dige
 
 | # | Step | Check | State |
 |---|------|-------|-------|
-| 1 | Once the pull request is merged: `git pull`, then `scripts/store.sh setup --env orbstack --egress-namespace angband-egress` on the `orbstack` context, for angband-api's new rule | its last lines say angband-api `imports and deletes transit/keys/github-app-orbstack_*` | |
-| 2 | Merge its digests | the pods of angband-api and angband-web run the pinned images | |
+| 1 | Once the pull request is merged: `git pull`, then `scripts/store.sh setup --env orbstack --egress-namespace angband-egress` on the `orbstack` context, for angband-api's new rule | its last lines say angband-api `imports and deletes transit/keys/github-app-orbstack_*` | done 2027-01-02, by hand; it printed that line |
+| 2 | Merge its digests | the pods of angband-api and angband-web run the pinned images | done 2027-01-02 (#482): both, and angband-authz, run them; ArgoCD healthy, no errors in their logs |
 | 3 | Next time an organization is removed: *Remove*, *Delete its App's key* ticked | no error; onboarding it again isn't stopped by a leftover key | |
 
 ## What the full guide settled
