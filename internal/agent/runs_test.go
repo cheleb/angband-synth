@@ -17,6 +17,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/pod-security-admission/api"
 	"k8s.io/pod-security-admission/policy"
+
+	"github.com/cheleb/angband-synth/internal/testport"
 )
 
 func runSpec() RunSpec {
@@ -251,12 +253,7 @@ func TestWrapper(t *testing.T) {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := testport.Quiet(t)
 	repo = "http://" + addr + "/served.git"
 	env = []string{"ANGBAND_NETWORK_WAIT=3"}
 	start = time.Now()

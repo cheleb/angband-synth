@@ -559,6 +559,9 @@ agent pod (outside the mesh, PSA restricted)        egress gateway (Envoy)      
 - **A failed Job has no completion time.** `runs` showed the failed run as 12 minutes long, counted to now; its end is its Failed condition's time.
 - **A background job's redirection happens in the background.** `cmd > file &` creates the file when the job starts, not when the line runs. `store.sh` read that file at once, under `set -e`; once in CI, the read came first, and the missing file ended the setup. Create the file before starting the job.
 - **Wait for the thing, not for a while.** A fixed delay guesses (too short on a slow node, waste on a fast one), and retrying the whole step hides real errors behind five attempts. Kubernetes has no portable signal for "this pod's network is ready", but the failure itself says which it is: git and libcurl name connection failures. Waiting only on those keeps a missing repository or a refused token a fast, clear failure. Tested both ways: never waiting fails the late-server case, always waiting makes a missing repository take 30 s.
+- **A port that was free is anyone's** (2027-01-02). The tests of that wait found a free port by listening and closing, then expected silence there. Packages are tested in parallel: another
+  one's server took the port and answered 404. `internal/testport` picks one below the range the system hands out by itself. (Binding the port without
+  listening would reserve it too, but only Linux then refuses connections; macOS drops them, and the client hangs.)
 
 ## 29. Image digests (2026-12-09)
 
