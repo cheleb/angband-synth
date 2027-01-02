@@ -18,6 +18,7 @@ object HomePage:
         h1(cls  := "sr-only", "Angband Synth"),
         div(cls := "scene-status", "Server status ", ServerStatus())
       ),
+      auth.LogOut(), // the header isn't shown here
       child <-- Session.account.map {
         case Some(account) if account.standing == Standing.User =>
           loggedIn(account)

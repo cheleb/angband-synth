@@ -56,7 +56,7 @@ object ProfilePage:
       sessionPanel(
         div(
           p("Logged in"),
-          ActionButton(Session.logOut, error.writer)(cls := "link-button", "Sign out"),
+          ActionButton(Session.logOut, error.writer)(cls := "link-button", "Log out"),
           ActionButton.errorText(error.signal)
         )
       )
