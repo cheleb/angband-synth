@@ -60,10 +60,10 @@ object OrganizationPage:
       ActionButton.errorText(error.signal),
       child <-- found.signal.distinct.map {
         case None          => p(s"Asking for $owner")
-        case Some(None)    => p(s"Angband doesn't know $owner.")
+        case Some(None)    => unknown(owner)
         case Some(Some(o)) =>
           div(
-            facts(o),
+            facts(o, load, error.writer),
             if OrganizationsPage.accepted(o) then onboarder(o, to.signal, load) else access(o, to.signal, load)
           )
       },
@@ -74,8 +74,56 @@ object OrganizationPage:
         .map((o, all) => o.map(people(_, all, users)))
     )
 
-  private def facts(o: GitHubOrganization): HtmlElement =
-    val error = Var(Option.empty[String])
+  /**
+   * Removed, or never here. Its App's key may still be in the store, which
+   * would stop its next onboarding.
+   */
+  private def unknown(owner: String): HtmlElement =
+    val error   = Var(Option.empty[String])
+    val deleted = Var(false)
+    div(
+      cls := "admin-card",
+      p(s"Angband doesn't know $owner."),
+      child <-- deleted.signal.map {
+        case true  => p("The key of its App is deleted.")
+        case false =>
+          Forms.asking("Delete its App's key", error.writer)(
+            p(
+              "If the secret store still has the key of ",
+              strong(owner),
+              "'s App, it goes for good. Needed before onboarding it again."
+            )
+          )(
+            ActionButton(OrganizationEndpoint.deleteKey(owner) *> ZIO.succeed(deleted.set(true)), error.writer)(
+              cls := "scene-button",
+              "Delete the key"
+            )
+          )
+      },
+      ActionButton.errorText(error.signal)
+    )
+
+  /**
+   * `failed` is the page's own error: it stays when the organization is gone
+   * and its key isn't.
+   */
+  private def facts(
+    o: GitHubOrganization,
+    load: RIO[BackendClient, Unit],
+    failed: Observer[Option[String]]
+  ): HtmlElement =
+    val error     = Var(Option.empty[String])
+    val withKey   = Var(true)
+    val hasKey    = !OrganizationsPage.accepted(o)
+    def deleteKey =
+      OrganizationEndpoint
+        .deleteKey(o.owner)
+        .as(true)
+        .catchAll(failure =>
+          ZIO.succeed(
+            failed.onNext(Some(s"${o.owner} is removed, but not its App's key: ${ActionButton.messageOf(failure)}"))
+          ) *> load.as(false)
+        )
     div(
       cls := "admin-card",
       div(
@@ -99,15 +147,22 @@ object OrganizationPage:
               ": whoever was accepted to onboard it can't any more, and isn't granted it any more."
             else
               span(
-                ": its agents and runs lose GitHub at once. Its App's key stays in the secret store (an operator's ",
-                code("scripts/store.sh delete-app-key"),
-                "), and the App on GitHub."
+                ": its agents and runs lose GitHub at once. The App stays on GitHub, for the organization's owners to delete."
               )
+          ),
+          Option.when(hasKey)(
+            label(
+              cls := "repository-field profile-check",
+              input(typ := "checkbox", checked <-- withKey.signal, onInput.mapToChecked --> withKey.writer),
+              span("Delete its App's key from the secret store too, for good")
+            )
           )
         )(
           ActionButton(
             OrganizationEndpoint.remove(o.owner) *>
-              ZIO.succeed(BrowserNavigation.pushState(url = s"/${Pages.organizations}")),
+              ZIO
+                .suspendSucceed(if hasKey && withKey.now() then deleteKey else ZIO.succeed(true))
+                .map(done => if done then BrowserNavigation.pushState(url = s"/${Pages.organizations}")),
             error.writer
           )(cls := "scene-button", s"Remove ${o.owner}")
         )

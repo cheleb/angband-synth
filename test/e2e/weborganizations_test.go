@@ -148,5 +148,14 @@ func TestWebOrganizations(t *testing.T) {
 		if o := find(t); o != nil {
 			t.Errorf("still listed: %+v", o)
 		}
+		for _, x := range []struct {
+			who  string
+			b    *browser
+			want int
+		}{{"Bob", bob, nethttp.StatusForbidden}, {"Alice", alice, nethttp.StatusOK}, {"Alice again", alice, nethttp.StatusNotFound}} {
+			if r := x.b.call(t, nethttp.MethodDelete, "/api/organizations/"+orgD+"/key", ""); r.code != x.want {
+				t.Errorf("%s deletes its App's key: %s, want %d", x.who, r, x.want)
+			}
+		}
 	})
 }

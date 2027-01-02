@@ -146,7 +146,7 @@ func (c *cli) organizations(ctx context.Context, b backend, pos []string, appNam
 		if err := a.RemoveOrganization(ctx, pos[1]); err != nil {
 			return c.fail(err)
 		}
-		fmt.Fprintf(c.stdout, "%s: removed. Its App's key stays in the store (scripts/store.sh delete-app-key), and the App on GitHub\n", pos[1])
+		fmt.Fprintf(c.stdout, "%s: removed. Its App's key stays in the store (an admin deletes it on the web UI, at organizations/%s), and the App on GitHub\n", pos[1], pos[1])
 		return 0
 	}
 	c.target(b)

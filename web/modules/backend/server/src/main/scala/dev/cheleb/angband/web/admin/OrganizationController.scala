@@ -76,6 +76,18 @@ class OrganizationController private (sessions: SessionService, angband: Angband
         yield ()).logged(s"removing $owner")
     )
 
+  private val deleteKey: ServerEndpoint[Any, Task] = OrganizationEndpoint.deleteKey
+    .withSession(sessions)
+    .serverLogicRecoverErrors(session =>
+      owner =>
+        (for
+          admin <- Accounts.user(session)
+          _     <- OrganizationController.login(owner)
+          _     <- angband.deleteOrganizationKey(admin.token.value, owner).mapError(Failures.toBrowser)
+          _     <- ZIO.logInfo(s"organization $owner: its App's key deleted, by ${admin.id}")
+        yield ()).logged(s"deleting $owner's key")
+    )
+
   private val anthropicOrganizations: ServerEndpoint[Any, Task] = OrganizationEndpoint.anthropicOrganizations
     .withSession(sessions)
     .serverLogicRecoverErrors(session =>
@@ -201,7 +213,8 @@ class OrganizationController private (sessions: SessionService, angband: Angband
       installation,
       anthropic,
       google,
-      remove
+      remove,
+      deleteKey
     )
 
 object OrganizationController:

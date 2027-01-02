@@ -20,9 +20,10 @@ import (
 
 // fakeTransit is a minimal OpenBao Transit for import: the wrapping key, and import refusing a name it has.
 type fakeTransit struct {
-	wrapping *rsa.PrivateKey
-	mu       sync.Mutex
-	keys     map[string]*rsa.PrivateKey
+	wrapping  *rsa.PrivateKey
+	mu        sync.Mutex
+	keys      map[string]*rsa.PrivateKey
+	deletable string // the key whose config says so
 }
 
 func (f *fakeTransit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -67,6 +68,26 @@ func (f *fakeTransit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.keys[name] = k.(*rsa.PrivateKey)
 		w.WriteHeader(http.StatusNoContent)
+	case strings.HasPrefix(r.URL.Path, "/v1/transit/keys/"):
+		name, config := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/v1/transit/keys/"), "/config")
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		switch {
+		case f.keys[name] == nil:
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprintf(w, `{"errors":["no existing key named %s could be found"]}`, name)
+		case config && r.Method == http.MethodPost && len(in) == 1 && in["deletion_allowed"] == true:
+			f.deletable = name
+			w.WriteHeader(http.StatusNoContent)
+		case !config && r.Method == http.MethodDelete && f.deletable == name:
+			delete(f.keys, name)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"errors":["deletion is not allowed for this key"]}`)
+		}
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -100,6 +121,13 @@ func TestImportKey(t *testing.T) {
 	}
 	if !f.keys["github-app-test_org-c"].Equal(app) {
 		t.Error("the key was replaced")
+	}
+	// An organization removed: its key goes, once; the name is free again.
+	if err := c.DeleteKey(context.Background(), "github-app-test_org-c"); err != nil || len(f.keys) != 0 {
+		t.Errorf("deleting it: %v, %d left", err, len(f.keys))
+	}
+	if err := c.DeleteKey(context.Background(), "github-app-test_org-c"); !errors.Is(err, ErrNoKey) {
+		t.Errorf("deleting it again: %v, want ErrNoKey", err)
 	}
 	small, _ := rsa.GenerateKey(rand.Reader, 1024)
 	if _, err := c.ImportKey(context.Background(), "x", pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(small)})); err == nil {

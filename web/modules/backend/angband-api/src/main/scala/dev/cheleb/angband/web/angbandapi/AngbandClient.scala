@@ -130,6 +130,7 @@ trait AngbandClient:
   def finishOrganizationApp(token: String, owner: String, app: OrganizationApp): IO[ApiFailure, Organization]
   def setOrganizationInstallation(token: String, owner: String, id: String): IO[ApiFailure, Organization]
   def removeOrganization(token: String, owner: String): IO[ApiFailure, Unit]
+  def deleteOrganizationKey(token: String, owner: String): IO[ApiFailure, Unit]
 
   /**
    * Someone who owns an organization onboards it, once an admin accepts
@@ -288,6 +289,9 @@ final class AngbandClientLive private (config: AngbandClientConfig, backend: Bac
 
   override def removeOrganization(token: String, owner: String): IO[ApiFailure, Unit] =
     secured(AngbandApi.removeOrganization, token, owner)
+
+  override def deleteOrganizationKey(token: String, owner: String): IO[ApiFailure, Unit] =
+    secured(AngbandApi.deleteOrganizationKey, token, owner)
 
   override def onboardings(token: String): IO[ApiFailure, List[Organization]] =
     secured(AngbandApi.onboardings, token, ()).map(_.organizations)

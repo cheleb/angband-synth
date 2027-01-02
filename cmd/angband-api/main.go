@@ -114,7 +114,7 @@ func run(log *slog.Logger) error {
 				return errors.New("ANGBAND_HOMEPAGE (https://…, the App's homepage) is required with ANGBAND_STORE_ENV")
 			}
 			s.Onboarding = &api.Onboarding{KeyPrefix: "github-app-" + e + "_", Homepage: home,
-				Keys: api.NewKeyImporter(sc, env("ANGBAND_STORE_TRANSIT", "transit"))}
+				Keys: api.NewKeyKeeper(sc, env("ANGBAND_STORE_TRANSIT", "transit"))}
 		}
 	}
 	// Logging in with a browser (decision 27). The app's client secret is read when it's needed: a new one needs no restart.

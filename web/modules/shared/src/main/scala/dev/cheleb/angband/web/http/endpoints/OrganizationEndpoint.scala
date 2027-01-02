@@ -136,3 +136,9 @@ object OrganizationEndpoint extends BaseEndpoint:
     .delete
     .in(path[String]("owner"))
     .description("Stop working in an organization onboarded here; its App's key stays in the store (an admin's)")
+
+  val deleteKey: PublicEndpoint[String, Throwable, Unit, Any] = organizations
+    .name("delete a removed organization's key")
+    .delete
+    .in(path[String]("owner") / "key")
+    .description("Delete its App's key from the store, for good, once the organization is removed (an admin's)")
