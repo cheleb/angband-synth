@@ -20,7 +20,7 @@ object LogOut:
       cls := "log-out",
       child.maybe <-- error.signal.map(_.map(message => span(cls := "scene-error", role := "alert", message))),
       ActionButton(Session.logOut *> ZIO.succeed(BrowserNavigation.pushState(url = "/")), error.writer)(
-        title := "Log out", // in the header, the painted label is too small to read
         img(src := "/img/logout.webp", alt := "Log out")
-      )
+      ),
+      span(cls := "log-out-label", aria.hidden := true, "Logout") // on rollover; the image has its name already
     )

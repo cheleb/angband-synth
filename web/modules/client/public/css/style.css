@@ -41,6 +41,7 @@ header.app-header .link-button {
 /* Beside the links, not among them: it stays in sight when they scroll. On the home page, over the scene. */
 .log-out {
   --size: 2.5rem;
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
@@ -50,6 +51,7 @@ header.app-header .link-button {
 
 /* The image has transparent margins: the button is the size of its frame, 206 pixels at (25, 25) of 256. */
 .log-out button {
+  position: relative;
   flex: none;
   width: var(--size);
   height: var(--size);
@@ -68,6 +70,39 @@ header.app-header .link-button {
   margin: calc(var(--size) * -25 / 206);
 }
 
+/* Over the label painted in the image, too small to read: 92x13 pixels at (82, 198). */
+.log-out button::after {
+  content: "";
+  position: absolute;
+  left: calc(100% * 57 / 206);
+  top: calc(100% * 173 / 206);
+  width: calc(100% * 92 / 206);
+  height: calc(100% * 13 / 206);
+  background: #113044;
+}
+
+/* Instead, one under the button, on rollover. */
+.log-out-label {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid #4a7f95;
+  border-radius: 0.3rem;
+  background: #081a26;
+  color: #a9e6f7;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.log-out button:is(:hover, :focus-visible) ~ .log-out-label {
+  opacity: 1;
+}
+
 .log-out button:hover {
   filter: brightness(1.25);
 }
@@ -83,7 +118,7 @@ header.app-header .link-button {
 }
 
 .home-page > .log-out {
-  --size: clamp(4rem, 7vw, 6.5rem);
+  --size: 3.5rem;
   position: absolute;
   top: 1rem;
   right: 1rem;
