@@ -29,6 +29,7 @@ import (
 	v1alpha1 "github.com/cheleb/angband-synth/api/v1alpha1"
 	"github.com/cheleb/angband-synth/internal/agent"
 	"github.com/cheleb/angband-synth/internal/fakeupstream"
+	"github.com/cheleb/angband-synth/internal/testport"
 	"github.com/cheleb/angband-synth/internal/trigger"
 	"github.com/cheleb/angband-synth/internal/userdir"
 )
@@ -470,12 +471,7 @@ func TestKubeRepositories(t *testing.T) {
 
 // WaitForGateway: a gateway that listens only after a while is waited for; one that never does is given up on.
 func TestWaitForGateway(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := testport.Quiet(t)
 	if _, err := WaitForGateway(context.Background(), addr, time.Second); err == nil {
 		t.Fatal("nothing listening: no error")
 	}
