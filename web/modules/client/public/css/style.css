@@ -51,7 +51,6 @@ header.app-header .link-button {
 
 /* The image has transparent margins: the button is the size of its frame, 206 pixels at (25, 25) of 256. */
 .log-out button {
-  position: relative;
   flex: none;
   width: var(--size);
   height: var(--size);
@@ -70,18 +69,7 @@ header.app-header .link-button {
   margin: calc(var(--size) * -25 / 206);
 }
 
-/* Over the label painted in the image, too small to read: 92x13 pixels at (82, 198). */
-.log-out button::after {
-  content: "";
-  position: absolute;
-  left: calc(100% * 57 / 206);
-  top: calc(100% * 173 / 206);
-  width: calc(100% * 92 / 206);
-  height: calc(100% * 13 / 206);
-  background: #113044;
-}
-
-/* Instead, one under the button, on rollover. */
+/* What it does, under the button, on rollover. */
 .log-out-label {
   position: absolute;
   z-index: 2;
